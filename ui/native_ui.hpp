@@ -3615,10 +3615,9 @@ namespace fusion::ui {
 				if (!multiline_) {
 					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
 					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
-					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
-				}
-				else if (MultilineVirtual()) {
-					originY = visual.content.top - (scrollY_ - multilineWindowTopPx_);
+					originY = visual.content.top
+						+ (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f))
+						- scrollY_;
 				}
 				const D2D1_POINT_2F origin = D2D1::Point2F(visual.content.left - scrollX_, originY);
 
@@ -4006,9 +4005,6 @@ namespace fusion::ui {
 					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
 					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
 				}
-				else if (MultilineVirtual()) {
-					originY = visual.content.top - (scrollY_ - multilineWindowTopPx_);
-				}
 				const float originX = visual.content.left - scrollX_;
 
 				const float dpiScale = (std::max)(0.5f, static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f);
@@ -4268,39 +4264,9 @@ namespace fusion::ui {
 			VisualState ComputeVisualState() const {
 				VisualState state;
 				state.renderText = DisplayText();
-				size_t virtualWindowLines = 0;
 				{
 					const size_t limit = multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit();
-					if (multiline_ && limit > 0 && state.renderText.size() > limit) {
-						// 虚拟滚动：把 scrollY_ 当作全文绝对滚动量，用行索引定位窗口
-						EnsureLineStarts();
-						size_t lineCount = MultilineLineCount();
-						if (lineStarts_.size() != lineCount + 1 || lineStarts_.back() != text_.size()) {
-							lineStartsVersion_ = 0;
-							EnsureLineStarts();
-							lineCount = MultilineLineCount();
-						}
-						const float lineH = MultilineLineHeight();
-						const float viewH = (std::max)(1.0f, bounds_.bottom - bounds_.top);
-						const size_t visibleLines = static_cast<size_t>(viewH / lineH) + 2;
-						const size_t windowLines = (std::min)(lineCount, (std::max)(visibleLines * 3, size_t(64)));
-						size_t firstLine = 0;
-						if (lineCount > windowLines) {
-							const float maxScroll = (std::max)(0.0f, static_cast<float>(lineCount) * lineH - viewH);
-							const float clamped = (std::clamp)(scrollY_, 0.0f, maxScroll);
-							firstLine = (std::min)(static_cast<size_t>(clamped / lineH), lineCount - windowLines);
-						}
-						const size_t lastLine = (std::min)(firstLine + windowLines, lineCount);
-						const size_t start = lineStarts_[firstLine];
-						const size_t end = lineStarts_[lastLine];
-						singleLineLayoutOffset_ = 0;
-						multilineLayoutOffset_ = start;
-						multilineWindowTopPx_ = static_cast<float>(firstLine) * lineH;
-						multilineTotalHeightPx_ = static_cast<float>(lineCount) * lineH;
-						virtualWindowLines = lastLine - firstLine;
-						state.renderText = state.renderText.substr(start, (std::max)(size_t(1), end - start));
-					}
-					else if (limit > 0 && state.renderText.size() > limit) {
+					if (limit > 0 && state.renderText.size() > limit) {
 						const size_t total = state.renderText.size();
 						const size_t caret = DisplayCaret();
 						size_t start = (caret > limit / 2) ? (caret - limit / 2) : 0;
@@ -4333,19 +4299,7 @@ namespace fusion::ui {
 				state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
 
 				if (multiline_) {
-					// 虚拟模式：用窗口实测高度校正行高，再用全文总高度算滚动范围
-					if (virtualWindowLines > 0 && state.layout && !state.renderText.empty()) {
-						const float measured = state.metrics.height / static_cast<float>(virtualWindowLines);
-						if (measured > 4.0f && measured < 200.0f) {
-							multilineLineHeightPx_ = measured;
-						}
-					}
-					if (MultilineVirtual()) {
-						multilineTotalHeightPx_ = static_cast<float>(MultilineLineCount()) * MultilineLineHeight();
-					}
-					const float contentHeight = MultilineVirtual()
-						? (std::max)(multilineTotalHeightPx_, state.metrics.height)
-						: MeasureMultilineContentHeight(state.layout, state.metrics);
+					const float contentHeight = MeasureMultilineContentHeight(state.layout, state.metrics);
 					const float viewH = state.content.bottom - state.content.top;
 					state.maxScrollY = (std::max)(0.0f, contentHeight - viewH + 6.0f);
 					const bool needsScroll = state.maxScrollY > 0.5f;
@@ -4356,10 +4310,7 @@ namespace fusion::ui {
 						if (hasVerticalScroll_) state.content.right -= kScrollGutter;
 						state.layout = CreateLayout(state.renderText, state.content);
 						state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
-						const float recomputed = MultilineVirtual()
-							? (std::max)(multilineTotalHeightPx_, state.metrics.height)
-							: MeasureMultilineContentHeight(state.layout, state.metrics);
-						state.maxScrollY = (std::max)(0.0f, recomputed - (state.content.bottom - state.content.top) + 6.0f);
+						state.maxScrollY = (std::max)(0.0f, MeasureMultilineContentHeight(state.layout, state.metrics) - (state.content.bottom - state.content.top) + 6.0f);
 					}
 
 					state.showVerticalScroll = hasVerticalScroll_;
@@ -4587,36 +4538,6 @@ namespace fusion::ui {
 				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
 			}
 
-			// ===== 多行大文本虚拟滚动 =====
-			// 文本超过窗口上限时，把 scrollY_ 解释为"全文绝对滚动量"，
-			// 由行索引把滚动位置映射成窗口起点，只把窗口文本交给 DWrite。
-			// 这样滚动条能覆盖全文、选区/光标仍按全文绝对位置工作。
-			bool MultilineVirtual() const {
-				return multiline_ && text_.size() > MultilineLayoutLimit();
-			}
-
-			void EnsureLineStarts() const {
-				if (lineStartsVersion_ == textVersion_ && lineStarts_.size() >= 2) return;
-				lineStarts_.clear();
-				lineStarts_.push_back(0);
-				for (size_t i = 0; i < text_.size(); ++i) {
-					if (text_[i] == L'\n') lineStarts_.push_back(i + 1);
-				}
-				if (lineStarts_.back() != text_.size()) lineStarts_.push_back(text_.size());
-				lineStartsVersion_ = textVersion_;
-			}
-
-			size_t MultilineLineCount() const {
-				EnsureLineStarts();
-				return lineStarts_.size() - 1;
-			}
-
-			float MultilineLineHeight() const {
-				if (multilineLineHeightPx_ > 1.0f) return multilineLineHeightPx_;
-				const float fontSize = format_ ? format_->GetFontSize() : 14.0f;
-				return (std::max)(fontSize * 1.45f, 12.0f);
-			}
-
 			size_t SingleLineBlinkDisableThreshold() const {
 				return size_t(1024);
 			}
@@ -4640,9 +4561,7 @@ namespace fusion::ui {
 				}
 				const float width = multiline_ ? (content.right - content.left) : (std::max)(content.right - content.left, MeasureSingleLineContentWidth(renderText) + 24.0f);
 				const float height = multiline_ ? 1000000.0f : (content.bottom - content.top);
-				const auto wrapping = (multiline_ && !MultilineVirtual())
-					? DWRITE_WORD_WRAPPING_WRAP
-					: DWRITE_WORD_WRAPPING_NO_WRAP;
+				const auto wrapping = multiline_ ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP;
 				const bool hasOverride = styleOverride_;
 				auto rectEqual = [](const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) {
 					return detail::NearlyEqual(lhs.left, rhs.left, 0.01f)
@@ -4841,15 +4760,6 @@ namespace fusion::ui {
 				FLOAT x = origin.x;
 				FLOAT y = origin.y;
 				DWRITE_HIT_TEST_METRICS metrics{};
-				if (multiline_ && MultilineVirtual()) {
-					// 光标不在当前窗口内时不画，避免滚动后残影错位
-					const size_t caretIndex = DisplayCaret();
-					const size_t windowStart = multilineLayoutOffset_;
-					const size_t totalText = text_.size();
-					const size_t windowSize = (std::min)(MultilineLayoutLimit(),
-						totalText - (std::min)(windowStart, totalText));
-					if (caretIndex < windowStart || caretIndex > windowStart + windowSize) return;
-				}
 				if (!layout || FAILED(layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &x, &y, &metrics))) {
 					metrics.height = multiline_ ? 18.0f : detail::kLineHeight;
 					x = origin.x + 1.0f;
@@ -4866,35 +4776,6 @@ namespace fusion::ui {
 			}
 
 			void SyncScrollOffsets(IDWriteTextLayout* layout, const D2D1_RECT_F& content) {
-				const float visibleHeight = (std::max)(1.0f, content.bottom - content.top);
-				if (multiline_ && MultilineVirtual()) {
-					// 虚拟滚动：maxScrollY 由全文总高度决定，ensureCaretVisible 时
-					// 直接把绝对 scrollY_ 挪到光标所在行
-					const float previousScrollY = scrollY_;
-					const float lineH = MultilineLineHeight();
-					const float maxScrollY = (std::max)(0.0f, multilineTotalHeightPx_ - visibleHeight + 6.0f);
-					scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
-					if (ensureCaretVisible_ && lineH > 1.0f) {
-						EnsureLineStarts();
-						const size_t caretLine = static_cast<size_t>(
-							(std::upper_bound)(lineStarts_.begin(), lineStarts_.end(), caret_) - lineStarts_.begin());
-						const size_t lineIndex = caretLine > 0 ? caretLine - 1 : 0;
-						const float caretTop = static_cast<float>(lineIndex) * lineH;
-						const float caretBottom = caretTop + lineH;
-						if (caretTop < scrollY_ + 2.0f) {
-							scrollY_ = (std::max)(0.0f, caretTop - 2.0f);
-						}
-						else if (caretBottom > scrollY_ + visibleHeight - 4.0f) {
-							scrollY_ = (std::min)(maxScrollY, caretBottom - visibleHeight + 4.0f);
-						}
-					}
-					scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
-					if (!NearlyEqual(previousScrollY, scrollY_, 0.001f)) {
-						MarkCacheDirty();
-					}
-					ensureCaretVisible_ = false;
-					return;
-				}
 				if (!multiline_ && singleLineLayoutOffset_ > 0) {
 					FLOAT cx = 0.0f, cy = 0.0f;
 					DWRITE_HIT_TEST_METRICS cm{};
@@ -4923,6 +4804,7 @@ namespace fusion::ui {
 				DWRITE_TEXT_METRICS textMetrics{};
 				layout->GetMetrics(&textMetrics);
 				const float visibleWidth = (std::max)(1.0f, content.right - content.left);
+				const float visibleHeight = (std::max)(1.0f, content.bottom - content.top);
 				const float contentWidth = multiline_ ? 0.0f : MeasureSingleLineContentWidth(DisplayText());
 				const float contentHeight = multiline_ ? MeasureMultilineContentHeight(layout, textMetrics) : 0.0f;
 				const float maxScrollX = multiline_ ? 0.0f : (std::max)(0.0f, contentWidth - visibleWidth + 8.0f);
@@ -5007,9 +4889,6 @@ namespace fusion::ui {
 					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
 					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
 					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
-				}
-				else if (MultilineVirtual()) {
-					originY = visual.content.top - (scrollY_ - multilineWindowTopPx_);
 				}
 				const float localX = point.x - visual.content.left + scrollX_;
 				const float localY = point.y - originY;
@@ -5157,11 +5036,6 @@ namespace fusion::ui {
 			bool multiline_ = false;
 			mutable size_t singleLineLayoutOffset_ = 0;
 			mutable size_t multilineLayoutOffset_ = 0;
-			mutable std::vector<size_t> lineStarts_;
-			mutable uint64_t lineStartsVersion_ = 0;
-			mutable float multilineLineHeightPx_ = 0.0f;
-			mutable float multilineWindowTopPx_ = 0.0f;
-			mutable float multilineTotalHeightPx_ = 0.0f;
 
 			// 内容层缓存：只在内容本身变化时重建
 			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()

@@ -3443,6 +3443,7 @@ namespace fusion::ui {
 				const LONG e = (std::min)((std::max)(end, s), len);
 				text_.replace(static_cast<size_t>(s), static_cast<size_t>(e - s),
 					repl.data(), repl.size());
+					lastEditAt_ = std::chrono::steady_clock::now();
 				const LONG newCaret = s + static_cast<LONG>(repl.size());
 				selectionAnchor_ = static_cast<size_t>(newCaret);
 				caret_ = static_cast<size_t>(newCaret);
@@ -3836,6 +3837,7 @@ namespace fusion::ui {
 					}
 					const float previous = scrollY_;
 					scrollY_ = (std::clamp)(scrollY_ + (delta > 0 ? -28.0f : 28.0f), 0.0f, visual.maxScrollY);
+					lastScrollAt_ = std::chrono::steady_clock::now();
 					ensureCaretVisible_ = false;
 					const bool changed = !NearlyEqual(previous, scrollY_, 0.05f);
 					if (changed) {
@@ -3904,6 +3906,7 @@ namespace fusion::ui {
 					}
 					if (caret_ > 0) {
 						text_.erase(caret_ - 1, 1);
+						lastEditAt_ = std::chrono::steady_clock::now();
 						--caret_;
 						selectionAnchor_ = caret_;
 						++textVersion_;
@@ -3918,6 +3921,7 @@ namespace fusion::ui {
 					}
 					if (caret_ < text_.size()) {
 						text_.erase(caret_, 1);
+						lastEditAt_ = std::chrono::steady_clock::now();
 						++textVersion_;
 						desiredCaretX_.reset();
 						NotifyChanged();
@@ -4535,6 +4539,18 @@ namespace fusion::ui {
 				const float visibleH = (std::max)(1.0f, bounds_.bottom - bounds_.top);
 				const size_t visibleLines = static_cast<size_t>(visibleH / detail::kLineHeight) + 1;
 				const size_t visibleChars = (std::max)(visibleLines, size_t(8)) * 80;
+				// 视口只有几行，16384 字符的窗口是近百倍冗余：每次按键都要整窗重排
+				// 并重录内容层，实测单帧 90ms 上下。打字期间把窗口收到 1.5K~2.5K，
+				// 停止编辑 1.5 秒后再放宽，滚动范围不受影响。
+				const auto now = std::chrono::steady_clock::now();
+				const bool typing = lastEditAt_ != std::chrono::steady_clock::time_point{}
+					&& (now - lastEditAt_) < std::chrono::milliseconds(1500);
+				// 刚编辑完就滚动时也必须立刻放宽，否则滚动会卡在窄窗口边界上。
+				const bool scrolling = lastScrollAt_ != std::chrono::steady_clock::time_point{}
+					&& (now - lastScrollAt_) < std::chrono::milliseconds(1000);
+				if (typing && !scrolling) {
+					return (std::clamp)(visibleChars * 4, size_t(1536), size_t(2560));
+				}
 				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
 			}
 
@@ -4905,6 +4921,7 @@ namespace fusion::ui {
 				const size_t start = SelectionStart();
 				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
 				text_.erase(start, SelectionLength());
+				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
 				selectionAnchor_ = start;
 				++textVersion_;
@@ -4922,6 +4939,7 @@ namespace fusion::ui {
 					ShiftStyledRanges(start, static_cast<ptrdiff_t>(replacement.size()));
 				}
 				text_.replace(start, length, replacement.data(), replacement.size());
+				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start + replacement.size();
 				selectionAnchor_ = caret_;
 				++textVersion_;
@@ -5036,6 +5054,9 @@ namespace fusion::ui {
 			bool multiline_ = false;
 			mutable size_t singleLineLayoutOffset_ = 0;
 			mutable size_t multilineLayoutOffset_ = 0;
+			// 最近一次编辑/滚动时间：打字期间把多行排版窗口收窄，滚动时立刻放宽。
+			mutable std::chrono::steady_clock::time_point lastEditAt_{};
+			mutable std::chrono::steady_clock::time_point lastScrollAt_{};
 
 			// 内容层缓存：只在内容本身变化时重建
 			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()

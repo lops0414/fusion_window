@@ -2894,8 +2894,8 @@ namespace fusion::ui {
 			}
 
 			void UpdateScrollBarAnimations(const Metrics& metrics) {
-				const bool horizontalVisible = metrics.showHorizontal && (horizontalScrollHovered_ || dragMode_ == DragMode::Horizontal || HorizontalScrollRevealActive());
-				const bool verticalVisible = metrics.showVertical && (verticalScrollHovered_ || dragMode_ == DragMode::Vertical || VerticalScrollRevealActive());
+				const bool horizontalVisible = metrics.showHorizontal && (horizontalScrollHovered_ || dragMode_ == DragMode::Horizontal || HorizontalScrollRevealActive() || hovered_);
+				const bool verticalVisible = metrics.showVertical && (verticalScrollHovered_ || dragMode_ == DragMode::Vertical || VerticalScrollRevealActive() || hovered_);
 				if (horizontalVisible != horizontalScrollBarVisibleTarget_) {
 					horizontalScrollBarVisibleTarget_ = horizontalVisible;
 					AnimateSlotLinear(L"horizontalScrollbarVisibility", horizontalVisible ? 1.0f : 0.0f, 0.16);
@@ -3886,12 +3886,17 @@ namespace fusion::ui {
 				case VK_RIGHT:
 					MoveCaret((std::min)(caret_ + 1, text_.size()), modifiers.shift);
 					break;
-				case VK_HOME:
-					MoveCaret(0, modifiers.shift);
+				case VK_HOME: {
+					// 多行下 Home 到当前行首（与常见编辑器一致），Ctrl+Home 到全文开头
+					const size_t target = (multiline_ && !modifiers.ctrl) ? LineStartOf(caret_) : 0;
+					MoveCaret(target, modifiers.shift);
 					break;
-				case VK_END:
-					MoveCaret(text_.size(), modifiers.shift);
+				}
+				case VK_END: {
+					const size_t target = (multiline_ && !modifiers.ctrl) ? LineEndOf(caret_) : text_.size();
+					MoveCaret(target, modifiers.shift);
 					break;
+				}
 				case VK_UP:
 					if (multiline_) {
 						MoveCaret(MoveVertical(-1), modifiers.shift, true);
@@ -4417,8 +4422,8 @@ namespace fusion::ui {
 			}
 
 			void UpdateScrollbarVisibilityAnimations(const VisualState& visual) {
-				const bool horizontalVisible = visual.renderHorizontalScroll && (horizontalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Horizontal || HorizontalScrollRevealActive());
-				const bool verticalVisible = visual.renderVerticalScroll && (verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical || VerticalScrollRevealActive());
+				const bool horizontalVisible = visual.renderHorizontalScroll && (horizontalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Horizontal || HorizontalScrollRevealActive() || hovered_);
+				const bool verticalVisible = visual.renderVerticalScroll && (verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical || VerticalScrollRevealActive() || hovered_);
 				if (!multiline_) {
 					if (horizontalVisible != horizontalScrollVisibleTarget_) {
 						horizontalScrollVisibleTarget_ = horizontalVisible;
@@ -4486,6 +4491,19 @@ namespace fusion::ui {
 				const size_t visibleLines = static_cast<size_t>(visibleH / detail::kLineHeight) + 1;
 				const size_t visibleChars = (std::max)(visibleLines, size_t(8)) * 80;
 				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
+			}
+
+			size_t LineStartOf(size_t index) const {
+				const size_t pos = (std::min)(index, text_.size());
+				if (pos == 0) return 0;
+				const size_t nl = text_.find_last_of(L'\n', pos - 1);
+				return nl == std::wstring::npos ? 0 : nl + 1;
+			}
+
+			size_t LineEndOf(size_t index) const {
+				const size_t pos = (std::min)(index, text_.size());
+				const size_t nl = text_.find(L'\n', pos);
+				return nl == std::wstring::npos ? text_.size() : nl;
 			}
 
 			size_t SingleLineBlinkDisableThreshold() const {

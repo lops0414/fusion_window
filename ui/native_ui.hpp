@@ -3441,6 +3441,7 @@ namespace fusion::ui {
 				const LONG len = static_cast<LONG>(text_.size());
 				const LONG s = (std::min)((std::max)(start, 0L), len);
 				const LONG e = (std::min)((std::max)(end, s), len);
+				RecordEdit(static_cast<size_t>(s), std::wstring_view(text_).substr(static_cast<size_t>(s), static_cast<size_t>(e - s)), repl, caret_);
 				text_.replace(static_cast<size_t>(s), static_cast<size_t>(e - s),
 					repl.data(), repl.size());
 					lastEditAt_ = std::chrono::steady_clock::now();
@@ -3467,6 +3468,7 @@ namespace fusion::ui {
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
 				std::unique_lock lk(textMutex_);
 				text_.assign(text.begin(), text.end());
+				undoStack_.clear();
 				const size_t len = text_.size();
 				selectionAnchor_ = (std::min)(anchor, len);
 				caret_ = (std::min)(caret, len);
@@ -3895,6 +3897,10 @@ namespace fusion::ui {
 					case 'v':
 						InsertText(GetClipboardText());
 						return;
+					case 'Z':
+					case 'z':
+						Undo();
+						return;
 					default:
 						break;
 					}
@@ -3905,6 +3911,7 @@ namespace fusion::ui {
 						return;
 					}
 					if (caret_ > 0) {
+						RecordEdit(caret_ - 1, std::wstring_view(text_).substr(caret_ - 1, 1), {}, caret_);
 						text_.erase(caret_ - 1, 1);
 						lastEditAt_ = std::chrono::steady_clock::now();
 						--caret_;
@@ -3920,6 +3927,7 @@ namespace fusion::ui {
 						return;
 					}
 					if (caret_ < text_.size()) {
+						RecordEdit(caret_, std::wstring_view(text_).substr(caret_, 1), {}, caret_);
 						text_.erase(caret_, 1);
 						lastEditAt_ = std::chrono::steady_clock::now();
 						++textVersion_;
@@ -4548,7 +4556,9 @@ namespace fusion::ui {
 				// 刚编辑完就滚动时也必须立刻放宽，否则滚动会卡在窄窗口边界上。
 				const bool scrolling = lastScrollAt_ != std::chrono::steady_clock::time_point{}
 					&& (now - lastScrollAt_) < std::chrono::milliseconds(1000);
-				if (typing && !scrolling) {
+				// 拖选时 caret 带着视图滚动，窗口一大就是每帧整窗重排；和打字一样收窄。
+				const bool selecting = draggingSelection_;
+				if ((typing || selecting) && !scrolling) {
 					return (std::clamp)(visibleChars * 4, size_t(1536), size_t(2560));
 				}
 				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
@@ -4920,6 +4930,7 @@ namespace fusion::ui {
 				if (!HasSelection()) return false;
 				const size_t start = SelectionStart();
 				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
+				RecordEdit(start, std::wstring_view(text_).substr(start, SelectionLength()), {}, caret_);
 				text_.erase(start, SelectionLength());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
@@ -4931,7 +4942,52 @@ namespace fusion::ui {
 				return true;
 			}
 
+			// 差分撤销：只记 (起点, 被删内容, 插入内容)，不存全文快照。
+			// 117 万字符的文档里，全文快照每按一个键就是 2MB 以上。
+			struct EditRecord {
+				size_t start = 0;
+				std::wstring removed;
+				std::wstring inserted;
+				size_t caretBefore = 0;
+			};
+
+			void RecordEdit(size_t start, std::wstring_view removed, std::wstring_view inserted, size_t caretBefore) {
+				EditRecord record;
+				record.start = start;
+				record.removed.assign(removed.begin(), removed.end());
+				record.inserted.assign(inserted.begin(), inserted.end());
+				record.caretBefore = caretBefore;
+				undoStack_.push_back(std::move(record));
+				if (undoStack_.size() > kUndoLimit) {
+					undoStack_.erase(undoStack_.begin());
+				}
+			}
+
+			void Undo() {
+				if (undoStack_.empty()) {
+					return;
+				}
+				EditRecord record = std::move(undoStack_.back());
+				undoStack_.pop_back();
+				text_.replace(record.start, record.inserted.size(), record.removed);
+				lastEditAt_ = std::chrono::steady_clock::now();
+				caret_ = (std::min)(record.caretBefore, text_.size());
+				selectionAnchor_ = caret_;
+				++textVersion_;
+				desiredCaretX_.reset();
+				MarkSelectionMetricsDirty();
+				ensureCaretVisible_ = true;
+				MarkContentChanged();
+				PublishSharedTextStoreText();
+				ResetCaretBlink();
+				NotifyChanged();
+			}
+
 			void ReplaceRange(size_t start, size_t length, std::wstring_view replacement) {
+				const size_t undoStart = start;
+				const size_t undoCaret = caret_;
+				const std::wstring undoRemoved =
+					(length > 0 && start <= text_.size()) ? text_.substr(start, (std::min)(length, text_.size() - start)) : std::wstring{};
 				if (length > 0) {
 					ShiftStyledRanges(start, -static_cast<ptrdiff_t>(length), length);
 				}
@@ -4939,6 +4995,7 @@ namespace fusion::ui {
 					ShiftStyledRanges(start, static_cast<ptrdiff_t>(replacement.size()));
 				}
 				text_.replace(start, length, replacement.data(), replacement.size());
+				RecordEdit(undoStart, undoRemoved, replacement, undoCaret);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start + replacement.size();
 				selectionAnchor_ = caret_;
@@ -5057,6 +5114,8 @@ namespace fusion::ui {
 			// 最近一次编辑/滚动时间：打字期间把多行排版窗口收窄，滚动时立刻放宽。
 			mutable std::chrono::steady_clock::time_point lastEditAt_{};
 			mutable std::chrono::steady_clock::time_point lastScrollAt_{};
+			static constexpr size_t kUndoLimit = 200;
+			std::vector<EditRecord> undoStack_;
 
 			// 内容层缓存：只在内容本身变化时重建
 			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()

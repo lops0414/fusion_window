@@ -3469,6 +3469,9 @@ namespace fusion::ui {
 				std::unique_lock lk(textMutex_);
 				text_.assign(text.begin(), text.end());
 				undoStack_.clear();
+					// 文本被外部整体替换后，滚动锚点必须回到开头，否则视图会停在旧位置。
+					scrollAnchor_ = 0;
+					scrollY_ = 0.0f;
 				const size_t len = text_.size();
 				selectionAnchor_ = (std::min)(anchor, len);
 				caret_ = (std::min)(caret, len);
@@ -3728,9 +3731,13 @@ namespace fusion::ui {
 					dragOrigin_ = point;
 					originScrollY_ = scrollY_;
 					if (!visual.verticalScroll.HitThumb(point)) {
-						const float nextScrollY = (std::clamp)(ScrollbarOffsetForPointer(visual.verticalScroll, point.y), 0.0f, visual.maxScrollY);
-						if (!NearlyEqual(nextScrollY, scrollY_, 0.001f)) {
-							scrollY_ = nextScrollY;
+						const float viewportPx = (std::max)(1.0f, visual.content.bottom - visual.content.top);
+						const float nextOffset = (std::clamp)(
+							ScrollbarOffsetForPointer(visual.verticalScroll, point.y),
+							0.0f, visual.verticalScroll.MaxOffset());
+						const size_t nextAnchor = AnchorForScrollOffset(nextOffset, viewportPx);
+						if (nextAnchor != scrollAnchor_) {
+							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
 						}
 						originScrollY_ = scrollY_;
@@ -3773,12 +3780,13 @@ namespace fusion::ui {
 					}
 					if (scrollDragMode_ == ScrollDragMode::Vertical && visual.showVerticalScroll) {
 						TouchVerticalScrollReveal();
-						const auto track = visual.verticalScroll.TrackBounds();
-						const auto thumb = visual.verticalScroll.ThumbBounds();
-						const float travel = (std::max)(1.0f, (track.bottom - track.top) - (thumb.bottom - thumb.top));
-						const float nextScrollY = (std::clamp)(originScrollY_ + ((point.y - dragOrigin_.y) / travel) * visual.maxScrollY, 0.0f, visual.maxScrollY);
-						if (!NearlyEqual(nextScrollY, scrollY_, 0.001f)) {
-							scrollY_ = nextScrollY;
+						const float viewportPx = (std::max)(1.0f, visual.content.bottom - visual.content.top);
+						const float nextOffset = (std::clamp)(
+							ScrollbarOffsetForPointer(visual.verticalScroll, point.y),
+							0.0f, visual.verticalScroll.MaxOffset());
+						const size_t nextAnchor = AnchorForScrollOffset(nextOffset, viewportPx);
+						if (nextAnchor != scrollAnchor_) {
+							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
 						}
 						ensureCaretVisible_ = false;
@@ -3845,12 +3853,30 @@ namespace fusion::ui {
 					if (!visual.showVerticalScroll) {
 						return false;
 					}
-					const float previous = scrollY_;
-					scrollY_ = (std::clamp)(scrollY_ + (delta > 0 ? -28.0f : 28.0f), 0.0f, visual.maxScrollY);
+					const size_t before = scrollAnchor_;
+					const size_t total = text_.size();
+					if (visual.layout && total > 0) {
+						const size_t windowStart = multilineLayoutOffset_;
+						const size_t anchorLocal = (scrollAnchor_ > windowStart) ? (scrollAnchor_ - windowStart) : 0;
+						FLOAT anchorX = 0.0f;
+						FLOAT anchorY = 0.0f;
+						DWRITE_HIT_TEST_METRICS anchorMetrics{};
+						if (SUCCEEDED(visual.layout->HitTestTextPosition(
+							static_cast<UINT32>(anchorLocal), FALSE, &anchorX, &anchorY, &anchorMetrics))) {
+							const float stepY = EstimateLineHeight() * 3.0f * (delta > 0 ? -1.0f : 1.0f);
+							const float targetY = (std::max)(0.0f, anchorY + stepY);
+							BOOL trailing = FALSE;
+							BOOL inside = FALSE;
+							DWRITE_HIT_TEST_METRICS metrics{};
+							if (SUCCEEDED(visual.layout->HitTestPoint(0.0f, targetY, &trailing, &inside, &metrics))) {
+								const size_t target = windowStart + metrics.textPosition;
+								scrollAnchor_ = (std::min)(target, total - 1);
+							}
+						}
+					}
 					lastScrollAt_ = std::chrono::steady_clock::now();
 					ensureCaretVisible_ = false;
-					const bool changed = !NearlyEqual(previous, scrollY_, 0.05f);
-					if (changed) {
+					if (scrollAnchor_ != before) {
 						MarkCacheDirty();
 					}
 					TouchVerticalScrollReveal();
@@ -4291,16 +4317,22 @@ namespace fusion::ui {
 						const size_t caret = DisplayCaret();
 						size_t start = 0;
 						if (multiline_) {
-							// 窗口优先保持不动，只有光标离开窗口中间安全区时才滑动。
-							// 以前窗口始终以光标为中心，点一下就把视图甩到光标居中的位置，
-							// 表现在外就是"点同一处视图乱跳"。
+							// 多行排版窗口由「滚动锚点」驱动：锚点是视口顶部对应的全文偏移。
+							// 窗口只负责给 DWrite 一个可排版的分片，视口位置由 scrollAnchor_ 决定，
+							// 这样滚动条映射的是全文而不是分片，量程不会随分片大小跳动。
+							// 锚点落在分片中间区时不重新切分片，否则打字每按一键都要重建排版。
+							const size_t lead = limit / 4;
+							if (scrollAnchor_ >= total) scrollAnchor_ = total > 0 ? total - 1 : 0;
 							start = multilineLayoutOffset_;
 							if (start + limit > total) start = total - limit;
-							// 只有光标真正离开窗口才滑窗；点击时由 suppressWindowSlide_ 抑制。
-							if (!suppressWindowSlide_ && (caret < start || caret >= start + limit)) {
-								start = (caret > limit / 2) ? (caret - limit / 2) : 0;
+							if (start >= total) start = 0;
+							if (scrollAnchor_ < start + lead || scrollAnchor_ + lead > start + limit) {
+								start = (scrollAnchor_ > lead) ? (scrollAnchor_ - lead) : 0;
 								if (start + limit > total) start = total - limit;
 							}
+							// 锚点必须留在分片内，避免滚动位置和可见分片脱节。
+							if (scrollAnchor_ < start) start = (scrollAnchor_ > lead) ? (scrollAnchor_ - lead) : 0;
+							if (scrollAnchor_ + 1 > start + limit) start = (scrollAnchor_ + 1 > limit) ? (scrollAnchor_ + 1 - limit) : 0;
 						}
 						else {
 							start = (caret > limit / 2) ? (caret - limit / 2) : 0;
@@ -4854,12 +4886,45 @@ namespace fusion::ui {
 				layout->GetMetrics(&textMetrics);
 				const float visibleWidth = (std::max)(1.0f, content.right - content.left);
 				const float visibleHeight = (std::max)(1.0f, content.bottom - content.top);
-				const float contentWidth = multiline_ ? 0.0f : MeasureSingleLineContentWidth(DisplayText());
-				const float contentHeight = multiline_ ? MeasureMultilineContentHeight(layout, textMetrics) : 0.0f;
-				const float maxScrollX = multiline_ ? 0.0f : (std::max)(0.0f, contentWidth - visibleWidth + 8.0f);
-				const float maxScrollY = multiline_ ? (std::max)(0.0f, contentHeight - visibleHeight + 6.0f) : 0.0f;
+				if (multiline_) {
+					// 视口偏移由滚动锚点在分片里的 y 决定；滚动条映射的是全文偏移，
+					// 所以分片大小变化不会改变滚动条量程。
+					const size_t windowStart = multilineLayoutOffset_;
+					const size_t anchorLocal = (scrollAnchor_ > windowStart) ? (scrollAnchor_ - windowStart) : 0;
+					FLOAT anchorX = 0.0f;
+					FLOAT anchorY = 0.0f;
+					DWRITE_HIT_TEST_METRICS anchorMetrics{};
+					if (SUCCEEDED(layout->HitTestTextPosition(
+						static_cast<UINT32>(anchorLocal), FALSE, &anchorX, &anchorY, &anchorMetrics))) {
+						scrollY_ = anchorY;
+					}
+					const float maxScrollY = (std::max)(0.0f, textMetrics.height - visibleHeight);
+					scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
+					if (ensureCaretVisible_) {
+						// 光标不在视口内时只挪锚点，下一帧按新锚点重新切分片。
+						FLOAT caretX = 0.0f;
+						FLOAT caretY = 0.0f;
+						DWRITE_HIT_TEST_METRICS caretMetrics{};
+						if (SUCCEEDED(layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
+							if (caretY < scrollY_ + 1.0f) {
+								scrollAnchor_ = (caret_ > 0) ? (caret_ - 1) : 0;
+								MarkCacheDirty();
+							}
+							else if (caretY + caretMetrics.height > scrollY_ + visibleHeight - 1.0f) {
+								scrollAnchor_ = caret_;
+								MarkCacheDirty();
+							}
+						}
+						ensureCaretVisible_ = false;
+					}
+					if (!NearlyEqual(previousScrollY, scrollY_, 0.001f)) {
+						MarkCacheDirty();
+					}
+					return;
+				}
+				const float contentWidth = MeasureSingleLineContentWidth(DisplayText());
+				const float maxScrollX = (std::max)(0.0f, contentWidth - visibleWidth + 8.0f);
 				scrollX_ = (std::clamp)(scrollX_, 0.0f, maxScrollX);
-				scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
 				if (!ensureCaretVisible_) return;
 
 				FLOAT caretX = 0.0f;
@@ -4872,16 +4937,9 @@ namespace fusion::ui {
 					else if (caretX + 2.0f > scrollX_ + visibleWidth - 4.0f) {
 						scrollX_ = (std::min)(maxScrollX, caretX + 2.0f - visibleWidth + 4.0f);
 					}
-					if (caretY < scrollY_ + 2.0f) {
-						scrollY_ = (std::max)(0.0f, caretY - 2.0f);
-					}
-					else if (caretY + caretMetrics.height > scrollY_ + visibleHeight - 4.0f) {
-						scrollY_ = (std::min)(maxScrollY, caretY + caretMetrics.height - visibleHeight + 4.0f);
-					}
 				}
 				scrollX_ = (std::clamp)(scrollX_, 0.0f, maxScrollX);
-				scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
-				if (!NearlyEqual(previousScrollX, scrollX_, 0.001f) || !NearlyEqual(previousScrollY, scrollY_, 0.001f)) {
+				if (!NearlyEqual(previousScrollX, scrollX_, 0.001f)) {
 					MarkCacheDirty();
 				}
 				ensureCaretVisible_ = false;
@@ -4899,11 +4957,50 @@ namespace fusion::ui {
 				return state;
 			}
 
+			// 多行滚动条用「等效像素」作量程：以视口能容纳的字符数为基准换算，
+			// 这样排版分片在打字(1.5k)与空闲(16k)之间切换时，滚动条比例保持不变。
+			float EstimateCharsPerLine() const {
+				const float fontSize = (std::max)(8.0f, format_ ? format_->GetFontSize() : 16.0f);
+				const float innerWidth = (std::max)(1.0f, bounds_.right - bounds_.left - 24.0f);
+				return (std::max)(4.0f, innerWidth / fontSize);
+			}
+
+			float EstimateLineHeight() const {
+				const float fontSize = (std::max)(8.0f, format_ ? format_->GetFontSize() : 16.0f);
+				return (std::max)(10.0f, fontSize * 1.45f);
+			}
+
+			float VisibleCharsFor(float viewportPx) const {
+				const float lines = (std::max)(1.0f, viewportPx / EstimateLineHeight());
+				return (std::max)(1.0f, lines * EstimateCharsPerLine());
+			}
+
+			// 滚动条偏移（等效像素）换回全文锚点：滚动条拖到哪，视口顶部就挪到哪。
+			size_t AnchorForScrollOffset(float offsetPx, float viewportPx) const {
+				const size_t total = text_.size();
+				if (total == 0) return 0;
+				const float visibleChars = VisibleCharsFor(viewportPx);
+				const float anchor = offsetPx * visibleChars / (std::max)(1.0f, viewportPx);
+				const float clamped = (std::clamp)(anchor, 0.0f, static_cast<float>(total - 1));
+				return static_cast<size_t>(clamped);
+			}
+
 			ScrollbarState MakeVerticalScrollState(const D2D1_RECT_F& box, float maxScrollY, float) const {
 				ScrollbarState state{ ScrollOrientation::Vertical };
 				state.viewport = box;
-				state.contentExtent = (box.bottom - box.top) + (std::max)(0.0f, maxScrollY);
-				state.offset = scrollY_;
+				if (multiline_) {
+					const float viewportPx = (std::max)(1.0f, box.bottom - box.top);
+					const float visibleChars = VisibleCharsFor(viewportPx);
+					const float totalChars = static_cast<float>((std::max)(text_.size(), size_t(1)));
+					state.contentExtent = viewportPx * (totalChars / visibleChars);
+					const float maxOffset = (std::max)(0.0f, state.contentExtent - viewportPx);
+					const float anchorOffset = viewportPx * (static_cast<float>(scrollAnchor_) / visibleChars);
+					state.offset = (std::max)(0.0f, (std::min)(maxOffset, anchorOffset));
+				}
+				else {
+					state.contentExtent = (box.bottom - box.top) + (std::max)(0.0f, maxScrollY);
+					state.offset = scrollY_;
+				}
 				state.inset = 12.0f;
 				state.edgePadding = 2.0f;
 				state.hovered = verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical;
@@ -5179,6 +5276,8 @@ namespace fusion::ui {
 			bool draggingSelection_ = false;
 			// 点击命中的那一帧不改窗口起点，避免"点一下视图就被甩走"。
 			bool suppressWindowSlide_ = false;
+			// 多行：视口顶部对应的全文偏移。滚动条、滚轮、光标跟随都通过它定位。
+			mutable size_t scrollAnchor_ = 0;
 			// 上一帧实际绘制的窗口与滚动位置，供点击命中复用，保证"点到哪就是哪"。
 			mutable VisualState handleVisual_{};
 			mutable float handleScrollX_ = 0.0f;

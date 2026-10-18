@@ -10,6 +10,7 @@
 #include <chrono>
 #include <functional>
 #include <fstream>
+#include <filesystem>
 #include <mutex>
 #include <syncstream>
 #include <source_location>
@@ -396,6 +397,8 @@ constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
 #include "ui/native_ui.hpp"
 
+namespace ui_detail = fusion::ui::detail;
+
 // =========================================================
 // 【架构开关】：ImGui 桥接
 // =========================================================
@@ -436,10 +439,41 @@ bool g_TextInputImeFocused = false;
 bool g_SystemCaretCreated = false;
 int g_SystemCaretHeight = 0;
 
+// 从可执行文件目录向上回溯到工程根目录（含 artifacts 的那一层），
+// 找不到时退回到可执行文件目录，保证任何启动方式都能落到工程内的 artifacts/log。
+std::filesystem::path ResolveArtifactsLogDirectory() {
+	std::error_code ec;
+	std::filesystem::path base;
+	wchar_t modulePath[MAX_PATH]{};
+	const DWORD moduleLength = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+	if (moduleLength != 0 && moduleLength < MAX_PATH) {
+		base = std::filesystem::path(modulePath).parent_path();
+	}
+	if (base.empty()) {
+		base = std::filesystem::current_path(ec);
+	}
+	for (auto directory = base; !directory.empty();) {
+		if (std::filesystem::is_directory(directory / L"artifacts", ec)) {
+			return directory / L"artifacts" / L"log";
+		}
+		const auto parent = directory.parent_path();
+		if (parent == directory) {
+			break;
+		}
+		directory = parent;
+	}
+	return base / L"artifacts" / L"log";
+}
+
 void AppendImeTrace(const std::string& message) {
 	static std::mutex s_mutex;
 	std::lock_guard<std::mutex> lock(s_mutex);
-	static std::ofstream out("d:\\Repo\\fusion_window\\artifacts\\log\\ime_trace.txt", std::ios::app);
+	static std::ofstream out = [] {
+		const auto directory = ResolveArtifactsLogDirectory();
+		std::error_code ec;
+		std::filesystem::create_directories(directory, ec);
+		return std::ofstream(directory / L"ime_trace.txt", std::ios::app);
+	}();
 	if (!out) {
 		return;
 	}
@@ -527,18 +561,30 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 	DWORD sinkMask_ = 0;
 	bool  locked_ = false;
 	DWORD pendingLockFlags_ = 0;
+	ui_detail::TextInput* textInput_ = nullptr;
+	// TSF 一次编辑会连续触发文本/选区/布局三类通知。若每次都投递同步消息，
+	// 同一次编辑会被重复同步多次，而每次同步都会让内容层失效并整层重录。
+	// 这里用"已排队"标志合并，等消费端取走消息后再允许下一次投递。
+	mutable std::atomic<bool> syncPosted_{ false };
 
 	void PostTextStoreSync() const {
-		if (hwnd_) {
-			PostMessageW(hwnd_, WM_APP_SYNC_TEXTSTORE_STATE, 0, 0);
+		if (!hwnd_) {
+			return;
+		}
+		if (syncPosted_.exchange(true, std::memory_order_acq_rel)) {
+			return;
+		}
+		// 投递失败时立刻回滚标志，否则后续同步会被永久吞掉。
+		if (!PostMessageW(hwnd_, WM_APP_SYNC_TEXTSTORE_STATE, 0, 0)) {
+			syncPosted_.store(false, std::memory_order_release);
 		}
 	}
 
-	static std::wstring_view MakeReplacementView(const WCHAR* text, ULONG length) {
-		return (text && length > 0) ? std::wstring_view(text, length) : std::wstring_view();
+public:
+	void MarkSyncConsumed() {
+		syncPosted_.store(false, std::memory_order_release);
 	}
 
-public:
 	explicit SimpleTextStore(HWND h) : hwnd_(h) {}
 
 	// 公开供外部通知 TSF 状态变化
@@ -563,6 +609,8 @@ public:
 			sink_->OnTextChange(0, &textChange);
 		}
 	}
+
+	void BindTextInput(ui_detail::TextInput* ti) { textInput_ = ti; }
 
 	// IUnknown
 	ULONG STDMETHODCALLTYPE AddRef()  override { return ++ref_; }
@@ -628,9 +676,9 @@ public:
 	}
 
 	HRESULT STDMETHODCALLTYPE QueryInsert(LONG s, LONG e, ULONG, LONG* rs, LONG* re) override {
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		const LONG start = fusion::ui::ClampTextStoreAcp((std::min)(s, e), snapshot.text.size());
-		const LONG end = fusion::ui::ClampTextStoreAcp((std::max)(s, e), snapshot.text.size());
+		const LONG len = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
+		const LONG start = (std::clamp)((std::min)(s, e), 0L, len);
+		const LONG end = (std::clamp)((std::max)(s, e), 0L, len);
 		if (rs) *rs = start;
 		if (re) *re = end;
 		return S_OK;
@@ -640,20 +688,29 @@ public:
 		if (!pSel || !pFetched) return E_INVALIDARG;
 		if (!locked_) return TS_E_NOLOCK;
 		if (cnt == 0) { *pFetched = 0; return S_OK; }
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		pSel[0].acpStart = (std::min)(snapshot.selectionAnchor, snapshot.selectionCaret);
-		pSel[0].acpEnd = (std::max)(snapshot.selectionAnchor, snapshot.selectionCaret);
-		pSel[0].style.ase = snapshot.selectionCaret < snapshot.selectionAnchor ? TS_AE_START : TS_AE_END;
+		if (!textInput_) {
+			*pFetched = 0;
+			return TS_E_NOLOCK;
+		}
+		auto r = textInput_->LockRead();
+		const LONG anchor = static_cast<LONG>(r.Anchor());
+		const LONG caret = static_cast<LONG>(r.Caret());
+		pSel[0].acpStart = (std::min)(anchor, caret);
+		pSel[0].acpEnd = (std::max)(anchor, caret);
+		pSel[0].style.ase = caret < anchor ? TS_AE_START : TS_AE_END;
 		pSel[0].style.fInterimChar = FALSE;
 		*pFetched = 1;
 		return S_OK;
 	}
+
 	HRESULT STDMETHODCALLTYPE SetSelection(ULONG count, const TS_SELECTION_ACP* selection) override {
 		if (!locked_) return TS_E_NOLOCK;
 		if (count == 0 || !selection) return E_INVALIDARG;
 		const LONG anchor = selection[0].style.ase == TS_AE_START ? selection[0].acpEnd : selection[0].acpStart;
 		const LONG caret = selection[0].style.ase == TS_AE_START ? selection[0].acpStart : selection[0].acpEnd;
-		fusion::ui::SetSharedTextStoreSelection(anchor, caret);
+		if (textInput_) {
+			textInput_->TsfSetSelection(anchor, caret);
+		}
 		PostTextStoreSync();
 		NotifySelectionChange();
 		NotifyLayoutChange();
@@ -663,29 +720,41 @@ public:
 	HRESULT STDMETHODCALLTYPE GetText(LONG acpStart, LONG acpEnd, WCHAR* plainText, ULONG plainTextCapacity, ULONG* plainTextCopied,
 		TS_RUNINFO* runInfo, ULONG runInfoCapacity, ULONG* runInfoCopied, LONG* nextAcp) override {
 		if (!locked_) return TS_E_NOLOCK;
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		const LONG start = fusion::ui::ClampTextStoreAcp(acpStart, snapshot.text.size());
-		const LONG end = acpEnd < 0 ? static_cast<LONG>(snapshot.text.size()) : fusion::ui::ClampTextStoreAcp(acpEnd, snapshot.text.size());
+		if (!textInput_) {
+			if (plainTextCopied) *plainTextCopied = 0;
+			if (runInfoCopied) *runInfoCopied = 0;
+			if (nextAcp) *nextAcp = 0;
+			return S_OK;
+		}
+		auto r = textInput_->LockRead();
+		const LONG total = static_cast<LONG>(r.Length());
+		const LONG start = (std::clamp)(acpStart, 0L, total);
+		const LONG end = acpEnd < 0 ? total : (std::clamp)(acpEnd, 0L, total);
 		const LONG orderedStart = (std::min)(start, end);
 		const LONG orderedEnd = (std::max)(start, end);
 		const ULONG available = static_cast<ULONG>(orderedEnd - orderedStart);
 		const ULONG copied = plainText && plainTextCapacity > 0 ? (std::min)(available, plainTextCapacity) : 0;
 		if (copied > 0) {
-			wmemcpy(plainText, snapshot.text.data() + orderedStart, copied);
+			wmemcpy(plainText, r.Text().data() + orderedStart, copied);
 		}
 		if (plainTextCopied) *plainTextCopied = copied;
 		if (runInfoCopied) *runInfoCopied = 0;
-		if (runInfo && runInfoCapacity > 0 && available > 0) {
+		// runInfo 只描述"本次实际复制出去的字符"，nextAcp 也必须只前进 copied；
+		// 若这里报 available / 直接跳到 orderedEnd，当可用文本超过 plainTextCapacity
+		// 时调用方会误以为整段都拿到了，TSF 在大文本上会因此陷入反复重读的卡死状态。
+		if (runInfo && runInfoCapacity > 0 && copied > 0) {
 			runInfo[0].type = TS_RT_PLAIN;
-			runInfo[0].uCount = available;
+			runInfo[0].uCount = copied;
 			if (runInfoCopied) *runInfoCopied = 1;
 		}
-		if (nextAcp) *nextAcp = orderedEnd;
+		if (nextAcp) *nextAcp = orderedStart + static_cast<LONG>(copied);
 		return S_OK;
 	}
 	HRESULT STDMETHODCALLTYPE SetText(DWORD, LONG start, LONG end, const WCHAR* text, ULONG length, TS_TEXTCHANGE* p) override {
 		if (!locked_) return TS_E_NOLOCK;
-		const auto change = fusion::ui::ReplaceSharedTextStoreRange(start, end, MakeReplacementView(text, length));
+		const auto change = textInput_
+			? textInput_->TsfReplaceRange(start, end, (text && length) ? std::wstring_view(text, length) : std::wstring_view())
+			: fusion::ui::SharedTextStoreChange{ start, end, start + static_cast<LONG>(length) };
 		if (p) {
 			p->acpStart = change.start;
 			p->acpOldEnd = change.oldEnd;
@@ -708,9 +777,13 @@ public:
 	HRESULT STDMETHODCALLTYPE InsertEmbedded(DWORD, LONG, LONG, IDataObject*, TS_TEXTCHANGE*) override { return E_NOTIMPL; }
 	HRESULT STDMETHODCALLTYPE InsertTextAtSelection(DWORD flags, const WCHAR* text, ULONG length, LONG* ps, LONG* pe, TS_TEXTCHANGE* p) override {
 		if (!locked_) return TS_E_NOLOCK;
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		const LONG start = (std::min)(snapshot.selectionAnchor, snapshot.selectionCaret);
-		const LONG end = (std::max)(snapshot.selectionAnchor, snapshot.selectionCaret);
+		LONG start = 0;
+		LONG end = 0;
+		if (textInput_) {
+			auto r = textInput_->LockRead();
+			start = static_cast<LONG>(r.SelectionStart());
+			end = static_cast<LONG>(r.SelectionStart() + r.SelectionLength());
+		}
 		if (ps) *ps = start;
 		if (pe) *pe = start + static_cast<LONG>(length);
 		if ((flags & TS_IAS_QUERYONLY) != 0) {
@@ -721,7 +794,9 @@ public:
 			}
 			return S_OK;
 		}
-		const auto change = fusion::ui::ReplaceSharedTextStoreRange(start, end, MakeReplacementView(text, length));
+		const auto change = textInput_
+			? textInput_->TsfReplaceRange(start, end, (text && length) ? std::wstring_view(text, length) : std::wstring_view())
+			: fusion::ui::SharedTextStoreChange{ start, end, start + static_cast<LONG>(length) };
 		if (ps) *ps = change.start;
 		if (pe) *pe = change.newEnd;
 		if (p) {
@@ -752,15 +827,13 @@ public:
 
 	HRESULT STDMETHODCALLTYPE GetEndACP(LONG* p) override {
 		if (!p) return E_INVALIDARG;
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		*p = static_cast<LONG>(snapshot.text.size());
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
 		return S_OK;
 	}
 	HRESULT STDMETHODCALLTYPE GetActiveView(TsViewCookie* p) override { if (p) *p = 1; return S_OK; }
 	HRESULT STDMETHODCALLTYPE GetACPFromPoint(TsViewCookie, const POINT*, DWORD, LONG* p) override {
 		if (!p) return E_INVALIDARG;
-		auto snapshot = fusion::ui::SnapshotSharedTextStore();
-		*p = snapshot.selectionCaret;
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextCaret()) : 0;
 		return S_OK;
 	}
 
@@ -789,10 +862,14 @@ public:
 
 	HRESULT STDMETHODCALLTYPE OnStartComposition(ITfCompositionView*, BOOL* pfOk) override {
 		if (pfOk) *pfOk = TRUE;
+		LONG caret = 0;
+		if (textInput_) {
+			auto r = textInput_->LockRead();
+			caret = static_cast<LONG>(r.Caret());
+		}
 		fusion::ui::g_TextStoreCompositionActive.store(true, std::memory_order_relaxed);
-		auto snap = fusion::ui::SnapshotSharedTextStore();
-		fusion::ui::g_TextStoreCompositionStart.store(snap.selectionCaret, std::memory_order_relaxed);
-		fusion::ui::g_TextStoreCompositionEnd.store(snap.selectionCaret, std::memory_order_relaxed);
+		fusion::ui::g_TextStoreCompositionStart.store(caret, std::memory_order_relaxed);
+		fusion::ui::g_TextStoreCompositionEnd.store(caret, std::memory_order_relaxed);
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -1464,6 +1541,13 @@ private:
 		uiHost = std::make_unique<fusion::ui::DefaultDemoUiHost>(
 			fusion::ui::GraphicsContext{ d2dFactory, d2dDevice, d2dContext, dwriteFactory },
 			static_cast<Derived*>(this)->CreateUiCallbacks());
+		if (uiHost) {
+			uiHost->SetTextInputFocusChangedCallback([](ui_detail::TextInput* ti) {
+				if (g_TextStore) {
+					g_TextStore->BindTextInput(ti);
+				}
+			});
+		}
 		utils::console("ui host created\n");
 	}
 
@@ -1736,6 +1820,10 @@ private:
 				}
 			}
 			else if constexpr (std::is_same_v<T, CmdWin32Msg>) {
+				// 同步消息即将被消费，先放开去重标志，避免本轮处理期间产生的新通知被吞掉。
+				if (arg.msg == WM_APP_SYNC_TEXTSTORE_STATE && g_TextStore) {
+					g_TextStore->MarkSyncConsumed();
+				}
 				guiBridge->HandleWin32Message(arg.hwnd, arg.msg, arg.wParam, arg.lParam);
 				if (uiHost) {
 					uiHost->HandleWin32Message(arg.hwnd, arg.msg, arg.wParam, arg.lParam);

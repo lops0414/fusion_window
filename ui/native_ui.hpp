@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <shared_mutex>
 #include <span>
 #include <sstream>
 #include <string>
@@ -38,6 +39,7 @@
 namespace fusion::ui {
 
 	using Microsoft::WRL::ComPtr;
+
 
 	template <typename T>
 	class Generator {
@@ -166,88 +168,15 @@ namespace fusion::ui {
 	inline std::atomic<int32_t> g_ImeCaretLineHeight{ 20 };
 	inline std::atomic<bool>    g_ImeCaretValid{ false };
 
-	struct SharedTextStoreSnapshot {
-		std::wstring text;
-		LONG selectionAnchor = 0;
-		LONG selectionCaret = 0;
-	};
-
 	struct SharedTextStoreChange {
 		LONG start = 0;
 		LONG oldEnd = 0;
 		LONG newEnd = 0;
 	};
 
-	inline std::mutex g_TextStoreStateMutex;
-	inline std::wstring g_TextStoreStateText;
-	inline LONG g_TextStoreSelectionAnchor = 0;
-	inline LONG g_TextStoreSelectionCaret = 0;
-
 	inline std::atomic<bool> g_TextStoreCompositionActive{ false };
 	inline std::atomic<LONG> g_TextStoreCompositionStart{ 0 };
 	inline std::atomic<LONG> g_TextStoreCompositionEnd{ 0 };
-
-	inline LONG ClampTextStoreAcp(LONG acp, size_t length) {
-		return (std::clamp)(acp, 0L, static_cast<LONG>(length));
-	}
-
-	inline size_t GetSharedTextStoreLength() {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		return g_TextStoreStateText.size();
-	}
-
-	inline void GetSharedTextStoreSelection(LONG& anchor, LONG& caret) {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		anchor = g_TextStoreSelectionAnchor;
-		caret = g_TextStoreSelectionCaret;
-	}
-
-	inline void ReadSharedTextStoreRange(LONG start, LONG end, WCHAR* plainText, ULONG plainTextCapacity, ULONG& copied, LONG& nextAcp) {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		const LONG len = static_cast<LONG>(g_TextStoreStateText.size());
-		const LONG s = ClampTextStoreAcp((std::min)(start, end), len);
-		const LONG e = ClampTextStoreAcp((std::max)(start, end), len);
-		const ULONG count = (std::min)(static_cast<ULONG>(e - s), plainTextCapacity);
-		if (plainText && count > 0) {
-			std::copy_n(g_TextStoreStateText.data() + s, count, plainText);
-		}
-		copied = count;
-		nextAcp = s + count;
-	}
-
-	inline SharedTextStoreSnapshot SnapshotSharedTextStore() {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		return SharedTextStoreSnapshot{ g_TextStoreStateText, g_TextStoreSelectionAnchor, g_TextStoreSelectionCaret };
-	}
-
-	inline void SetSharedTextStoreSelection(LONG selectionAnchor, LONG selectionCaret) {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		const LONG length = static_cast<LONG>(g_TextStoreStateText.size());
-		g_TextStoreSelectionAnchor = (std::clamp)(selectionAnchor, 0L, length);
-		g_TextStoreSelectionCaret = (std::clamp)(selectionCaret, 0L, length);
-	}
-
-	inline void SetSharedTextStoreState(std::wstring_view text, size_t selectionAnchor, size_t selectionCaret) {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		if (g_TextStoreStateText != text) {
-			g_TextStoreStateText.assign(text.begin(), text.end());
-		}
-		const LONG length = static_cast<LONG>(g_TextStoreStateText.size());
-		g_TextStoreSelectionAnchor = (std::clamp)(static_cast<LONG>(selectionAnchor), 0L, length);
-		g_TextStoreSelectionCaret = (std::clamp)(static_cast<LONG>(selectionCaret), 0L, length);
-	}
-
-	inline SharedTextStoreChange ReplaceSharedTextStoreRange(LONG start, LONG end, std::wstring_view replacement) {
-		std::lock_guard<std::mutex> lock(g_TextStoreStateMutex);
-		const LONG length = static_cast<LONG>(g_TextStoreStateText.size());
-		const LONG clampedStart = ClampTextStoreAcp((std::min)(start, end), length);
-		const LONG clampedEnd = ClampTextStoreAcp((std::max)(start, end), length);
-		g_TextStoreStateText.replace(static_cast<size_t>(clampedStart), static_cast<size_t>(clampedEnd - clampedStart), replacement.data(), replacement.size());
-		const LONG newCaret = clampedStart + static_cast<LONG>(replacement.size());
-		g_TextStoreSelectionAnchor = newCaret;
-		g_TextStoreSelectionCaret = newCaret;
-		return SharedTextStoreChange{ clampedStart, clampedEnd, newCaret };
-	}
 
 	struct KeyModifiers {
 		bool ctrl = false;
@@ -3440,6 +3369,73 @@ namespace fusion::ui {
 
 		class TextInput final : public UIComponent {
 		public:
+			class ReadLock {
+			public:
+				ReadLock(std::shared_lock<std::shared_mutex> lk,
+					const std::wstring& t, size_t a, size_t c)
+					: lk_(std::move(lk)), text_(&t), anchor_(a), caret_(c) {}
+
+				std::wstring_view Text() const noexcept { return *text_; }
+				size_t Length()  const noexcept { return text_->size(); }
+				size_t Anchor()  const noexcept { return anchor_; }
+				size_t Caret()   const noexcept { return caret_; }
+				size_t SelectionStart()  const noexcept { return (std::min)(anchor_, caret_); }
+				size_t SelectionLength() const noexcept { return (std::max)(anchor_, caret_) - SelectionStart(); }
+
+			private:
+				std::shared_lock<std::shared_mutex> lk_;
+				const std::wstring* text_;
+				size_t anchor_, caret_;
+			};
+
+			ReadLock LockRead() const {
+				std::shared_lock lk(textMutex_);
+				return ReadLock(std::move(lk), text_, selectionAnchor_, caret_);
+			}
+
+			size_t TextLength() const {
+				std::shared_lock lk(textMutex_);
+				return text_.size();
+			}
+
+			size_t TextCaret() const {
+				std::shared_lock lk(textMutex_);
+				return caret_;
+			}
+
+			std::pair<size_t, size_t> TextSelection() const {
+				std::shared_lock lk(textMutex_);
+				return { selectionAnchor_, caret_ };
+			}
+
+			SharedTextStoreChange TsfReplaceRange(LONG start, LONG end, std::wstring_view repl) {
+				std::unique_lock lk(textMutex_);
+				const LONG len = static_cast<LONG>(text_.size());
+				const LONG s = (std::min)((std::max)(start, 0L), len);
+				const LONG e = (std::min)((std::max)(end, s), len);
+				text_.replace(static_cast<size_t>(s), static_cast<size_t>(e - s),
+					repl.data(), repl.size());
+				const LONG newCaret = s + static_cast<LONG>(repl.size());
+				selectionAnchor_ = static_cast<size_t>(newCaret);
+				caret_ = static_cast<size_t>(newCaret);
+				return SharedTextStoreChange{ s, e, newCaret };
+			}
+
+			void TsfSetSelection(LONG anchor, LONG caret) {
+				std::unique_lock lk(textMutex_);
+				const LONG len = static_cast<LONG>(text_.size());
+				selectionAnchor_ = static_cast<size_t>((std::clamp)(anchor, 0L, len));
+				caret_ = static_cast<size_t>((std::clamp)(caret, 0L, len));
+			}
+
+			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
+				std::unique_lock lk(textMutex_);
+				text_.assign(text.begin(), text.end());
+				const size_t len = text_.size();
+				selectionAnchor_ = (std::min)(anchor, len);
+				caret_ = (std::min)(caret, len);
+			}
+
 			TextInput(std::wstring label,
 				std::wstring placeholder,
 				std::wstring initialText,
@@ -3464,6 +3460,7 @@ namespace fusion::ui {
 			}
 
 			bool IsDynamic() const override { return true; }
+			bool SupportsCachedRendering() const override { return false; }
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::IBeam; }
 			bool IsAnimating() const override {
@@ -3472,17 +3469,14 @@ namespace fusion::ui {
 			}
 
 			bool WantsFrameTick() const override {
+				std::shared_lock textLk(textMutex_);
 				const auto now = std::chrono::steady_clock::now();
-				const bool caretNeedsTick = focused_ && (caretOpacityAnimation_.IsAnimating() || now >= nextCaretBlinkToggle_);
+				const bool caretNeedsTick = focused_
+					&& (caretOpacityAnimation_.IsAnimating() || now >= nextCaretBlinkToggle_);
 				return caretNeedsTick
 					|| IsAnimating()
 					|| HorizontalScrollRevealActive()
-					|| VerticalScrollRevealActive()
-					|| horizontalScrollVisibilityAnimation_.Value() > 0.01f
-					|| verticalScrollVisibilityAnimation_.Value() > 0.01f
-					|| horizontalScrollHovered_
-					|| verticalScrollHovered_
-					|| scrollDragMode_ != ScrollDragMode::None;
+					|| VerticalScrollRevealActive();
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
@@ -3500,32 +3494,13 @@ namespace fusion::ui {
 			}
 
 			void SyncFromSharedTextStore() {
-				auto snapshot = SnapshotSharedTextStore();
-				const size_t textLength = snapshot.text.size();
-				const size_t nextAnchor = static_cast<size_t>(ClampTextStoreAcp(snapshot.selectionAnchor, textLength));
-				const size_t nextCaret = static_cast<size_t>(ClampTextStoreAcp(snapshot.selectionCaret, textLength));
-
+				std::unique_lock textLk(textMutex_);
 				tsfCompActive_ = g_TextStoreCompositionActive.load(std::memory_order_relaxed);
 				tsfCompStart_ = static_cast<size_t>(g_TextStoreCompositionStart.load(std::memory_order_relaxed));
 				tsfCompEnd_ = static_cast<size_t>(g_TextStoreCompositionEnd.load(std::memory_order_relaxed));
-
-				bool compChanged = (lastTsfCompActive_ != tsfCompActive_ || lastTsfCompStart_ != tsfCompStart_ || lastTsfCompEnd_ != tsfCompEnd_);
 				lastTsfCompActive_ = tsfCompActive_;
 				lastTsfCompStart_ = tsfCompStart_;
 				lastTsfCompEnd_ = tsfCompEnd_;
-
-				const bool changed = text_ != snapshot.text
-					|| selectionAnchor_ != nextAnchor
-					|| caret_ != nextCaret
-					|| tsfCompActive_
-					|| compChanged;
-
-				if (!changed) {
-					return;
-				}
-				text_ = std::move(snapshot.text);
-				selectionAnchor_ = nextAnchor;
-				caret_ = nextCaret;
 				imeActive_ = false;
 				imeComposition_.clear();
 				compositionReplaceLength_ = 0;
@@ -3540,12 +3515,11 @@ namespace fusion::ui {
 			}
 
 			void BindImeWindow(HWND hwnd) {
-				if (!hwnd || imeWindow_ == hwnd) {
-					return;
-				}
+				std::unique_lock textLk(textMutex_);
+				if (!hwnd || imeWindow_ == hwnd) return;
 				imeWindow_ = hwnd;
 				if (focused_) {
-					RefreshImeWindowPosition(hwnd);
+					CalculateAndPublishImeCaretImmediate();
 				}
 			}
 
@@ -3566,6 +3540,7 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
+				std::shared_lock textLk(textMutex_);
 				UpdateCaretBlink();
 				auto visual = ComputeVisualState();
 
@@ -3578,114 +3553,101 @@ namespace fusion::ui {
 					verticalScrollOpacity = 1.0f;
 				}
 
-				const D2D1_RECT_F labelRect = D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + 18.0f);
-				auto* labelLayout = labelLayoutCache_.GetOrCreate(dwriteFactory_.Get(), format_.Get(), label_, labelRect.right - labelRect.left, labelRect.bottom - labelRect.top, labelStyleOverride_ ? &labelStyle_.Get() : nullptr);
-				if (labelLayout) {
-					context->DrawTextLayout(D2D1::Point2F(labelRect.left, labelRect.top), labelLayout, PrepareSharedBrush(context, SharedBrushSlot::Secondary, labelStyleOverride_ ? labelStyle_->color : mutedColor_), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-				}
-
-				D2D1_RECT_F box = TextBounds();
-				if (focused_) {
-					context->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(box.left - 1.0f, box.top - 1.0f, box.right + 1.0f, box.bottom + 1.0f), 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_, 0.12f));
-				}
-				context->FillRoundedRectangle(D2D1::RoundedRect(box, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(box, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.58f + FocusProgress() * 0.42f), focused_ ? 1.8f : 1.0f);
-
 				UpdateScrollbarVisibilityAnimations(visual);
 				SyncScrollOffsets(visual.layout, visual.content);
 
 				if (focused_ && imeWindow_) {
-					HIMC imeContext = imeActive_ ? ImmGetContext(imeWindow_) : nullptr;
-					UpdateImeWindowPosition(imeWindow_, imeContext, visual);
-					if (imeContext) ImmReleaseContext(imeWindow_, imeContext);
+					CalculateAndPublishImeCaretImmediate();
 				}
 
 				if (!multiline_) {
 					const float visibleWidth = (std::max)(1.0f, visual.content.right - visual.content.left);
-					const float drawMaxScrollX = (std::max)(0.0f, MeasureSingleLineContentWidth(visual.renderText) - visibleWidth + 4.0f);
+					const float drawMaxScrollX = (std::max)(0.0f,
+						MeasureSingleLineContentWidth(visual.renderText) - visibleWidth + 4.0f);
 					const float clampedScrollX = (std::clamp)(scrollX_, 0.0f, drawMaxScrollX);
 					if (!NearlyEqual(clampedScrollX, scrollX_, 0.001f)) {
 						scrollX_ = clampedScrollX;
-						MarkCacheDirty();
 					}
 				}
 
+				// origin：内容坐标 (0,0) 映射到视口的锚点
 				float originY = visual.content.top - scrollY_;
 				if (!multiline_) {
 					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
 					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
-					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
+					originY = visual.content.top
+						+ (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f))
+						- scrollY_;
 				}
 				const D2D1_POINT_2F origin = D2D1::Point2F(visual.content.left - scrollX_, originY);
 
-				context->PushAxisAlignedClip(visual.content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-				DrawSelection(context, visual.layout, origin, visual.content, PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_));
+				// ========== 内容层失效判定：【R13】只判三条 ==========
+				const size_t currentLimit = multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit();
+				const bool layoutChanged = (staticLayerTextVersion_ != textVersion_);
+				const bool windowStartChanged = (staticLayerWindowStart_ != singleLineLayoutOffset_)
+					|| (staticLayerMultilineWindowStart_ != multilineLayoutOffset_);
+				const bool limitChanged = (staticLayerLayoutLimit_ != currentLimit);
+				const bool staticDirty = !staticLayerCache_
+					|| layoutChanged || windowStartChanged || limitChanged;
 
-				if (visual.renderText.empty()) {
-					D2D1_RECT_F placeholderRect = visual.content;
-					if (!multiline_) {
-						const float textHeight = detail::kLineHeight + 2.0f;
-						const float top = visual.content.top + (std::max)(0.0f, std::floor(((visual.content.bottom - visual.content.top) - textHeight) * 0.5f));
-						placeholderRect = D2D1::RectF(visual.content.left, top, visual.content.right, top + textHeight);
+				if (staticDirty) {
+					ComPtr<ID2D1Image> prevTarget;
+					context->GetTarget(&prevTarget);
+					staticLayerCache_.Reset();
+					context->CreateCommandList(&staticLayerCache_);
+					if (staticLayerCache_) {
+						context->SetTarget(staticLayerCache_.Get());
+						RenderContentLayer(context, visual);   // 内容坐标系录制
+						context->SetTarget(prevTarget.Get());
+						staticLayerCache_->Close();
 					}
-					context->DrawTextW(placeholder_.c_str(), static_cast<UINT32>(placeholder_.size()), format_.Get(), placeholderRect, PrepareSharedBrush(context, SharedBrushSlot::Secondary, mutedColor_));
+					staticLayerTextVersion_ = textVersion_;
+					staticLayerWindowStart_ = singleLineLayoutOffset_;
+					staticLayerMultilineWindowStart_ = multilineLayoutOffset_;
+					staticLayerLayoutLimit_ = currentLimit;
+				}
+
+				// ========== 每帧：Chrome（标签 + 框 + 边框）==========
+				DrawChrome(context, visual);
+
+				// ========== 每帧：内容区 ==========
+				context->PushAxisAlignedClip(visual.content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+				// 1. 选区（在 glyph 下层）
+				DrawSelection(context, visual.layout, origin, visual.content,
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_));
+
+				// 2. 内容层回放（用滚动变换映射到视口）
+				if (staticLayerCache_) {
+					context->SetTransform(D2D1::Matrix3x2F::Translation(origin.x, origin.y));
+					context->DrawImage(staticLayerCache_.Get());
+					context->SetTransform(D2D1::Matrix3x2F::Identity());
+				}
+
+				// 3. IME 下划线 / Placeholder（在 glyph 上层）
+				if (visual.renderText.empty()) {
+					DrawPlaceholder(context, visual);
 				}
 				else {
-					if (multiline_) {
-						auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, styleOverride_ ? textStyle_->color : textColor_);
-						ClippedTextRenderer renderer(context, brush, visual.content.top, visual.content.bottom);
-						visual.layout->Draw(nullptr, &renderer, origin.x, origin.y);
-					}
-					else {
-						const float textHeight = (std::max)(detail::kLineHeight + 2.0f, visual.metrics.height);
-						const float textWidth = MeasureSingleLineContentWidth(visual.renderText) + 24.0f;
-						const D2D1_RECT_F textRect = D2D1::RectF(origin.x, origin.y, origin.x + textWidth, origin.y + textHeight);
-						context->DrawTextW(visual.renderText.c_str(), static_cast<UINT32>(visual.renderText.size()), format_.Get(), textRect, PrepareSharedBrush(context, SharedBrushSlot::Tertiary, styleOverride_ ? textStyle_->color : textColor_), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-					}
-					DrawImeUnderline(context, visual.layout, origin, visual.content, PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_));
+					DrawImeUnderline(context, visual.layout, origin, visual.content,
+						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_));
 				}
 
-				if (focused_ && caretOpacityAnimation_.Value() > 0.15f) {
-					DrawCaret(context, visual.layout, origin, styleOverride_ ? textStyle_->color : textColor_, caretOpacityAnimation_.Value());
-				}
 				context->PopAxisAlignedClip();
 
-				if (visual.renderHorizontalScroll) {
-					const auto& hs = visual.horizontalScroll;
-					const float hExt = hs.contentExtent > 0.01f ? hs.contentExtent : 1.0f;
-					const float hVp = hs.viewport.right - hs.viewport.left;
-					hScrollBar_.bounds = hs.viewport;
-					hScrollBar_.SetPageSize((std::clamp)(hVp / hExt, 0.05f, 1.0f));
-					hScrollBar_.SetInset(hs.inset);
-					hScrollBar_.SetEdgePadding(hs.edgePadding);
-					hScrollBar_.SetVisibilityOpacity(horizontalScrollOpacity);
-					hScrollBar_.SetExternalState(hs.hovered, hs.dragging);
-					hScrollBar_.ApplyExternalValue(hs.MaxOffset() > 0.01f ? hs.offset / hs.MaxOffset() : 0.0f);
-					hScrollBar_.Render(context);
-				}
-				if (multiline_) {
-					const bool forceVerticalCue = VerticalOverflowHintActive();
-					if (visual.renderVerticalScroll || forceVerticalCue) {
-						auto verticalScroll = visual.verticalScroll;
-						float effectiveVerticalOpacity = verticalScrollOpacity;
-						if (forceVerticalCue&& effectiveVerticalOpacity < 0.01f) {
-							effectiveVerticalOpacity = 1.0f;
-						}
-						const float vExt = verticalScroll.contentExtent > 0.01f ? verticalScroll.contentExtent : 1.0f;
-						const float vVp = verticalScroll.viewport.bottom - verticalScroll.viewport.top;
-						vScrollBar_.bounds = verticalScroll.viewport;
-						vScrollBar_.SetPageSize((std::clamp)(vVp / vExt, 0.05f, 1.0f));
-						vScrollBar_.SetInset(verticalScroll.inset);
-						vScrollBar_.SetEdgePadding(verticalScroll.edgePadding);
-						vScrollBar_.SetVisibilityOpacity(effectiveVerticalOpacity);
-						vScrollBar_.SetExternalState(verticalScroll.hovered, verticalScroll.dragging);
-						vScrollBar_.ApplyExternalValue(verticalScroll.MaxOffset() > 0.01f ? verticalScroll.offset / verticalScroll.MaxOffset() : 0.0f);
-						vScrollBar_.Render(context);
-					}
+				// ========== 每帧：滚动条 ==========
+				DrawScrollbars(context, visual, horizontalScrollOpacity, verticalScrollOpacity);
+
+				// ========== 每帧：光标 ==========
+				if (focused_ && caretOpacityAnimation_.Value() > 0.15f) {
+					DrawCaret(context, visual.layout, origin,
+						styleOverride_ ? textStyle_->color : textColor_,
+						caretOpacityAnimation_.Value());
 				}
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
+				std::unique_lock textLk(textMutex_);
 				auto visual = ComputeVisualState();
 				if (visual.showHorizontalScroll && visual.horizontalScroll.HitTrack(point)) {
 					UIComponent::OnPointerDown(point);
@@ -3736,12 +3698,13 @@ namespace fusion::ui {
 				ensureCaretVisible_ = true;
 				PublishSharedTextStoreSelectionOnly();
 				if (imeActive_ && imeWindow_) {
-					UpdateImeWindowPosition(imeWindow_);
+					CalculateAndPublishImeCaretImmediate();
 				}
 				ResetCaretBlink();
 			}
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
+				std::unique_lock textLk(textMutex_);
 				if (scrollDragMode_ != ScrollDragMode::None && pressed_) {
 					auto visual = ComputeVisualState();
 					if (scrollDragMode_ == ScrollDragMode::Horizontal && visual.showHorizontalScroll) {
@@ -3780,7 +3743,7 @@ namespace fusion::ui {
 						desiredCaretX_.reset();
 						ensureCaretVisible_ = true;
 						if (imeActive_ && imeWindow_) {
-							UpdateImeWindowPosition(imeWindow_);
+							CalculateAndPublishImeCaretImmediate();
 						}
 						ResetCaretBlink();
 					}
@@ -3788,6 +3751,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
+				std::unique_lock textLk(textMutex_);
 				if (scrollDragMode_ != ScrollDragMode::None) {
 					scrollDragMode_ = ScrollDragMode::None;
 					UIComponent::OnPointerUp(point);
@@ -3806,6 +3770,22 @@ namespace fusion::ui {
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
+				std::unique_lock textLk(textMutex_);
+				if (!multiline_ && (singleLineLayoutOffset_ > 0 || text_.size() > SingleLineLayoutLimit())) {
+					const float visibleW = (std::max)(1.0f, bounds_.right - bounds_.left - 24.0f);
+					const size_t charsPerScreen = (std::max)(size_t(1),
+						static_cast<size_t>(visibleW / 8.0f));
+					if (delta > 0) {
+						const size_t step = (std::min)(charsPerScreen, caret_);
+						if (step > 0) MoveCaret(caret_ - step, false);
+					}
+					else {
+						const size_t room = text_.size() - caret_;
+						const size_t step = (std::min)(charsPerScreen, room);
+						if (step > 0) MoveCaret(caret_ + step, false);
+					}
+					return true;
+				}
 				auto visual = ComputeVisualState();
 				if (!PointInRect(visual.box, point)) {
 					return false;
@@ -3839,6 +3819,7 @@ namespace fusion::ui {
 			}
 
 			void OnKeyDown(WPARAM key, const KeyModifiers& modifiers) override {
+				std::unique_lock textLk(textMutex_);
 				if (modifiers.ctrl) {
 					switch (key) {
 					case 'A':
@@ -3929,9 +3910,11 @@ namespace fusion::ui {
 			}
 
 			void OnChar(wchar_t ch) override {
+				// ShouldDeferCharToIme 会查询 IMM32 状态，必须在 textMutex_ 之外执行
 				if (ShouldDeferCharToIme(ch)) {
 					return;
 				}
+				std::unique_lock textLk(textMutex_);
 				if (ch == L'\r') {
 					if (multiline_) {
 						InsertText(L"\n");
@@ -3960,7 +3943,7 @@ namespace fusion::ui {
 				FLOAT caretX = 0.0f;
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS caretMetrics{};
-				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(DisplayCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
+				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
 					caretMetrics.height = multiline_ ? 18.0f : detail::kLineHeight;
 					caretX = 1.0f;
 					caretY = 2.0f;
@@ -3991,6 +3974,7 @@ namespace fusion::ui {
 			}
 
 			void OnFocus(bool focused) override {
+				std::unique_lock textLk(textMutex_);
 				UIComponent::OnFocus(focused);
 				if (!focused) {
 					draggingSelection_ = false;
@@ -4002,14 +3986,12 @@ namespace fusion::ui {
 				}
 				PublishSharedTextStoreText();
 				CalculateAndPublishImeCaretImmediate();
-				if (imeWindow_) {
-					RefreshImeWindowPosition(imeWindow_);
-				}
 				ensureCaretVisible_ = true;
 				ResetCaretBlink();
 			}
 
 			void OnImeStart(HWND hwnd) override {
+				std::unique_lock textLk(textMutex_);
 				imeActive_ = true;
 				imeWindow_ = hwnd;
 				compositionAnchor_ = SelectionStart();
@@ -4017,61 +3999,71 @@ namespace fusion::ui {
 				imeComposition_.clear();
 				imeCursorPos_ = 0;
 				PublishSharedTextStoreText();
-				UpdateImeWindowPosition(hwnd);
+				CalculateAndPublishImeCaretImmediate();
 				ResetCaretBlink();
 			}
 
 			void OnImeComposition(HWND hwnd, LPARAM lParam) override {
-				if (!imeActive_) {
-					OnImeStart(hwnd);
-				}
-				imeWindow_ = hwnd;
-				HIMC context = ImmGetContext(hwnd);
-				if (!context) {
-					return;
-				}
+				// ---- 锁外：IMM32 读 ----
 				std::wstring result;
 				std::wstring composition;
 				LONG cursorPos = 0;
-				if ((lParam & GCS_RESULTSTR) != 0) {
-					const LONG bytes = ImmGetCompositionStringW(context, GCS_RESULTSTR, nullptr, 0);
-					if (bytes > 0) {
-						result.resize(static_cast<size_t>(bytes / sizeof(wchar_t)));
-						ImmGetCompositionStringW(context, GCS_RESULTSTR, result.data(), bytes);
+				{
+					HIMC ctx = ImmGetContext(hwnd);
+					if (!ctx) return;
+					if ((lParam & GCS_RESULTSTR) != 0) {
+						const LONG bytes = ImmGetCompositionStringW(ctx, GCS_RESULTSTR, nullptr, 0);
+						if (bytes > 0) {
+							result.resize(static_cast<size_t>(bytes / sizeof(wchar_t)));
+							ImmGetCompositionStringW(ctx, GCS_RESULTSTR, result.data(), bytes);
+						}
 					}
-				}
-				if ((lParam & GCS_COMPSTR) != 0) {
-					const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0);
-					if (bytes > 0) {
-						composition.resize(static_cast<size_t>(bytes / sizeof(wchar_t)));
-						ImmGetCompositionStringW(context, GCS_COMPSTR, composition.data(), bytes);
+					if ((lParam & GCS_COMPSTR) != 0) {
+						const LONG bytes = ImmGetCompositionStringW(ctx, GCS_COMPSTR, nullptr, 0);
+						if (bytes > 0) {
+							composition.resize(static_cast<size_t>(bytes / sizeof(wchar_t)));
+							ImmGetCompositionStringW(ctx, GCS_COMPSTR, composition.data(), bytes);
+						}
 					}
-				}
-				if ((lParam & GCS_CURSORPOS) != 0) {
-					const LONG cursorResult = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
-					if (cursorResult >= 0) {
-						cursorPos = static_cast<LONG>(cursorResult & 0xFFFF);
+					if ((lParam & GCS_CURSORPOS) != 0) {
+						const LONG r = ImmGetCompositionStringW(ctx, GCS_CURSORPOS, nullptr, 0);
+						if (r >= 0) cursorPos = static_cast<LONG>(r & 0xFFFF);
 					}
+					ImmReleaseContext(hwnd, ctx);
 				}
-				UpdateImeWindowPosition(hwnd, context);
-				ImmReleaseContext(hwnd, context);
+
+				// ---- 锁内：纯内存 ----
+				std::unique_lock textLk(textMutex_);
+				if (!imeActive_) {
+					imeActive_ = true;
+					imeWindow_ = hwnd;
+					compositionAnchor_ = SelectionStart();
+					compositionReplaceLength_ = HasSelection() ? SelectionLength() : 0;
+					imeComposition_.clear();
+					imeCursorPos_ = 0;
+					PublishSharedTextStoreText();
+				}
+				imeWindow_ = hwnd;
 				if (!result.empty()) {
 					ReplaceRange(compositionAnchor_, compositionReplaceLength_, result);
 					imeComposition_.clear();
 					imeActive_ = false;
 					compositionReplaceLength_ = 0;
 					PublishSharedTextStoreText();
-					return;
 				}
-				imeComposition_ = std::move(composition);
-				imeCursorPos_ = cursorPos;
-				InvalidateTextLayoutState();
-				MarkContentChanged();
-				ensureCaretVisible_ = true;
-				ResetCaretBlink();
+				else {
+					imeComposition_ = std::move(composition);
+					imeCursorPos_ = cursorPos;
+					InvalidateTextLayoutState();
+					MarkContentChanged();
+					ensureCaretVisible_ = true;
+					ResetCaretBlink();
+				}
+				CalculateAndPublishImeCaretImmediate();
 			}
 
-			void OnImeEnd(HWND) override {
+			void OnImeEnd(HWND hwnd) override {
+				std::unique_lock textLk(textMutex_);
 				imeActive_ = false;
 				imeComposition_.clear();
 				compositionReplaceLength_ = 0;
@@ -4083,18 +4075,11 @@ namespace fusion::ui {
 			}
 
 			void RefreshImeWindowPosition(HWND hwnd) override {
-				if (!focused_ || !hwnd) {
-					return;
-				}
-				HIMC context = imeActive_ ? ImmGetContext(hwnd) : nullptr;
-				auto visual = ComputeVisualState();
-				UpdateImeWindowPosition(hwnd, context, visual);
-				if (context) {
-					ImmReleaseContext(hwnd, context);
-				}
+				std::unique_lock textLk(textMutex_);
+				if (!focused_ || !hwnd) return;
+				imeWindow_ = hwnd;
+				CalculateAndPublishImeCaretImmediate();
 			}
-
-			const std::wstring& Text() const { return text_; }
 
 			static constexpr LONG CandidateWindowUnderlineSpacingPx() noexcept {
 				return 8L;
@@ -4199,7 +4184,7 @@ namespace fusion::ui {
 			};
 
 			struct VisualState {
-				std::wstring renderText;
+				std::wstring_view renderText;
 				D2D1_RECT_F box{ D2D1::RectF() };
 				D2D1_RECT_F content{ D2D1::RectF() };
 				IDWriteTextLayout* layout = nullptr;
@@ -4229,6 +4214,22 @@ namespace fusion::ui {
 			VisualState ComputeVisualState() const {
 				VisualState state;
 				state.renderText = DisplayText();
+				{
+					const size_t limit = multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit();
+					if (limit > 0 && state.renderText.size() > limit) {
+						const size_t total = state.renderText.size();
+						const size_t caret = DisplayCaret();
+						size_t start = (caret > limit / 2) ? (caret - limit / 2) : 0;
+						if (start + limit > total) start = total - limit;
+						singleLineLayoutOffset_ = multiline_ ? 0 : start;
+						multilineLayoutOffset_ = multiline_ ? start : 0;
+						state.renderText = state.renderText.substr(start, limit);
+					}
+					else {
+						singleLineLayoutOffset_ = 0;
+						multilineLayoutOffset_ = 0;
+					}
+				}
 				state.box = TextBounds();
 				state.horizontalOpacity = multiline_ ? 0.0f : horizontalScrollVisibilityAnimation_.Value();
 				state.verticalOpacity = multiline_ ? verticalScrollVisibilityAnimation_.Value() : 0.0f;
@@ -4296,6 +4297,125 @@ namespace fusion::ui {
 				return state;
 			}
 
+			// 内容坐标系：原点 (0,0) 对应 renderText 的第一个 glyph 的 layout 起点
+			// 由外层 Render 用 SetTransform(Translation(origin)) 映射到视口
+			// 【R12】只画 glyph。不画 Chrome / 选区 / 下划线 / 滚动条 / 光标。
+			void RenderContentLayer(ID2D1DeviceContext* context, const VisualState& visual) {
+				if (!context || !visual.layout || visual.renderText.empty()) {
+					return;
+				}
+				if (multiline_) {
+					auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary,
+						styleOverride_ ? textStyle_->color : textColor_);
+					const float contentHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
+					ClippedTextRenderer renderer(context, brush, 0.0f, contentHeight);
+					visual.layout->Draw(nullptr, &renderer, 0.0f, 0.0f);
+				}
+				else {
+					const float textHeight = (std::max)(detail::kLineHeight + 2.0f, visual.metrics.height);
+					const float textWidth = MeasureSingleLineContentWidth(visual.renderText) + 24.0f;
+					const D2D1_RECT_F textRect = D2D1::RectF(0.0f, 0.0f, textWidth, textHeight);
+					context->DrawTextW(visual.renderText.data(),
+						static_cast<UINT32>(visual.renderText.size()),
+						format_.Get(), textRect,
+						PrepareSharedBrush(context, SharedBrushSlot::Tertiary,
+							styleOverride_ ? textStyle_->color : textColor_),
+						D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+				}
+			}
+
+			// 视口层：每帧画。标签 + 框 + 边框。
+			void DrawChrome(ID2D1DeviceContext* context, const VisualState&) {
+				const D2D1_RECT_F labelRect = D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + 18.0f);
+				auto* labelLayout = labelLayoutCache_.GetOrCreate(
+					dwriteFactory_.Get(), format_.Get(), label_,
+					labelRect.right - labelRect.left, labelRect.bottom - labelRect.top,
+					labelStyleOverride_ ? &labelStyle_.Get() : nullptr);
+				if (labelLayout) {
+					context->DrawTextLayout(D2D1::Point2F(labelRect.left, labelRect.top),
+						labelLayout,
+						PrepareSharedBrush(context, SharedBrushSlot::Secondary,
+							labelStyleOverride_ ? labelStyle_->color : mutedColor_),
+						D2D1_DRAW_TEXT_OPTIONS_CLIP);
+				}
+
+				// ---- 框 + 边框 ----
+				D2D1_RECT_F box = TextBounds();
+				if (focused_) {
+					context->FillRoundedRectangle(
+						D2D1::RoundedRect(
+							D2D1::RectF(box.left - 1.0f, box.top - 1.0f,
+								box.right + 1.0f, box.bottom + 1.0f),
+							12.0f, 12.0f),
+						PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_, 0.12f));
+				}
+				context->FillRoundedRectangle(
+					D2D1::RoundedRect(box, 12.0f, 12.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				context->DrawRoundedRectangle(
+					D2D1::RoundedRect(box, 12.0f, 12.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_,
+						0.58f + FocusProgress() * 0.42f),
+					focused_ ? 1.8f : 1.0f);
+			}
+
+			// 视口层：每帧画。placeholder 只在无文本时出现。
+			void DrawPlaceholder(ID2D1DeviceContext* context, const VisualState& visual) {
+				D2D1_RECT_F placeholderRect = visual.content;
+				if (!multiline_) {
+					const float textHeight = detail::kLineHeight + 2.0f;
+					const float top = visual.content.top
+						+ (std::max)(0.0f, std::floor(((visual.content.bottom - visual.content.top) - textHeight) * 0.5f));
+					placeholderRect = D2D1::RectF(visual.content.left, top,
+						visual.content.right, top + textHeight);
+				}
+				context->DrawTextW(placeholder_.c_str(), static_cast<UINT32>(placeholder_.size()),
+					format_.Get(), placeholderRect,
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, mutedColor_));
+			}
+
+			// 覆盖层：每帧画。滚动条几何由 VisualState 提供，透明度由视图动画驱动。
+			void DrawScrollbars(ID2D1DeviceContext* context,
+				const VisualState& visual,
+				float hOpacity,
+				float vOpacity) {
+				if (visual.renderHorizontalScroll) {
+					const auto& hs = visual.horizontalScroll;
+					const float hExt = hs.contentExtent > 0.01f ? hs.contentExtent : 1.0f;
+					const float hVp = hs.viewport.right - hs.viewport.left;
+					hScrollBar_.bounds = hs.viewport;
+					hScrollBar_.SetPageSize((std::clamp)(hVp / hExt, 0.05f, 1.0f));
+					hScrollBar_.SetInset(hs.inset);
+					hScrollBar_.SetEdgePadding(hs.edgePadding);
+					hScrollBar_.SetVisibilityOpacity(hOpacity);
+					hScrollBar_.SetExternalState(hs.hovered, hs.dragging);
+					hScrollBar_.ApplyExternalValue(
+						hs.MaxOffset() > 0.01f ? hs.offset / hs.MaxOffset() : 0.0f);
+					hScrollBar_.Render(context);
+				}
+				if (multiline_) {
+					const bool forceVerticalCue = VerticalOverflowHintActive();
+					if (visual.renderVerticalScroll || forceVerticalCue) {
+						auto vScroll = visual.verticalScroll;
+						float effectiveVerticalOpacity = vOpacity;
+						if (forceVerticalCue && effectiveVerticalOpacity < 0.01f) {
+							effectiveVerticalOpacity = 1.0f;
+						}
+						const float vExt = vScroll.contentExtent > 0.01f ? vScroll.contentExtent : 1.0f;
+						const float vVp = vScroll.viewport.bottom - vScroll.viewport.top;
+						vScrollBar_.bounds = vScroll.viewport;
+						vScrollBar_.SetPageSize((std::clamp)(vVp / vExt, 0.05f, 1.0f));
+						vScrollBar_.SetInset(vScroll.inset);
+						vScrollBar_.SetEdgePadding(vScroll.edgePadding);
+						vScrollBar_.SetVisibilityOpacity(effectiveVerticalOpacity);
+						vScrollBar_.SetExternalState(vScroll.hovered, vScroll.dragging);
+						vScrollBar_.ApplyExternalValue(vScroll.MaxOffset() > 0.01f
+							? vScroll.offset / vScroll.MaxOffset() : 0.0f);
+						vScrollBar_.Render(context);
+					}
+				}
+			}
+
 			void UpdateScrollbarVisibilityAnimations(const VisualState& visual) {
 				const bool horizontalVisible = visual.renderHorizontalScroll && (horizontalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Horizontal || HorizontalScrollRevealActive());
 				const bool verticalVisible = visual.renderVerticalScroll && (verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical || VerticalScrollRevealActive());
@@ -4351,10 +4471,44 @@ namespace fusion::ui {
 				verticalScrollRevealUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(650);
 			}
 
-			std::wstring DisplayText() const { return text_; }
+			size_t SingleLineLayoutLimit() const {
+				const float visibleW = (std::max)(1.0f, bounds_.right - bounds_.left);
+				const size_t visibleChars = static_cast<size_t>(visibleW / 4.0f) + 1;
+				const size_t window = visibleChars * 3;
+				return (std::clamp)(window, size_t(512), size_t(8192));
+			}
+
+			// 多行的大文本窗口：可见行数 × 每行估算字符数 × 3，夹在 [16K, 64K]。
+			// 超过此长度时只把光标附近的一段交给 DWrite 布局，避免在数百万字符上
+			// 反复做全文排版（单次全文 CreateTextLayout 在 Debug 下可达数秒）。
+			size_t MultilineLayoutLimit() const {
+				const float visibleH = (std::max)(1.0f, bounds_.bottom - bounds_.top);
+				const size_t visibleLines = static_cast<size_t>(visibleH / detail::kLineHeight) + 1;
+				const size_t visibleChars = (std::max)(visibleLines, size_t(8)) * 80;
+				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
+			}
+
+			size_t SingleLineBlinkDisableThreshold() const {
+				return size_t(1024);
+			}
+
+			// 返回引用：调用者必须已持 textMutex_
+			const std::wstring& DisplayText() const { return text_; }
 			size_t DisplayCaret() const { return caret_; }
 
+			size_t LayoutOffset() const { return multiline_ ? multilineLayoutOffset_ : singleLineLayoutOffset_; }
+
+			size_t LayoutCaret() const {
+				const size_t c = DisplayCaret();
+				const size_t offset = LayoutOffset();
+				if (offset == 0) return c;
+				return (c >= offset) ? (c - offset) : 0;
+			}
+
 			IDWriteTextLayout* CreateLayout(std::wstring_view renderText, const D2D1_RECT_F& content) const {
+				if (!multiline_ && renderText.size() > SingleLineLayoutLimit()) {
+					renderText = renderText.substr(0, SingleLineLayoutLimit());
+				}
 				const float width = multiline_ ? (content.right - content.left) : (std::max)(content.right - content.left, MeasureSingleLineContentWidth(renderText) + 24.0f);
 				const float height = multiline_ ? 1000000.0f : (content.bottom - content.top);
 				const auto wrapping = multiline_ ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP;
@@ -4394,6 +4548,10 @@ namespace fusion::ui {
 			}
 
 			float MeasureSingleLineContentWidth(std::wstring_view renderText) const {
+				const size_t kMaxMeasure = SingleLineLayoutLimit();
+				if (renderText.size() > kMaxMeasure) {
+					renderText = renderText.substr(0, kMaxMeasure);
+				}
 				if (multiline_) return 0.0f;
 				const bool hasOverride = styleOverride_;
 				const bool cacheHit = cachedSingleLineWidthValid_
@@ -4458,9 +4616,24 @@ namespace fusion::ui {
 
 			void DrawSelection(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, ID2D1SolidColorBrush* selectionBrush) {
 				if (!layout || imeActive_ || !HasSelection()) return;
+				const size_t offset = LayoutOffset();
 				const size_t textLength = DisplayText().size();
-				const size_t start = (std::min)(SelectionStart(), textLength);
-				const size_t length = (std::min)(SelectionLength(), textLength - start);
+				const size_t windowStart = offset;
+				const size_t windowSize = offset > 0
+					? (multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit())
+					: textLength;
+				const size_t windowEnd = windowStart + (std::min)(windowSize, textLength - (std::min)(windowStart, textLength));
+				size_t absStart = (std::min)(SelectionStart(), textLength);
+				size_t absEnd = absStart + (std::min)(SelectionLength(), textLength - absStart);
+				if (absEnd <= windowStart || absStart >= windowEnd) {
+					cachedSelectionMetrics_.clear();
+					selectionMetricsDirty_ = true;
+					return;
+				}
+				absStart = (std::max)(absStart, windowStart);
+				absEnd = (std::min)(absEnd, windowEnd);
+				const size_t start = absStart - windowStart;
+				const size_t length = absEnd - absStart;
 				if (length == 0) {
 					cachedSelectionMetrics_.clear();
 					selectionMetricsDirty_ = true;
@@ -4502,8 +4675,16 @@ namespace fusion::ui {
 
 			void DrawImeUnderline(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, ID2D1SolidColorBrush* outlineBrush) {
 				if (!layout || !tsfCompActive_ || tsfCompEnd_ <= tsfCompStart_) return;
-				const UINT32 start = static_cast<UINT32>((std::min)(tsfCompStart_, text_.size()));
-				const UINT32 length = static_cast<UINT32>((std::min)(tsfCompEnd_ - tsfCompStart_, text_.size() - start));
+				const size_t offset = LayoutOffset();
+				const size_t windowSize = offset > 0
+					? (multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit())
+					: text_.size();
+				const size_t windowEnd = (std::min)(offset + (std::min)(windowSize, text_.size()), text_.size());
+				size_t absStart = (std::max)((std::min)(tsfCompStart_, text_.size()), offset);
+				size_t absEnd = (std::min)(tsfCompEnd_, windowEnd);
+				if (absEnd <= absStart) return;
+				const UINT32 start = static_cast<UINT32>(absStart - offset);
+				const UINT32 length = static_cast<UINT32>(absEnd - absStart);
 				if (length == 0) return;
 
 				UINT32 actualCount = 0;
@@ -4526,7 +4707,7 @@ namespace fusion::ui {
 				FLOAT x = origin.x;
 				FLOAT y = origin.y;
 				DWRITE_HIT_TEST_METRICS metrics{};
-				if (!layout || FAILED(layout->HitTestTextPosition(static_cast<UINT32>(DisplayCaret()), FALSE, &x, &y, &metrics))) {
+				if (!layout || FAILED(layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &x, &y, &metrics))) {
 					metrics.height = multiline_ ? 18.0f : detail::kLineHeight;
 					x = origin.x + 1.0f;
 					y = origin.y + 2.0f;
@@ -4542,6 +4723,28 @@ namespace fusion::ui {
 			}
 
 			void SyncScrollOffsets(IDWriteTextLayout* layout, const D2D1_RECT_F& content) {
+				if (!multiline_ && singleLineLayoutOffset_ > 0) {
+					FLOAT cx = 0.0f, cy = 0.0f;
+					DWRITE_HIT_TEST_METRICS cm{};
+					if (layout && SUCCEEDED(layout->HitTestTextPosition(
+						static_cast<UINT32>(LayoutCaret()), FALSE, &cx, &cy, &cm))) {
+						const float visibleW = (std::max)(1.0f, content.right - content.left);
+						DWRITE_TEXT_METRICS tm{};
+						layout->GetMetrics(&tm);
+						const float windowW = (std::max)(visibleW,
+							tm.widthIncludingTrailingWhitespace + 8.0f);
+						if (cx < scrollX_ + 4.0f) {
+							scrollX_ = (std::max)(0.0f, cx - 4.0f);
+						}
+						else if (cx + 2.0f > scrollX_ + visibleW - 4.0f) {
+							scrollX_ = (std::min)(
+								(std::max)(0.0f, windowW - visibleW),
+								cx + 2.0f - visibleW + 4.0f);
+						}
+					}
+					ensureCaretVisible_ = false;
+					return;
+				}
 				if (!layout) return;
 				const float previousScrollX = scrollX_;
 				const float previousScrollY = scrollY_;
@@ -4560,7 +4763,7 @@ namespace fusion::ui {
 				FLOAT caretX = 0.0f;
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS caretMetrics{};
-				if (SUCCEEDED(layout->HitTestTextPosition(static_cast<UINT32>(DisplayCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
+				if (SUCCEEDED(layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
 					if (caretX < scrollX_ + 4.0f) {
 						scrollX_ = (std::max)(0.0f, caretX - 4.0f);
 					}
@@ -4617,7 +4820,6 @@ namespace fusion::ui {
 			}
 
 			void ResetCaretBlink() {
-				MarkCacheDirty();
 				caretTargetVisible_ = true;
 				AnimateLinear(caretOpacityAnimation_, 1.0f, 0.06);
 				nextCaretBlinkToggle_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
@@ -4641,6 +4843,7 @@ namespace fusion::ui {
 					return text_.size();
 				}
 				size_t index = metrics.textPosition + (trailing ? metrics.length : 0);
+				index += LayoutOffset();
 				return (std::min)(index, text_.size());
 			}
 
@@ -4703,83 +4906,9 @@ namespace fusion::ui {
 				}
 				ensureCaretVisible_ = true;
 				if (imeActive_ && imeWindow_) {
-					UpdateImeWindowPosition(imeWindow_);
+					CalculateAndPublishImeCaretImmediate();
 				}
 				ResetCaretBlink();
-			}
-
-			void UpdateImeWindowPosition(HWND hwnd) {
-				if (!hwnd) return;
-				HIMC context = ImmGetContext(hwnd);
-				if (!context) return;
-				UpdateImeWindowPosition(hwnd, context);
-				ImmReleaseContext(hwnd, context);
-			}
-
-			void UpdateImeWindowPosition(HWND hwnd, HIMC context) {
-				if (!hwnd || !context) return;
-				auto visual = ComputeVisualState();
-				UpdateImeWindowPosition(hwnd, context, visual);
-			}
-
-			void UpdateImeWindowPosition(HWND hwnd, HIMC context, const VisualState& visual) {
-				if (!hwnd || !visual.layout) return;
-
-				FLOAT caretX = 0.0f;
-				FLOAT caretY = 0.0f;
-				DWRITE_HIT_TEST_METRICS caretMetrics{};
-				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(DisplayCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
-					return;
-				}
-
-				float originY = visual.content.top - scrollY_;
-				if (!multiline_) {
-					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
-					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
-					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
-				}
-				const float originX = visual.content.left - scrollX_;
-
-				const float dpiScale = (std::max)(0.5f, static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f);
-				const LONG clientX = static_cast<LONG>(std::lround((originX + caretX) * dpiScale));
-				const LONG clientY = static_cast<LONG>(std::lround((originY + caretY) * dpiScale));
-				const LONG lineHeight = static_cast<LONG>(std::lround((std::max)(caretMetrics.height, detail::kLineHeight) * dpiScale));
-
-				RECT clientRect{ 0, 0, 0, 0 };
-				GetClientRect(hwnd, &clientRect);
-				const LONG maxClientX = (std::max)(clientRect.left, clientRect.right - 1);
-				const LONG maxClientY = (std::max)(clientRect.top, clientRect.bottom - 1);
-				const LONG anchorX = (std::clamp)(clientX, clientRect.left, maxClientX);
-				const LONG anchorY = (std::clamp)(clientY, clientRect.top, maxClientY);
-				const LONG candidateY = (std::clamp)(anchorY + (std::max)(lineHeight, 1L) + CandidateWindowUnderlineSpacingPx(), clientRect.top, maxClientY);
-
-				if (cachedImeX_ == anchorX && cachedImeY_ == anchorY && cachedImeH_ == lineHeight) {
-					return;
-				}
-				cachedImeX_ = anchorX; cachedImeY_ = anchorY; cachedImeH_ = lineHeight;
-
-				COMPOSITIONFORM composition{};
-				composition.dwStyle = CFS_POINT;
-				composition.ptCurrentPos = POINT{ anchorX, anchorY };
-				CANDIDATEFORM candidate{};
-				candidate.dwIndex = 0;
-				candidate.dwStyle = CFS_CANDIDATEPOS;
-				candidate.ptCurrentPos = POINT{ anchorX, candidateY };
-				if (context) {
-					ImmSetCompositionWindow(context, &composition);
-					ImmSetCandidateWindow(context, &candidate);
-				}
-
-				POINT screenCaretPt{ anchorX, anchorY };
-				ClientToScreen(hwnd, &screenCaretPt);
-
-				g_ImeCaretScreenX.store(screenCaretPt.x, std::memory_order_relaxed);
-				g_ImeCaretScreenY.store(screenCaretPt.y, std::memory_order_relaxed);
-				g_ImeCaretClientX.store(anchorX, std::memory_order_relaxed);
-				g_ImeCaretClientY.store(anchorY, std::memory_order_relaxed);
-				g_ImeCaretLineHeight.store(static_cast<int32_t>(lineHeight), std::memory_order_relaxed);
-				g_ImeCaretValid.store(true, std::memory_order_release);
-				PostMessageW(hwnd, WM_APP + 0x4B, 0, 0);
 			}
 
 			size_t MoveVerticalByLineBreak(int direction) const {
@@ -4807,7 +4936,7 @@ namespace fusion::ui {
 				FLOAT caretX = 0.0f;
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS caretMetrics{};
-				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(DisplayCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
+				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
 					return MoveVerticalByLineBreak(direction);
 				}
 				const float lineHeight = (std::max)(caretMetrics.height, detail::kLineHeight);
@@ -4822,7 +4951,7 @@ namespace fusion::ui {
 				if (FAILED(visual.layout->HitTestPoint(targetX, targetY, &trailing, &inside, &targetMetrics))) {
 					return direction < 0 ? 0 : text_.size();
 				}
-				const size_t index = targetMetrics.textPosition + (trailing ? targetMetrics.length : 0);
+				const size_t index = targetMetrics.textPosition + (trailing ? targetMetrics.length : 0) + LayoutOffset();
 				return (std::min)(index, text_.size());
 			}
 
@@ -4836,18 +4965,12 @@ namespace fusion::ui {
 				}
 			}
 
-			void PublishSharedTextStoreText() const {
-				if (!focused_) return;
-				SetSharedTextStoreState(text_, selectionAnchor_, caret_);
-			}
-
-			void PublishSharedTextStoreSelectionOnly() const {
-				if (!focused_) return;
-				SetSharedTextStoreSelection(static_cast<LONG>(selectionAnchor_), static_cast<LONG>(caret_));
-			}
+			void PublishSharedTextStoreText() const {}
+			void PublishSharedTextStoreSelectionOnly() const {}
 
 			std::wstring label_;
 			std::wstring placeholder_;
+			mutable std::shared_mutex textMutex_;
 			std::wstring text_;
 			uint64_t textVersion_ = 1;
 			ComPtr<IDWriteFactory> dwriteFactory_;
@@ -4858,6 +4981,18 @@ namespace fusion::ui {
 			D2D1_COLOR_F mutedColor_{};
 			D2D1_COLOR_F selectionColor_{};
 			bool multiline_ = false;
+			mutable size_t singleLineLayoutOffset_ = 0;
+			mutable size_t multilineLayoutOffset_ = 0;
+
+			// 内容层缓存：只在内容本身变化时重建
+			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()
+			// 注意：滚动 / 选区 / 视口尺寸 / 滚动条透明度 变化均不触发重建
+			mutable ComPtr<ID2D1CommandList> staticLayerCache_;
+			mutable uint64_t staticLayerTextVersion_ = 0;
+			mutable size_t   staticLayerWindowStart_ = SIZE_MAX;
+			mutable size_t   staticLayerMultilineWindowStart_ = SIZE_MAX;
+			mutable size_t   staticLayerLayoutLimit_ = 0;
+
 			float scrollX_ = 0.0f;
 			float scrollY_ = 0.0f;
 			size_t caret_ = 0;
@@ -7337,6 +7472,10 @@ namespace fusion::ui {
 
 		virtual ~DemoUiHost() = default;
 
+		void SetTextInputFocusChangedCallback(std::function<void(fusion::ui::detail::TextInput*)> cb) {
+			textInputFocusChanged_ = std::move(cb);
+		}
+
 		void InitializeScene() {
 			BuildScene();
 			RebuildSceneGraph();
@@ -7384,7 +7523,12 @@ namespace fusion::ui {
 			sceneGraph_.RemoveById(id);
 			SyncOrdersFromSceneGraph();
 			if (hovered_ == target) hovered_ = nullptr;
-			if (focused_ == target) focused_ = nullptr;
+			if (focused_ == target) {
+				if (textInputFocusChanged_) {
+					textInputFocusChanged_(nullptr);
+				}
+				focused_ = nullptr;
+			}
 			if (captured_ == target) captured_ = nullptr;
 			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
 			hitIndexDirty_ = true;
@@ -7934,7 +8078,7 @@ namespace fusion::ui {
 
 			auto singleInput = std::make_unique<TextInput>(L"Single-line input", L"Type a command...", L"draw hitmarker", graphics_.dwriteFactory, fieldFormat_, surfaceColor, outlineColor, textColor, mutedTextColor, accentColor, false, [this](std::wstring_view value) {
 				std::wstring status = L"Single-line input: ";
-				status.append(value);
+				status.append(value.substr(0, 64));
 				UpdateStatus(status);
 				});
 			singleInput->bounds = D2D1::RectF(0.0f, 0.0f, detail::kCardWidth - 48.0f, 60.0f);
@@ -8123,6 +8267,9 @@ namespace fusion::ui {
 			if (focused_) {
 				focused_->OnFocus(true);
 			}
+			if (textInputFocusChanged_) {
+				textInputFocusChanged_(dynamic_cast<TextInput*>(focused_));
+			}
 			if (hadTextInputFocus != nextTextInputFocus && callbacks_.onTextInputFocusChanged) {
 				callbacks_.onTextInputFocusChanged(nextTextInputFocus);
 			}
@@ -8176,6 +8323,7 @@ namespace fusion::ui {
 
 		GraphicsContext graphics_;
 		HostCallbacks callbacks_;
+		std::function<void(fusion::ui::detail::TextInput*)> textInputFocusChanged_;
 		D2D1_RECT_F viewport_{ D2D1::RectF() };
 		float dpiScale_ = 1.0f;
 		static constexpr unsigned kLayoutDirtyNone = 0u;

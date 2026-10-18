@@ -1474,6 +1474,10 @@ namespace fusion::ui {
 
 		ComPtr<ID2D1SolidColorBrush> CreateBrush(ID2D1DeviceContext* context, const D2D1_COLOR_F& color);
 
+		// 缓存最近若干个 layout，而不是只保留一个。
+		// 原因：调用方拿到的 IDWriteTextLayout* 是裸指针，一旦缓存把它 Reset 掉，
+		// 同一帧内仍在使用的旧指针就悬垂，DWrite 内部会直接访问违例。
+		// 保留 kCapacity 份可让同帧多次取不同参数的 layout 同时有效。
 		class TextLayoutCache {
 		public:
 			IDWriteTextLayout* GetOrCreate(
@@ -1488,46 +1492,70 @@ namespace fusion::ui {
 				const float effectiveWidth = (std::max)(1.0f, width);
 				const float effectiveHeight = (std::max)(1.0f, height);
 				const bool hasStyle = style != nullptr;
-				if (!dirty_ && layout_ && factory_ == factory && format_ == format && text_ == text && NearlyEqual(width_, effectiveWidth) && NearlyEqual(height_, effectiveHeight) && wrapping_ == wrapping && hasStyle_ == hasStyle && (!hasStyle || TextStyleEqual(style_, *style)) && StyledRangesEqual(ranges_, ranges)) {
-					return layout_.Get();
+				if (dirty_) {
+					entries_.clear();
+					dirty_ = false;
+				}
+				for (auto& entry : entries_) {
+					if (entry.factory == factory && entry.format == format && entry.text == text
+						&& NearlyEqual(entry.width, effectiveWidth) && NearlyEqual(entry.height, effectiveHeight)
+						&& entry.wrapping == wrapping && entry.hasStyle == hasStyle
+						&& (!hasStyle || TextStyleEqual(entry.style, *style))
+						&& StyledRangesEqual(entry.ranges, ranges)) {
+						entry.tick = ++clock_;
+						return entry.layout.Get();
+					}
 				}
 
-				factory_ = factory;
-				format_ = format;
-				text_.assign(text.begin(), text.end());
-				width_ = effectiveWidth;
-				height_ = effectiveHeight;
-				wrapping_ = wrapping;
-				hasStyle_ = hasStyle;
+				Entry entry;
+				entry.factory = factory;
+				entry.format = format;
+				entry.text.assign(text.begin(), text.end());
+				entry.width = effectiveWidth;
+				entry.height = effectiveHeight;
+				entry.wrapping = wrapping;
+				entry.hasStyle = hasStyle;
 				if (hasStyle) {
-					style_ = *style;
+					entry.style = *style;
 				}
-				ranges_.assign(ranges.begin(), ranges.end());
-				layout_ = CreateStyledTextLayout(factory, format, text_, effectiveWidth, effectiveHeight, hasStyle ? &style_ : nullptr, ranges_);
-				if (layout_) {
-					layout_->SetWordWrapping(wrapping);
+				entry.ranges.assign(ranges.begin(), ranges.end());
+				entry.layout = CreateStyledTextLayout(factory, format, entry.text, effectiveWidth, effectiveHeight, hasStyle ? &entry.style : nullptr, entry.ranges);
+				if (entry.layout) {
+					entry.layout->SetWordWrapping(wrapping);
 				}
-				dirty_ = false;
-				return layout_.Get();
+				entry.tick = ++clock_;
+				entries_.push_back(std::move(entry));
+				if (entries_.size() > kCapacity) {
+					auto oldest = std::min_element(entries_.begin(), entries_.end(),
+						[](const Entry& a, const Entry& b) { return a.tick < b.tick; });
+					entries_.erase(oldest);
+				}
+				return entries_.back().layout.Get();
 			}
 
 			void Invalidate() {
 				dirty_ = true;
-				layout_.Reset();
 			}
 
 		private:
-			ComPtr<IDWriteTextLayout> layout_;
-			std::wstring text_;
-			std::vector<StyledTextRange> ranges_;
-			TextStyle style_{};
-			IDWriteFactory* factory_ = nullptr;
-			IDWriteTextFormat* format_ = nullptr;
-			float width_ = 0.0f;
-			float height_ = 0.0f;
-			DWRITE_WORD_WRAPPING wrapping_ = DWRITE_WORD_WRAPPING_NO_WRAP;
-			bool hasStyle_ = false;
-			bool dirty_ = true;
+			struct Entry {
+				ComPtr<IDWriteTextLayout> layout;
+				std::wstring text;
+				std::vector<StyledTextRange> ranges;
+				TextStyle style{};
+				IDWriteFactory* factory = nullptr;
+				IDWriteTextFormat* format = nullptr;
+				float width = 0.0f;
+				float height = 0.0f;
+				DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP;
+				bool hasStyle = false;
+				uint64_t tick = 0;
+			};
+
+			static constexpr size_t kCapacity = 4;
+			std::vector<Entry> entries_;
+			uint64_t clock_ = 0;
+			bool dirty_ = false;
 		};
 
 		struct ScrollbarState {
@@ -3812,9 +3840,12 @@ namespace fusion::ui {
 					const bool changed = !NearlyEqual(previous, scrollY_, 0.05f);
 					if (changed) {
 						MarkCacheDirty();
-						TouchVerticalScrollReveal();
 					}
-					return changed;
+					TouchVerticalScrollReveal();
+					// 输入框内可滚动时始终消费滚轮，即使已到边界。
+					// 否则事件会冒泡给外层滚动容器，把输入框整块滚出视口，
+					// 表现为光标与内容错位。
+					return true;
 				}
 				if (!visual.showHorizontalScroll) {
 					return false;
@@ -3825,9 +3856,9 @@ namespace fusion::ui {
 				const bool changed = !NearlyEqual(previous, scrollX_, 0.05f);
 				if (changed) {
 					MarkCacheDirty();
-					TouchHorizontalScrollReveal();
 				}
-				return changed;
+				TouchHorizontalScrollReveal();
+				return true;
 			}
 
 			void OnKeyDown(WPARAM key, const KeyModifiers& modifiers) override {

@@ -3583,6 +3583,7 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
+				suppressWindowSlide_ = false;
 				std::shared_lock textLk(textMutex_);
 				UpdateCaretBlink();
 				auto visual = ComputeVisualState();
@@ -3686,11 +3687,18 @@ namespace fusion::ui {
 					DrawCaret(context, visual.layout, origin,
 						styleOverride_ ? textStyle_->color : textColor_,
 						caretOpacityAnimation_.Value());
+				// 命中测试要用与屏幕一致的窗口/滚动，而不是重新算一次视觉状态。
+				handleVisual_ = visual;
+				handleScrollX_ = scrollX_;
+				handleScrollY_ = scrollY_;
+				handleOffset_ = LayoutOffset();
+				handleVersion_ = textVersion_;
 				}
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				std::unique_lock textLk(textMutex_);
+				suppressWindowSlide_ = true;
 				auto visual = ComputeVisualState();
 				if (visual.showHorizontalScroll && visual.horizontalScroll.HitTrack(point)) {
 					UIComponent::OnPointerDown(point);
@@ -3738,7 +3746,7 @@ namespace fusion::ui {
 				selectionAnchor_ = index;
 				MarkSelectionMetricsDirty();
 				desiredCaretX_.reset();
-				ensureCaretVisible_ = true;
+				ensureCaretVisible_ = false;
 				PublishSharedTextStoreSelectionOnly();
 				if (imeActive_ && imeWindow_) {
 					CalculateAndPublishImeCaretImmediate(ComputeVisualState());
@@ -4281,8 +4289,23 @@ namespace fusion::ui {
 					if (limit > 0 && state.renderText.size() > limit) {
 						const size_t total = state.renderText.size();
 						const size_t caret = DisplayCaret();
-						size_t start = (caret > limit / 2) ? (caret - limit / 2) : 0;
-						if (start + limit > total) start = total - limit;
+						size_t start = 0;
+						if (multiline_) {
+							// 窗口优先保持不动，只有光标离开窗口中间安全区时才滑动。
+							// 以前窗口始终以光标为中心，点一下就把视图甩到光标居中的位置，
+							// 表现在外就是"点同一处视图乱跳"。
+							start = multilineLayoutOffset_;
+							if (start + limit > total) start = total - limit;
+							// 只有光标真正离开窗口才滑窗；点击时由 suppressWindowSlide_ 抑制。
+							if (!suppressWindowSlide_ && (caret < start || caret >= start + limit)) {
+								start = (caret > limit / 2) ? (caret - limit / 2) : 0;
+								if (start + limit > total) start = total - limit;
+							}
+						}
+						else {
+							start = (caret > limit / 2) ? (caret - limit / 2) : 0;
+							if (start + limit > total) start = total - limit;
+						}
 						singleLineLayoutOffset_ = multiline_ ? 0 : start;
 						multilineLayoutOffset_ = multiline_ ? start : 0;
 						state.renderText = state.renderText.substr(start, limit);
@@ -4905,24 +4928,47 @@ namespace fusion::ui {
 			}
 
 			size_t HitTestText(D2D1_POINT_2F point) const {
-				auto visual = ComputeVisualState();
-				if (!visual.layout) return text_.size();
+				// 用上一帧真正绘制出来的窗口与滚动位置做命中，而不是重新算一次视觉状态：
+				// 重算会顺带滑动排版窗口，命中结果就和屏幕对不上，表现为"点同一处视图乱跳"。
+				const bool useHandle = handleVisual_.layout != nullptr && handleVersion_ == textVersion_;
+				VisualState fresh{};
+				IDWriteTextLayout* layout = nullptr;
+				D2D1_RECT_F content{};
+				DWRITE_TEXT_METRICS metricsForHeight{};
+				float scrollX = scrollX_;
+				float scrollY = scrollY_;
+				size_t offset = LayoutOffset();
+				if (useHandle) {
+					layout = handleVisual_.layout;
+					content = handleVisual_.content;
+					metricsForHeight = handleVisual_.metrics;
+					scrollX = handleScrollX_;
+					scrollY = handleScrollY_;
+					offset = handleOffset_;
+				}
+				else {
+					fresh = ComputeVisualState();
+					layout = fresh.layout;
+					content = fresh.content;
+					metricsForHeight = fresh.metrics;
+				}
+				if (!layout) return text_.size();
 				BOOL trailing = FALSE;
 				BOOL inside = FALSE;
 				DWRITE_HIT_TEST_METRICS metrics{};
-				float originY = visual.content.top - scrollY_;
+				float originY = content.top - scrollY;
 				if (!multiline_) {
-					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
-					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
-					originY = visual.content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY_;
+					const float visibleHeight = (std::max)(1.0f, content.bottom - content.top);
+					const float textHeight = (std::max)(metricsForHeight.height, detail::kLineHeight);
+					originY = content.top + (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f)) - scrollY;
 				}
-				const float localX = point.x - visual.content.left + scrollX_;
+				const float localX = point.x - content.left + scrollX;
 				const float localY = point.y - originY;
-				if (FAILED(visual.layout->HitTestPoint(localX, localY, &trailing, &inside, &metrics))) {
+				if (FAILED(layout->HitTestPoint(localX, localY, &trailing, &inside, &metrics))) {
 					return text_.size();
 				}
 				size_t index = metrics.textPosition + (trailing ? metrics.length : 0);
-				index += LayoutOffset();
+				index += offset;
 				return (std::min)(index, text_.size());
 			}
 
@@ -5131,6 +5177,14 @@ namespace fusion::ui {
 			size_t caret_ = 0;
 			size_t selectionAnchor_ = 0;
 			bool draggingSelection_ = false;
+			// 点击命中的那一帧不改窗口起点，避免"点一下视图就被甩走"。
+			bool suppressWindowSlide_ = false;
+			// 上一帧实际绘制的窗口与滚动位置，供点击命中复用，保证"点到哪就是哪"。
+			mutable VisualState handleVisual_{};
+			mutable float handleScrollX_ = 0.0f;
+			mutable float handleScrollY_ = 0.0f;
+			mutable size_t handleOffset_ = 0;
+			mutable uint64_t handleVersion_ = 0;
 			ScrollDragMode scrollDragMode_ = ScrollDragMode::None;
 			D2D1_POINT_2F dragOrigin_{ 0.0f, 0.0f };
 			float originScrollX_ = 0.0f;

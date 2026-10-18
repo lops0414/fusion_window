@@ -3426,6 +3426,13 @@ namespace fusion::ui {
 				const LONG len = static_cast<LONG>(text_.size());
 				selectionAnchor_ = static_cast<size_t>((std::clamp)(anchor, 0L, len));
 				caret_ = static_cast<size_t>((std::clamp)(caret, 0L, len));
+				// TSF 驱动的光标移动（Ctrl+Home / Ctrl+End / 方向键 / 选区）同样要
+				// 把视图滚到光标处并刷新缓存，否则视觉上停在旧位置。
+				desiredCaretX_.reset();
+				ensureCaretVisible_ = true;
+				MarkSelectionMetricsDirty();
+				MarkContentChanged();
+				ResetCaretBlink();
 			}
 
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
@@ -3434,6 +3441,11 @@ namespace fusion::ui {
 				const size_t len = text_.size();
 				selectionAnchor_ = (std::min)(anchor, len);
 				caret_ = (std::min)(caret, len);
+				desiredCaretX_.reset();
+				ensureCaretVisible_ = true;
+				MarkSelectionMetricsDirty();
+				MarkContentChanged();
+				ResetCaretBlink();
 			}
 
 			TextInput(std::wstring label,
@@ -3886,17 +3898,13 @@ namespace fusion::ui {
 				case VK_RIGHT:
 					MoveCaret((std::min)(caret_ + 1, text_.size()), modifiers.shift);
 					break;
-				case VK_HOME: {
-					// 多行下 Home 到当前行首（与常见编辑器一致），Ctrl+Home 到全文开头
-					const size_t target = (multiline_ && !modifiers.ctrl) ? LineStartOf(caret_) : 0;
-					MoveCaret(target, modifiers.shift);
+				case VK_HOME:
+					// 无论文本多长，Home / End 都直接把视图带到内容开头 / 结尾
+					MoveCaret(0, modifiers.shift);
 					break;
-				}
-				case VK_END: {
-					const size_t target = (multiline_ && !modifiers.ctrl) ? LineEndOf(caret_) : text_.size();
-					MoveCaret(target, modifiers.shift);
+				case VK_END:
+					MoveCaret(text_.size(), modifiers.shift);
 					break;
-				}
 				case VK_UP:
 					if (multiline_) {
 						MoveCaret(MoveVertical(-1), modifiers.shift, true);
@@ -4493,19 +4501,6 @@ namespace fusion::ui {
 				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
 			}
 
-			size_t LineStartOf(size_t index) const {
-				const size_t pos = (std::min)(index, text_.size());
-				if (pos == 0) return 0;
-				const size_t nl = text_.find_last_of(L'\n', pos - 1);
-				return nl == std::wstring::npos ? 0 : nl + 1;
-			}
-
-			size_t LineEndOf(size_t index) const {
-				const size_t pos = (std::min)(index, text_.size());
-				const size_t nl = text_.find(L'\n', pos);
-				return nl == std::wstring::npos ? text_.size() : nl;
-			}
-
 			size_t SingleLineBlinkDisableThreshold() const {
 				return size_t(1024);
 			}
@@ -4539,6 +4534,8 @@ namespace fusion::ui {
 					};
 				const bool layoutMatches = cachedTextLayoutValid_
 					&& cachedLayoutTextVersion_ == textVersion_
+					&& cachedLayoutText_.size() == renderText.size()
+					&& std::equal(cachedLayoutText_.begin(), cachedLayoutText_.end(), renderText.begin())
 					&& rectEqual(cachedLayoutContentRect_, content)
 					&& detail::NearlyEqual(cachedLayoutWidth_, width, 0.01f)
 					&& detail::NearlyEqual(cachedLayoutHeight_, height, 0.01f)
@@ -4549,6 +4546,7 @@ namespace fusion::ui {
 				if (!layoutMatches) {
 					cachedTextLayout_ = contentLayoutCache_.GetOrCreate(dwriteFactory_.Get(), format_.Get(), renderText, width, height, hasOverride ? &textStyle_.Get() : nullptr, styledRanges_, wrapping);
 					cachedLayoutTextVersion_ = textVersion_;
+					cachedLayoutText_.assign(renderText.begin(), renderText.end());
 					cachedLayoutContentRect_ = content;
 					cachedLayoutWidth_ = width;
 					cachedLayoutHeight_ = height;
@@ -5061,6 +5059,7 @@ namespace fusion::ui {
 			mutable IDWriteTextLayout* cachedTextLayout_ = nullptr;
 			mutable DWRITE_TEXT_METRICS cachedTextLayoutMetrics_{};
 			mutable uint64_t cachedLayoutTextVersion_ = 0;
+			mutable std::wstring cachedLayoutText_;
 			mutable D2D1_RECT_F cachedLayoutContentRect_{ D2D1::RectF() };
 			mutable float cachedLayoutWidth_ = 0.0f;
 			mutable float cachedLayoutHeight_ = 0.0f;

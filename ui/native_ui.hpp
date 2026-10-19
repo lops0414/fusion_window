@@ -3499,7 +3499,7 @@ namespace fusion::ui {
 					<< " caretLocal=" << caretLocal
 					<< " caretY=" << caretY
 					<< " lineH=" << caretLineHeight
-					<< " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
+					<< " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " maxScrollY=" << visual.maxScrollY << "\n";
 			}
 
@@ -3755,23 +3755,28 @@ namespace fusion::ui {
 						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_));
 				}
 
-				context->PopAxisAlignedClip();
-
-				// ========== 每帧：滚动条 ==========
-				DrawScrollbars(context, visual, horizontalScrollOpacity, verticalScrollOpacity);
-
-				// ========== 每帧：光标 ==========
+				// ========== 每帧：光标（必须在内容裁切内绘制）==========
+				// DrawCaret 用的是分片内坐标加滚动原点，一旦光标所在行被滚出可视区，
+				// 它的 y 就会落到内容矩形之外。放在 PopAxisAlignedClip 之后画，
+				// 光标会被原样画到输入框外面，也就是肉眼看到的「光标出界」。
 				if (focused_ && caretOpacityAnimation_.Value() > 0.15f) {
 					DrawCaret(context, visual.layout, origin,
 						styleOverride_ ? textStyle_->color : textColor_,
 						caretOpacityAnimation_.Value());
+				}
+
+				context->PopAxisAlignedClip();
+
+				// ========== 每帧：滚动条 ==========
+				DrawScrollbars(context, visual, horizontalScrollOpacity, verticalScrollOpacity);
 				// 命中测试要用与屏幕一致的窗口/滚动，而不是重新算一次视觉状态。
+				// 必须每帧更新：以前这段被写在光标绘制分支里，光标一闪烁熄灭
+				// 命中缓存就停止刷新，点选会用到上一帧甚至上一个分片的几何。
 				handleVisual_ = visual;
 				handleScrollX_ = scrollX_;
 				handleScrollY_ = scrollY_;
 				handleOffset_ = LayoutOffset();
 				handleVersion_ = textVersion_;
-				}
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -3946,7 +3951,11 @@ namespace fusion::ui {
 						if (SUCCEEDED(visual.layout->HitTestTextPosition(
 							static_cast<UINT32>(anchorLocal), FALSE, &anchorX, &anchorY, &anchorMetrics))) {
 							const float stepY = EstimateLineHeight() * 3.0f * (delta > 0 ? -1.0f : 1.0f);
-							const float targetY = (std::max)(0.0f, anchorY + stepY);
+							const float viewportH = (std::max)(1.0f, visual.content.bottom - visual.content.top);
+							// 视图能滚到的最大锚点高度。超过它视图就跟不动了，
+							// 再推锚点只会把光标一点点挤出可视区，这就是「光标出界」。
+							const float maxAnchorY = (std::max)(0.0f, visual.metrics.height + EstimateLineHeight() - viewportH);
+							const float targetY = (std::clamp)(anchorY + stepY, 0.0f, maxAnchorY);
 							BOOL trailing = FALSE;
 							BOOL inside = FALSE;
 							DWRITE_HIT_TEST_METRICS metrics{};
@@ -4982,7 +4991,9 @@ namespace fusion::ui {
 						static_cast<UINT32>(anchorLocal), FALSE, &anchorX, &anchorY, &anchorMetrics))) {
 						scrollY_ = anchorY;
 					}
-					const float maxScrollY = (std::max)(0.0f, textMetrics.height - visibleHeight);
+					// 末尾留一行空白：否则滚到文档末尾时最后一行刚好压在裁切边上，
+					// 表现为「最后一行被切掉一半、光标压在框外」。
+					const float maxScrollY = (std::max)(0.0f, textMetrics.height + EstimateLineHeight() - visibleHeight);
 					scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
 					if (ensureCaretVisible_) {
 						// 光标不在视口内时只挪锚点，下一帧按新锚点重新切分片。

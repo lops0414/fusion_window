@@ -11,6 +11,7 @@
 #include <cwctype>
 #include <exception>
 #include <functional>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -3435,6 +3436,72 @@ namespace fusion::ui {
 				std::shared_lock lk(textMutex_);
 				return { selectionAnchor_, caret_ };
 			}
+			// 把光标夹到视口顶部（拖动滚动条/点轨道后用），保证"看得见的内容就是打字落点"。
+			void ClampCaretToScrollAnchor() {
+				const size_t target = (std::min)(scrollAnchor_, text_.size());
+				if (caret_ == target && selectionAnchor_ == target) {
+					return;
+				}
+				caret_ = target;
+				selectionAnchor_ = target;
+				desiredCaretX_.reset();
+				MarkSelectionMetricsDirty();
+				PublishSharedTextStoreSelectionOnly();
+				ResetCaretBlink();
+			}
+			// 测试用：仅在设置了 FUSION_UI_TEST_DUMP 时，按 120ms 节流把滚动几何写入文件。
+			void MaybeDumpScrollState() const {
+				static const std::wstring dumpPath = [] {
+					wchar_t buffer[MAX_PATH]{};
+					const DWORD len = GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", buffer, MAX_PATH);
+					return len > 0 ? std::wstring(buffer, buffer + len) : std::wstring{};
+				}();
+				if (dumpPath.empty()) {
+					return;
+				}
+				if (std::chrono::steady_clock::now() - lastDumpAt_ < std::chrono::milliseconds(120)) {
+					return;
+				}
+				lastDumpAt_ = std::chrono::steady_clock::now();
+				DumpMultilineScrollState(dumpPath);
+			}
+			// 自动化测试探针：把多行滚动的几何与状态写成一行，供 selftest 读回。
+			// 只有在设置了 FUSION_UI_TEST_DUMP 环境变量时才会被调用，生产路径无开销。
+			void DumpMultilineScrollState(const std::wstring& path) const {
+				std::shared_lock lk(textMutex_);
+				const auto visual = ComputeVisualState();
+				const auto track = visual.verticalScroll.TrackBounds();
+				const auto thumb = visual.verticalScroll.ThumbBounds();
+				const size_t caretLocal = caret_ > multilineLayoutOffset_ ? caret_ - multilineLayoutOffset_ : 0;
+				float caretY = -1.0f;
+				float caretLineHeight = 0.0f;
+				if (visual.layout) {
+					const UINT32 index = static_cast<UINT32>(
+						(std::min)(caretLocal, static_cast<size_t>(visual.renderText.size())));
+					FLOAT caretX = 0.0f;
+					DWRITE_HIT_TEST_METRICS metrics{};
+					visual.layout->HitTestTextPosition(index, FALSE, &caretX, &caretY, &metrics);
+					caretY = metrics.top;
+					caretLineHeight = metrics.height;
+				}
+				std::ofstream lf(path, std::ios::app);
+				lf << "text=" << text_.size()
+					<< " caret=" << caret_
+					<< " anchor=" << scrollAnchor_
+					<< " win=" << multilineLayoutOffset_
+					<< " scrollY=" << scrollY_
+					<< " box=" << visual.box.left << "," << visual.box.top << "," << visual.box.right << "," << visual.box.bottom
+					<< " content=" << visual.content.left << "," << visual.content.top << "," << visual.content.right << "," << visual.content.bottom
+					<< " track=" << track.left << "," << track.top << "," << track.right << "," << track.bottom
+					<< " thumb=" << thumb.left << "," << thumb.top << "," << thumb.right << "," << thumb.bottom
+					<< " layoutH=" << visual.metrics.height
+					<< " viewH=" << (visual.content.bottom - visual.content.top)
+					<< " caretLocal=" << caretLocal
+					<< " caretY=" << caretY
+					<< " lineH=" << caretLineHeight
+					<< " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
+					<< " maxScrollY=" << visual.maxScrollY << "\n";
+			}
 
 			SharedTextStoreChange TsfReplaceRange(LONG start, LONG end, std::wstring_view repl) {
 				std::unique_lock lk(textMutex_);
@@ -3594,7 +3661,6 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
-				suppressWindowSlide_ = false;
 				std::shared_lock textLk(textMutex_);
 				UpdateCaretBlink();
 				auto visual = ComputeVisualState();
@@ -3610,6 +3676,7 @@ namespace fusion::ui {
 
 				UpdateScrollbarVisibilityAnimations(visual);
 				SyncScrollOffsets(visual.layout, visual.content);
+				if (multiline_) { MaybeDumpScrollState(); }
 
 				if (focused_ && imeWindow_) {
 					CalculateAndPublishImeCaretImmediate(visual);
@@ -3709,7 +3776,6 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				std::unique_lock textLk(textMutex_);
-				suppressWindowSlide_ = true;
 				auto visual = ComputeVisualState();
 				if (visual.showHorizontalScroll && visual.horizontalScroll.HitTrack(point)) {
 					UIComponent::OnPointerDown(point);
@@ -3751,6 +3817,7 @@ namespace fusion::ui {
 						if (nextAnchor != scrollAnchor_) {
 							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
+							ClampCaretToScrollAnchor();
 						}
 						originScrollY_ = scrollY_;
 					}
@@ -3802,6 +3869,7 @@ namespace fusion::ui {
 						if (nextAnchor != scrollAnchor_) {
 							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
+							ClampCaretToScrollAnchor();
 						}
 						ensureCaretVisible_ = false;
 						return;
@@ -3892,6 +3960,19 @@ namespace fusion::ui {
 					ensureCaretVisible_ = false;
 					if (scrollAnchor_ != before) {
 						MarkCacheDirty();
+						// 光标跟着一起走，否则滚轮只挪视图，光标被留在可视区外，打字时视图又猛跳回去。
+						const std::ptrdiff_t shift = static_cast<std::ptrdiff_t>(scrollAnchor_) - static_cast<std::ptrdiff_t>(before);
+						const std::ptrdiff_t limit = static_cast<std::ptrdiff_t>(total);
+						const std::ptrdiff_t shifted = static_cast<std::ptrdiff_t>(caret_) + shift;
+						const size_t nextCaret = static_cast<size_t>((std::clamp)(shifted, std::ptrdiff_t(0), limit));
+						if (nextCaret != caret_ || selectionAnchor_ != nextCaret) {
+							caret_ = nextCaret;
+							selectionAnchor_ = nextCaret;
+							desiredCaretX_.reset();
+							MarkSelectionMetricsDirty();
+							PublishSharedTextStoreSelectionOnly();
+							ResetCaretBlink();
+						}
 					}
 					TouchVerticalScrollReveal();
 					// 输入框内可滚动时始终消费滚轮，即使已到边界。
@@ -5278,9 +5359,9 @@ namespace fusion::ui {
 			size_t selectionAnchor_ = 0;
 			bool draggingSelection_ = false;
 			// 点击命中的那一帧不改窗口起点，避免"点一下视图就被甩走"。
-			bool suppressWindowSlide_ = false;
 			// 多行：视口顶部对应的全文偏移。滚动条、滚轮、光标跟随都通过它定位。
 			mutable size_t scrollAnchor_ = 0;
+			mutable std::chrono::steady_clock::time_point lastDumpAt_{};
 			// 上一帧实际绘制的窗口与滚动位置，供点击命中复用，保证"点到哪就是哪"。
 			mutable VisualState handleVisual_{};
 			mutable float handleScrollX_ = 0.0f;
@@ -7764,6 +7845,7 @@ namespace fusion::ui {
 
 		void SetTextInputFocusChangedCallback(std::function<void(fusion::ui::detail::TextInput*)> cb) {
 			textInputFocusChanged_ = std::move(cb);
+
 		}
 
 		void InitializeScene() {

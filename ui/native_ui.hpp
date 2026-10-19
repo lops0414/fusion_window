@@ -3444,10 +3444,17 @@ namespace fusion::ui {
 				RecordEdit(static_cast<size_t>(s), std::wstring_view(text_).substr(static_cast<size_t>(s), static_cast<size_t>(e - s)), repl, caret_);
 				text_.replace(static_cast<size_t>(s), static_cast<size_t>(e - s),
 					repl.data(), repl.size());
-					lastEditAt_ = std::chrono::steady_clock::now();
+				lastEditAt_ = std::chrono::steady_clock::now();
 				const LONG newCaret = s + static_cast<LONG>(repl.size());
 				selectionAnchor_ = static_cast<size_t>(newCaret);
 				caret_ = static_cast<size_t>(newCaret);
+				desiredCaretX_.reset();
+				// 走 TSF 写入时同样要让内容层失效，否则粘贴/输入法上屏后画面还是旧文本，
+				// 而滚动量程已经按新文本算，看起来就是"滚动条不动、内容不跟手"。
+				++textVersion_;
+				MarkSelectionMetricsDirty();
+				MarkContentChanged();
+				ensureCaretVisible_ = true;
 				return SharedTextStoreChange{ s, e, newCaret };
 			}
 
@@ -3469,14 +3476,15 @@ namespace fusion::ui {
 				std::unique_lock lk(textMutex_);
 				text_.assign(text.begin(), text.end());
 				undoStack_.clear();
-					// 文本被外部整体替换后，滚动锚点必须回到开头，否则视图会停在旧位置。
-					scrollAnchor_ = 0;
-					scrollY_ = 0.0f;
+				// 文本被外部整体替换后，滚动锚点必须回到开头，否则视图会停在旧位置。
+				scrollAnchor_ = 0;
+				scrollY_ = 0.0f;
 				const size_t len = text_.size();
 				selectionAnchor_ = (std::min)(anchor, len);
 				caret_ = (std::min)(caret, len);
 				desiredCaretX_.reset();
 				ensureCaretVisible_ = true;
+				++textVersion_;
 				MarkSelectionMetricsDirty();
 				MarkContentChanged();
 				ResetCaretBlink();
@@ -3722,7 +3730,11 @@ namespace fusion::ui {
 					ResetCaretBlink();
 					return;
 				}
-				if (visual.showVerticalScroll && visual.verticalScroll.HitTrack(point)) {
+				// 轨道本身只有几个逻辑像素宽，很难抓；把右内侧整条护栏都算作滚动条命中区。
+				const bool inVerticalGutter = multiline_ && visual.showVerticalScroll
+					&& point.x >= visual.box.right - (kScrollGutter + 10.0f) && point.x <= visual.box.right
+					&& point.y >= visual.box.top && point.y <= visual.box.bottom;
+				if (visual.showVerticalScroll && (visual.verticalScroll.HitTrack(point) || inVerticalGutter)) {
 					UIComponent::OnPointerDown(point);
 					scrollDragMode_ = ScrollDragMode::Vertical;
 					AssignAndDirty(verticalScrollHovered_, true);
@@ -3731,7 +3743,7 @@ namespace fusion::ui {
 					dragOrigin_ = point;
 					originScrollY_ = scrollY_;
 					if (!visual.verticalScroll.HitThumb(point)) {
-						const float viewportPx = (std::max)(1.0f, visual.content.bottom - visual.content.top);
+						const float viewportPx = (std::max)(1.0f, visual.box.bottom - visual.box.top);
 						const float nextOffset = (std::clamp)(
 							ScrollbarOffsetForPointer(visual.verticalScroll, point.y),
 							0.0f, visual.verticalScroll.MaxOffset());
@@ -3778,9 +3790,11 @@ namespace fusion::ui {
 						ensureCaretVisible_ = false;
 						return;
 					}
-					if (scrollDragMode_ == ScrollDragMode::Vertical && visual.showVerticalScroll) {
+					// 拖拽一旦开始就跟着指针走：不依赖 showVerticalScroll，
+					// 否则锚点移到文档边缘时该标志抖动会让拖动"中途卡住"。
+					if (scrollDragMode_ == ScrollDragMode::Vertical && visual.renderVerticalScroll) {
 						TouchVerticalScrollReveal();
-						const float viewportPx = (std::max)(1.0f, visual.content.bottom - visual.content.top);
+						const float viewportPx = (std::max)(1.0f, visual.box.bottom - visual.box.top);
 						const float nextOffset = (std::clamp)(
 							ScrollbarOffsetForPointer(visual.verticalScroll, point.y),
 							0.0f, visual.verticalScroll.MaxOffset());
@@ -4366,10 +4380,12 @@ namespace fusion::ui {
 				state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
 
 				if (multiline_) {
-					const float contentHeight = MeasureMultilineContentHeight(state.layout, state.metrics);
 					const float viewH = state.content.bottom - state.content.top;
-					state.maxScrollY = (std::max)(0.0f, contentHeight - viewH + 6.0f);
-					const bool needsScroll = state.maxScrollY > 0.5f;
+					// 滚动条是否存在只看「全文比视口长多少」，不看当前分片是否溢出：
+					// 分片大小随滚动锚点变化，用分片判断会让滚动条、滚轮、拖拽在
+					// 文档某些位置突然失效（表现为滚动卡住、拖不动）。
+					const bool needsScroll = static_cast<float>(text_.size()) > VisibleCharsFor(viewH) + 1.0f;
+					state.maxScrollY = needsScroll ? 1.0f : 0.0f;
 
 					if (needsScroll != hasVerticalScroll_) {
 						hasVerticalScroll_ = needsScroll;
@@ -4377,7 +4393,6 @@ namespace fusion::ui {
 						if (hasVerticalScroll_) state.content.right -= kScrollGutter;
 						state.layout = CreateLayout(state.renderText, state.content);
 						state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
-						state.maxScrollY = (std::max)(0.0f, MeasureMultilineContentHeight(state.layout, state.metrics) - (state.content.bottom - state.content.top) + 6.0f);
 					}
 
 					state.showVerticalScroll = hasVerticalScroll_;
@@ -4602,21 +4617,9 @@ namespace fusion::ui {
 				const float visibleH = (std::max)(1.0f, bounds_.bottom - bounds_.top);
 				const size_t visibleLines = static_cast<size_t>(visibleH / detail::kLineHeight) + 1;
 				const size_t visibleChars = (std::max)(visibleLines, size_t(8)) * 80;
-				// 视口只有几行，16384 字符的窗口是近百倍冗余：每次按键都要整窗重排
-				// 并重录内容层，实测单帧 90ms 上下。打字期间把窗口收到 1.5K~2.5K，
-				// 停止编辑 1.5 秒后再放宽，滚动范围不受影响。
-				const auto now = std::chrono::steady_clock::now();
-				const bool typing = lastEditAt_ != std::chrono::steady_clock::time_point{}
-					&& (now - lastEditAt_) < std::chrono::milliseconds(1500);
-				// 刚编辑完就滚动时也必须立刻放宽，否则滚动会卡在窄窗口边界上。
-				const bool scrolling = lastScrollAt_ != std::chrono::steady_clock::time_point{}
-					&& (now - lastScrollAt_) < std::chrono::milliseconds(1000);
-				// 拖选时 caret 带着视图滚动，窗口一大就是每帧整窗重排；和打字一样收窄。
-				const bool selecting = draggingSelection_;
-				if ((typing || selecting) && !scrolling) {
-					return (std::clamp)(visibleChars * 4, size_t(1536), size_t(2560));
-				}
-				return (std::clamp)(visibleChars * 3, size_t(16384), size_t(65536));
+				// 分片只承担「给 DWrite 一段可排版文本」，能滚多远由滚动锚点决定，
+				// 所以分片不必再为滚动范围放宽。越小，重排和重录内容层越便宜。
+				return (std::clamp)(visibleChars * 2, size_t(1024), size_t(2048));
 			}
 
 			size_t SingleLineBlinkDisableThreshold() const {

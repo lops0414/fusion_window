@@ -612,6 +612,13 @@ public:
 
 	void BindTextInput(ui_detail::TextInput* ti) { textInput_ = ti; }
 
+	// 测试专用：把「模拟一次 TSF 合成」转发给输入框。
+	void SimulateComposition() {
+		if (textInput_) {
+			textInput_->SimulateTsfComposition(L"nihao", L"你好");
+		}
+	}
+
 	// IUnknown
 	ULONG STDMETHODCALLTYPE AddRef()  override { return ++ref_; }
 	ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
@@ -870,6 +877,8 @@ public:
 		fusion::ui::g_TextStoreCompositionActive.store(true, std::memory_order_relaxed);
 		fusion::ui::g_TextStoreCompositionStart.store(caret, std::memory_order_relaxed);
 		fusion::ui::g_TextStoreCompositionEnd.store(caret, std::memory_order_relaxed);
+		// 通知输入框：合成开始。合成期间的 TSF 写入不进撤销栈。
+		if (textInput_) textInput_->TsfCompositionStarted();
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -881,6 +890,8 @@ public:
 
 	HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView*) override {
 		fusion::ui::g_TextStoreCompositionActive.store(false, std::memory_order_relaxed);
+		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。
+		if (textInput_) textInput_->TsfCompositionEnded();
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -2546,6 +2557,18 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 		if (wParam == 'V') { ShowCustomWin32Menu(hwnd, 2); return 0; }
 		if (wParam == 'H') { ShowCustomWin32Menu(hwnd, 3); return 0; }
 		break;
+	}
+	case WM_APP + 0x51: {
+		// 测试专用：模拟一次 TSF 合成（逐段拼音 → 上屏）。没有输入法的机器上，
+		// 只有靠它才能覆盖「合成只留一条撤销记录」。仅在设置 FUSION_UI_TEST_DUMP 时可用。
+		wchar_t probePath[MAX_PATH] = {};
+		if (GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", probePath, MAX_PATH) == 0) {
+			return 0;
+		}
+		if (g_TextStore) {
+			g_TextStore->SimulateComposition();
+		}
+		return 0;
 	}
 	case WM_KEYDOWN: {
 		if (wParam == VK_CONTROL) {

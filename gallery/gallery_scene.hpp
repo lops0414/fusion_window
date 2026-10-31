@@ -159,7 +159,7 @@ namespace gallery {
 			// ---- 左栏：全部用真实控件拼出来 ----
 			AddNav(L"brand", std::make_unique<gd::TextBlock>(L"控件画廊", dwriteFactory_, titleFormat_, textColor_), 36.0f, false);
 			AddNav(L"hint", std::make_unique<gd::TextBlock>(L"选一个分类，右侧看全部控件实例。", dwriteFactory_, captionFormat_, mutedTextColor_), 28.0f, false);
-			AddNav(L"search", std::make_unique<gd::TextInput>(L"搜索", L"搜索控件…", L"", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false,
+			AddNav(L"search", std::make_unique<gd::TextInput>(L"搜索", L"搜索控件…", L"", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false,
 				[this](std::wstring_view) { Note(L"search changed"); }), 56.0f, true);
 
 			std::vector<std::wstring> items;
@@ -235,6 +235,12 @@ namespace gallery {
 			make(24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, titleFormat_);
 			make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, bodyFormat_);
 			make(11.5f, DWRITE_FONT_WEIGHT_NORMAL, captionFormat_);
+			// 输入框单独一份：段落必须顶部对齐。make() 里统一设的是 CENTER，
+			// 这里覆盖掉，等价于 demo 的 fieldFormat_->SetParagraphAlignment(NEAR)。
+			make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, fieldFormat_);
+			if (fieldFormat_) {
+				fieldFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+			}
 		}
 
 		void Note(std::wstring_view text) {
@@ -290,8 +296,8 @@ namespace gallery {
 				AddPage(L"progress", std::make_unique<gd::ProgressBar>(L"ProgressBar（动态动画）", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
 				AddPage(L"spinner", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				AddPage(L"sep2", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"输入与集合"), 26.0f, false);
-				AddPage(L"input", std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"text input"); }), 60.0f, true);
-				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
+				AddPage(L"input", std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"text input"); }), 60.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
 				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"ComboBox 一", L"ComboBox 二", L"ComboBox 三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"combo"); }), 42.0f, true);
 				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"ListBox / Alpha", L"ListBox / Beta", L"ListBox / Gamma"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 112.0f, true);
 				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"ChipStrip", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 68.0f, false);
@@ -333,7 +339,7 @@ namespace gallery {
 				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"Checkbox", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"checkbox"); }), 34.0f, true);
 				AddPage(L"sw", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, false, [this](bool) { Note(L"switch"); }), 34.0f, true);
 				AddPage(L"sl", std::make_unique<gd::Slider>(L"Slider", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.35f, [this](float) { Note(L"slider"); }), 52.0f, true);
-				AddPage(L"ti", std::make_unique<gd::TextInput>(L"TextInput", L"在这里输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"input"); }), 60.0f, true);
+				AddPage(L"ti", std::make_unique<gd::TextInput>(L"TextInput", L"在这里输入…", L"Hello Fusion", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"input"); }), 60.0f, true);
 				break;
 			}
 			case 5: {
@@ -399,7 +405,7 @@ namespace gallery {
 			}
 			case 13: {
 				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"滚动说明", L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
-				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行输入", L"支持换行与内部滚动…", L"第一行\n第二行\n第三行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行输入", L"支持换行与内部滚动…", L"第一行\n第二行\n第三行", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
 				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"第一项", L"第二项", L"第三项", L"第四项", L"第五项"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 160.0f, true);
 				break;
 			}
@@ -433,6 +439,11 @@ namespace gallery {
 		ComPtr<ID2D1Factory1> d2dFactory_;
 		ComPtr<IDWriteTextFormat> titleFormat_;
 		ComPtr<IDWriteTextFormat> bodyFormat_;
+		// 输入框专用格式：段落顶部对齐（NEAR），与 demo 的 fieldFormat_ 一致
+		// （ui/core/host.hpp:1214）。caret 与选区按行顶定位，若沿用 bodyFormat_ 的
+		// PARAGRAPH_ALIGNMENT_CENTER，glyph 会被下推而 caret 留在行顶，看上去就是
+		// "光标和选区没对齐文字"。
+		ComPtr<IDWriteTextFormat> fieldFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
 		int currentPage_ = 0;
 		int pageSeq_ = 0;

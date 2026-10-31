@@ -1375,15 +1375,16 @@ namespace fusion::ui {
 					visual.layout->Draw(nullptr, &renderer, 0.0f, 0.0f);
 				}
 				else {
-					const float textHeight = (std::max)(detail::kLineHeight + 2.0f, visual.metrics.height);
-					const float textWidth = MeasureSingleLineContentWidth(visual.renderText) + 24.0f;
-					const D2D1_RECT_F textRect = D2D1::RectF(0.0f, 0.0f, textWidth, textHeight);
-					context->DrawTextW(visual.renderText.data(),
-						static_cast<UINT32>(visual.renderText.size()),
-						format_.Get(), textRect,
+					// 单行也必须走 layout->Draw，不能另起一次 DrawTextW。
+					// caret 与选区都是拿 visual.layout 做 HitTestTextPosition 定位的，
+					// 如果 glyph 由另一套 DrawTextW 排版，两者的行高/基线就不是同一个，
+					// 表现正是"光标和选区没垂直对齐文字"。
+					const float contentHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
+					ClippedTextRenderer renderer(context,
 						PrepareSharedBrush(context, SharedBrushSlot::Tertiary,
 							styleOverride_ ? textStyle_->color : textColor_),
-						D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+						0.0f, contentHeight);
+					visual.layout->Draw(nullptr, &renderer, 0.0f, 0.0f);
 				}
 			}
 
@@ -1426,7 +1427,12 @@ namespace fusion::ui {
 			void DrawPlaceholder(ID2D1DeviceContext* context, const VisualState& visual) {
 				D2D1_RECT_F placeholderRect = visual.content;
 				if (!multiline_) {
-					const float textHeight = detail::kLineHeight + 2.0f;
+					// 必须和 origin 的垂直定位公式逐字一致（见 originY 的计算）。
+					// 这里原来用 kLineHeight + 2 算高度，而 origin 用
+					// max(metrics.height, kLineHeight)，两者的居中偏移不同：
+					// 字体行高一旦偏离 kLineHeight，placeholder 就会和 caret 错开。
+					// demo 的 fieldFormat 行高恰好接近 kLineHeight，所以看不出来。
+					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
 					const float top = visual.content.top
 						+ (std::max)(0.0f, std::floor(((visual.content.bottom - visual.content.top) - textHeight) * 0.5f));
 					placeholderRect = D2D1::RectF(visual.content.left, top,
@@ -1611,8 +1617,12 @@ namespace fusion::ui {
 					// DWRITE_PARAGRAPH_ALIGNMENT_CENTER。段落对齐的参照物正是这个排版窗口，
 					// 于是整段文字被垂直居中到 50 万像素处，落在视口裁切区之外，
 					// 表现就是框画出来了、框里一个字也没有（光标和选区一起消失）。
-					// 多行必须按顶部对齐；单行保持格式原样（它的窗口高度就等于可视高度）。
-					if (cachedTextLayout_ && multiline_) {
+					// 单行也必须顶部对齐。caret 和选区用 HitTestTextPosition 的
+					// metric.top 定位，那是行顶、不受段落对齐影响；一旦格式带
+					// PARAGRAPH_ALIGNMENT_CENTER，glyph 被往下推而 caret 留在行顶，
+					// 视觉上就是"光标和选区没对齐文字"。
+					// 单行的垂直居中由 originY 自己负责（见其计算），不能靠段落对齐。
+					if (cachedTextLayout_) {
 						cachedTextLayout_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
 					}
 					if (cachedTextLayout_) {
@@ -1742,8 +1752,9 @@ namespace fusion::ui {
 				const float clipTop = viewportClip.top;
 				const float clipBottom = viewportClip.bottom;
 				for (const auto& metric : cachedSelectionMetrics_) {
-					const float rTop = origin.y + metric.top;
-					const float rBottom = rTop + metric.height;
+					// 同 DrawCaret：单行选区也压到 originY 的行框上，与文字同高。
+					const float rTop = multiline_ ? (origin.y + metric.top) : origin.y;
+					const float rBottom = rTop + (multiline_ ? metric.height : detail::kLineHeight);
 					if (rBottom < clipTop || rTop > clipBottom) continue;
 					context->FillRectangle(D2D1::RectF(origin.x + metric.left, rTop, origin.x + metric.left + metric.width, rBottom), selectionBrush);
 				}
@@ -1794,7 +1805,12 @@ namespace fusion::ui {
 				}
 				auto* caretBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, caretColor, opacity);
 				if (caretBrush) {
-					context->FillRectangle(D2D1::RectF(x, y, x + 1.0f, y + (std::max)(metrics.height, 18.0f)), caretBrush);
+					// 单行必须用 originY 那套行框（kLineHeight），而不是 HitTest 报的行高。
+					// 后者是字体行高（微软雅黑约 21），比文字和 placeholder 的行框大，
+					// 光标会上下各戳出一截，看上去就是"光标没和文字垂直对齐"。
+					const float caretTop = multiline_ ? y : origin.y;
+					const float caretHeight = multiline_ ? (std::max)(metrics.height, 18.0f) : detail::kLineHeight;
+					context->FillRectangle(D2D1::RectF(x, caretTop, x + 1.0f, caretTop + caretHeight), caretBrush);
 				}
 			}
 

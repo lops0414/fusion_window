@@ -79,6 +79,10 @@ TSF 文档焦点、`GetTextExt` 光标坐标、消息转发、系统插入符、
 缺任何一条的症状都是"能打字但没候选框"且不报错。完整清单与排查手册见
 [`TSF_IME.md`](TSF_IME.md)。
 
+`TextInput` 的格式契约（caret / 选区 / placeholder / 正文必须落在同一行框）
+见 [`TEXT_INPUT.md`](TEXT_INPUT.md)：调用者传任何 `IDWriteTextFormat` 都可以，
+控件内部所有绘字都走 layout 并统一成段落顶部对齐，不需要为输入框专门准备格式。
+
 ## 5. 控件清单
 
 TextBlock、ExpandableNote、ScrollArea/ScrollBar、Button、ImageButton、ImageFrame、Checkbox、

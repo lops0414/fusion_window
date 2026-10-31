@@ -1438,9 +1438,22 @@ namespace fusion::ui {
 					placeholderRect = D2D1::RectF(visual.content.left, top,
 						visual.content.right, top + textHeight);
 				}
-				context->DrawTextW(placeholder_.c_str(), static_cast<UINT32>(placeholder_.size()),
-					format_.Get(), placeholderRect,
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, mutedColor_));
+				// 走和正文相同的 layout 路径，而不是 DrawTextW。
+				// DrawTextW 直接用调用者传入的 format：一旦它带
+				// PARAGRAPH_ALIGNMENT_CENTER，提示文字就会比正文低半行；
+				// 走 layout 则和正文一样在 CreateLayout 里被统一成 NEAR。
+				auto* layout = contentLayoutCache_.GetOrCreate(
+					dwriteFactory_.Get(), format_.Get(), placeholder_,
+					placeholderRect.right - placeholderRect.left,
+					placeholderRect.bottom - placeholderRect.top,
+					nullptr, {}, DWRITE_WORD_WRAPPING_NO_WRAP);
+				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, mutedColor_);
+				if (!layout || !brush) {
+					return;
+				}
+				layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+				context->DrawTextLayout(D2D1::Point2F(placeholderRect.left, placeholderRect.top),
+					layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 			}
 
 			// 覆盖层：每帧画。滚动条几何由 VisualState 提供，透明度由视图动画驱动。

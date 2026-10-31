@@ -22,8 +22,26 @@ set(SOURCES
     ui/native_ui.hpp
 )
 
+# ==================== 可复用的 UI 库（头文件 + 共享的控制台日志） ====================
+# 组件库在 ui/ 下，异步控制台打印在 utils/ 下；应用与控件画廊都只依赖这个 INTERFACE 目标，
+# 不再各自抄一份窗口/日志代码。
+add_library(fusion_ui INTERFACE)
+target_include_directories(fusion_ui INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(fusion_ui INTERFACE cxx_std_20)
+target_compile_options(fusion_ui INTERFACE "/utf-8")
+
 # ==================== 生成Windows窗口程序（无控制台弹窗） ====================
 add_executable(fusion_window WIN32 ${SOURCES})
+target_link_libraries(fusion_window PRIVATE fusion_ui)
+
+# ==================== 控件画廊（仿 WinUI Gallery） ====================
+add_executable(ui_gallery WIN32
+    gallery/main.cpp
+    ui/native_ui.hpp
+)
+target_link_libraries(ui_gallery PRIVATE fusion_ui)
+target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== 你要求的VS专属配置 ====================
 # 1. 开启UTF-8编码（解决中文乱码）

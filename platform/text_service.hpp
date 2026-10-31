@@ -28,13 +28,13 @@ inline void AppendImeTrace(const std::string&) {}
 // 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标
 // 对应标准 EDIT 控件内部的 ITextStoreACP 实现
 // =========================================================
-ITfThreadMgr*   g_TfThreadMgr   = nullptr;
-TfClientId      g_TfClientId    = TF_CLIENTID_NULL;
-ITfDocumentMgr* g_TfDocMgr      = nullptr;
-ITfContext*     g_TfCtx         = nullptr;
+inline ITfThreadMgr*   g_TfThreadMgr   = nullptr;
+inline TfClientId      g_TfClientId    = TF_CLIENTID_NULL;
+inline ITfDocumentMgr* g_TfDocMgr      = nullptr;
+inline ITfContext*     g_TfCtx         = nullptr;
 TfEditCookie    g_TfEditCookie  = 0;
-HWND            g_TsfAssociatedHwnd = nullptr;
-DWORD g_TfCompositionCookie = 0;
+inline HWND            g_TsfAssociatedHwnd = nullptr;
+inline DWORD g_TfCompositionCookie = 0;
 
 class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
 	HWND  hwnd_;
@@ -378,7 +378,7 @@ public:
 		return S_OK;
 	}
 };
-SimpleTextStore* g_TextStore = nullptr;
+inline SimpleTextStore* g_TextStore = nullptr;
 
 void NotifyTsfLayoutChange() {
 	if (g_TextStore) g_TextStore->NotifyLayoutChange();
@@ -388,12 +388,18 @@ void NotifyTsfSelectionChange() {
 	if (g_TextStore) g_TextStore->NotifySelectionChange();
 }
 
+// 初始化失败的 HRESULT，供宿主和自检定位"IME 为什么没起来"。
+inline HRESULT g_TfInitError = S_OK;
+
 void InitTsf(HWND hwnd) {
 	// SDK 26100 无 msctf.lib，使用 CoCreateInstance
-	if (FAILED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
-		IID_PPV_ARGS(&g_TfThreadMgr))) || !g_TfThreadMgr) return;
-	if (FAILED(g_TfThreadMgr->Activate(&g_TfClientId))) return;
-	if (FAILED(g_TfThreadMgr->CreateDocumentMgr(&g_TfDocMgr)) || !g_TfDocMgr) return;
+	HRESULT hr = CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+		IID_PPV_ARGS(&g_TfThreadMgr));
+	if (FAILED(hr) || !g_TfThreadMgr) { g_TfInitError = FAILED(hr) ? hr : E_FAIL; return; }
+	hr = g_TfThreadMgr->Activate(&g_TfClientId);
+	if (FAILED(hr)) { g_TfInitError = hr; return; }
+	hr = g_TfThreadMgr->CreateDocumentMgr(&g_TfDocMgr);
+	if (FAILED(hr) || !g_TfDocMgr) { g_TfInitError = FAILED(hr) ? hr : E_FAIL; return; }
 	// 传入 ITextStoreACP 作为 punk，让 TSF 通过完整协议查询光标矩形
 	g_TextStore = new SimpleTextStore(hwnd);
 	if (FAILED(g_TfDocMgr->CreateContext(g_TfClientId, 0,
@@ -445,6 +451,11 @@ namespace fusion::platform {
 // 每个窗口在创建后调用一次；销毁前调用 ShutDownTextService()。
 inline void InitTextService(HWND hwnd) { detail::InitTsf(hwnd); }
 inline void ShutDownTextService() { detail::UninitTsf(); }
+
+// TSF 是否真的建立起来了。宿主和自检都用它判断"IME 这条路通不通"，
+// 而不是等用户打字时才发现候选窗弹不出来。
+inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
+inline HRESULT TextServiceInitError() { return detail::g_TfInitError; }
 inline void NotifyTextServiceLayoutChanged() { detail::NotifyTsfLayoutChange(); }
 inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChange(); }
 

@@ -403,6 +403,7 @@ namespace fusion::platform {
 				state.hwnd = nullptr;
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_DESTROY:
+				fusion::platform::ShutDownTextService();
 				if (state.frameTimer != 0) {
 					KillTimer(hwnd, state.frameTimer);
 					state.frameTimer = 0;
@@ -420,6 +421,10 @@ namespace fusion::platform {
 	inline int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {
 		detail::WindowState& state = detail::State();
 		state.hooks = std::move(hooks);
+
+		// TSF（ITextStoreACP）与 UIAnimation 都走 COM。窗口层自己初始化，
+		// 调用方不必记得先 CoInitializeEx——否则 IME 会静默失效（候选窗弹不出来）。
+		const HRESULT coInitHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
 		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -481,10 +486,16 @@ namespace fusion::platform {
 		ShowWindow(hwnd, state.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
 		UpdateWindow(hwnd);
 
+		// 窗口已经可见：挂上 TSF 文本服务，输入框才有候选窗与 TSF 快捷键。
+		fusion::platform::InitTextService(hwnd);
+
 		MSG msg{};
 		while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg);
+		}
+		if (SUCCEEDED(coInitHr)) {
+			CoUninitialize();
 		}
 		return static_cast<int>(msg.wParam);
 	}

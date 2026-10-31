@@ -75,6 +75,7 @@ namespace {
 		// 每页分三拍：切页 -> 契约自检并派发一次真实点击 -> 断言焦点是否真的落到了目标控件。
 		int phase = 0;
 		fusion::ui::UIComponent* clickComponent = nullptr;
+		bool imeChecked = false;
 		size_t pendingWidgets = 0;
 		int pendingFocusFails = 0;
 		bool pendingClickSent = false;
@@ -142,6 +143,17 @@ int main() {
 		auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get());
 		if (!gallery) {
 			return true;
+		}
+		// 窗口已就绪（RunUiWindow 在 ShowWindow 之后才挂 TSF），这里检查一次 IME 通路：
+		// 没起来就是"输入框能用但打不出中文"的根源，必须让自检发现。
+		if (!g_selftest.imeChecked) {
+			g_selftest.imeChecked = true;
+			const bool imeReady = fusion::platform::TextServiceReady();
+			log("gallery: ime ready={} err=0x{:08X}\n", imeReady, static_cast<unsigned>(fusion::platform::TextServiceInitError()));
+			if (!imeReady) {
+				++g_selftest.failures;
+				log("gallery: selftest FAIL reason=ime-not-ready\n");
+			}
 		}
 		const int index = g_selftest.step;
 		if (index >= gallery->PageCount()) {

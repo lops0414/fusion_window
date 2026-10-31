@@ -490,6 +490,15 @@ namespace fusion::platform {
 		fusion::platform::InitTextService(hwnd);
 		fusion::platform::AttachTextServiceHost(state.host.get());
 
+		// 焦点切换时把输入框交给 TSF 存储。这一步不能省：GetText / GetSelection
+		// 都经由它取组合串，绑不上时输入法拿不到上下文，候选框根本不会弹。
+		// 单行多行都要走同一条路，所以挂在宿主的统一焦点回调上。
+		state.host->SetTextInputFocusChangedCallback([](fusion::ui::detail::TextInput* ti) {
+			if (fusion::platform::detail::g_TextStore) {
+				fusion::platform::detail::g_TextStore->BindTextInput(ti);
+			}
+		});
+
 		MSG msg{};
 		while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
 			TranslateMessage(&msg);

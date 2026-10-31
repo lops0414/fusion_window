@@ -97,6 +97,10 @@ public:
 
 	void BindTextInput(ui_detail::TextInput* ti) { textInput_ = ti; }
 
+	// TSF 存储是否绑定到了具体输入框。没绑定时 GetText / GetSelection 一律拿不到
+	// 内容，输入法无法定位组合串，候选框不会弹——但整个链路不会报错，属于静默失效。
+	bool HasBoundInput() const { return textInput_ != nullptr; }
+
 	// 测试专用：把「模拟一次 TSF 合成」转发给输入框。
 	void SimulateComposition() {
 		if (textInput_) {
@@ -466,6 +470,11 @@ inline void ShutDownTextService() { detail::UninitTsf(); }
 // TSF 是否真的建立起来了。宿主和自检都用它判断"IME 这条路通不通"，
 // 而不是等用户打字时才发现候选窗弹不出来。
 inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
+
+// TSF 存储是否已经接到某个输入框上（见 SimpleTextStore::HasBoundInput 的说明）。
+inline bool TextServiceBoundInput() {
+	return detail::g_TextStore != nullptr && detail::g_TextStore->HasBoundInput();
+}
 
 // TSF 焦点是否已落到本进程的文档管理器：输入法能弹候选窗、TSF 快捷键能被处理的
 // 前提条件。自检用它判断"输入框真的接管了输入"，而不是只建了个空壳。

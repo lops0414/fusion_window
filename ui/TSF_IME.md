@@ -1,0 +1,242 @@
+# TSF / IME 候选框正常工作条件
+
+自绘窗口里让中文输入法出候选框、能选字上屏，需要同时满足**一整套**条件。
+缺任何一条，症状都是「能打字但没候选框」或「字母直通」——而且**全程不报任何错**，
+`HRESULT` 全 `S_OK`，日志里也看不出异常。这份清单是从「demo 能打、画廊打不出」
+的逐项对拍中总结出来的，按顺序照做即可。
+
+参考实现：`platform/text_service.hpp`（TextStore 与 TSF 生命周期）、
+`platform/ui_window.hpp`（消息层与焦点时序）。
+
+---
+
+## 0. 先记住这条：三个条件必须同时成立
+
+| 条件 | 由谁提供 | 缺失表现 |
+|---|---|---|
+| 窗口持有 IMM32 上下文 | `ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT)` | 字母直通，输入法完全不介入 |
+| 窗口持有 TSF 文档焦点 | `ITfThreadMgr::SetFocus(docMgr)` | 无组合、无候选窗 |
+| TextStore 能回答光标屏幕坐标 | `ITextStoreACP::GetTextExt` | 有组合串，但候选窗位置错乱或不显示 |
+
+**最容易漏、也最难查的是第一条。** 它缺失时 TSF 侧看起来完全正常
+（`ImmGetOpenStatus` 为真、`ImmGetConversionStatus` 是中文模式、`GetTextExt`
+返回合理坐标），但输入法就是不进入组合——因为它拿不到完整的 IMM32 上下文。
+
+---
+
+## 1. 进程与窗口创建
+
+```cpp
+// 1) 线程必须是 STA，否则 TSF 接口全部拿不到
+CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+// 2) 创建窗口、ShowWindow / UpdateWindow 之后
+platform::InitTextService(hwnd);   // 内部：InitTsf(hwnd)
+platform::AttachTextServiceHost(/* host 提供 ImeCaret() 的读取口 */);
+
+// 3) 退出前配对释放
+platform::ShutDownTextService();
+CoUninitialize();
+```
+
+`InitTsf(hwnd)` 内部要做完这四件事，顺序固定：
+
+```cpp
+CoCreateInstance(CLSID_TF_ThreadMgr, ..., IID_ITfThreadMgr, &g_TfThreadMgr);
+g_TfThreadMgr->Activate(&g_TfClientId);
+g_TfThreadMgr->CreateDocumentMgr(&g_TfDocMgr);
+g_TfDocMgr->CreateContext(g_TfClientId, 0, g_TextStore, &g_TfCtx, &g_TfCompositionCookie);
+// 订阅组合 sink —— 不订阅时 OnStartComposition 永远不会被调用
+if (SUCCEEDED(g_TfCtx->QueryInterface(IID_PPV_ARGS(&source)))) {
+    source->AdviseSink(IID_ITfContextOwnerCompositionSink,
+                       static_cast<ITfContextOwnerCompositionSink*>(g_TextStore),
+                       &g_TfCompositionCookie);
+}
+g_TfThreadMgr->AssociateFocus(hwnd, g_TfDocMgr, &prevFocus);
+```
+
+**所有 TSF 全局量必须写成 `inline` 变量。** 头文件库若用普通 `static`，
+每个翻译单元各有一份，`InitTsf` 设的那份和 `BindTextInput` 读的那份不是同一个对象，
+症状是 `ime ready=false`、`BindTextInput` 收到 `ti=0x0`。
+
+---
+
+## 2. 焦点进入文本控件时（顺序不能变）
+
+这是整条链路最关键的一段。宿主在「某个 `TextInput` 拿到焦点」的回调里，
+必须按下面顺序执行三步：
+
+```cpp
+// 1) 恢复 IMM32 上下文。输入法靠它才肯接管键盘。
+ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+
+// 2) 建立 TSF 文档焦点。GetText / GetSelection / GetTextExt 都挂在文档焦点上。
+if (g_TfThreadMgr && g_TfDocMgr) {
+    g_TfThreadMgr->SetFocus(g_TfDocMgr);
+}
+
+// 3) 告诉输入法「选区与光标布局已就绪」，它据此决定候选窗位置。
+NotifyTextServiceSelectionChanged();
+NotifyTextServiceLayoutChanged();
+```
+
+要点：
+
+- **三步都要有，顺序不能换。** 先关联上下文再设文档焦点，最后才发通知。
+- **不要**把 `ImmAssociateContextEx` 放进 `WM_SETFOCUS`。那样每次窗口焦点变化都会重建
+  上下文，时机与「用户点进输入框」对不上。它属于**文本控件聚焦**这一步，不属于窗口聚焦。
+- **不要**因为「担心把中文模式重置成英文」就删掉它。实测 `ImmAssociateContextEx`
+  不会重置打开状态；缺了它输入法才真的不工作。判断依据要看
+  `ImmGetOpenStatus` / `ImmGetConversionStatus` 的实际返回值，不要凭直觉。
+- 同时需要把当前 `TextInput` 绑到 TextStore：`BindTextInput(ti)`，并在 `ti` 为空时解绑。
+  **解绑时绝对不要触碰旧指针**——`TextInput` 在切页时已析构，那是悬垂访问，会直接破坏堆。
+
+---
+
+## 3. 消息层：哪些必须转发，哪些必须别吞
+
+```cpp
+// 按键与 IME 消息：先给宿主，再交回系统，绝不能 return 0
+case WM_CHAR:
+case WM_KEYDOWN:
+case WM_KEYUP:
+case WM_IME_STARTCOMPOSITION:
+case WM_IME_COMPOSITION:
+case WM_IME_ENDCOMPOSITION:
+case WM_IME_NOTIFY:
+    ForwardToUi(wParam, lParam, msg);
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+```
+
+- **`WM_IME_SETCONTEXT` 单独处理**，保留系统的组合窗与候选窗：
+
+```cpp
+case WM_IME_SETCONTEXT:
+    lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;   // 自绘组合串，不要系统组合窗
+    lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;   // 但候选窗必须让系统画
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+```
+
+- **`WM_APP + 0x4C`（`kWmAppSyncTextStoreState`）必须转发。** TextStore 写完文本后
+  靠这条消息通知宿主同步；漏了它，输入法写进存储的内容永远到不了输入框。
+
+- **不要在 `WM_CHAR` 里把字母吃掉。** 输入框内部常有一个
+  `ShouldDeferCharToIme()` 之类的判断：当 TextStore 处于活动状态时必须返回 `false`
+  （即不拦截），否则 `WM_CHAR` 被输入框自己消费，输入法拿不到键入，
+  组合根本不会开始。
+
+- **`TranslateMessage` 必须有。** 缺了它 IME 的消息转换不执行，输入法等于不存在。
+
+---
+
+## 4. 光标与候选窗：系统插入符 + 事件驱动定位
+
+自绘光标不会产生系统插入符，而 IMM32 定位候选窗**正是以系统插入符为基准**。
+所以每帧（或 caret 变化时）：
+
+```cpp
+// 建一次即可，高度变化时重建
+if (!caretCreated || caretHeight != h) {
+    DestroyCaret();
+    if (CreateCaret(hwnd, nullptr, 1, h)) {
+        ShowCaret(hwnd);
+        HideCaret(hwnd);
+        caretCreated = true;
+        caretHeight = h;
+    }
+}
+if (caretCreated) {
+    SetCaretPos(caret.clientX, caret.clientY);
+}
+```
+
+候选窗位置用 `ImmSetCandidateWindow` 锚到光标下方，**但只能在插入符真正移动时调一次**：
+
+```cpp
+static int lastX = -1, lastY = -1, lastH = -1;
+if (caret.clientX == lastX && caret.clientY == lastY && caret.lineHeight == lastH) {
+    return;   // 没动就不调
+}
+lastX = caret.clientX; lastY = caret.clientY; lastH = caret.lineHeight;
+
+if (HIMC himc = ImmGetContext(hwnd)) {
+    CANDIDATEFORM form{};
+    form.dwIndex = 0;
+    form.dwStyle = CFS_CANDIDATEPOS;
+    form.ptCurrentPos.x = caret.clientX;
+    form.ptCurrentPos.y = caret.clientY + h + 4;
+    ImmSetCandidateWindow(himc, &form);
+    ImmReleaseContext(hwnd, himc);
+}
+```
+
+**每帧调用 `ImmSetCandidateWindow` 会把候选窗不停重置，候选框根本显示不出来。**
+这个错误很隐蔽：它还会触发 `IMN_SETCANDIDATEPOS` 回调，让日志看起来像
+「输入法正在组合」，实际是自己造出来的假信号。
+
+---
+
+## 5. `SimpleTextStore` 必须实现什么
+
+```cpp
+class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink
+```
+
+- `QueryInterface` 必须能返回 `IID_ITextStoreACP`、`IID_IUnknown`、
+  `IID_ITfContextOwnerCompositionSink`。第三个缺失时输入法不组合。
+- `OnStartComposition` 里把 `*pfOk` 置 **`TRUE`**，并记录合成起点；
+  `OnEndComposition` 里把整段合成为一条撤销记录。
+- 所有读写方法都要以 `locked_` 为准（文档锁只在
+  `RequestLock → sink_->OnLockGranted` 期间持有），未持锁时返回 `TS_E_NOLOCK`。
+- `GetTextExt` 返回光标的**屏幕**坐标：先按 `dpiScale` 把逻辑坐标换成物理像素，
+  再 `ClientToScreen`。返回 DIP 或漏乘缩放比会让候选窗贴错位置。
+- `GetSelection` / `GetText` / `SetText` / `InsertTextAtSelection` 都要实现，
+  输入法在不同阶段会分别调用它们。
+
+---
+
+## 6. 排查手册
+
+开一个日志开关（例如环境变量 `FUSION_TSF_LOG`），把这些点记下来：
+
+| 记录点 | 期望 | 说明 |
+|---|---|---|
+| `InitTsf` 各步骤 HRESULT | 全 `S_OK` | 任一步失败后面全废 |
+| `BindTextInput ti=<非 0>` | 拿到指针 | `ti=0x0` 说明绑定链路断了 |
+| 聚焦后 `ImmGetOpenStatus` | `1` | `0` 表示输入法在本窗口是关的 |
+| 聚焦后 `ImmGetConversionStatus` | 含 `IME_CMODE_NATIVE` | 纯 `ALPHANUMERIC` 是英文模式 |
+| `WM_IME_SETCONTEXT wParam` | `1` | `0` 表示没拿到 IME 焦点 |
+| 首次按键后 `WM_IME_STARTCOMPOSITION` | 出现 | 不出现 = 输入法没开始组合 |
+| `RequestLock` flags | 出现含写位的值（如 `0x6`） | 只有 `0x2` 说明输入法没打算编辑 |
+| `GetText` | 被调用 | 从不调用通常意味着组合没起来 |
+
+**日志里出现某条消息，不代表它是输入法发的。** 例如 `IMN_SETCANDIDATEPOS`
+也可能由你自己调用 `ImmSetCandidateWindow` 触发。判断「输入法是否在组合」，
+只认 `WM_IME_STARTCOMPOSITION` 和 `GetText` 这类它主动发起的调用。
+
+---
+
+## 7. 踩过的坑（附成因）
+
+| 症状 | 成因 | 修法 |
+|---|---|---|
+| 完全无 TSF，`ime ready=false` | 漏 `CoInitializeEx`，或全局量是每 TU 一份 | 补 STA；全局量改 `inline` |
+| `BindTextInput ti=0x0` | 聚焦回调只存在于 demo 入口，窗口层没装 | 装到窗口层 |
+| 字母直通、没候选框 | 缺 `ImmAssociateContextEx` | 在文本控件聚焦回调里补，位置见第 2 节 |
+| 有组合、候选框不出现 | 每帧 `ImmSetCandidateWindow` 反复重置 | 按 caret 去重 |
+| 输入法写进去但输入框不显示 | 漏转发 `WM_APP + 0x4C` | 加 case 转发 |
+| 打不了中文且 `imeFocus=false` | 日志用文本流 + `fputs` 触发 CRT 断言，进程已死 | 改二进制写（`"ab"` + `fwrite`） |
+| 切页后崩溃 / 自检大面积失败 | 解绑时访问了已析构的旧 `TextInput*` | 只清指针，不碰旧对象 |
+| 自动化测不出中文 | `keybd_event` 注入带 `LLKHF_INJECTED`，微软拼音按设计不处理注入事件 | 只能真机手打验证 |
+
+---
+
+## 8. 验证方式
+
+**自动化能覆盖的**：字母输入、光标位置、`GetTextExt` 坐标、自检断言
+（`FUSION_GALLERY_SELFTEST=1`，17 页 `failures=0`）。
+
+**自动化覆盖不了的**：中文组合与候选框。注入按键不被输入法接受，
+必须人工在真实键盘上打一次「nihao」并空格选字，确认输入框出现「你好」。
+截图要用**全屏**（`CopyFromScreen`）；候选框是独立的系统窗口，
+`PrintWindow` 只截应用客户区，截不到它。

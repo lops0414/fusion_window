@@ -74,6 +74,11 @@ host->Render(d2dContext);
 
 `GetActiveWindow()` 之类全局兜底**不在库内使用**：IME 绑定必须来自宿主注入的回调或显式绑定。
 
+自绘窗口里让中文输入法的候选框正常工作，需要一整套条件同时成立（IMM32 上下文、
+TSF 文档焦点、`GetTextExt` 光标坐标、消息转发、系统插入符、候选窗定位时机），
+缺任何一条的症状都是"能打字但没候选框"且不报错。完整清单与排查手册见
+[`TSF_IME.md`](TSF_IME.md)。
+
 ## 5. 控件清单
 
 TextBlock、ExpandableNote、ScrollArea/ScrollBar、Button、ImageButton、ImageFrame、Checkbox、

@@ -1,23 +1,30 @@
-// 控件画廊（WinUI Gallery 风格）：把 fusion::ui 的全部控件摆出来。
+// 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
-// 目前是阶段一的骨架：验证新目标能构建、能拉起控制台、能用 utils::console
-// 异步打印。控件页与 Win32 外壳在后续阶段接入。
+//   gallery/main.cpp          入口 + 自检驱动
+//   gallery/gallery_scene.hpp 场景（自绘侧栏 + 真实控件内容区，17 页）
+//   gallery/winui_gallery_view.hpp 自绘侧栏（WinUI Gallery 风格）
+//   gallery/winui_icons.hpp   线条图标（全部用 Direct2D 几何绘制）
+//   platform/ui_window.hpp    可复用的窗口层（窗口 / 设备 / 消息 / 帧）
+//   ui/native_ui.hpp          组件库
 //
-// 输出走两条通道：
-//   - 控制台（AttachConsole/AllocConsole），给人看；
-//   - 设置了 FUSION_GALLERY_LOG 时再镜像一份到文件，给自测抓取。
+// 自检（设 FUSION_GALLERY_SELFTEST=1）会在窗口起来后逐页切换，用
+// utils::console 异步打印每页的控件数与结果，最后关窗退出。
+// 设 FUSION_GALLERY_LOG 可以把同样的输出镜像到文件。
 
 #include <windows.h>
 
 #include <cstdio>
 #include <fstream>
 #include <ostream>
+#include <string>
+#include <utility>
 
+#include "gallery/gallery_scene.hpp"
+#include "platform/ui_window.hpp"
 #include "utils/console.hpp"
 
 namespace {
 
-	// 无控制台时自己拉一个，保证画廊的输出能看到。
 	void AttachOrCreateConsole() {
 		if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
 			AllocConsole();
@@ -30,8 +37,7 @@ namespace {
 		(void)freopen_s(&err, "CONOUT$", "w", stderr);
 	}
 
-	// 镜像文件的流。故意做成进程级对象且不析构：
-	// 异步打印线程可能在 main 返回之后才写出最后一批，局部对象先析构就会写到悬垂指针上。
+	// 故意做成进程级对象且不析构：异步打印线程可能在 main 返回之后才写出最后一批。
 	std::ostream* MirrorLog() {
 		wchar_t path[MAX_PATH]{};
 		if (GetEnvironmentVariableW(L"FUSION_GALLERY_LOG", path, MAX_PATH) == 0) {
@@ -41,7 +47,6 @@ namespace {
 		return stream->is_open() ? stream : nullptr;
 	}
 
-	// 把 utils::console 的每次调用同时写到控制台和镜像文件。
 	struct LogSink {
 		std::ostream* mirror = nullptr;
 
@@ -54,6 +59,24 @@ namespace {
 		}
 	};
 
+	// 只用于日志：非 ASCII 字符统一折成 '?'，避免控制台代码页问题。
+	std::string Narrow(const wchar_t* text) {
+		std::string out;
+		for (const wchar_t* p = text; p && *p; ++p) {
+			out.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+		}
+		return out;
+	}
+
+	struct SelftestState {
+		bool enabled = false;
+		int step = 0;
+		int failures = 0;
+	};
+
+	SelftestState g_selftest;
+	constexpr UINT_PTR kSelftestTimer = 0x51;
+
 }
 
 int main() {
@@ -61,7 +84,66 @@ int main() {
 	utils::set_log_color_cout("");
 
 	const LogSink log{ MirrorLog() };
-	log("gallery: bootstrap ok\n");
-	log("gallery: controls=16 pages=16 stage={}\n", 1);
-	return 0;
+
+	wchar_t selftestFlag[8]{};
+	g_selftest.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_SELFTEST", selftestFlag, 8) != 0;
+
+	fusion::platform::UiWindowConfig config;
+	// 标题栏交给系统：三键由 DWM 绘制与处理，我们只负责内容区。
+	config.title = L"WinUI 3 Gallery Dev · Fusion UI";
+	config.logicalWidth = 1148;
+	config.logicalHeight = 695;
+	config.resizable = true;
+
+	fusion::platform::UiWindowHooks hooks;
+	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::DemoUiHost> {
+		return std::make_unique<gallery::GalleryHost>(std::move(graphics), std::move(callbacks));
+	};
+	hooks.onCreated = [&log](HWND hwnd) {
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		log("gallery: window ready selftest={} client={}x{} dpi={}\n",
+			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd));
+		if (g_selftest.enabled) {
+			SetTimer(hwnd, kSelftestTimer, 200, nullptr);
+		}
+	};
+	hooks.onMessage = [&log](HWND hwnd, UINT msg, WPARAM wParam, LPARAM) -> bool {
+		if (!g_selftest.enabled || msg != WM_TIMER || wParam != kSelftestTimer) {
+			return false;
+		}
+		auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get());
+		if (!gallery) {
+			return true;
+		}
+		const int index = g_selftest.step;
+		if (index >= gallery->PageCount()) {
+			log("gallery: selftest summary pages={} navItems={} failures={}\n",
+				gallery->PageCount(), gallery->NavItemCount(), g_selftest.failures);
+			log("gallery: selftest {}\n", g_selftest.failures == 0 ? "PASS" : "FAIL");
+			KillTimer(hwnd, kSelftestTimer);
+			// 不在消息回调里同步销毁窗口：投递 WM_CLOSE，让消息循环自己收尾。
+			PostMessageW(hwnd, WM_CLOSE, 0, 0);
+			return true;
+		}
+		gallery->ShowPage(index);
+		auto* sidebar = gallery->Sidebar();
+		const size_t widgets = gallery->PageComponentCount();
+		const bool ok = widgets >= 4
+			&& gallery->CurrentPage() == index
+			&& sidebar != nullptr
+			&& sidebar->Selected() == index;
+		if (!ok) {
+			++g_selftest.failures;
+		}
+		log("gallery: page={} label={} widgets={} ok={}\n",
+			index, Narrow(gallery->CurrentPageName()), widgets, ok);
+		++g_selftest.step;
+		return true;
+	};
+
+	const int code = fusion::platform::RunUiWindow(config, std::move(hooks));
+	log("gallery: loop exit code={}\n", code);
+	log("gallery: main returning\n");
+	return code;
 }

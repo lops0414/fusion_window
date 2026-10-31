@@ -1,0 +1,1249 @@
+﻿#pragma once
+
+// 组件基类：Property / 动画槽 / UIComponent 虚接口约定。
+// 任何新控件都应继承 UIComponent 并只依赖这个文件 + components/common.hpp。
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <coroutine>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <cwctype>
+#include <exception>
+#include <functional>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <ranges>
+#include <shared_mutex>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <windows.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <imm.h>
+#include <msctf.h>
+#include <uianimation.h>
+#include <windowsx.h>
+#include <wrl.h>
+
+namespace fusion::ui {
+
+
+	using Microsoft::WRL::ComPtr;
+
+
+	template <typename T>
+	class Generator {
+	public:
+		struct promise_type;
+		using handle_type = std::coroutine_handle<promise_type>;
+
+		struct promise_type {
+			T currentValue{};
+
+			auto get_return_object() {
+				return Generator(handle_type::from_promise(*this));
+			}
+
+			std::suspend_always initial_suspend() noexcept {
+				return {};
+			}
+
+			std::suspend_always final_suspend() noexcept {
+				return {};
+			}
+
+			std::suspend_always yield_value(T value) noexcept {
+				currentValue = std::move(value);
+				return {};
+			}
+
+			void return_void() noexcept {}
+
+			void unhandled_exception() {
+				std::terminate();
+			}
+		};
+
+		class iterator {
+		public:
+			iterator() = default;
+			explicit iterator(handle_type coroutine) : coroutine_(coroutine) {}
+
+			iterator& operator++() {
+				if (coroutine_) {
+					coroutine_.resume();
+					if (coroutine_.done()) {
+						coroutine_ = {};
+					}
+				}
+				return *this;
+			}
+
+			const T& operator*() const {
+				return coroutine_.promise().currentValue;
+			}
+
+			bool operator==(std::default_sentinel_t) const {
+				return !coroutine_;
+			}
+		private:
+			handle_type coroutine_{};
+		};
+
+		Generator() = default;
+		explicit Generator(handle_type coroutine) : coroutine_(coroutine) {}
+
+		Generator(Generator&& other) noexcept
+			: coroutine_(std::exchange(other.coroutine_, {})) {
+		}
+
+		Generator& operator=(Generator&& other) noexcept {
+			if (this != &other) {
+				if (coroutine_) {
+					coroutine_.destroy();
+				}
+				coroutine_ = std::exchange(other.coroutine_, {});
+			}
+			return *this;
+		}
+
+		~Generator() {
+			if (coroutine_) {
+				coroutine_.destroy();
+			}
+		}
+
+		iterator begin() {
+			if (!coroutine_) {
+				return iterator();
+			}
+			coroutine_.resume();
+			if (coroutine_.done()) {
+				return iterator();
+			}
+			return iterator(coroutine_);
+		}
+
+		std::default_sentinel_t end() const noexcept {
+			return {};
+		}
+
+		Generator(const Generator&) = delete;
+		Generator& operator=(const Generator&) = delete;
+
+	private:
+		handle_type coroutine_{};
+	};
+
+	struct GraphicsContext {
+		ComPtr<ID2D1Factory1> d2dFactory;
+		ComPtr<ID2D1Device> d2dDevice;
+		ComPtr<ID2D1DeviceContext> d2dContext;
+		ComPtr<IDWriteFactory> dwriteFactory;
+	};
+
+	struct HostCallbacks {
+		std::function<void(bool)> onGridChanged;
+		std::function<void(int)> onAimStyleChanged;
+		std::function<void(float)> onAimRadiusChanged;
+		std::function<void()> onResetCanvas;
+		std::function<void(bool)> onTextInputFocusChanged;
+	};
+
+	
+	inline std::atomic<int32_t> g_ImeCaretScreenX{ 0 };
+	inline std::atomic<int32_t> g_ImeCaretScreenY{ 0 };
+	inline std::atomic<int32_t> g_ImeCaretClientX{ 0 };
+	inline std::atomic<int32_t> g_ImeCaretClientY{ 0 };
+	inline std::atomic<int32_t> g_ImeCaretLineHeight{ 20 };
+	inline std::atomic<bool>    g_ImeCaretValid{ false };
+
+	struct SharedTextStoreChange {
+		LONG start = 0;
+		LONG oldEnd = 0;
+		LONG newEnd = 0;
+	};
+
+	inline std::atomic<bool> g_TextStoreCompositionActive{ false };
+	inline std::atomic<LONG> g_TextStoreCompositionStart{ 0 };
+	inline std::atomic<LONG> g_TextStoreCompositionEnd{ 0 };
+
+	struct KeyModifiers {
+		bool ctrl = false;
+		bool shift = false;
+		bool alt = false;
+	};
+
+	enum class HorizontalAlign {
+		Left,
+		Center,
+		Right,
+	};
+
+	enum class VerticalAlign {
+		Top,
+		Center,
+		Bottom,
+	};
+
+	enum class LayoutHorizontalAlign {
+		Stretch,
+		Left,
+		Center,
+		Right,
+	};
+
+	enum class LayoutVerticalAlign {
+		Stretch,
+		Top,
+		Center,
+		Bottom,
+	};
+
+	struct TextStyle {
+		std::wstring fontFamily = L"Segoe UI";
+		float fontSize = 13.0f;
+		DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+		DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL;
+		DWRITE_FONT_STRETCH stretch = DWRITE_FONT_STRETCH_NORMAL;
+		D2D1_COLOR_F color = D2D1::ColorF(0.09f, 0.09f, 0.11f, 1.0f);
+		bool underline = false;
+		bool strikethrough = false;
+		HorizontalAlign horizontalAlign = HorizontalAlign::Left;
+		VerticalAlign verticalAlign = VerticalAlign::Top;
+		std::wstring locale = L"en-us";
+	};
+
+	struct StyledTextRun {
+		std::wstring text;
+		TextStyle style{};
+	};
+
+	struct StyledTextRange {
+		size_t start = 0;
+		size_t length = 0;
+		TextStyle style{};
+	};
+
+	enum class CursorKind {
+		None,
+		Arrow,
+		Hand,
+		IBeam,
+	};
+
+	class UIAnimationSystem;
+
+	class UIAnimation {
+	public:
+		UIAnimation() = default;
+		explicit UIAnimation(float initialValue) : cachedValue_(initialValue) {}
+
+		void Attach(ComPtr<IUIAnimationVariable> variable) {
+			variable_ = std::move(variable);
+		}
+
+		void ObserveValue(float value) {
+			cachedValue_ = value;
+		}
+
+		float Value() const {
+			if (variable_) {
+				double value = 0.0;
+				if (SUCCEEDED(variable_->GetValue(&value))) {
+					return static_cast<float>(value);
+				}
+			}
+			return cachedValue_;
+		}
+
+		IUIAnimationVariable* Variable() const {
+			return variable_.Get();
+		}
+
+		bool IsAnimating() const {
+			if (!variable_) {
+				return false;
+			}
+			double finalValue = 0.0;
+			return SUCCEEDED(variable_->GetFinalValue(&finalValue)) && std::fabs(static_cast<double>(Value()) - finalValue) > 1e-4;
+		}
+
+	private:
+		ComPtr<IUIAnimationVariable> variable_;
+		float cachedValue_ = 0.0f;
+	};
+
+	class UIAnimationSystem {
+	public:
+		void Initialize() {
+			if (initialized_) {
+				return;
+			}
+			initialized_ = true;
+			const HRESULT initHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+			coInitialized_ = SUCCEEDED(initHr);
+			if (FAILED(CoCreateInstance(CLSID_UIAnimationManager, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manager_)))) {
+				return;
+			}
+			CoCreateInstance(CLSID_UIAnimationTransitionLibrary, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&library_));
+		}
+
+		~UIAnimationSystem() {
+			if (coInitialized_) {
+				CoUninitialize();
+			}
+		}
+
+		void Attach(UIAnimation& animation, float initialValue) {
+			animation.ObserveValue(initialValue);
+			if (!manager_) {
+				return;
+			}
+			if (animation.Variable()) {
+				return;
+			}
+			ComPtr<IUIAnimationVariable> variable;
+			if (SUCCEEDED(manager_->CreateAnimationVariable(initialValue, &variable)) && variable) {
+				animation.Attach(std::move(variable));
+			}
+		}
+
+		void Animate(UIAnimation& animation, float target, double duration = 0.16, double accel = 0.3, double decel = 0.3) {
+			animation.ObserveValue(target);
+			if (!manager_ || !library_ || !animation.Variable()) {
+				return;
+			}
+			double current = 0.0;
+			if (FAILED(animation.Variable()->GetValue(&current)) || std::fabs(current - static_cast<double>(target)) < 1e-4) {
+				return;
+			}
+			ComPtr<IUIAnimationStoryboard> storyboard;
+			ComPtr<IUIAnimationTransition> transition;
+			if (FAILED(manager_->CreateStoryboard(&storyboard)) || !storyboard) {
+				return;
+			}
+			if (FAILED(library_->CreateAccelerateDecelerateTransition(duration, target, accel, decel, &transition)) || !transition) {
+				return;
+			}
+			storyboard->AddTransition(animation.Variable(), transition.Get());
+			storyboard->Schedule(NowSeconds());
+		}
+
+		void AnimateLinear(UIAnimation& animation, float target, double duration = 0.16) {
+			animation.ObserveValue(target);
+			if (!manager_ || !library_ || !animation.Variable()) {
+				return;
+			}
+			double current = 0.0;
+			if (FAILED(animation.Variable()->GetValue(&current)) || std::fabs(current - static_cast<double>(target)) < 1e-4) {
+				return;
+			}
+			ComPtr<IUIAnimationStoryboard> storyboard;
+			ComPtr<IUIAnimationTransition> transition;
+			if (FAILED(manager_->CreateStoryboard(&storyboard)) || !storyboard) {
+				return;
+			}
+			if (FAILED(library_->CreateLinearTransition(duration, target, &transition)) || !transition) {
+				return;
+			}
+			storyboard->AddTransition(animation.Variable(), transition.Get());
+			storyboard->Schedule(NowSeconds());
+		}
+
+		void Update() {
+			if (manager_) {
+				manager_->Update(NowSeconds());
+			}
+		}
+
+		bool HasRunningAnimations() const {
+			if (!manager_) {
+				return false;
+			}
+			UI_ANIMATION_MANAGER_STATUS status = UI_ANIMATION_MANAGER_IDLE;
+			return SUCCEEDED(manager_->GetStatus(&status)) && status != UI_ANIMATION_MANAGER_IDLE;
+		}
+
+	private:
+		static UI_ANIMATION_SECONDS NowSeconds() {
+			using clock = std::chrono::steady_clock;
+			return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+		}
+
+		bool initialized_ = false;
+		bool coInitialized_ = false;
+		ComPtr<IUIAnimationManager> manager_;
+		ComPtr<IUIAnimationTransitionLibrary> library_;
+	};
+
+	class PropertyCallback {
+	public:
+		static constexpr size_t InlineBytes = sizeof(void*) * 4;
+
+		PropertyCallback() = default;
+		PropertyCallback(std::nullptr_t) {}
+		PropertyCallback(const PropertyCallback&) = delete;
+		PropertyCallback& operator=(const PropertyCallback&) = delete;
+
+		PropertyCallback(PropertyCallback&& other) noexcept {
+			MoveFrom(std::move(other));
+		}
+
+		PropertyCallback& operator=(PropertyCallback&& other) noexcept {
+			if (this != &other) {
+				Reset();
+				MoveFrom(std::move(other));
+			}
+			return *this;
+		}
+
+		~PropertyCallback() {
+			Reset();
+		}
+
+		template <typename Callback>
+			requires (std::is_invocable_r_v<void, std::decay_t<Callback>&> && sizeof(std::decay_t<Callback>) <= InlineBytes && alignof(std::decay_t<Callback>) <= alignof(std::max_align_t))
+		PropertyCallback(Callback&& callback) {
+			Emplace(std::forward<Callback>(callback));
+		}
+
+		explicit operator bool() const {
+			return invoke_ != nullptr;
+		}
+
+		void operator()() {
+			if (invoke_) {
+				invoke_(storage_);
+			}
+		}
+
+		template <typename Owner>
+		static PropertyCallback Bind(Owner* owner, void (Owner::*method)()) {
+			return PropertyCallback([owner, method]() {
+				(owner->*method)();
+			});
+		}
+
+	private:
+		template <typename Callback>
+		void Emplace(Callback&& callback) {
+			using Stored = std::decay_t<Callback>;
+			new (storage_) Stored(std::forward<Callback>(callback));
+			invoke_ = [](void* storage) {
+				(*static_cast<Stored*>(storage))();
+			};
+			destroy_ = [](void* storage) {
+				static_cast<Stored*>(storage)->~Stored();
+			};
+			move_ = [](void* source, void* destination) {
+				new (destination) Stored(std::move(*static_cast<Stored*>(source)));
+				static_cast<Stored*>(source)->~Stored();
+			};
+		}
+
+		void MoveFrom(PropertyCallback&& other) {
+			if (!other.invoke_) {
+				return;
+			}
+			other.move_(other.storage_, storage_);
+			invoke_ = other.invoke_;
+			destroy_ = other.destroy_;
+			move_ = other.move_;
+			other.invoke_ = nullptr;
+			other.destroy_ = nullptr;
+			other.move_ = nullptr;
+		}
+
+		void Reset() {
+			if (destroy_) {
+				destroy_(storage_);
+			}
+			invoke_ = nullptr;
+			destroy_ = nullptr;
+			move_ = nullptr;
+		}
+
+		alignas(std::max_align_t) unsigned char storage_[InlineBytes]{};
+		void (*invoke_)(void*) = nullptr;
+		void (*destroy_)(void*) = nullptr;
+		void (*move_)(void*, void*) = nullptr;
+	};
+
+	struct PropertyCallbackToken {
+		uint32_t id = 0;
+
+		explicit operator bool() const {
+			return id != 0;
+		}
+	};
+
+	inline bool ColorEqualValue(const D2D1_COLOR_F& lhs, const D2D1_COLOR_F& rhs) {
+		return std::fabs(lhs.r - rhs.r) <= 0.001f
+			&& std::fabs(lhs.g - rhs.g) <= 0.001f
+			&& std::fabs(lhs.b - rhs.b) <= 0.001f
+			&& std::fabs(lhs.a - rhs.a) <= 0.001f;
+	}
+
+	inline bool TextStyleEqualValue(const TextStyle& lhs, const TextStyle& rhs) {
+		return lhs.fontFamily == rhs.fontFamily
+			&& std::fabs(lhs.fontSize - rhs.fontSize) <= 0.01f
+			&& lhs.weight == rhs.weight
+			&& lhs.style == rhs.style
+			&& lhs.stretch == rhs.stretch
+			&& ColorEqualValue(lhs.color, rhs.color)
+			&& lhs.underline == rhs.underline
+			&& lhs.strikethrough == rhs.strikethrough
+			&& lhs.horizontalAlign == rhs.horizontalAlign
+			&& lhs.verticalAlign == rhs.verticalAlign
+			&& lhs.locale == rhs.locale;
+	}
+
+	inline bool StyledRangesEqualValue(std::span<const StyledTextRange> lhs, std::span<const StyledTextRange> rhs) {
+		if (lhs.size() != rhs.size()) {
+			return false;
+		}
+		for (size_t index = 0; index < lhs.size(); ++index) {
+			if (lhs[index].start != rhs[index].start
+				|| lhs[index].length != rhs[index].length
+				|| !TextStyleEqualValue(lhs[index].style, rhs[index].style)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	inline bool RectEqualValue(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) {
+		return std::fabs(lhs.left - rhs.left) <= 0.01f
+			&& std::fabs(lhs.top - rhs.top) <= 0.01f
+			&& std::fabs(lhs.right - rhs.right) <= 0.01f
+			&& std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
+	}
+
+	struct ColorEqualComparator {
+		bool operator()(const D2D1_COLOR_F& lhs, const D2D1_COLOR_F& rhs) const {
+			return ColorEqualValue(lhs, rhs);
+		}
+	};
+
+	struct TextStyleEqualComparator {
+		bool operator()(const TextStyle& lhs, const TextStyle& rhs) const {
+			return TextStyleEqualValue(lhs, rhs);
+		}
+	};
+
+	struct StyledRangesEqualComparator {
+		bool operator()(const std::vector<StyledTextRange>& lhs, const std::vector<StyledTextRange>& rhs) const {
+			return StyledRangesEqualValue(lhs, rhs);
+		}
+	};
+
+	struct RectEqualComparator {
+		bool operator()(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {
+			return RectEqualValue(lhs, rhs);
+		}
+	};
+
+	template <typename T, typename Equal = std::equal_to<>>
+	class Property {
+	public:
+		Property() = default;
+		explicit Property(T initialValue)
+			: value_(std::move(initialValue)) {
+		}
+
+		template <typename Callback>
+			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
+		Property(T initialValue, Callback&& onDirty, Equal equal = Equal{})
+			: value_(std::move(initialValue)), equal_(std::move(equal)) {
+			AddOnDirty(std::forward<Callback>(onDirty));
+		}
+
+		Property(const Property&) = delete;
+		Property& operator=(const Property&) = delete;
+		Property(Property&&) = delete;
+		Property& operator=(Property&&) = delete;
+
+		const T& Get() const {
+			return value_;
+		}
+
+		T& ValueRef() {
+			return value_;
+		}
+
+		const T& ValueRef() const {
+			return value_;
+		}
+
+		operator const T&() const {
+			return value_;
+		}
+
+		const T* operator->() const {
+			return &value_;
+		}
+
+		T* operator->() {
+			return &value_;
+		}
+
+		Property& operator=(const T& value) {
+			Assign(value);
+			return *this;
+		}
+
+		Property& operator=(T&& value) {
+			Assign(std::move(value));
+			return *this;
+		}
+
+		template <typename Mutator>
+		decltype(auto) Mutate(Mutator&& mutator) {
+			T previous = value_;
+			if constexpr (std::is_void_v<std::invoke_result_t<Mutator, T&>>) {
+				mutator(value_);
+				if (!equal_(previous, value_)) {
+					NotifyDirty();
+				}
+				return;
+			}
+			else {
+				auto result = mutator(value_);
+				if (!equal_(previous, value_)) {
+					NotifyDirty();
+				}
+				return result;
+			}
+		}
+
+		template <typename Callback>
+			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
+		PropertyCallbackToken BindOnDirty(Callback&& onDirty) {
+			ClearCallbacks();
+			return AddOnDirty(std::forward<Callback>(onDirty));
+		}
+
+		template <typename Callback>
+			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
+		PropertyCallbackToken AddOnDirty(Callback&& onDirty) {
+			PropertyCallback callback(std::forward<Callback>(onDirty));
+			if (!callback) {
+				return {};
+			}
+			PropertyCallbackToken token{ nextCallbackId_++ };
+			if (!primaryCallback_) {
+				primaryCallback_ = std::move(callback);
+				primaryCallbackId_ = token.id;
+				return token;
+			}
+			auto node = std::make_unique<CallbackNode>();
+			node->token = token;
+			node->callback = std::move(callback);
+			node->next = std::move(extraCallbacks_);
+			extraCallbacks_ = std::move(node);
+			return token;
+		}
+
+		bool RemoveOnDirty(PropertyCallbackToken token) {
+			if (!token) {
+				return false;
+			}
+			if (primaryCallbackId_ == token.id) {
+				primaryCallback_ = {};
+				primaryCallbackId_ = 0;
+				if (extraCallbacks_) {
+					primaryCallback_ = std::move(extraCallbacks_->callback);
+					primaryCallbackId_ = extraCallbacks_->token.id;
+					extraCallbacks_ = std::move(extraCallbacks_->next);
+				}
+				return true;
+			}
+			auto* link = &extraCallbacks_;
+			while (*link) {
+				if ((*link)->token.id == token.id) {
+					*link = std::move((*link)->next);
+					return true;
+				}
+				link = &((*link)->next);
+			}
+			return false;
+		}
+
+		void UseEqualComparator(Equal equal) {
+			equal_ = std::move(equal);
+		}
+
+		void Touch() {
+			NotifyDirty();
+		}
+
+	private:
+		struct CallbackNode {
+			PropertyCallbackToken token{};
+			PropertyCallback callback{};
+			std::unique_ptr<CallbackNode> next{};
+		};
+
+		void NotifyDirty() {
+			if (primaryCallback_) {
+				primaryCallback_();
+			}
+			for (auto* node = extraCallbacks_.get(); node; node = node->next.get()) {
+				if (node->callback) {
+					node->callback();
+				}
+			}
+		}
+
+		void ClearCallbacks() {
+			primaryCallback_ = {};
+			primaryCallbackId_ = 0;
+			extraCallbacks_.reset();
+		}
+
+		template <typename Value>
+		void Assign(Value&& value) {
+			if (equal_(value_, value)) {
+				return;
+			}
+			value_ = std::forward<Value>(value);
+			NotifyDirty();
+		}
+
+		T value_{};
+		PropertyCallback primaryCallback_{};
+		uint32_t primaryCallbackId_ = 0;
+		uint32_t nextCallbackId_ = 1;
+		std::unique_ptr<CallbackNode> extraCallbacks_{};
+		Equal equal_{};
+	};
+
+	using RectProperty = Property<D2D1_RECT_F, RectEqualComparator>;
+	using ColorProperty = Property<D2D1_COLOR_F, ColorEqualComparator>;
+	using TextStyleProperty = Property<TextStyle, TextStyleEqualComparator>;
+	using StyledRangesProperty = Property<std::vector<StyledTextRange>, StyledRangesEqualComparator>;
+
+	template <typename Callback>
+	inline ColorProperty MakeColorProperty(const D2D1_COLOR_F& initialValue, Callback&& onDirty) {
+		return ColorProperty(initialValue, std::forward<Callback>(onDirty), ColorEqualComparator{});
+	}
+
+	template <typename Callback>
+	inline TextStyleProperty MakeTextStyleProperty(const TextStyle& initialValue, Callback&& onDirty) {
+		return TextStyleProperty(initialValue, std::forward<Callback>(onDirty), TextStyleEqualComparator{});
+	}
+
+	template <typename Callback>
+	inline StyledRangesProperty MakeStyledRangesProperty(std::vector<StyledTextRange> initialValue, Callback&& onDirty) {
+		return StyledRangesProperty(std::move(initialValue), std::forward<Callback>(onDirty), StyledRangesEqualComparator{});
+	}
+
+	class UIComponent {
+	public:
+		UIComponent()
+			: boundsProperty_(D2D1::RectF(), PropertyCallback::Bind(this, &UIComponent::OnBoundsPropertyChanged), RectEqualComparator{}),
+			zIndex_(0, PropertyCallback::Bind(this, &UIComponent::MarkGeometryChanged)),
+			visible_(true, PropertyCallback::Bind(this, &UIComponent::OnVisiblePropertyChanged)),
+			enabled_(true, PropertyCallback::Bind(this, &UIComponent::MarkContentChanged)),
+			x_(0.0f, PropertyCallback::Bind(this, &UIComponent::OnPositionPropertyChanged)),
+			y_(0.0f, PropertyCallback::Bind(this, &UIComponent::OnPositionPropertyChanged)),
+			parent_(nullptr, PropertyCallback::Bind(this, &UIComponent::OnParentPropertyChanged)),
+			layoutHorizontalAlign_(LayoutHorizontalAlign::Stretch, PropertyCallback::Bind(this, &UIComponent::MarkGeometryChanged)),
+			layoutVerticalAlign_(LayoutVerticalAlign::Stretch, PropertyCallback::Bind(this, &UIComponent::MarkGeometryChanged)),
+			hovered_(false, PropertyCallback::Bind(this, &UIComponent::MarkCacheDirty)),
+			pressed_(false, PropertyCallback::Bind(this, &UIComponent::MarkCacheDirty)),
+			focused_(false, PropertyCallback::Bind(this, &UIComponent::MarkCacheDirty)),
+			bounds(boundsProperty_),
+			zIndex(zIndex_),
+			visible(visible_),
+			enabled(enabled_),
+			x(x_),
+			y(y_),
+			parent(parent_),
+			layoutHorizontalAlign(layoutHorizontalAlign_),
+			layoutVerticalAlign(layoutVerticalAlign_),
+			bounds_(boundsProperty_.ValueRef()) {
+		}
+
+		virtual ~UIComponent() = default;
+
+		void AttachAnimationSystem(UIAnimationSystem* animator) {
+			animator_ = animator;
+			if (!animator_) {
+				return;
+			}
+			animator_->Attach(hoverAnimation_, hovered_ ? 1.0f : 0.0f);
+			animator_->Attach(pressAnimation_, pressed_ ? 1.0f : 0.0f);
+			animator_->Attach(focusAnimation_, focused_ ? 1.0f : 0.0f);
+			for (auto& [_, animation] : customAnimations_) {
+				animator_->Attach(animation, animation.Value());
+			}
+			OnAttachAnimations();
+		}
+
+		const D2D1_RECT_F& Bounds() const {
+			return bounds_;
+		}
+
+		float X() const {
+			return x_;
+		}
+
+		float Y() const {
+			return y_;
+		}
+
+		UIComponent* Parent() const {
+			return parent_;
+		}
+
+		LayoutHorizontalAlign HorizontalLayoutAlign() const {
+			return layoutHorizontalAlign_;
+		}
+
+		LayoutVerticalAlign VerticalLayoutAlign() const {
+			return layoutVerticalAlign_;
+		}
+
+		bool IsLayoutManaged() const {
+			return layoutManaged_;
+		}
+
+		void SetLayoutManaged(bool managed) {
+			layoutManaged_ = managed;
+		}
+
+		void SetLayoutManagedBounds(const D2D1_RECT_F& bounds) {
+			layoutManaged_ = true;
+			if (RectEqualValue(bounds_, bounds)) {
+				positionSyncGuard_ = true;
+				x_.ValueRef() = bounds.left;
+				y_.ValueRef() = bounds.top;
+				positionSyncGuard_ = false;
+				return;
+			}
+			boundsProperty_ = bounds;
+		}
+
+		int ZIndex() const {
+			return zIndex_;
+		}
+
+		bool Visible() const {
+			return visible_;
+		}
+
+		bool Enabled() const {
+			return enabled_;
+		}
+
+		bool Focused() const {
+			return focused_;
+		}
+
+		virtual bool IsDynamic() const {
+			return false;
+		}
+
+		virtual bool IsFocusable() const {
+			return false;
+		}
+
+		virtual bool WantsFrameTick() const {
+			return IsAnimating();
+		}
+
+		bool CanFocus() const {
+			return visible_ && enabled_ && IsFocusable();
+		}
+
+		virtual CursorKind Cursor() const {
+			return IsFocusable() ? CursorKind::Hand : CursorKind::Arrow;
+		}
+
+		virtual CursorKind CursorAt(D2D1_POINT_2F point) const {
+			(void)point;
+			return Cursor();
+		}
+
+		virtual void Render(ID2D1DeviceContext* context) = 0;
+
+		virtual bool SupportsCachedRendering() const {
+			return true;
+		}
+
+		bool NeedsRedraw() const {
+			return dirty_ || cacheDirty_;
+		}
+
+		void MarkDirty() {
+			dirty_ = true;
+		}
+
+		void MarkContentChanged() {
+			contentChanged_ = true;
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		void ClearRenderCache() {
+			renderCache_.Reset();
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		bool NeedsCacheRefresh() const {
+			return cacheDirty_ || !renderCache_;
+		}
+
+		bool RenderCached(ID2D1DeviceContext* context) {
+			if (!context || !visible_) {
+				return false;
+			}
+			bool rebuilt = false;
+			if (!SupportsCachedRendering()) {
+				const bool rebuilt = cacheDirty_ || !renderCache_;
+				Render(context);
+				dirty_ = false;
+				cacheDirty_ = false;
+				ResetContentChanged();
+				return rebuilt;
+			}
+			const bool animationOnly = IsOnlyAnimating();
+			if (WantsFrameTick()) {
+				Render(context);
+				dirty_ = false;
+				return rebuilt;
+			}
+			if (NeedsCacheRefresh()) {
+				if (!animationOnly) {
+					RebuildRenderCache(context);
+					rebuilt = true;
+				}
+			}
+			if (animationOnly || !renderCache_) {
+				Render(context);
+				dirty_ = false;
+				return rebuilt;
+			}
+			if (renderCache_) {
+				context->DrawImage(renderCache_.Get());
+			}
+			dirty_ = false;
+			return rebuilt;
+		}
+
+		virtual void OnHover(bool hovered) {
+			hovered_ = hovered;
+			Animate(hoverAnimation_, hovered_ ? 1.0f : 0.0f);
+		}
+
+		virtual void OnFocus(bool focused) {
+			focused_ = focused;
+			Animate(focusAnimation_, focused_ ? 1.0f : 0.0f);
+		}
+
+		virtual void OnPointerDown(D2D1_POINT_2F) {
+			pressed_ = true;
+			Animate(pressAnimation_, 1.0f);
+		}
+
+		virtual void OnPointerUp(D2D1_POINT_2F) {
+			pressed_ = false;
+			Animate(pressAnimation_, 0.0f);
+		}
+
+		virtual void OnPointerMove(D2D1_POINT_2F) {}
+		virtual bool OnMouseWheel(int, D2D1_POINT_2F) { return false; }
+		virtual void OnKeyDown(WPARAM, const KeyModifiers&) {}
+		virtual void OnChar(wchar_t) {}
+		virtual void OnImeStart(HWND) {}
+		virtual void OnImeComposition(HWND, LPARAM) {}
+		virtual void OnImeEnd(HWND) {}
+		virtual void RefreshImeWindowPosition(HWND) {}
+
+		virtual bool HasOpenPopup() const {
+			return false;
+		}
+
+		virtual bool CapturePointerOutsidePopup() const {
+			return false;
+		}
+
+		virtual bool PopupHitTest(D2D1_POINT_2F point) const {
+			return HasOpenPopup() && PointInRect(bounds_, point);
+		}
+
+		virtual bool HitTest(ID2D1Factory1* factory, D2D1_POINT_2F point) const {
+			if (!visible_ || !enabled_) {
+				return false;
+			}
+			if (!PointInRect(bounds_, point)) {
+				return false;
+			}
+			if (!factory) {
+				return true;
+			}
+			ComPtr<ID2D1Geometry> geometry;
+			if (FAILED(CreateHitGeometry(factory, &geometry)) || !geometry) {
+				return true;
+			}
+			BOOL contains = FALSE;
+			if (FAILED(geometry->FillContainsPoint(point, nullptr, D2D1_DEFAULT_FLATTENING_TOLERANCE, &contains))) {
+				return true;
+			}
+			return contains == TRUE;
+		}
+
+		static bool PointInRect(const D2D1_RECT_F& rect, D2D1_POINT_2F point) {
+			return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+		}
+
+		void RegisterAnimationSlot(std::wstring key, float initialValue = 0.0f) {
+			auto [it, inserted] = customAnimations_.try_emplace(std::move(key), UIAnimation(initialValue));
+			if (!inserted) {
+				it->second.ObserveValue(initialValue);
+			}
+			if (animator_) {
+				animator_->Attach(it->second, it->second.Value());
+			}
+			MarkCacheDirty();
+		}
+
+		void AnimateSlot(std::wstring_view key, float target, double duration = 0.16, double accel = 0.3, double decel = 0.3) {
+			auto animation = customAnimations_.find(std::wstring(key));
+			if (animation == customAnimations_.end()) {
+				RegisterAnimationSlot(std::wstring(key), target);
+				animation = customAnimations_.find(std::wstring(key));
+			}
+			Animate(animation->second, target, duration, accel, decel);
+		}
+
+		void AnimateSlotLinear(std::wstring_view key, float target, double duration = 0.16) {
+			auto animation = customAnimations_.find(std::wstring(key));
+			if (animation == customAnimations_.end()) {
+				RegisterAnimationSlot(std::wstring(key), target);
+				animation = customAnimations_.find(std::wstring(key));
+			}
+			AnimateLinear(animation->second, target, duration);
+		}
+
+		float AnimationSlotValue(std::wstring_view key, float fallback = 0.0f) const {
+			auto animation = customAnimations_.find(std::wstring(key));
+			return animation == customAnimations_.end() ? fallback : animation->second.Value();
+		}
+
+	protected:
+		virtual void OnAttachAnimations() {}
+
+		void MarkGeometryChanged() {
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		void MarkCacheDirty() {
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		template <typename T>
+		bool AssignAndDirty(T& slot, const T& value) const {
+			if (slot == value) {
+				return false;
+			}
+			slot = value;
+			const_cast<UIComponent*>(this)->MarkCacheDirty();
+			return true;
+		}
+
+		virtual bool IsOnlyAnimating() const {
+			return IsAnimating() && !contentChanged_;
+		}
+
+		void ResetContentChanged() {
+			contentChanged_ = false;
+		}
+
+		void Animate(UIAnimation& animation, float target, double duration = 0.16, double accel = 0.3, double decel = 0.3) {
+			if (!ShouldAnimate(animation, target)) {
+				return;
+			}
+			MarkCacheDirty();
+			if (animator_) {
+				animator_->Animate(animation, target, duration, accel, decel);
+			}
+			else {
+				animation.ObserveValue(target);
+			}
+		}
+
+		void AnimateLinear(UIAnimation& animation, float target, double duration = 0.16) {
+			if (!ShouldAnimate(animation, target)) {
+				return;
+			}
+			MarkCacheDirty();
+			if (animator_) {
+				animator_->AnimateLinear(animation, target, duration);
+			}
+			else {
+				animation.ObserveValue(target);
+			}
+		}
+
+		float HoverProgress() const {
+			return hoverAnimation_.Value();
+		}
+
+		float PressProgress() const {
+			return pressAnimation_.Value();
+		}
+
+		float FocusProgress() const {
+			return focusAnimation_.Value();
+		}
+
+		bool HasRunningOwnAnimations() const {
+			if (hoverAnimation_.IsAnimating() || pressAnimation_.IsAnimating() || focusAnimation_.IsAnimating()) {
+				return true;
+			}
+			for (const auto& [_, animation] : customAnimations_) {
+				if (animation.IsAnimating()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		virtual bool IsAnimating() const {
+			return HasRunningOwnAnimations();
+		}
+
+		virtual HRESULT CreateHitGeometry(ID2D1Factory1* factory, ID2D1Geometry** geometry) const {
+			if (!factory || !geometry) {
+				return E_INVALIDARG;
+			}
+			return factory->CreateRectangleGeometry(bounds_, reinterpret_cast<ID2D1RectangleGeometry**>(geometry));
+		}
+
+	public:
+		RectProperty& bounds;
+		Property<int>& zIndex;
+		Property<bool>& visible;
+		Property<bool>& enabled;
+		Property<float>& x;
+		Property<float>& y;
+		Property<UIComponent*>& parent;
+		Property<LayoutHorizontalAlign>& layoutHorizontalAlign;
+		Property<LayoutVerticalAlign>& layoutVerticalAlign;
+
+	protected:
+		D2D1_RECT_F& bounds_;
+		RectProperty boundsProperty_;
+		Property<float> x_;
+		Property<float> y_;
+		Property<UIComponent*> parent_;
+		Property<LayoutHorizontalAlign> layoutHorizontalAlign_;
+		Property<LayoutVerticalAlign> layoutVerticalAlign_;
+		bool positionSyncGuard_ = false;
+		bool layoutManaged_ = false;
+
+		void OnBoundsPropertyChanged() {
+			if (!positionSyncGuard_) {
+				positionSyncGuard_ = true;
+				x_.ValueRef() = bounds_.left;
+				y_.ValueRef() = bounds_.top;
+				positionSyncGuard_ = false;
+			}
+			MarkGeometryChanged();
+		}
+
+		void OnPositionPropertyChanged() {
+			if (positionSyncGuard_ || layoutManaged_) {
+				MarkGeometryChanged();
+				return;
+			}
+			const float width = bounds_.right - bounds_.left;
+			const float height = bounds_.bottom - bounds_.top;
+			positionSyncGuard_ = true;
+			boundsProperty_ = D2D1::RectF(x_, y_, x_ + width, y_ + height);
+			positionSyncGuard_ = false;
+		}
+
+		void OnParentPropertyChanged() {
+			MarkGeometryChanged();
+		}
+
+		void OnVisiblePropertyChanged() {
+			if (!visible_) {
+				hovered_ = false;
+				pressed_ = false;
+				focused_ = false;
+				Animate(hoverAnimation_, 0.0f, 0.10);
+				Animate(pressAnimation_, 0.0f, 0.10);
+				Animate(focusAnimation_, 0.0f, 0.10);
+			}
+			MarkContentChanged();
+		}
+
+		Property<int> zIndex_;
+		Property<bool> visible_;
+		Property<bool> enabled_;
+		Property<bool> hovered_;
+		Property<bool> pressed_;
+		Property<bool> focused_;
+		UIAnimationSystem* animator_ = nullptr;
+		UIAnimation hoverAnimation_{};
+		UIAnimation pressAnimation_{};
+		UIAnimation focusAnimation_{};
+		std::unordered_map<std::wstring, UIAnimation> customAnimations_;
+		bool dirty_ = true;
+		bool cacheDirty_ = true;
+		bool contentChanged_ = true;
+		ComPtr<ID2D1CommandList> renderCache_;
+
+	private:
+		static bool ShouldAnimate(const UIAnimation& animation, float target) {
+			double finalValue = 0.0;
+			if (animation.Variable() && SUCCEEDED(animation.Variable()->GetFinalValue(&finalValue))) {
+				return std::fabs(finalValue - static_cast<double>(target)) > 1e-4;
+			}
+			return std::fabs(static_cast<double>(animation.Value()) - static_cast<double>(target)) > 1e-4;
+		}
+
+	private:
+		void RebuildRenderCache(ID2D1DeviceContext* context) {
+			ComPtr<ID2D1Image> previousTarget;
+			context->GetTarget(&previousTarget);
+			renderCache_.Reset();
+			context->CreateCommandList(&renderCache_);
+			if (!renderCache_) {
+				return;
+			}
+			context->SetTarget(renderCache_.Get());
+			Render(context);
+			context->SetTarget(previousTarget.Get());
+			renderCache_->Close();
+			cacheDirty_ = false;
+			ResetContentChanged();
+			dirty_ = false;
+		}
+	};
+
+
+} // namespace fusion::ui

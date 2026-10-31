@@ -37,7 +37,12 @@ target_link_libraries(fusion_window PRIVATE fusion_ui)
 # ==================== 控件画廊（仿 WinUI Gallery） ====================
 add_executable(ui_gallery WIN32
     gallery/main.cpp
+    gallery/winui_gallery_view.hpp
+		gallery/winui_icons.hpp
+		gallery/gallery_scene.hpp
+    platform/ui_window.hpp
     ui/native_ui.hpp
+    utils/console.hpp
 )
 target_link_libraries(ui_gallery PRIVATE fusion_ui)
 target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")

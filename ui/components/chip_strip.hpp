@@ -1,0 +1,264 @@
+﻿#pragma once
+
+// ChipStrip：横向胶囊标签串。
+
+#include "ui/components/list_box.hpp"
+
+namespace fusion::ui {
+	namespace detail {
+
+		class ChipStrip final : public UIComponent {
+		public:
+			ChipStrip(std::wstring label,
+				ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format,
+				ComPtr<IDWriteTextFormat> captionFormat,
+				const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor,
+				std::vector<std::wstring> items)
+				: label_(std::move(label)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), captionFormat_(std::move(captionFormat)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), labelStyle_(MakeTextStyleProperty(CaptureTextStyle(captionFormat_.Get(), textColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })), itemStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { itemStyleOverride_ = true; MarkContentChanged(); })), items_(std::move(items)) {
+			}
+
+			bool IsDynamic() const override { return true; }
+			bool IsFocusable() const override { return true; }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || embeddedBar_.IsAnimating(); }
+			bool WantsFrameTick() const override {
+				return IsAnimating() || ScrollRevealActive() || ScrollBarOpacity() > 0.01f || scrollBarHovered_ || draggingScroll_;
+			}
+
+			void OnAttachAnimations() override {
+				RegisterAnimationSlot(L"scrollbarVisibility", 0.0f);
+				embeddedBar_.AttachAnimationSystem(animator_);
+			}
+
+			void Render(ID2D1DeviceContext* context) override {
+				DrawStyledText(context, dwriteFactory_.Get(), captionFormat_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, labelStyleOverride_ ? labelStyle_->color : textColor_), label_, D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + 18.0f), labelStyleOverride_ ? &labelStyle_.Get() : nullptr);
+				UpdateScrollBarAnimation(ShouldRevealScrollBar());
+				const bool showScroll = NeedsScrollBar();
+				const bool renderScroll = showScroll || ScrollBarOpacity() > 0.01f;
+				D2D1_RECT_F viewport = D2D1::RectF(bounds_.left, bounds_.top + 22.0f, bounds_.right, bounds_.bottom);
+				D2D1_RECT_F contentViewport = viewport;
+				if (renderScroll) {
+					contentViewport.bottom -= kScrollGutter;
+				}
+				context->FillRoundedRectangle(D2D1::RoundedRect(viewport, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				context->DrawRoundedRectangle(D2D1::RoundedRect(viewport, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.45f + 0.45f * FocusProgress()), 1.0f + FocusProgress());
+				context->PushAxisAlignedClip(D2D1::RectF(contentViewport.left + 8.0f, contentViewport.top + 8.0f, contentViewport.right - 8.0f, contentViewport.bottom - 8.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				float x = contentViewport.left + 12.0f - scrollOffset_;
+				const float laneHeight = (std::max)(1.0f, contentViewport.bottom - contentViewport.top);
+				for (size_t index = 0; index < items_.size(); ++index) {
+					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
+					const float pillWidth = (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f);
+					const float pillHeight = (std::min)(laneHeight - 18.0f, (std::max)(24.0f, metrics.height + 10.0f));
+					const float pillTop = contentViewport.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
+					const D2D1_RECT_F pill = D2D1::RectF(x, pillTop, x + pillWidth, pillTop + pillHeight);
+					const float textTop = pill.top + (std::max)(0.0f, std::floor(((pill.bottom - pill.top) - (std::max)(metrics.height, detail::kLineHeight)) * 0.5f));
+					const D2D1_RECT_F textRect = D2D1::RectF(pill.left + 14.0f, textTop, pill.right - 14.0f, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f);
+					context->FillRoundedRectangle(D2D1::RoundedRect(pill, 999.0f, 999.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, index == selectedIndex_ ? 0.18f : 0.08f));
+					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, itemStyleOverride_ ? itemStyle_->color : textColor_), items_[index], textRect, itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
+					x += pillWidth + 12.0f;
+				}
+				context->PopAxisAlignedClip();
+				if (renderScroll) {
+					const auto state = MakeScrollState();
+					const float ext = state.contentExtent > 0.01f ? state.contentExtent : 1.0f;
+					const float vp = state.viewport.right - state.viewport.left;
+					embeddedBar_.bounds = state.viewport;
+					embeddedBar_.SetPageSize((std::clamp)(vp / ext, 0.05f, 1.0f));
+					embeddedBar_.SetInset(state.inset);
+					embeddedBar_.SetEdgePadding(state.edgePadding);
+					embeddedBar_.SetVisibilityOpacity(ScrollBarOpacity());
+					embeddedBar_.SetExternalState(state.hovered, state.dragging);
+					embeddedBar_.ApplyExternalValue(state.MaxOffset() > 0.01f ? state.offset / state.MaxOffset() : 0.0f);
+					embeddedBar_.Render(context);
+				}
+			}
+
+			void OnPointerDown(D2D1_POINT_2F point) override {
+				UIComponent::OnPointerDown(point);
+				if (NeedsScrollBar() && MakeScrollState().HitThumb(point)) {
+					draggingScroll_ = true;
+					AssignAndDirty(scrollBarHovered_, true);
+					TouchScrollReveal();
+					dragOriginX_ = point.x;
+					originScrollOffset_ = scrollOffset_;
+					return;
+				}
+				const auto hit = HitChip(point);
+				if (hit) {
+					if (selectedIndex_ != *hit) {
+						selectedIndex_ = *hit;
+						MarkCacheDirty();
+					}
+				}
+			}
+
+			void OnPointerMove(D2D1_POINT_2F point) override {
+				if (draggingScroll_ && NeedsScrollBar()) {
+					TouchScrollReveal();
+					const auto state = MakeScrollState();
+					const auto track = state.TrackBounds();
+					const auto thumb = state.ThumbBounds();
+					const float travel = (std::max)(1.0f, (track.right - track.left) - (thumb.right - thumb.left));
+					const float nextOffset = (std::clamp)(originScrollOffset_ + (point.x - dragOriginX_) * (MaxScrollOffset() / travel), 0.0f, MaxScrollOffset());
+					if (!NearlyEqual(nextOffset, scrollOffset_, 0.05f)) {
+						scrollOffset_ = nextOffset;
+						MarkCacheDirty();
+					}
+				}
+			}
+
+			void OnPointerUp(D2D1_POINT_2F point) override {
+				draggingScroll_ = false;
+				AssignAndDirty(scrollBarHovered_, NeedsScrollBar() && MakeScrollState().HitTrack(point));
+				if (scrollBarHovered_) {
+					TouchScrollReveal();
+				}
+				UIComponent::OnPointerUp(point);
+			}
+
+			void OnHover(bool hovered) override {
+				UIComponent::OnHover(hovered);
+				if (!hovered && !draggingScroll_) {
+					AssignAndDirty(scrollBarHovered_, false);
+				}
+			}
+
+			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
+				if (!PointInRect(bounds_, point) || !NeedsScrollBar()) {
+					return false;
+				}
+				const float previous = scrollOffset_;
+				scrollOffset_ = (std::clamp)(scrollOffset_ + (delta > 0 ? -26.0f : 26.0f), 0.0f, MaxScrollOffset());
+				const bool changed = !NearlyEqual(previous, scrollOffset_, 0.05f);
+				if (changed) {
+					MarkCacheDirty();
+					TouchScrollReveal();
+				}
+				return changed;
+			}
+
+			void OnKeyDown(WPARAM key, const KeyModifiers&) override {
+				const float previous = scrollOffset_;
+				if (key == VK_LEFT) scrollOffset_ = (std::max)(0.0f, scrollOffset_ - 24.0f);
+				if (key == VK_RIGHT) scrollOffset_ = (std::min)(MaxScrollOffset(), scrollOffset_ + 24.0f);
+				if (!NearlyEqual(previous, scrollOffset_, 0.05f)) {
+					MarkCacheDirty();
+				}
+			}
+
+		private:
+			float ScrollBarOpacity() const {
+				return AnimationSlotValue(L"scrollbarVisibility", 0.0f);
+			}
+
+			bool ScrollRevealActive() const {
+				return scrollRevealUntil_ > std::chrono::steady_clock::now();
+			}
+
+			void TouchScrollReveal() const {
+				scrollRevealUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(900);
+			}
+
+			bool ShouldRevealScrollBar() const {
+				return NeedsScrollBar() && (draggingScroll_ || scrollBarHovered_ || ScrollRevealActive());
+			}
+
+			void UpdateScrollBarAnimation(bool visible) {
+				if (visible == scrollBarVisibleTarget_) {
+					return;
+				}
+				scrollBarVisibleTarget_ = visible;
+				AnimateSlotLinear(L"scrollbarVisibility", visible ? 1.0f : 0.0f, 0.16);
+			}
+
+			bool NeedsScrollBar() const {
+				return MaxScrollOffset() > 1.0f;
+			}
+
+			float ContentWidth() const {
+				float total = 12.0f;
+				for (const auto& item : items_) {
+					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), item, itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
+					total += (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f) + 12.0f;
+				}
+				return total;
+			}
+
+			float MaxScrollOffset() const {
+				const float viewportWidth = (std::max)(1.0f, bounds_.right - bounds_.left - 16.0f);
+				return (std::max)(0.0f, ContentWidth() - viewportWidth);
+			}
+
+			ScrollbarState MakeScrollState() const {
+				ScrollbarState state{ ScrollOrientation::Horizontal };
+				state.viewport = D2D1::RectF(bounds_.left, bounds_.top + 22.0f, bounds_.right, bounds_.bottom);
+				state.contentExtent = (std::max)(1.0f, ContentWidth());
+				state.offset = scrollOffset_;
+				state.inset = 10.0f;
+				state.edgePadding = 2.0f;
+				state.hovered = draggingScroll_ || scrollBarHovered_;
+				state.dragging = draggingScroll_;
+				return state;
+			}
+
+			CursorKind CursorAt(D2D1_POINT_2F point) const override {
+				AssignAndDirty(scrollBarHovered_, NeedsScrollBar() && MakeScrollState().HitTrack(point));
+				if (scrollBarHovered_) {
+					TouchScrollReveal();
+				}
+				const_cast<ChipStrip*>(this)->UpdateScrollBarAnimation(ShouldRevealScrollBar());
+				if (scrollBarHovered_) {
+					return CursorKind::Arrow;
+				}
+				return CursorKind::Hand;
+			}
+
+			std::optional<size_t> HitChip(D2D1_POINT_2F point) const {
+				const D2D1_RECT_F viewport = D2D1::RectF(bounds_.left, bounds_.top + 22.0f, bounds_.right, bounds_.bottom - (NeedsScrollBar() ? kScrollGutter : 0.0f));
+				const float laneHeight = (std::max)(1.0f, viewport.bottom - viewport.top);
+				float x = viewport.left + 12.0f - scrollOffset_;
+				for (size_t index = 0; index < items_.size(); ++index) {
+					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
+					const float pillWidth = (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f);
+					const float pillHeight = (std::min)(laneHeight - 18.0f, (std::max)(24.0f, metrics.height + 10.0f));
+					const float pillTop = viewport.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
+					const D2D1_RECT_F pill = D2D1::RectF(x, pillTop, x + pillWidth, pillTop + pillHeight);
+					if (PointInRect(pill, point)) {
+						return index;
+					}
+					x += pillWidth + 12.0f;
+				}
+				return std::nullopt;
+			}
+
+			std::wstring label_;
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			ComPtr<IDWriteTextFormat> captionFormat_;
+			D2D1_COLOR_F surfaceColor_{};
+			D2D1_COLOR_F accentColor_{};
+			D2D1_COLOR_F outlineColor_{};
+			D2D1_COLOR_F textColor_{};
+			TextStyleProperty labelStyle_;
+			TextStyleProperty itemStyle_;
+			bool labelStyleOverride_ = false;
+			bool itemStyleOverride_ = false;
+			std::vector<std::wstring> items_;
+			float scrollOffset_ = 0.0f;
+			bool draggingScroll_ = false;
+			mutable bool scrollBarHovered_ = false;
+			bool scrollBarVisibleTarget_ = false;
+			float dragOriginX_ = 0.0f;
+			float originScrollOffset_ = 0.0f;
+			size_t selectedIndex_ = 0;
+			mutable std::chrono::steady_clock::time_point scrollRevealUntil_{};
+			ScrollBar embeddedBar_{ ScrollOrientation::Horizontal, surfaceColor_, accentColor_, outlineColor_, 0.0f, 0.5f, nullptr };
+			static constexpr float kScrollGutter = 18.0f;
+		};
+
+
+	} // namespace detail
+} // namespace fusion::ui

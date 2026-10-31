@@ -1,0 +1,109 @@
+﻿#pragma once
+
+// ExpandableNote：可折叠说明块。
+
+#include "ui/components/text_block.hpp"
+
+namespace fusion::ui {
+	namespace detail {
+
+		class ExpandableNote final : public UIComponent {
+		public:
+			ExpandableNote(std::wstring title, std::wstring body, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> bodyFormat, const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedColor)
+				: title_(std::move(title), [this]() { MarkContentChanged(); }),
+				body_(std::move(body), [this]() { MarkContentChanged(); }),
+				dwriteFactory_(std::move(dwriteFactory)),
+				titleFormat_(std::move(titleFormat)),
+				bodyFormat_(std::move(bodyFormat)),
+				surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
+				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
+				textColor_(MakeColorProperty(textColor, [this]() { MarkContentChanged(); })),
+				mutedColor_(MakeColorProperty(mutedColor, [this]() { MarkContentChanged(); })),
+				titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), textColor), [this]() { MarkContentChanged(); })),
+				bodyStyle_(MakeTextStyleProperty(CaptureTextStyle(bodyFormat_.Get(), mutedColor), [this]() { MarkContentChanged(); })),
+				expanded_(true, [this]() { MarkCacheDirty(); }),
+				title(title_),
+				body(body_),
+				titleStyle(titleStyle_),
+				bodyStyle(bodyStyle_),
+				expanded(expanded_) {
+			}
+
+			bool IsDynamic() const override { return true; }
+			bool IsFocusable() const override { return true; }
+			CursorKind Cursor() const override { return CursorKind::Hand; }
+
+			void OnAttachAnimations() override {
+				RegisterAnimationSlot(L"expand", expanded_ ? 1.0f : 0.0f);
+			}
+
+			void Render(ID2D1DeviceContext* context) override {
+				auto* surfaceBrush = PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_);
+				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.4f + 0.5f * FocusProgress());
+				auto* textBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, titleStyle_->color);
+				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), surfaceBrush);
+				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), outlineBrush, 1.0f + FocusProgress());
+				const D2D1_RECT_F headerRect = D2D1::RectF(bounds_.left + 14.0f, bounds_.top + 8.0f, bounds_.right - 28.0f, bounds_.top + 30.0f);
+				DrawStyledText(context, dwriteFactory_.Get(), titleFormat_.Get(), textBrush, title_.Get(), headerRect, &titleStyle_.Get());
+				const float expand = AnimationSlotValue(L"expand", 0.0f);
+				const float arrowCenterX = bounds_.right - 16.0f;
+				const float arrowCenterY = bounds_.top + 18.0f;
+				const float arrowLift = 3.0f * expand;
+				context->DrawLine(D2D1::Point2F(arrowCenterX - 5.0f, arrowCenterY - 2.0f + arrowLift), D2D1::Point2F(arrowCenterX, arrowCenterY + 3.0f - arrowLift), outlineBrush, 1.5f);
+				context->DrawLine(D2D1::Point2F(arrowCenterX, arrowCenterY + 3.0f - arrowLift), D2D1::Point2F(arrowCenterX + 5.0f, arrowCenterY - 2.0f + arrowLift), outlineBrush, 1.5f);
+				if (expand <= 0.01f) {
+					return;
+				}
+				const D2D1_RECT_F bodyRect = D2D1::RectF(bounds_.left + 14.0f, bounds_.top + 34.0f, bounds_.right - 14.0f, bounds_.bottom - 12.0f);
+				const float visibleHeight = (bodyRect.bottom - bodyRect.top) * expand;
+				const D2D1_RECT_F clip = D2D1::RectF(bodyRect.left, bodyRect.top, bodyRect.right, bodyRect.top + visibleHeight);
+				context->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				TextStyle animatedBodyStyle = bodyStyle_;
+				animatedBodyStyle.color.a *= expand;
+				auto* mutedBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, bodyStyle_->color, expand);
+				DrawStyledText(context, dwriteFactory_.Get(), bodyFormat_.Get(), mutedBrush, body_.Get(), bodyRect, &animatedBodyStyle, {}, DWRITE_WORD_WRAPPING_WRAP);
+				context->PopAxisAlignedClip();
+			}
+
+			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
+
+			void OnPointerUp(D2D1_POINT_2F point) override {
+				const bool shouldToggle = pressed_ && PointInRect(bounds_, point);
+				UIComponent::OnPointerUp(point);
+				if (shouldToggle) {
+					expanded_ = !expanded_;
+					AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.18, 0.25, 0.25);
+				}
+			}
+
+			void OnKeyDown(WPARAM key, const KeyModifiers&) override {
+				if (key == VK_SPACE || key == VK_RETURN) {
+					expanded_ = !expanded_;
+					AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.18, 0.25, 0.25);
+				}
+			}
+
+			Property<std::wstring>& title;
+			Property<std::wstring>& body;
+			TextStyleProperty& titleStyle;
+			TextStyleProperty& bodyStyle;
+			Property<bool>& expanded;
+
+		private:
+			Property<std::wstring> title_;
+			Property<std::wstring> body_;
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> titleFormat_;
+			ComPtr<IDWriteTextFormat> bodyFormat_;
+			ColorProperty surfaceColor_;
+			ColorProperty outlineColor_;
+			ColorProperty textColor_;
+			ColorProperty mutedColor_;
+			TextStyleProperty titleStyle_;
+			TextStyleProperty bodyStyle_;
+			Property<bool> expanded_;
+		};
+
+
+	} // namespace detail
+} // namespace fusion::ui

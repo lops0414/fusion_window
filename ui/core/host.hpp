@@ -1091,6 +1091,11 @@ namespace fusion::ui {
 			if (!HasLayoutDirty(kLayoutDirtySize)) {
 				return false;
 			}
+			// 组件增删是结构变化：不能只挪卡片，必须重排内容，否则新加的控件没有 bounds、
+			// 卡片内容高度停在 0，整页会渲染成空白。
+			if (HasLayoutDirty(kLayoutDirtyStructure)) {
+				return false;
+			}
 			const bool leftVisible = twoColumn;
 			const bool rightVisible = true;
 			if (!CanApplyFastSizeOnlyLayout(leftCard_, leftCardBounds, leftVisible)

@@ -1,18 +1,20 @@
 #pragma once
 
-// 控件画廊：WinUI Gallery 风格的自绘侧栏 + 真实控件内容区。
+// 控件画廊：左右两栏都用本库的控件搭出来（证明定制性），
+// 17 个页面把全部控件都摆一遍（Home 页是总览，其余页按分类展开）。
 //
-// 左栏（WinUiSidebar）负责导航外观与点击，右侧是一张真实的 ScrollArea 卡片，
-// 页内容全部由本库的控件（TextBlock/Button/TextInput/ListBox/...）组成。
+//   gallery/main.cpp          入口 + 自检驱动
+//   gallery/gallery_scene.hpp 场景（本文件）
+//   platform/ui_window.hpp    可复用的窗口层
+//   ui/native_ui.hpp          组件库聚合头
 
-#include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "gallery/winui_gallery_view.hpp"
 #include "ui/native_ui.hpp"
 
 namespace gallery {
@@ -29,7 +31,8 @@ namespace gallery {
 	public:
 		GalleryHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks)
 			: DemoUiHost(graphics, std::move(callbacks)),
-			  dwriteFactory_(graphics.dwriteFactory) {
+			  dwriteFactory_(graphics.dwriteFactory),
+			  d2dFactory_(graphics.d2dFactory) {
 			CreateFormats();
 			// InitializeScene() = BuildScene() + RebuildSceneGraph()，后者会按 components_ 重建场景图，
 			// 把 BuildScene 期间设置的 lane 冲掉，所以场景放到它之后搭。
@@ -37,13 +40,13 @@ namespace gallery {
 			BuildGallery();
 		}
 
-		// 先把页内控件还回场景再析构：ProgressBar 这类组件持有指向基类动画对象的指针。
+		// 先把页内控件还回场景再析构：ProgressBar/Spinner 这类组件持有指向基类对象的指针。
 		~GalleryHost() override {
 			ClearPage();
 		}
 
 		int PageCount() const {
-			return static_cast<int>(std::size(kPages));
+			return static_cast<int>(std::size(kPageNames));
 		}
 
 		int CurrentPage() const {
@@ -59,27 +62,24 @@ namespace gallery {
 		}
 
 		int NavItemCount() const {
-			return static_cast<int>(std::size(kNavItems));
+			return PageCount();
 		}
 
-		WinUiSidebar* Sidebar() const {
-			return sidebar_;
+		// 点击导航时的切页要延迟到消息循环里执行：直接在事件派发栈里增删场景组件，
+		// 会让派发器手里的指针失效，页面变成空白。
+		void SetPageRequestHandler(std::function<void(int)> handler) {
+			pageRequest_ = std::move(handler);
 		}
 
 		void ShowPage(int index) {
-			{ static std::ofstream trace("D:/contribute/fusion_window/artifacts/log/gallery_trace.txt", std::ios::app); trace << "ShowPage " << index << "\n"; trace.flush(); }
 			if (index < 0 || index >= PageCount()) {
 				return;
 			}
 			ClearPage();
 			currentPage_ = index;
-			if (sidebar_) {
-				sidebar_->SetSelected(index);
-			}
 
-			const PageSpec& spec = kPages[static_cast<size_t>(index)];
 			AddPage(L"title", std::make_unique<gd::TextBlock>(PageName(index), dwriteFactory_, titleFormat_, textColor_), 40.0f, false);
-			AddPage(L"summary", std::make_unique<gd::TextBlock>(spec.summary, dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
+			AddPage(L"summary", std::make_unique<gd::TextBlock>(kPageSummaries[static_cast<size_t>(index)], dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
 			BuildControlPage(index);
 			AddPage(L"code", std::make_unique<gd::TextBlock>(CodeForPage(index), dwriteFactory_, captionFormat_, mutedTextColor_), 54.0f, false);
 		}
@@ -89,78 +89,103 @@ namespace gallery {
 		}
 
 	private:
-		struct PageSpec {
-			const wchar_t* summary;
+		// 与 WinUI Gallery 的 17 个分类一一对应。
+		static constexpr const wchar_t* kPageNames[] = {
+			L"Home",
+			L"Design guidance",
+			L"Accessibility",
+			L"All samples",
+			L"Basic input",
+			L"Collections",
+			L"Date & time",
+			L"Dialogs & flyouts",
+			L"Layout",
+			L"Media",
+			L"Menus & toolbars",
+			L"Motion",
+			L"Navigation",
+			L"Scrolling",
+			L"Status & info",
+			L"Styles",
+			L"System",
 		};
 
-		struct FontKey {
-			float size;
-			int weight;
-
-			bool operator<(const FontKey& other) const {
-				if (size != other.size) {
-					return size < other.size;
-				}
-				return weight < other.weight;
-			}
-		};
-
-		// 与 WinUiSidebar 的导航项一一对应。
-		static constexpr PageSpec kPages[] = {
-			{ L"精选控件一览：按钮、滑杆、输入框、旋钮。" },
-			{ L"文本、图片等设计基础元素的用法。" },
-			{ L"键盘可达性与状态反馈控件。" },
-			{ L"全部样本：列表、下拉、标签串。" },
-			{ L"基础输入控件：按钮、复选、滑杆、输入框。" },
-			{ L"集合控件：列表与标签串。" },
-			{ L"日期时间与值选择控件。" },
-			{ L"对话框与浮出层用到的按钮和可折叠说明。" },
-			{ L"布局相关的可折叠说明与文本块。" },
-			{ L"媒体控件：图片框与图标按钮。" },
-			{ L"菜单工具栏风格的列表与按钮。" },
-			{ L"动效：进度条与旋钮。" },
-			{ L"导航：列表与标签串。" },
-			{ L"滚动：可折叠说明与长列表。" },
-			{ L"状态与信息：进度条与文本块。" },
-			{ L"样式：文本、按钮、图标按钮。" },
-			{ L"系统：滑杆、旋钮、复选。" },
+		static constexpr const wchar_t* kPageSummaries[] = {
+			L"全部控件总览：文本、按钮、输入、集合、反馈、排版、媒体。",
+			L"文本与排版：TextBlock / Badge / Separator / Avatar。",
+			L"键盘可达：Checkbox / RadioButton / Switch / ToggleButton。",
+			L"全部分类：一页看完控件家族的分布。",
+			L"基础输入：Button / ImageButton / Checkbox / Switch / Slider / TextInput。",
+			L"集合控件：ListBox / ComboBox / ChipStrip / Tabs / Table。",
+			L"值选择：Slider / Knob / ComboBox / Switch。",
+			L"对话框与浮出层：Button / ToggleButton / ExpandableNote。",
+			L"布局：Separator / ExpandableNote / TextBlock / ImageFrame。",
+			L"媒体：ImageFrame / ImageButton / Avatar / Spinner。",
+			L"菜单工具栏：ListBox / Button / Separator / ChipStrip。",
+			L"动效：Spinner / ProgressBar / Switch / Knob。",
+			L"导航：Tabs / ListBox / Button。",
+			L"滚动：ExpandableNote / TextInput 多行 / ListBox。",
+			L"状态与信息：Badge / ProgressBar / Spinner / Avatar。",
+			L"样式：TextBlock / Button / ToggleButton / Switch。",
+			L"系统：Slider / Knob / Switch / Checkbox。",
 		};
 
 		static const wchar_t* PageName(int index) {
-			if (index < 0 || index >= static_cast<int>(std::size(kNavItems))) {
+			if (index < 0 || index >= static_cast<int>(std::size(kPageNames))) {
 				return L"";
 			}
-			return kNavItems[index].label;
+			return kPageNames[index];
 		}
 
 		void BuildGallery() {
-			// 左卡片只做占位（单栏模式下会被隐藏），右卡片是真正的内容卡。
-			const D2D1_COLOR_F clear = gd::MakeColor(0.0f, 0.0f, 0.0f, 0.0f);
-			auto placeholder = std::make_unique<gd::ScrollArea>(clear, clear, clear, clear);
-			placeholder->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
-			placeholder->zIndex = -3;
-			placeholder->visible = false;
-			auto* placeholderRaw = placeholder.get();
-			AddSceneComponent("gallery.left.placeholder", std::move(placeholder), SceneGraph::Lane::Floating, false);
+			auto leftCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
+			leftCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
+			leftCard->zIndex = 0;
+			gd::ScrollArea* leftRaw = leftCard.get();
+			AddSceneComponent("gallery.nav.card", std::move(leftCard), SceneGraph::Lane::Floating, false);
 
-			auto content = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
-			content->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
-			content->zIndex = 0;
-			auto* contentRaw = content.get();
-			AddSceneComponent("gallery.content.card", std::move(content), SceneGraph::Lane::Floating, false);
+			auto rightCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
+			rightCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
+			rightCard->zIndex = 0;
+			gd::ScrollArea* rightRaw = rightCard.get();
+			AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
 
-			SetCardSurfaces(placeholderRaw, contentRaw);
-			SetContentLayout(true, 256.0f);
-			SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(24.0f, 8.0f));
-
-			auto sidebar = std::make_unique<WinUiSidebar>(dwriteFactory_);
-			sidebar_ = sidebar.get();
-			sidebar->zIndex = -1;
-			sidebar->SetNavigateHandler([this](int index) { ShowPage(index); });
-			sidebar->SetSelected(0);
-			AddSceneComponent("gallery.sidebar", std::move(sidebar), SceneGraph::Lane::Floating, false);
-
+			SetCardSurfaces(leftRaw, rightRaw);
+			SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
 			SetCacheDiagnostics(false);
+
+			// ---- 左栏：全部用真实控件拼出来 ----
+			AddNav(L"brand", std::make_unique<gd::TextBlock>(L"控件画廊", dwriteFactory_, titleFormat_, textColor_), 36.0f, false);
+			AddNav(L"hint", std::make_unique<gd::TextBlock>(L"选一个分类，右侧看全部控件实例。", dwriteFactory_, captionFormat_, mutedTextColor_), 28.0f, false);
+			AddNav(L"search", std::make_unique<gd::TextInput>(L"搜索", L"搜索控件…", L"", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false,
+				[this](std::wstring_view) { Note(L"search changed"); }), 56.0f, true);
+
+			std::vector<std::wstring> items;
+			items.reserve(std::size(kPageNames));
+			for (const auto* name : kPageNames) {
+				items.emplace_back(name);
+			}
+			auto nav = std::make_unique<gd::ListBox>(std::move(items), dwriteFactory_, bodyFormat_,
+				surfaceColor_, accentColor_, outlineColor_, textColor_,
+				[this](std::wstring_view name) {
+					for (int i = 0; i < PageCount(); ++i) {
+						if (name == kPageNames[static_cast<size_t>(i)]) {
+							if (pageRequest_) {
+								pageRequest_(i);
+							}
+							else {
+								ShowPage(i);
+							}
+							return;
+						}
+					}
+				});
+			nav->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, 470.0f);
+			nav->zIndex = 3;
+			AddNav(L"list", std::move(nav), 470.0f, true);
+			AddNav(L"settings", std::make_unique<gd::Button>(L"Settings", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_,
+				[this]() { Note(L"settings clicked"); }, false), 42.0f, true);
+
 			ShowPage(0);
 		}
 
@@ -169,6 +194,13 @@ namespace gallery {
 				RemoveSceneComponentById(id);
 			}
 			pageIds_.clear();
+		}
+
+		void AddNav(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
+			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, height);
+			component->zIndex = 1;
+			std::string key = "gallery.nav." + ToAscii(id);
+			AddSceneComponent(key, std::move(component), SceneGraph::Lane::LeftCard, focusable);
 		}
 
 		void AddPage(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
@@ -198,30 +230,34 @@ namespace gallery {
 				out->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 				out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 			};
-			make(26.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, titleFormat_);
+			make(24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, titleFormat_);
 			make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, bodyFormat_);
-			make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, captionFormat_);
+			make(11.5f, DWRITE_FONT_WEIGHT_NORMAL, captionFormat_);
+		}
+
+		void Note(std::wstring_view text) {
+			lastInteraction_.assign(text);
 		}
 
 		static const wchar_t* CodeForPage(int index) {
 			switch (index) {
-			case 0: return L"Button(text, factory, format, accent, alt, outline, textColor, onClick, primary)";
-			case 1: return L"TextBlock(text, factory, format, color)";
-			case 2: return L"Checkbox(text, factory, format, surface, accent, textColor, outline, value, onChanged)";
-			case 3: return L"ListBox(items, factory, format, surface, accent, outline, textColor, onChanged)";
-			case 4: return L"Slider(label, factory, format, surface, accent, textColor, outline, value, onChanged)";
-			case 5: return L"ChipStrip(label, factory, format, captionFormat, surface, accent, outline, textColor, items)";
-			case 6: return L"ComboBox(items, factory, format, surface, accent, outline, textColor, onChanged)";
-			case 7: return L"ExpandableNote(title, body, ...)";
-			case 8: return L"ExpandableNote(title, body, factory, bodyFormat, captionFormat, ...)";
-			case 9: return L"ImageFrame(outline, accent, surface)";
-			case 10: return L"ListBox(items, factory, format, ...)";
-			case 11: return L"ProgressBar(label, factory, format, surface, accent, textColor, animation)";
-			case 12: return L"ChipStrip(label, factory, ...)";
-			case 13: return L"ScrollArea(fill, outline, thumb, track)";
-			case 14: return L"ProgressBar(label, factory, format, ..., animation)";
-			case 15: return L"TextBlock(text, factory, format, color)";
-			case 16: return L"Knob(label, factory, format, surface, accent, outline, textColor, value, onChanged)";
+			case 0: return L"全部控件：TextBlock / Badge / Separator / Button / ToggleButton / ImageButton / Checkbox / RadioButton / Switch / Slider / Knob / ProgressBar / Spinner / TextInput / ComboBox / ListBox / ChipStrip / Tabs / Table / Avatar / ImageFrame / ExpandableNote";
+			case 1: return L"TextBlock(text, factory, format, color); Badge(text, factory, format, accent, textColor); Separator(factory, format, outline, muted, label)";
+			case 2: return L"Checkbox(...) / RadioButton(..., sharedValue, ownValue, onChanged) / Switch(...) / ToggleButton(...)";
+			case 3: return L"ListBox 一行 = 一个分类；点分类切换到对应页面。";
+			case 4: return L"Button(text, factory, format, accent, alt, outline, textColor, onClick, primary)";
+			case 5: return L"ListBox(items, ...) / Tabs(items, ...) / Table(headers, rows, ...)";
+			case 6: return L"Slider(label, ...) / Knob(label, ...) / ComboBox(items, ...)";
+			case 7: return L"ToggleButton(text, ..., onChanged) / ExpandableNote(title, body, ...)";
+			case 8: return L"Separator(factory, format, outline, muted, L\"分组\") / ExpandableNote(...)";
+			case 9: return L"ImageFrame(outline, accent, surface) / Avatar(initials, ...)";
+			case 10: return L"ListBox(items, ...) / Separator(...) / ChipStrip(...)";
+			case 11: return L"Spinner(d2dFactory, accent, track, stroke) / ProgressBar(label, ...)";
+			case 12: return L"Tabs(items, ..., onChanged)";
+			case 13: return L"TextInput(..., multiline=true)";
+			case 14: return L"Badge(text, ...) / Spinner(...) / Avatar(...)";
+			case 15: return L"ToggleButton(...) / Switch(...)";
+			case 16: return L"Slider(...) / Knob(...) / Switch(...)";
 			default: return L"";
 			}
 		}
@@ -229,114 +265,167 @@ namespace gallery {
 		void BuildControlPage(int index) {
 			switch (index) {
 			case 0: {
-				AddPage(L"btn", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, []() {}, true), 46.0f, true);
-				AddPage(L"sl", std::make_unique<gd::Slider>(L"滑杆", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.35f, [](float) {}), 56.0f, true);
-				AddPage(L"ti", std::make_unique<gd::TextInput>(L"单行输入", L"在这里输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [](std::wstring_view) {}), 64.0f, true);
-				AddPage(L"knob", std::make_unique<gd::Knob>(L"旋钮", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [](float) {}), 96.0f, true);
+				// 总览：每个控件都摆一个实例。
+				AddPage(L"t", std::make_unique<gd::TextBlock>(L"TextBlock：分段样式、对齐、自动换行。", dwriteFactory_, bodyFormat_, textColor_), 34.0f, false);
+				AddPage(L"badge", std::make_unique<gd::Badge>(L"New", dwriteFactory_, captionFormat_, accentColor_, textColor_), 26.0f, false);
+				AddPage(L"sep1", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"基础控件"), 26.0f, false);
+				AddPage(L"btn1", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, [this]() { Note(L"primary clicked"); }, true), 44.0f, true);
+				AddPage(L"btn2", std::make_unique<gd::Button>(L"Secondary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, [this]() { Note(L"secondary clicked"); }, false), 44.0f, true);
+				AddPage(L"toggle", std::make_unique<gd::ToggleButton>(L"ToggleButton", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, false, [this](bool v) { Note(v ? L"toggle on" : L"toggle off"); }), 40.0f, true);
+				AddPage(L"ib", std::make_unique<gd::ImageButton>(L"ImageButton", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this]() { Note(L"image button clicked"); }), 44.0f, true);
+				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"Checkbox", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool v) { Note(v ? L"checkbox on" : L"checkbox off"); }), 34.0f, true);
+				auto shared = std::make_shared<fusion::ui::Property<int>>(0);
+				AddPage(L"r0", std::make_unique<gd::RadioButton>(L"RadioButton A", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, shared, 0, [this](int) { Note(L"radio A"); }), 34.0f, true);
+				AddPage(L"r1", std::make_unique<gd::RadioButton>(L"RadioButton B", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, shared, 1, [this](int) { Note(L"radio B"); }), 34.0f, true);
+				AddPage(L"switch", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool v) { Note(v ? L"switch on" : L"switch off"); }), 34.0f, true);
+				AddPage(L"slider", std::make_unique<gd::Slider>(L"Slider", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.4f, [this](float) { Note(L"slider"); }), 52.0f, true);
+				AddPage(L"knob", std::make_unique<gd::Knob>(L"Knob", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
+				AddPage(L"progress", std::make_unique<gd::ProgressBar>(L"ProgressBar", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				AddPage(L"spinner", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
+				AddPage(L"sep2", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"输入与集合"), 26.0f, false);
+				AddPage(L"input", std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"text input"); }), 60.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 92.0f, true);
+				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"ComboBox 一", L"ComboBox 二", L"ComboBox 三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"combo"); }), 42.0f, true);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"ListBox / Alpha", L"ListBox / Beta", L"ListBox / Gamma"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 112.0f, true);
+				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"ChipStrip", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 68.0f, false);
+				AddPage(L"tabs", std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"Tabs A", L"Tabs B", L"Tabs C"}, dwriteFactory_, bodyFormat_, accentColor_, outlineColor_, textColor_, mutedTextColor_, 0, [this](int) { Note(L"tab changed"); }), 42.0f, true);
+				AddPage(L"table", std::make_unique<gd::Table>(std::vector<std::wstring>{L"控件", L"类型", L"状态"}, std::vector<std::vector<std::wstring>>{{L"Button", L"按下", L"就绪"}, {L"Switch", L"开关", L"开"}, {L"Tabs", L"切换", L"选中"}}, dwriteFactory_, captionFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_), 128.0f, false);
+				AddPage(L"avatar", std::make_unique<gd::Avatar>(L"FU", dwriteFactory_, bodyFormat_, accentColor_, surfaceColor_, textColor_), 40.0f, false);
+				AddPage(L"image", std::make_unique<gd::ImageFrame>(outlineColor_, accentColor_, surfaceAltColor_), 100.0f, false);
+				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"ExpandableNote", L"可折叠说明：点标题展开/收起正文，适合放补充信息。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
 				break;
 			}
 			case 1: {
-				AddPage(L"tb", std::make_unique<gd::TextBlock>(L"这是一段 TextBlock：默认左对齐、可换行。", dwriteFactory_, bodyFormat_, textColor_), 48.0f, false);
-				AddPage(L"tb2", std::make_unique<gd::TextBlock>(L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", dwriteFactory_, bodyFormat_, textColor_), 40.0f, false);
-				AddPage(L"if", std::make_unique<gd::ImageFrame>(outlineColor_, accentColor_, surfaceAltColor_), 120.0f, false);
+				AddPage(L"t1", std::make_unique<gd::TextBlock>(L"TextBlock：正文样式，自动换行。", dwriteFactory_, bodyFormat_, textColor_), 34.0f, false);
+				AddPage(L"t2", std::make_unique<gd::TextBlock>(L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", dwriteFactory_, bodyFormat_, textColor_), 32.0f, false);
+				AddPage(L"badge", std::make_unique<gd::Badge>(L"Badge", dwriteFactory_, captionFormat_, accentColor_, textColor_), 26.0f, false);
+				AddPage(L"sep", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"Separator"), 26.0f, false);
+				AddPage(L"avatar", std::make_unique<gd::Avatar>(L"UI", dwriteFactory_, bodyFormat_, accentColor_, surfaceColor_, textColor_), 40.0f, false);
 				break;
 			}
 			case 2: {
-				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"启用某某选项", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [](bool) {}), 36.0f, true);
-				auto selected = std::make_shared<fusion::ui::Property<int>>(0);
-				AddPage(L"r0", std::make_unique<gd::RadioButton>(L"选项 A", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, selected, 0, [](int) {}), 36.0f, true);
-				AddPage(L"r1", std::make_unique<gd::RadioButton>(L"选项 B", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, selected, 1, [](int) {}), 36.0f, true);
-				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 56.0f, false);
+				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"Checkbox：开关型状态", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"checkbox"); }), 34.0f, true);
+				auto shared = std::make_shared<fusion::ui::Property<int>>(0);
+				AddPage(L"r0", std::make_unique<gd::RadioButton>(L"RadioButton A", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, shared, 0, [this](int) { Note(L"radio A"); }), 34.0f, true);
+				AddPage(L"r1", std::make_unique<gd::RadioButton>(L"RadioButton B", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, shared, 1, [this](int) { Note(L"radio B"); }), 34.0f, true);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"Switch：空格键也能切", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"switch"); }), 34.0f, true);
+				AddPage(L"tg", std::make_unique<gd::ToggleButton>(L"ToggleButton", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, false, [this](bool) { Note(L"toggle"); }), 40.0f, true);
+				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				break;
 			}
 			case 3: {
-				AddPage(L"lb", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Alpha", L"Beta", L"Gamma", L"Delta"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 132.0f, true);
-				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"选项一", L"选项二", L"选项三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 44.0f, true);
-				AddPage(L"cs", std::make_unique<gd::ChipStrip>(L"标签", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 72.0f, false);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"基础输入", L"集合", L"日期时间", L"对话框", L"布局", L"媒体", L"动效", L"导航", L"滚动", L"状态", L"样式", L"系统"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"sample list"); }), 340.0f, true);
+				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"分类", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"输入", L"集合", L"反馈", L"布局", L"媒体"}), 68.0f, false);
+				AddPage(L"tabs", std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"全部", L"最近", L"收藏"}, dwriteFactory_, bodyFormat_, accentColor_, outlineColor_, textColor_, mutedTextColor_, 0, [this](int) { Note(L"tab"); }), 42.0f, true);
 				break;
 			}
 			case 4: {
-				AddPage(L"btn1", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, []() {}, true), 46.0f, true);
-				AddPage(L"btn2", std::make_unique<gd::Button>(L"Secondary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, []() {}, false), 46.0f, true);
-				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"启用某某选项", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [](bool) {}), 36.0f, true);
-				AddPage(L"ti", std::make_unique<gd::TextInput>(L"单行输入", L"在这里输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [](std::wstring_view) {}), 64.0f, true);
+				AddPage(L"b1", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, [this]() { Note(L"primary"); }, true), 44.0f, true);
+				AddPage(L"b2", std::make_unique<gd::Button>(L"Secondary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, [this]() { Note(L"secondary"); }, false), 44.0f, true);
+				AddPage(L"ib", std::make_unique<gd::ImageButton>(L"ImageButton", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this]() { Note(L"image button"); }), 44.0f, true);
+				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"Checkbox", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"checkbox"); }), 34.0f, true);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, false, [this](bool) { Note(L"switch"); }), 34.0f, true);
+				AddPage(L"sl", std::make_unique<gd::Slider>(L"Slider", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.35f, [this](float) { Note(L"slider"); }), 52.0f, true);
+				AddPage(L"ti", std::make_unique<gd::TextInput>(L"TextInput", L"在这里输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"input"); }), 60.0f, true);
 				break;
 			}
 			case 5: {
-				AddPage(L"lb", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Alpha", L"Beta", L"Gamma", L"Delta"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 132.0f, true);
-				AddPage(L"cs", std::make_unique<gd::ChipStrip>(L"标签", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 72.0f, false);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Alpha", L"Beta", L"Gamma", L"Delta"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 140.0f, true);
+				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"选项一", L"选项二", L"选项三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"combo"); }), 42.0f, true);
+				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"ChipStrip", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 68.0f, false);
+				AddPage(L"tabs", std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"列表", L"下拉", L"表格"}, dwriteFactory_, bodyFormat_, accentColor_, outlineColor_, textColor_, mutedTextColor_, 0, [this](int) { Note(L"tab"); }), 42.0f, true);
+				AddPage(L"table", std::make_unique<gd::Table>(std::vector<std::wstring>{L"名称", L"数量"}, std::vector<std::vector<std::wstring>>{{L"ListBox", L"1"}, {L"Tabs", L"3"}, {L"Table", L"3"}}, dwriteFactory_, captionFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_), 120.0f, false);
 				break;
 			}
 			case 6: {
-				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"选项一", L"选项二", L"选项三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 44.0f, true);
-				AddPage(L"knob", std::make_unique<gd::Knob>(L"旋钮", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [](float) {}), 96.0f, true);
+				AddPage(L"sl", std::make_unique<gd::Slider>(L"日期范围", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.5f, [this](float) { Note(L"slider"); }), 52.0f, true);
+				AddPage(L"knob", std::make_unique<gd::Knob>(L"时间刻度", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
+				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"今天", L"本周", L"本月"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"combo"); }), 42.0f, true);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"启用提醒", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"switch"); }), 34.0f, true);
 				break;
 			}
 			case 7: {
-				AddPage(L"btn", std::make_unique<gd::Button>(L"打开对话框", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, []() {}, true), 46.0f, true);
-				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"点我展开", L"可折叠说明的正文：适合放代码示例或补充信息。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 92.0f, true);
+				AddPage(L"b1", std::make_unique<gd::Button>(L"打开对话框", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, [this]() { Note(L"dialog"); }, true), 44.0f, true);
+				AddPage(L"tg", std::make_unique<gd::ToggleButton>(L"固定浮出层", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, false, [this](bool) { Note(L"toggle"); }), 40.0f, true);
+				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"浮出层说明", L"浮出层用于承载临时操作；关闭后焦点回到触发按钮。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
+				AddPage(L"badge", std::make_unique<gd::Badge>(L"Modal", dwriteFactory_, captionFormat_, accentColor_, textColor_), 26.0f, false);
 				break;
 			}
 			case 8: {
-				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"布局说明", L"VerticalStackLayout 按控件高度堆叠，间距 24。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 92.0f, true);
-				AddPage(L"tb", std::make_unique<gd::TextBlock>(L"内容区宽度自适应，卡片内部有 24 的内边距。", dwriteFactory_, bodyFormat_, textColor_), 48.0f, false);
+				AddPage(L"sep", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"分组"), 26.0f, false);
+				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"布局说明", L"VerticalStackLayout 按控件高度堆叠，间距 20。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
+				AddPage(L"t", std::make_unique<gd::TextBlock>(L"内容区宽度自适应，卡片内部有 24 的内边距；卡片本身是 ScrollArea。", dwriteFactory_, bodyFormat_, textColor_), 34.0f, false);
+				AddPage(L"image", std::make_unique<gd::ImageFrame>(outlineColor_, accentColor_, surfaceAltColor_), 100.0f, false);
 				break;
 			}
 			case 9: {
-				AddPage(L"if", std::make_unique<gd::ImageFrame>(outlineColor_, accentColor_, surfaceAltColor_), 120.0f, false);
-				AddPage(L"ib", std::make_unique<gd::ImageButton>(L"Image button", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, []() {}), 46.0f, true);
+				AddPage(L"image", std::make_unique<gd::ImageFrame>(outlineColor_, accentColor_, surfaceAltColor_), 110.0f, false);
+				AddPage(L"ib", std::make_unique<gd::ImageButton>(L"播放", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this]() { Note(L"play"); }), 44.0f, true);
+				AddPage(L"avatar", std::make_unique<gd::Avatar>(L"ME", dwriteFactory_, bodyFormat_, accentColor_, surfaceColor_, textColor_), 40.0f, false);
+				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				break;
 			}
 			case 10: {
-				AddPage(L"lb", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"文件", L"编辑", L"视图", L"帮助"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 132.0f, true);
-				AddPage(L"btn", std::make_unique<gd::Button>(L"命令", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, []() {}, false), 46.0f, true);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"文件", L"编辑", L"视图", L"帮助"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"menu"); }), 140.0f, true);
+				AddPage(L"sep", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L""), 22.0f, false);
+				AddPage(L"b1", std::make_unique<gd::Button>(L"命令", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, [this]() { Note(L"command"); }, false), 44.0f, true);
+				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"工具栏", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"新建", L"打开", L"保存"}), 68.0f, false);
 				break;
 			}
 			case 11: {
-				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 56.0f, false);
-				AddPage(L"knob", std::make_unique<gd::Knob>(L"旋钮", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [](float) {}), 96.0f, true);
+				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
+				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"启用动效", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"switch"); }), 34.0f, true);
+				AddPage(L"knob", std::make_unique<gd::Knob>(L"动效强度", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
 				break;
 			}
 			case 12: {
-				AddPage(L"lb", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Home", L"Settings", L"About"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 108.0f, true);
-				AddPage(L"cs", std::make_unique<gd::ChipStrip>(L"标签", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"页面 A", L"页面 B", L"页面 C"}), 72.0f, false);
+				AddPage(L"tabs", std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"首页", L"设置", L"关于"}, dwriteFactory_, bodyFormat_, accentColor_, outlineColor_, textColor_, mutedTextColor_, 0, [this](int) { Note(L"tab"); }), 42.0f, true);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Home", L"Settings", L"About"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"nav"); }), 108.0f, true);
+				AddPage(L"b1", std::make_unique<gd::Button>(L"返回上一页", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_, [this]() { Note(L"back"); }, false), 44.0f, true);
 				break;
 			}
 			case 13: {
-				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"滚动说明", L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 92.0f, true);
-				AddPage(L"lb", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"第一项", L"第二项", L"第三项", L"第四项", L"第五项"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [](std::wstring_view) {}), 164.0f, true);
+				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"滚动说明", L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行输入", L"支持换行与内部滚动…", L"第一行\n第二行\n第三行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 96.0f, true);
+				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"第一项", L"第二项", L"第三项", L"第四项", L"第五项"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 160.0f, true);
 				break;
 			}
 			case 14: {
-				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 56.0f, false);
-				AddPage(L"tb", std::make_unique<gd::TextBlock>(L"状态文本：一切就绪。", dwriteFactory_, bodyFormat_, textColor_), 40.0f, false);
+				AddPage(L"badge", std::make_unique<gd::Badge>(L"Ready", dwriteFactory_, captionFormat_, accentColor_, textColor_), 26.0f, false);
+				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"处理中", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
+				AddPage(L"avatar", std::make_unique<gd::Avatar>(L"OK", dwriteFactory_, bodyFormat_, accentColor_, surfaceColor_, textColor_), 40.0f, false);
 				break;
 			}
 			case 15: {
-				AddPage(L"tb", std::make_unique<gd::TextBlock>(L"标题样式：Segoe UI Semibold 26。", dwriteFactory_, bodyFormat_, textColor_), 48.0f, false);
-				AddPage(L"btn", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, []() {}, true), 46.0f, true);
-				AddPage(L"ib", std::make_unique<gd::ImageButton>(L"Image button", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, []() {}), 46.0f, true);
+				AddPage(L"t", std::make_unique<gd::TextBlock>(L"标题样式：Segoe UI Semibold 24。", dwriteFactory_, bodyFormat_, textColor_), 34.0f, false);
+				AddPage(L"b1", std::make_unique<gd::Button>(L"Primary", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, surfaceColor_, [this]() { Note(L"primary"); }, true), 44.0f, true);
+				AddPage(L"tg", std::make_unique<gd::ToggleButton>(L"ToggleButton", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, false, [this](bool) { Note(L"toggle"); }), 40.0f, true);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"switch"); }), 34.0f, true);
 				break;
 			}
-			case 16: {
-				AddPage(L"sl", std::make_unique<gd::Slider>(L"滑杆", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.35f, [](float) {}), 56.0f, true);
-				AddPage(L"knob", std::make_unique<gd::Knob>(L"旋钮", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [](float) {}), 96.0f, true);
-				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"启用某某选项", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [](bool) {}), 36.0f, true);
+			default: {
+				AddPage(L"sl", std::make_unique<gd::Slider>(L"Slider", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.35f, [this](float) { Note(L"slider"); }), 52.0f, true);
+				AddPage(L"knob", std::make_unique<gd::Knob>(L"Knob", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
+				AddPage(L"sw", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, false, [this](bool) { Note(L"switch"); }), 34.0f, true);
+				AddPage(L"cb", std::make_unique<gd::Checkbox>(L"Checkbox", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"checkbox"); }), 34.0f, true);
+				AddPage(L"table", std::make_unique<gd::Table>(std::vector<std::wstring>{L"系统项", L"值"}, std::vector<std::vector<std::wstring>>{{L"DPI", L"192"}, {L"主题", L"Light"}}, dwriteFactory_, captionFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_), 100.0f, false);
 				break;
 			}
-			default:
-				break;
 			}
 		}
 
-		WinUiSidebar* sidebar_ = nullptr;
 		std::vector<std::string> pageIds_;
 		ComPtr<IDWriteFactory> dwriteFactory_;
+		ComPtr<ID2D1Factory1> d2dFactory_;
 		ComPtr<IDWriteTextFormat> titleFormat_;
 		ComPtr<IDWriteTextFormat> bodyFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
 		int currentPage_ = 0;
 		int pageSeq_ = 0;
+		std::wstring lastInteraction_;
+		std::function<void(int)> pageRequest_;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
 		const D2D1_COLOR_F surfaceAltColor_ = gd::MakeColor(0.964f, 0.965f, 0.973f, 1.0f);

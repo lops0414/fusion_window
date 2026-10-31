@@ -13,4 +13,12 @@
 // 新控件请放 ui/components/ 下，并在这里按依赖顺序追加一行。
 
 #include "ui/components/knob.hpp"
+#include "ui/components/switch_toggle.hpp"
+#include "ui/components/badge.hpp"
+#include "ui/components/separator.hpp"
+#include "ui/components/tabs.hpp"
+#include "ui/components/spinner.hpp"
+#include "ui/components/avatar.hpp"
+#include "ui/components/toggle_button.hpp"
+#include "ui/components/table.hpp"
 #include "ui/core/default_host.hpp"

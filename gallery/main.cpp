@@ -76,6 +76,8 @@ namespace {
 
 	SelftestState g_selftest;
 	constexpr UINT_PTR kSelftestTimer = 0x51;
+	// 导航点击延迟到消息循环处理：切页会增删场景组件，不能在事件派发栈里做。
+	constexpr UINT kWmGalleryPage = WM_APP + 0x70;
 
 }
 
@@ -104,11 +106,30 @@ int main() {
 		GetClientRect(hwnd, &client);
 		log("gallery: window ready selftest={} client={}x{} dpi={}\n",
 			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd));
+		if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
+			gallery->SetPageRequestHandler([hwnd](int index) {
+				PostMessageW(hwnd, kWmGalleryPage, static_cast<WPARAM>(index), 0);
+			});
+		}
+		// FUSION_GALLERY_PAGE=n：启动后直接停在第 n 页（截图/调试用）。
+		wchar_t pageText[16]{};
+		if (GetEnvironmentVariableW(L"FUSION_GALLERY_PAGE", pageText, 16) != 0) {
+			if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
+				gallery->ShowPage(_wtoi(pageText));
+				log("gallery: requested page={}\n", gallery->CurrentPage());
+			}
+		}
 		if (g_selftest.enabled) {
 			SetTimer(hwnd, kSelftestTimer, 200, nullptr);
 		}
 	};
 	hooks.onMessage = [&log](HWND hwnd, UINT msg, WPARAM wParam, LPARAM) -> bool {
+		if (msg == kWmGalleryPage) {
+			if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
+				gallery->ShowPage(static_cast<int>(wParam));
+			}
+			return true;
+		}
 		if (!g_selftest.enabled || msg != WM_TIMER || wParam != kSelftestTimer) {
 			return false;
 		}
@@ -127,12 +148,8 @@ int main() {
 			return true;
 		}
 		gallery->ShowPage(index);
-		auto* sidebar = gallery->Sidebar();
 		const size_t widgets = gallery->PageComponentCount();
-		const bool ok = widgets >= 4
-			&& gallery->CurrentPage() == index
-			&& sidebar != nullptr
-			&& sidebar->Selected() == index;
+		const bool ok = widgets >= 4 && gallery->CurrentPage() == index;
 		if (!ok) {
 			++g_selftest.failures;
 		}

@@ -37,9 +37,39 @@ target_link_libraries(fusion_window PRIVATE fusion_ui)
 # ==================== 控件画廊（仿 WinUI Gallery） ====================
 add_executable(ui_gallery WIN32
     gallery/main.cpp
-    gallery/winui_gallery_view.hpp
-		gallery/winui_icons.hpp
-		gallery/gallery_scene.hpp
+    gallery/gallery_scene.hpp
+    gallery/winui_icons.hpp
+    ui/components/common.hpp
+    ui/components/text_layout_cache.hpp
+    ui/components/text_block.hpp
+    ui/components/expandable_note.hpp
+    ui/components/scroll_bar.hpp
+    ui/components/scroll_area.hpp
+    ui/components/button.hpp
+    ui/components/image_frame.hpp
+    ui/components/image_button.hpp
+    ui/components/checkbox.hpp
+    ui/components/radio_button.hpp
+    ui/components/slider.hpp
+    ui/components/progress_bar.hpp
+    ui/components/text_input.hpp
+    ui/components/list_box.hpp
+    ui/components/chip_strip.hpp
+    ui/components/combo_box.hpp
+    ui/components/knob.hpp
+    ui/components/switch_toggle.hpp
+    ui/components/badge.hpp
+    ui/components/separator.hpp
+    ui/components/tabs.hpp
+    ui/components/spinner.hpp
+    ui/components/avatar.hpp
+    ui/components/toggle_button.hpp
+    ui/components/table.hpp
+    ui/core/ui_component.hpp
+    ui/core/layout.hpp
+    ui/core/scene_graph.hpp
+    ui/core/host.hpp
+    ui/core/default_host.hpp
     platform/ui_window.hpp
     ui/native_ui.hpp
     utils/console.hpp

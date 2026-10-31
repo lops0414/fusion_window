@@ -555,6 +555,17 @@ inline void SyncImeCaretToSystem(HWND hwnd, const fusion::ui::ImeCaretRect& care
 	if (!caret.valid) {
 		return;
 	}
+	// 1:1 对齐 demo：它是事件驱动的，只在插入符真的移动时才同步一次。
+	// 每帧调 ImmSetCandidateWindow 会不停重置候选窗，候选框根本显示不出来。
+	static int lastX = -1;
+	static int lastY = -1;
+	static int lastHeight = -1;
+	if (caret.clientX == lastX && caret.clientY == lastY && caret.lineHeight == lastHeight) {
+		return;
+	}
+	lastX = caret.clientX;
+	lastY = caret.clientY;
+	lastHeight = caret.lineHeight;
 	const int height = (std::max)(1, static_cast<int>(caret.lineHeight));
 	static bool caretCreated = false;
 	static int caretHeight = 0;
@@ -571,10 +582,18 @@ inline void SyncImeCaretToSystem(HWND hwnd, const fusion::ui::ImeCaretRect& care
 	if (caretCreated) {
 		SetCaretPos(caret.clientX, caret.clientY);
 	}
-	// 这里绝不能调 ImmSetCandidateWindow：输入法自己通过 IMN_SETCANDIDATEPOS
-	// 管理候选窗位置（也用自己选定的 dwIndex）。每帧强行覆盖会把候选窗推到
-	// 错误坐标——实测表现就是"有组合、有 IMN_SETCANDIDATEPOS，但候选框不出现"。
-	// 输入法真正依赖的只是上面那个系统插入符，那才是必须的部分。
+	// 与 demo 的 SyncImm32CandidatePosition 一致：把候选窗锚到光标下方。
+	// 关键差异只在调用时机——上面已按 caret 去重，只在插入符移动时执行一次，
+	// 不再每帧覆盖（每帧覆盖会把候选窗不停重置，候选框根本显示不出来）。
+	if (HIMC himc = ImmGetContext(hwnd)) {
+		CANDIDATEFORM form{};
+		form.dwIndex = 0;
+		form.dwStyle = CFS_CANDIDATEPOS;
+		form.ptCurrentPos.x = caret.clientX;
+		form.ptCurrentPos.y = caret.clientY + height + 4;
+		ImmSetCandidateWindow(himc, &form);
+		ImmReleaseContext(hwnd, himc);
+	}
 }
 
 inline void FocusTextService() {

@@ -536,6 +536,12 @@ namespace fusion::platform {
 			// 重置为默认（英文），用户的中文模式会被打掉。
 			const HWND hwnd = fusion::platform::detail::g_TsfAssociatedHwnd;
 			if (ti && hwnd) {
+				// 1:1 对齐 demo 的 WM_APP_SET_TEXTINPUT_IME，顺序不能变：
+				// 关联 IMM32 上下文 -> SetFocus(docMgr) -> 通知选区/布局就绪。
+				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+				if (fusion::platform::detail::g_TfThreadMgr && fusion::platform::detail::g_TfDocMgr) {
+					fusion::platform::detail::g_TfThreadMgr->SetFocus(fusion::platform::detail::g_TfDocMgr);
+				}
 				fusion::platform::NotifyTextServiceSelectionChanged();
 				fusion::platform::NotifyTextServiceLayoutChanged();
 			}

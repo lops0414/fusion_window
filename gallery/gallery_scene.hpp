@@ -291,7 +291,7 @@ namespace gallery {
 				AddPage(L"spinner", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				AddPage(L"sep2", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"输入与集合"), 26.0f, false);
 				AddPage(L"input", std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"text input"); }), 60.0f, true);
-				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 92.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
 				AddPage(L"combo", std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"ComboBox 一", L"ComboBox 二", L"ComboBox 三"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"combo"); }), 42.0f, true);
 				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"ListBox / Alpha", L"ListBox / Beta", L"ListBox / Gamma"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 112.0f, true);
 				AddPage(L"chips", std::make_unique<gd::ChipStrip>(L"ChipStrip", dwriteFactory_, bodyFormat_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}), 68.0f, false);
@@ -399,7 +399,7 @@ namespace gallery {
 			}
 			case 13: {
 				AddPage(L"note", std::make_unique<gd::ExpandableNote>(L"滚动说明", L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", dwriteFactory_, bodyFormat_, captionFormat_, surfaceAltColor_, outlineColor_, textColor_, mutedTextColor_), 88.0f, true);
-				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行输入", L"支持换行与内部滚动…", L"第一行\n第二行\n第三行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 96.0f, true);
+				AddPage(L"memo", std::make_unique<gd::TextInput>(L"多行输入", L"支持换行与内部滚动…", L"第一行\n第二行\n第三行", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, true, [this](std::wstring_view) { Note(L"memo"); }), 132.0f, true);
 				AddPage(L"list", std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"第一项", L"第二项", L"第三项", L"第四项", L"第五项"}, dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, [this](std::wstring_view) { Note(L"listbox"); }), 160.0f, true);
 				break;
 			}

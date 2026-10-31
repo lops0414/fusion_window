@@ -955,9 +955,14 @@ namespace fusion::ui {
 			// 于是同一帧里「绘制用的 visual」和「缓存判定用的 offset」来自
 			// 两次不同计算，逻辑上互相错位，表现为滚动后画面停在旧窗口。
 			void CalculateAndPublishImeCaretImmediate(const VisualState& visual) {
-				HWND hwnd = imeWindow_ ? imeWindow_ : GetActiveWindow();
-				if (!hwnd) return;
-				imeWindow_ = hwnd;
+				// 只用宿主显式绑定的窗口（BindImeWindow / OnFocus 时由 host 传入）。
+				// 早先这里还有 GetActiveWindow() 兜底，那是库内部直接读进程级全局状态：
+				// 多窗口、后台线程、没有前台窗口时都会把 IME 上下文绑到错的 HWND 上。
+				// 没绑定就当「当前没有 IME 宿主」，直接跳过，不做任何全局兜底。
+				const HWND hwnd = imeWindow_;
+				if (!hwnd) {
+					return;
+				}
 				if (!visual.layout) return;
 
 				FLOAT caretX = 0.0f;
@@ -1586,6 +1591,14 @@ namespace fusion::ui {
 					cachedLayoutStyle_ = textStyle_;
 					cachedLayoutRanges_ = styledRanges_;
 					cachedTextLayoutMetrics_ = {};
+					// 多行的排版窗口高度是 1000000（见上面的 height），而文本格式通常带
+					// DWRITE_PARAGRAPH_ALIGNMENT_CENTER。段落对齐的参照物正是这个排版窗口，
+					// 于是整段文字被垂直居中到 50 万像素处，落在视口裁切区之外，
+					// 表现就是框画出来了、框里一个字也没有（光标和选区一起消失）。
+					// 多行必须按顶部对齐；单行保持格式原样（它的窗口高度就等于可视高度）。
+					if (cachedTextLayout_ && multiline_) {
+						cachedTextLayout_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+					}
 					if (cachedTextLayout_) {
 						cachedTextLayout_->GetMetrics(&cachedTextLayoutMetrics_);
 					}

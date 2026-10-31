@@ -72,6 +72,12 @@ namespace {
 		bool enabled = false;
 		int step = 0;
 		int failures = 0;
+		// 每页分三拍：切页 -> 契约自检并派发一次真实点击 -> 断言焦点是否真的落到了目标控件。
+		int phase = 0;
+		fusion::ui::UIComponent* clickComponent = nullptr;
+		size_t pendingWidgets = 0;
+		int pendingFocusFails = 0;
+		bool pendingClickSent = false;
 	};
 
 	SelftestState g_selftest;
@@ -147,14 +153,58 @@ int main() {
 			PostMessageW(hwnd, WM_CLOSE, 0, 0);
 			return true;
 		}
-		gallery->ShowPage(index);
-		const size_t widgets = gallery->PageComponentCount();
-		const bool ok = widgets >= 4 && gallery->CurrentPage() == index;
+		if (g_selftest.phase == 0) {
+			// 第一拍：切页。布局要等下一帧 Render 才跑，此时做点击断言会打在旧命中索引上。
+			gallery->ShowPage(index);
+			g_selftest.phase = 1;
+			return true;
+		}
+		if (g_selftest.phase == 1) {
+			// 第二拍：契约自检（只读）——逐个可聚焦控件"点它的中心"，确认命中与可聚焦成立。
+			g_selftest.phase = 2;
+			const auto focusChecks = gallery->RunFocusContractCheck();
+			int focusFails = 0;
+			for (const auto& check : focusChecks) {
+				if (!(check.hit && check.focused)) {
+					++focusFails;
+				}
+			}
+			// 再派发一次真实点击：命中索引正确不等于焦点链路正确，中间还隔着
+			// 卡片滚动接管、modal 解析、IME 绑定，只有真的点一次才知道。
+			g_selftest.clickComponent = nullptr;
+			for (auto* candidate : gallery->FocusOrder()) {
+				if (candidate && candidate->Visible() && dynamic_cast<fusion::ui::detail::TextInput*>(candidate)) {
+					g_selftest.clickComponent = candidate;
+					break;
+				}
+			}
+			bool clickSent = false;
+			if (g_selftest.clickComponent) {
+				const auto area = g_selftest.clickComponent->Bounds();
+				const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+				const LPARAM spot = MAKELPARAM(
+					static_cast<int>(((area.left + area.right) * 0.5f) * scale),
+					static_cast<int>(((area.top + area.bottom) * 0.5f) * scale));
+				PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, spot);
+				PostMessageW(hwnd, WM_LBUTTONUP, 0, spot);
+				clickSent = true;
+			}
+			g_selftest.pendingWidgets = gallery->PageComponentCount();
+			g_selftest.pendingFocusFails = focusFails;
+			g_selftest.pendingClickSent = clickSent;
+			return true;
+		}
+		// 第三拍：断言真实点击后的焦点归属。
+		g_selftest.phase = 0;
+		const bool clickOk = !g_selftest.pendingClickSent || gallery->FocusedComponent() == g_selftest.clickComponent;
+		const bool ok = g_selftest.pendingWidgets >= 4 && gallery->CurrentPage() == index
+			&& g_selftest.pendingFocusFails == 0 && clickOk;
 		if (!ok) {
 			++g_selftest.failures;
 		}
-		log("gallery: page={} label={} widgets={} ok={}\n",
-			index, Narrow(gallery->CurrentPageName()), widgets, ok);
+		log("gallery: page={} label={} widgets={} focusFails={} clickOk={} ok={}\n",
+			index, Narrow(gallery->CurrentPageName()), g_selftest.pendingWidgets,
+			g_selftest.pendingFocusFails, clickOk, ok);
 		++g_selftest.step;
 		return true;
 	};

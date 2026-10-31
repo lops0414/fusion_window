@@ -725,6 +725,37 @@ namespace fusion::ui {
 			return &progressAnimation_;
 		}
 
+		UIComponent* FocusedComponent() const { return focused_; }
+		const std::vector<UIComponent*>& FocusOrder() const { return focusOrder_; }
+
+		// 控件契约自检：对每个可聚焦组件"点它的中心"，报告命中与可聚焦是否成立。
+		// 宿主迁移（换窗口/换布局/新集成）后跑一次，就能发现"控件画出来了但点不到"
+		// 这类集成缺陷，比只数组件个数可靠得多。
+		struct FocusContract {
+			UIComponent* component = nullptr;
+			bool hit = false;
+			bool focused = false;
+		};
+
+		std::vector<FocusContract> RunFocusContractCheck() {
+			std::vector<FocusContract> results;
+			results.reserve(focusOrder_.size());
+			for (auto* component : focusOrder_) {
+				if (!component || !component->Visible() || !component->IsFocusable()) {
+					continue;
+				}
+				const D2D1_RECT_F area = component->Bounds();
+				if (area.right - area.left <= 0.0f || area.bottom - area.top <= 0.0f) {
+					results.push_back(FocusContract{ component, false, false });
+					continue;
+				}
+				const D2D1_POINT_2F center = D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f);
+				// 只做只读判定，不真的切焦点：UpdateFocused 会触发 IME/TSF 绑定，
+				// 自检这种没有真实键盘焦点的场景会踩空。
+				results.push_back(FocusContract{ component, Pick(center) == component, component->IsFocusable() });
+			}
+			return results;
+		}
 		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
 		void SetCardLayout(float leftWidth) {
 			fixedLeftWidth_ = leftWidth;

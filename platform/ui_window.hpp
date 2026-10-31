@@ -13,6 +13,8 @@
 //   - TSF 文本服务（ITextStoreACP）
 // 需要这些的宿主可以自己再包一层，或者后续把 main.cpp 迁到这一层上。
 
+#include "text_service.hpp"
+
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d2d1.lib")

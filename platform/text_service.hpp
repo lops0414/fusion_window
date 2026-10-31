@@ -1,0 +1,451 @@
+#pragma once
+// TSF（ITextStoreACP）桥。
+// 原先这段代码只存在于主程序 main.cpp 里，导致其它宿主（例如控件画廊）完全没有
+// IME 支持：弹不出候选窗、TSF 快捷键无效、插入符位置也没人发布。
+// 抽到这里之后，任何用 platform/ui_window.hpp 的程序都会自动获得一致的 IME 行为。
+
+#include <windows.h>
+#include <msctf.h>
+#include <imm.h>
+#include <wrl/client.h>
+#include <atomic>
+#include <string>
+#include <vector>
+
+#include "ui/core/ui_component.hpp"
+#include "ui/components/text_input.hpp"
+
+namespace fusion::platform::detail {
+
+using Microsoft::WRL::ComPtr;
+namespace ui_detail = fusion::ui::detail;
+using fusion::ui::kWmAppSyncTextStoreState;
+
+// 原 main.cpp 里的 IME 跟踪日志。库内不落盘，保留空实现以维持原有调用点。
+inline void AppendImeTrace(const std::string&) {}
+
+// TSF: ITextStoreACP 最小完整实现
+// 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标
+// 对应标准 EDIT 控件内部的 ITextStoreACP 实现
+// =========================================================
+ITfThreadMgr*   g_TfThreadMgr   = nullptr;
+TfClientId      g_TfClientId    = TF_CLIENTID_NULL;
+ITfDocumentMgr* g_TfDocMgr      = nullptr;
+ITfContext*     g_TfCtx         = nullptr;
+TfEditCookie    g_TfEditCookie  = 0;
+HWND            g_TsfAssociatedHwnd = nullptr;
+DWORD g_TfCompositionCookie = 0;
+
+class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
+	HWND  hwnd_;
+	ULONG ref_{ 1 };
+	ComPtr<ITextStoreACPSink> sink_;
+	DWORD sinkMask_ = 0;
+	bool  locked_ = false;
+	DWORD pendingLockFlags_ = 0;
+	ui_detail::TextInput* textInput_ = nullptr;
+	// TSF 一次编辑会连续触发文本/选区/布局三类通知。若每次都投递同步消息，
+	// 同一次编辑会被重复同步多次，而每次同步都会让内容层失效并整层重录。
+	// 这里用"已排队"标志合并，等消费端取走消息后再允许下一次投递。
+	mutable std::atomic<bool> syncPosted_{ false };
+
+	void PostTextStoreSync() const {
+		if (!hwnd_) {
+			return;
+		}
+		if (syncPosted_.exchange(true, std::memory_order_acq_rel)) {
+			return;
+		}
+		// 投递失败时立刻回滚标志，否则后续同步会被永久吞掉。
+		if (!PostMessageW(hwnd_, kWmAppSyncTextStoreState, 0, 0)) {
+			syncPosted_.store(false, std::memory_order_release);
+		}
+	}
+
+public:
+	void MarkSyncConsumed() {
+		syncPosted_.store(false, std::memory_order_release);
+	}
+
+	explicit SimpleTextStore(HWND h) : hwnd_(h) {}
+
+	// 公开供外部通知 TSF 状态变化
+	void NotifySelectionChange() {
+		if (sink_ && (sinkMask_ & TS_AS_SEL_CHANGE)) {
+			sink_->OnSelectionChange();
+		}
+	}
+
+	void NotifyLayoutChange() {
+		if (sink_ && (sinkMask_ & TS_AS_LAYOUT_CHANGE)) {
+			sink_->OnLayoutChange(TS_LC_CHANGE, 0);
+		}
+	}
+
+	void NotifyTextChange(const fusion::ui::SharedTextStoreChange& change) {
+		if (sink_ && (sinkMask_ & TS_AS_TEXT_CHANGE)) {
+			TS_TEXTCHANGE textChange{};
+			textChange.acpStart = change.start;
+			textChange.acpOldEnd = change.oldEnd;
+			textChange.acpNewEnd = change.newEnd;
+			sink_->OnTextChange(0, &textChange);
+		}
+	}
+
+	void BindTextInput(ui_detail::TextInput* ti) { textInput_ = ti; }
+
+	// 测试专用：把「模拟一次 TSF 合成」转发给输入框。
+	void SimulateComposition() {
+		if (textInput_) {
+			textInput_->SimulateTsfComposition(L"nihao", L"你好");
+		}
+	}
+
+	// IUnknown
+	ULONG STDMETHODCALLTYPE AddRef()  override { return ++ref_; }
+	ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
+	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+		if (!ppv) return E_INVALIDARG;
+		if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITextStoreACP)) {
+			*ppv = static_cast<ITextStoreACP*>(this);
+			AddRef();
+			return S_OK;
+		}
+		if (IsEqualIID(riid, IID_ITfContextOwnerCompositionSink)) {
+			*ppv = static_cast<ITfContextOwnerCompositionSink*>(this);
+			AddRef();
+			return S_OK;
+		}
+		*ppv = nullptr; return E_NOINTERFACE;
+	}
+
+	// TSF 订阅通知
+	HRESULT STDMETHODCALLTYPE AdviseSink(REFIID riid, IUnknown* punk, DWORD dwMask) override {
+		if (!IsEqualIID(riid, IID_ITextStoreACPSink)) return E_INVALIDARG;
+		ComPtr<ITextStoreACPSink> s;
+		if (FAILED(punk->QueryInterface(IID_PPV_ARGS(&s)))) return E_UNEXPECTED;
+		sink_ = s; sinkMask_ = dwMask;
+		return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE UnadviseSink(IUnknown*) override {
+		sink_.Reset(); sinkMask_ = 0; return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE RequestLock(DWORD dwLockFlags, HRESULT* phrSession) override {
+		if (!phrSession) return E_INVALIDARG;
+		AppendImeTrace(std::format("RequestLock flags=0x{:X} locked={} sink={}", dwLockFlags, locked_ ? 1 : 0, sink_ ? 1 : 0));
+		if (!sink_) {
+			*phrSession = E_FAIL;
+			return S_OK;
+		}
+		if (locked_) {
+			pendingLockFlags_ |= dwLockFlags;
+			if ((pendingLockFlags_ & TS_LF_READWRITE) != 0) {
+				pendingLockFlags_ &= ~TS_LF_READ;
+			}
+			*phrSession = TS_S_ASYNC;
+			return S_OK;
+		}
+		DWORD lockFlags = dwLockFlags;
+		do {
+			locked_ = true;
+			pendingLockFlags_ = 0;
+			*phrSession = sink_->OnLockGranted(lockFlags);
+			locked_ = false;
+			lockFlags = pendingLockFlags_;
+		} while (lockFlags != 0);
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE GetStatus(TS_STATUS* p) override {
+		if (!p) return E_INVALIDARG;
+		p->dwDynamicFlags = 0;
+		p->dwStaticFlags = TS_SS_NOHIDDENTEXT;
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE QueryInsert(LONG s, LONG e, ULONG, LONG* rs, LONG* re) override {
+		const LONG len = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
+		const LONG start = (std::clamp)((std::min)(s, e), 0L, len);
+		const LONG end = (std::clamp)((std::max)(s, e), 0L, len);
+		if (rs) *rs = start;
+		if (re) *re = end;
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE GetSelection(ULONG, ULONG cnt, TS_SELECTION_ACP* pSel, ULONG* pFetched) override {
+		if (!pSel || !pFetched) return E_INVALIDARG;
+		if (!locked_) return TS_E_NOLOCK;
+		if (cnt == 0) { *pFetched = 0; return S_OK; }
+		if (!textInput_) {
+			*pFetched = 0;
+			return TS_E_NOLOCK;
+		}
+		auto r = textInput_->LockRead();
+		const LONG anchor = static_cast<LONG>(r.Anchor());
+		const LONG caret = static_cast<LONG>(r.Caret());
+		pSel[0].acpStart = (std::min)(anchor, caret);
+		pSel[0].acpEnd = (std::max)(anchor, caret);
+		pSel[0].style.ase = caret < anchor ? TS_AE_START : TS_AE_END;
+		pSel[0].style.fInterimChar = FALSE;
+		*pFetched = 1;
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE SetSelection(ULONG count, const TS_SELECTION_ACP* selection) override {
+		if (!locked_) return TS_E_NOLOCK;
+		if (count == 0 || !selection) return E_INVALIDARG;
+		const LONG anchor = selection[0].style.ase == TS_AE_START ? selection[0].acpEnd : selection[0].acpStart;
+		const LONG caret = selection[0].style.ase == TS_AE_START ? selection[0].acpStart : selection[0].acpEnd;
+		if (textInput_) {
+			textInput_->TsfSetSelection(anchor, caret);
+		}
+		PostTextStoreSync();
+		NotifySelectionChange();
+		NotifyLayoutChange();
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE GetText(LONG acpStart, LONG acpEnd, WCHAR* plainText, ULONG plainTextCapacity, ULONG* plainTextCopied,
+		TS_RUNINFO* runInfo, ULONG runInfoCapacity, ULONG* runInfoCopied, LONG* nextAcp) override {
+		if (!locked_) return TS_E_NOLOCK;
+		if (!textInput_) {
+			if (plainTextCopied) *plainTextCopied = 0;
+			if (runInfoCopied) *runInfoCopied = 0;
+			if (nextAcp) *nextAcp = 0;
+			return S_OK;
+		}
+		auto r = textInput_->LockRead();
+		const LONG total = static_cast<LONG>(r.Length());
+		const LONG start = (std::clamp)(acpStart, 0L, total);
+		const LONG end = acpEnd < 0 ? total : (std::clamp)(acpEnd, 0L, total);
+		const LONG orderedStart = (std::min)(start, end);
+		const LONG orderedEnd = (std::max)(start, end);
+		const ULONG available = static_cast<ULONG>(orderedEnd - orderedStart);
+		const ULONG copied = plainText && plainTextCapacity > 0 ? (std::min)(available, plainTextCapacity) : 0;
+		if (copied > 0) {
+			wmemcpy(plainText, r.Text().data() + orderedStart, copied);
+		}
+		if (plainTextCopied) *plainTextCopied = copied;
+		if (runInfoCopied) *runInfoCopied = 0;
+		// runInfo 只描述"本次实际复制出去的字符"，nextAcp 也必须只前进 copied；
+		// 若这里报 available / 直接跳到 orderedEnd，当可用文本超过 plainTextCapacity
+		// 时调用方会误以为整段都拿到了，TSF 在大文本上会因此陷入反复重读的卡死状态。
+		if (runInfo && runInfoCapacity > 0 && copied > 0) {
+			runInfo[0].type = TS_RT_PLAIN;
+			runInfo[0].uCount = copied;
+			if (runInfoCopied) *runInfoCopied = 1;
+		}
+		if (nextAcp) *nextAcp = orderedStart + static_cast<LONG>(copied);
+		return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE SetText(DWORD, LONG start, LONG end, const WCHAR* text, ULONG length, TS_TEXTCHANGE* p) override {
+		if (!locked_) return TS_E_NOLOCK;
+		const auto change = textInput_
+			? textInput_->TsfReplaceRange(start, end, (text && length) ? std::wstring_view(text, length) : std::wstring_view())
+			: fusion::ui::SharedTextStoreChange{ start, end, start + static_cast<LONG>(length) };
+		if (p) {
+			p->acpStart = change.start;
+			p->acpOldEnd = change.oldEnd;
+			p->acpNewEnd = change.newEnd;
+		}
+		if (fusion::ui::g_TextStoreCompositionActive.load(std::memory_order_relaxed)) {
+			fusion::ui::g_TextStoreCompositionEnd.store(change.newEnd, std::memory_order_relaxed);
+		}
+		PostTextStoreSync();
+		NotifyTextChange(change);
+		NotifySelectionChange();
+		NotifyLayoutChange();
+		return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE GetFormattedText(LONG, LONG, IDataObject**) override { return E_NOTIMPL; }
+	HRESULT STDMETHODCALLTYPE GetEmbedded(LONG, REFGUID, REFIID, IUnknown**) override { return E_NOTIMPL; }
+	HRESULT STDMETHODCALLTYPE QueryInsertEmbedded(const GUID*, const FORMATETC*, BOOL* p) override {
+		if (p) *p = FALSE; return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE InsertEmbedded(DWORD, LONG, LONG, IDataObject*, TS_TEXTCHANGE*) override { return E_NOTIMPL; }
+	HRESULT STDMETHODCALLTYPE InsertTextAtSelection(DWORD flags, const WCHAR* text, ULONG length, LONG* ps, LONG* pe, TS_TEXTCHANGE* p) override {
+		if (!locked_) return TS_E_NOLOCK;
+		LONG start = 0;
+		LONG end = 0;
+		if (textInput_) {
+			auto r = textInput_->LockRead();
+			start = static_cast<LONG>(r.SelectionStart());
+			end = static_cast<LONG>(r.SelectionStart() + r.SelectionLength());
+		}
+		if (ps) *ps = start;
+		if (pe) *pe = start + static_cast<LONG>(length);
+		if ((flags & TS_IAS_QUERYONLY) != 0) {
+			if (p) {
+				p->acpStart = start;
+				p->acpOldEnd = end;
+				p->acpNewEnd = start + static_cast<LONG>(length);
+			}
+			return S_OK;
+		}
+		const auto change = textInput_
+			? textInput_->TsfReplaceRange(start, end, (text && length) ? std::wstring_view(text, length) : std::wstring_view())
+			: fusion::ui::SharedTextStoreChange{ start, end, start + static_cast<LONG>(length) };
+		if (ps) *ps = change.start;
+		if (pe) *pe = change.newEnd;
+		if (p) {
+			p->acpStart = change.start;
+			p->acpOldEnd = change.oldEnd;
+			p->acpNewEnd = change.newEnd;
+		}
+		if (fusion::ui::g_TextStoreCompositionActive.load(std::memory_order_relaxed)) {
+			fusion::ui::g_TextStoreCompositionEnd.store(change.newEnd, std::memory_order_relaxed);
+		}
+		PostTextStoreSync();
+		NotifyTextChange(change);
+		NotifySelectionChange();
+		NotifyLayoutChange();
+		return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE InsertEmbeddedAtSelection(DWORD, IDataObject*, LONG*, LONG*, TS_TEXTCHANGE*) override { return E_NOTIMPL; }
+	HRESULT STDMETHODCALLTYPE RequestSupportedAttrs(DWORD, ULONG, const TS_ATTRID*) override { return S_OK; }
+	HRESULT STDMETHODCALLTYPE RequestAttrsAtPosition(LONG, ULONG, const TS_ATTRID*, DWORD) override { return S_OK; }
+	HRESULT STDMETHODCALLTYPE RequestAttrsTransitioningAtPosition(LONG, ULONG, const TS_ATTRID*, DWORD) override { return S_OK; }
+	HRESULT STDMETHODCALLTYPE FindNextAttrTransition(LONG, LONG, ULONG, const TS_ATTRID*, DWORD,
+		LONG* pn, BOOL* pf, LONG* po) override {
+		if (pn) *pn = 0; if (pf) *pf = FALSE; if (po) *po = 0; return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE RetrieveRequestedAttrs(ULONG, TS_ATTRVAL*, ULONG* p) override {
+		if (p) *p = 0; return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE GetEndACP(LONG* p) override {
+		if (!p) return E_INVALIDARG;
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
+		return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE GetActiveView(TsViewCookie* p) override { if (p) *p = 1; return S_OK; }
+	HRESULT STDMETHODCALLTYPE GetACPFromPoint(TsViewCookie, const POINT*, DWORD, LONG* p) override {
+		if (!p) return E_INVALIDARG;
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextCaret()) : 0;
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE GetTextExt(TsViewCookie, LONG, LONG, RECT* prc, BOOL* pfClipped) override {
+		if (!prc || !pfClipped) return E_INVALIDARG;
+		if (!locked_) return TS_E_NOLOCK;
+		*pfClipped = FALSE;
+		if (fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire)) {
+			LONG x = fusion::ui::g_ImeCaretScreenX.load(std::memory_order_relaxed);
+			LONG y = fusion::ui::g_ImeCaretScreenY.load(std::memory_order_relaxed);
+			LONG h = (std::max)(1L, (LONG)fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed));
+			prc->left = x; prc->top = y; prc->right = x + 2; prc->bottom = y + h + fusion::ui::detail::TextInput::CandidateWindowUnderlineSpacingPx();
+			AppendImeTrace(std::format("GetTextExt caret-valid rect=({},{}-{},{})", prc->left, prc->top, prc->right, prc->bottom));
+			return S_OK;
+		}
+		AppendImeTrace("GetTextExt no-layout");
+		SetRectEmpty(prc);
+		return TS_E_NOLAYOUT;
+	}
+	HRESULT STDMETHODCALLTYPE GetScreenExt(TsViewCookie, RECT* prc) override {
+		if (!prc) return E_INVALIDARG; GetWindowRect(hwnd_, prc); return S_OK;
+	}
+	HRESULT STDMETHODCALLTYPE GetWnd(TsViewCookie, HWND* p) override {
+		if (!p) return E_INVALIDARG; *p = hwnd_; return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE OnStartComposition(ITfCompositionView*, BOOL* pfOk) override {
+		if (pfOk) *pfOk = TRUE;
+		LONG caret = 0;
+		if (textInput_) {
+			auto r = textInput_->LockRead();
+			caret = static_cast<LONG>(r.Caret());
+		}
+		fusion::ui::g_TextStoreCompositionActive.store(true, std::memory_order_relaxed);
+		fusion::ui::g_TextStoreCompositionStart.store(caret, std::memory_order_relaxed);
+		fusion::ui::g_TextStoreCompositionEnd.store(caret, std::memory_order_relaxed);
+		// 通知输入框：合成开始。合成期间的 TSF 写入不进撤销栈。
+		if (textInput_) textInput_->TsfCompositionStarted();
+		PostTextStoreSync();
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE OnUpdateComposition(ITfCompositionView*, ITfRange*) override {
+		PostTextStoreSync();
+		return S_OK;
+	}
+
+	HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView*) override {
+		fusion::ui::g_TextStoreCompositionActive.store(false, std::memory_order_relaxed);
+		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。
+		if (textInput_) textInput_->TsfCompositionEnded();
+		PostTextStoreSync();
+		return S_OK;
+	}
+};
+SimpleTextStore* g_TextStore = nullptr;
+
+void NotifyTsfLayoutChange() {
+	if (g_TextStore) g_TextStore->NotifyLayoutChange();
+}
+
+void NotifyTsfSelectionChange() {
+	if (g_TextStore) g_TextStore->NotifySelectionChange();
+}
+
+void InitTsf(HWND hwnd) {
+	// SDK 26100 无 msctf.lib，使用 CoCreateInstance
+	if (FAILED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+		IID_PPV_ARGS(&g_TfThreadMgr))) || !g_TfThreadMgr) return;
+	if (FAILED(g_TfThreadMgr->Activate(&g_TfClientId))) return;
+	if (FAILED(g_TfThreadMgr->CreateDocumentMgr(&g_TfDocMgr)) || !g_TfDocMgr) return;
+	// 传入 ITextStoreACP 作为 punk，让 TSF 通过完整协议查询光标矩形
+	g_TextStore = new SimpleTextStore(hwnd);
+	if (FAILED(g_TfDocMgr->CreateContext(g_TfClientId, 0,
+		static_cast<ITextStoreACP*>(g_TextStore),
+		&g_TfCtx, &g_TfEditCookie)) || !g_TfCtx) {
+		g_TextStore->Release(); g_TextStore = nullptr;
+		return;
+	}
+	g_TfDocMgr->Push(g_TfCtx);
+
+	ComPtr<ITfSource> source;
+	if (SUCCEEDED(g_TfCtx->QueryInterface(IID_PPV_ARGS(&source)))) {
+		source->AdviseSink(IID_ITfContextOwnerCompositionSink, static_cast<ITfContextOwnerCompositionSink*>(g_TextStore), &g_TfCompositionCookie);
+	}
+
+	ITfDocumentMgr* prev = nullptr;
+	if (SUCCEEDED(g_TfThreadMgr->AssociateFocus(hwnd, g_TfDocMgr, &prev)))
+		g_TsfAssociatedHwnd = hwnd;
+	if (prev) prev->Release();
+}
+
+void UninitTsf() {
+	if (g_TfCtx && g_TfCompositionCookie) {
+		ComPtr<ITfSource> source;
+		if (SUCCEEDED(g_TfCtx->QueryInterface(IID_PPV_ARGS(&source)))) {
+			source->UnadviseSink(g_TfCompositionCookie);
+		}
+		g_TfCompositionCookie = 0;
+	}
+
+	if (g_TfThreadMgr && g_TsfAssociatedHwnd) {
+		ITfDocumentMgr* prev = nullptr;
+		g_TfThreadMgr->AssociateFocus(g_TsfAssociatedHwnd, nullptr, &prev);
+		if (prev) prev->Release();
+		g_TsfAssociatedHwnd = nullptr;
+	}
+	if (g_TextStore) { g_TextStore->Release(); g_TextStore = nullptr; }
+	if (g_TfCtx)    { g_TfCtx->Release();    g_TfCtx = nullptr; }
+	if (g_TfDocMgr) { g_TfDocMgr->Release(); g_TfDocMgr = nullptr; }
+	if (g_TfThreadMgr) { g_TfThreadMgr->Deactivate(); g_TfThreadMgr->Release(); g_TfThreadMgr = nullptr; }
+	g_TfClientId    = TF_CLIENTID_NULL;
+	g_TfEditCookie  = 0;
+}
+
+}  // namespace fusion::platform::detail
+
+namespace fusion::platform {
+
+// 每个窗口在创建后调用一次；销毁前调用 ShutDownTextService()。
+inline void InitTextService(HWND hwnd) { detail::InitTsf(hwnd); }
+inline void ShutDownTextService() { detail::UninitTsf(); }
+inline void NotifyTextServiceLayoutChanged() { detail::NotifyTsfLayoutChange(); }
+inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChange(); }
+
+}  // namespace fusion::platform

@@ -104,6 +104,9 @@ namespace fusion::ui {
 		}
 
 		void HandleWin32Message(THost& host, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) const {
+			// 记下承载这棵场景的窗口：TextInput 的 IME 上下文必须绑到它，
+			// 不能去读 GetActiveWindow() 那种进程级全局（多窗口时会把候选窗算到别的窗口去）。
+			host.hwnd_ = hwnd;
 			if (!host.graphics_.d2dFactory || host.components_.empty()) {
 				return;
 			}
@@ -1593,6 +1596,11 @@ namespace fusion::ui {
 			if (focused_) {
 				focused_->OnFocus(true);
 			}
+			// 聚焦路径不止"鼠标点击"一条（Tab、程序设置焦点也一样），
+			// 所以 IME 窗口在这里统一绑定，别只挂在 WM_LBUTTONDOWN 上。
+			if (auto* textInput = dynamic_cast<TextInput*>(focused_); textInput && hwnd_) {
+				textInput->BindImeWindow(hwnd_);
+			}
 			if (textInputFocusChanged_) {
 				textInputFocusChanged_(dynamic_cast<TextInput*>(focused_));
 			}
@@ -1683,6 +1691,7 @@ namespace fusion::ui {
 		bool hitIndexDirty_ = true;
 		bool showCacheDiagnostics_ = true;
 		bool hasOpenPopup_ = false;
+		HWND hwnd_ = nullptr;
 		bool singleColumn_ = false;
 		float contentLeftInset_ = 24.0f;
 		float fixedLeftWidth_ = 0.0f;

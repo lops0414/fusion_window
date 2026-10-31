@@ -710,7 +710,8 @@ namespace fusion::ui {
 		}
 
 		// 场景构建 API：给库外的宿主用。
-		// 库内的 BuildDefaultScene 直接摸私有成员，库外宿主（比如控件画廊）只能走这几个入口。
+		// 库内不再有任何默认场景（那套 sample 场景搬去了 default_host.hpp，
+		// 只有 demo 应用 include 它）。外部宿主组装场景只走这几个入口。
 		void SetRootLayout(std::unique_ptr<LayoutBase> layout) {
 			layout_ = std::move(layout);
 			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);

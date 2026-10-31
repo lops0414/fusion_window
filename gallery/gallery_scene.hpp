@@ -99,6 +99,29 @@ namespace gallery {
 			pageIds_ = pageIdsByPage_[page];
 		}
 
+		// 预热：第一帧呈现之前，把每一页都真画一遍，让各页控件都留下命令列表缓存。
+		// 之后切页才是真的"只切显隐"——否则首次访问某页时那些控件还没画过，
+		// 只能各录一次（读数 8/15 就是这么来的）。
+		// 这些预热帧只录制、不呈现，用户看不到闪烁。
+		bool WarmupPending() const override {
+			return !warmupFinished_;
+		}
+
+		bool PrepareWarmupPass() override {
+			if (warmupPage_ >= PageCount()) {
+				return false;
+			}
+			ShowPage(warmupPage_);
+			++warmupPage_;
+			return true;
+		}
+
+		void FinishWarmup() override {
+			ShowPage(0);
+			warmupPage_ = PageCount();
+			warmupFinished_ = true;
+		}
+
 	protected:
 		void BuildScene() override {
 		}
@@ -490,6 +513,9 @@ namespace gallery {
 		ComPtr<IDWriteTextFormat> fieldFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
 		int currentPage_ = -1;
+		// 预热进度：把所有页面提前画一遍，切页才不会第一次就重录。
+		int warmupPage_ = 0;
+		bool warmupFinished_ = false;
 		int pageSeq_ = 0;
 		std::wstring lastInteraction_;
 		std::function<void(int)> pageRequest_;

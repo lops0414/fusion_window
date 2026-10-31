@@ -15,6 +15,8 @@
 
 #include "text_service.hpp"
 
+#include <chrono>
+
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d2d1.lib")
@@ -238,10 +240,33 @@ namespace fusion::platform {
 			// 自绘光标不会自动产生系统插入符，缺这一步 IME 候选框就没有位置可依附。
 			fusion::platform::SyncImeCaretToSystem(state.hwnd, state.host->ImeCaret());
 
+			// 预热：把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
+			// 只录制缓存、不 Present，所以用户看不到中间页闪过。
+			// 代价是一次性启动时间（画廊 17 页约 0.2–0.4s），换来之后切页恒为 0 次重录。
+			if (state.host->WarmupPending()) {
+				for (int pass = 0; pass < 128; ++pass) {
+					if (!state.host->PrepareWarmupPass()) {
+						break;
+					}
+					state.d2dContext->BeginDraw();
+					state.d2dContext->Clear(state.clearColor);
+					state.host->Render(state.d2dContext.Get());
+					if (state.d2dContext->EndDraw() == D2DERR_RECREATE_TARGET) {
+						DiscardTarget(state);
+						return;
+					}
+				}
+				state.host->FinishWarmup();
+			}
+
+			// 只统计"画"的 CPU 时间（BeginDraw..EndDraw），不含 Present 的垂直同步等待。
+			const auto drawStartedAt = std::chrono::steady_clock::now();
 			state.d2dContext->BeginDraw();
 			state.d2dContext->Clear(state.clearColor);
 			state.host->Render(state.d2dContext.Get());
 			const HRESULT hr = state.d2dContext->EndDraw();
+			const auto drawFinishedAt = std::chrono::steady_clock::now();
+			state.host->ReportFrameDrawTime(std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count());
 			if (hr == D2DERR_RECREATE_TARGET) {
 				DiscardTarget(state);
 				return;

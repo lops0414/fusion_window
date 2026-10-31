@@ -4,6 +4,8 @@
 
 #include "ui/core/scene_graph.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -400,7 +402,7 @@ namespace fusion::ui {
 				if (std::holds_alternative<DrawStaticSegment>(task)) {
 					const auto& staticTask = std::get<DrawStaticSegment>(task);
 					if (staticTask.commandList) {
-						context->DrawImage(staticTask.commandList);
+						context->DrawImage(staticTask.commandList, staticTask.offset, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 					}
 					host.lastFrameRenderedComponentCount_ += static_cast<int>(staticTask.componentCount);
 					continue;
@@ -447,6 +449,8 @@ namespace fusion::ui {
 		struct RenderEntry {
 			UIComponent* component = nullptr;
 			CardSurface* clipOwner = nullptr;
+			// 录制这一段时该控件的位置。用来判断"内容没变、只是被滚动挪了"。
+			D2D1_RECT_F recordedBounds{};
 
 			bool operator==(const RenderEntry& other) const {
 				return component == other.component && clipOwner == other.clipOwner;
@@ -456,6 +460,8 @@ namespace fusion::ui {
 		struct DrawStaticSegment {
 			ID2D1CommandList* commandList = nullptr;
 			size_t componentCount = 0;
+			// 录制后卡片滚动过时，整段平移这么多重放（不会重录）。
+			D2D1_POINT_2F offset{};
 		};
 
 		struct DrawDynamicControl {
@@ -467,6 +473,9 @@ namespace fusion::ui {
 		struct StaticSegment {
 			std::vector<RenderEntry> entries;
 			ComPtr<ID2D1CommandList> commandList;
+			// 录制时所属卡片的滚动位置。滚动时整段按差值平移重放，不必重录。
+			CardSurface* clipOwner = nullptr;
+			float recordedScroll = 0.0f;
 		};
 
 		static Generator<DrawTask> GenerateDrawTasks(
@@ -497,7 +506,13 @@ namespace fusion::ui {
 				}
 				const size_t segmentCount = index - segmentStart;
 				if (segmentIndex < staticSegmentsSnapshot.size() && staticSegmentsSnapshot[segmentIndex].commandList) {
-					co_yield DrawStaticSegment{ staticSegmentsSnapshot[segmentIndex].commandList.Get(), segmentCount };
+					const auto& segment = staticSegmentsSnapshot[segmentIndex];
+					D2D1_POINT_2F offset = D2D1::Point2F();
+					if (segment.clipOwner) {
+						// 取整像素再平移：分数偏移会让 D2D 重采样整段（实测更慢，还糊）。
+						offset.y = std::round(segment.recordedScroll - segment.clipOwner->ScrollOffset());
+					}
+					co_yield DrawStaticSegment{ segment.commandList.Get(), segmentCount, offset };
 				}
 				else {
 					for (size_t itemIndex = segmentStart; itemIndex < index; ++itemIndex) {
@@ -572,11 +587,11 @@ namespace fusion::ui {
 			return found == componentClipOwners_.end() ? nullptr : found->second;
 		}
 
-		bool RenderEntryWithClip(ID2D1DeviceContext* context, const RenderEntry& entry, THost& host) {
+		bool RenderEntryWithClip(ID2D1DeviceContext* context, const RenderEntry& entry, THost& host, bool clipAlreadyApplied = false) {
 			if (!context || !entry.component || !entry.component->Visible()) {
 				return false;
 			}
-			const bool useClip = entry.clipOwner && entry.clipOwner->Visible();
+			const bool useClip = !clipAlreadyApplied && entry.clipOwner && entry.clipOwner->Visible();
 			if (useClip) {
 				context->PushAxisAlignedClip(entry.clipOwner->ContentClipBounds(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			}
@@ -613,8 +628,39 @@ namespace fusion::ui {
 			if (!segment.commandList) {
 				return true;
 			}
+			if (segment.entries.empty()) {
+				return false;
+			}
+			// 整段共用一个裁剪框时，滚动是"整段一起平移"，
+			// 用录制时的位置加滚动差值就能核对——对得上就平移重放，不重录。
+			bool uniformClip = true;
 			for (const auto& entry : segment.entries) {
-				if (!entry.component || !entry.component->Visible() || entry.component->NeedsCacheRefresh() || entry.component->NeedsRedraw()) {
+				if (entry.clipOwner != segment.entries[0].clipOwner) {
+					uniformClip = false;
+					break;
+				}
+			}
+			const float scrollDelta = (uniformClip && segment.clipOwner)
+				? (segment.clipOwner->ScrollOffset() - segment.recordedScroll)
+				: 0.0f;
+			for (const auto& entry : segment.entries) {
+				if (!entry.component || !entry.component->Visible()) {
+					return true;
+				}
+				// 内容变了、尺寸变了、或者正在跑自己的动画（必须逐帧直接画）。
+				// 注意这里**不**看 NeedsRedraw()：位置变化只会置 dirty_，
+				// 而那正是我们希望"只平移、不重录"的情况。
+				if (entry.component->NeedsCacheRefresh() || entry.component->WantsFrameTick()) {
+					return true;
+				}
+				const D2D1_RECT_F now = entry.component->Bounds();
+				if (std::fabs(now.left - entry.recordedBounds.left) > 0.01f
+					|| std::fabs(now.right - entry.recordedBounds.right) > 0.01f
+					|| std::fabs(now.bottom - entry.recordedBounds.bottom) > 0.01f) {
+					return true;
+				}
+				// 纵向只允许"恰好按滚动量平移"。
+				if (std::fabs(now.top - (entry.recordedBounds.top - scrollDelta)) > 0.01f) {
 					return true;
 				}
 			}
@@ -633,13 +679,51 @@ namespace fusion::ui {
 				return;
 			}
 			context->SetTarget(segment.commandList.Get());
+			// 一整段通常共用同一个卡片裁剪框。以前每个条目各 push/pop 一次，
+			// 滚动时整段重录就是 30 多次裁剪切换（实测 3.18ms/帧，超预算）。
+			// 同属一个裁剪框时只推一次。
+			bool uniformClip = !segment.entries.empty();
+			for (size_t index = 1; index < segment.entries.size(); ++index) {
+				if (segment.entries[index].clipOwner != segment.entries[0].clipOwner) {
+					uniformClip = false;
+					break;
+				}
+			}
+			const bool clipPushed = uniformClip && segment.entries[0].clipOwner && segment.entries[0].clipOwner->Visible();
+			if (clipPushed) {
+				context->PushAxisAlignedClip(segment.entries[0].clipOwner->ContentClipBounds(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+			}
 			for (const auto& entry : segment.entries) {
-				if (RenderEntryWithClip(context, entry, host)) {
+				if (RenderEntryWithClip(context, entry, host, clipPushed)) {
 					++host.lastFrameCacheRebuildCount_;
 				}
 			}
+			if (clipPushed) {
+				context->PopAxisAlignedClip();
+			}
 			context->SetTarget(previousTarget.Get());
 			segment.commandList->Close();
+			// 记下这一段的"基准状态"：所属卡片、当时的滚动量、每个控件当时的位置。
+			// 之后滚动只改这些值的差值，命令列表原地重放。
+			segment.clipOwner = dominantClipOwner(segment);
+			segment.recordedScroll = segment.clipOwner ? segment.clipOwner->ScrollOffset() : 0.0f;
+			for (auto& entry : segment.entries) {
+				entry.recordedBounds = entry.component ? entry.component->Bounds() : D2D1::RectF();
+			}
+		}
+
+		// 段内裁剪框不统一时不认"滚动平移"，退化成每次重录。
+		static CardSurface* dominantClipOwner(const StaticSegment& segment) {
+			if (segment.entries.empty()) {
+				return nullptr;
+			}
+			auto* owner = segment.entries[0].clipOwner;
+			for (const auto& entry : segment.entries) {
+				if (entry.clipOwner != owner) {
+					return nullptr;
+				}
+			}
+			return owner;
 		}
 
 		void UpdateStaticSegments(THost& host, ID2D1DeviceContext* context) {
@@ -669,6 +753,15 @@ namespace fusion::ui {
 				}
 				if (SegmentNeedsRebuild(segment)) {
 					RebuildStaticSegment(context, segment, host);
+				}
+				else {
+					// 没重录，但控件可能因为"被滚动挪了"而置了 dirty_。
+					// 不认账的话宿主会以为还有人要重画，每帧都白跑一轮。
+					for (auto& entry : segment.entries) {
+						if (entry.component) {
+							entry.component->AcknowledgeDraw();
+						}
+					}
 				}
 				updatedSegments.push_back(std::move(segment));
 				++previousSegmentIndex;
@@ -942,12 +1035,78 @@ namespace fusion::ui {
 				Arrange();
 			}
 			renderEngine_.Render(*this, targetContext);
-#ifndef NDEBUG
 			if (showCacheDiagnostics_) {
 				RenderCacheDiagnostics(targetContext);
 			}
-#endif
 			dynamicDirty_ = false;
+		}
+
+		// 每帧绘制预算：从 BeginDraw 到 EndDraw 的 CPU 时间（不含 Present 等垂直同步）。
+		// 超预算时诊断浮层会标红，OverBudgetFrameCount() 也会涨。
+		static constexpr double kFrameDrawBudgetMs = 3.0;
+
+		// 窗口层每帧调一次。
+		//
+		// 第一帧不计入预算：那是进程里第一次真正执行 D2D 绘制（建管线、编译着色器），
+		// 属于启动开销而不是循环开销；把它单列出来看 FirstFrameDrawMs()，不做隐瞒。
+		void ReportFrameDrawTime(double milliseconds) {
+			lastFrameDrawMs_ = milliseconds;
+			if (reportedFrameCount_ == 0) {
+				firstFrameDrawMs_ = milliseconds;
+				++reportedFrameCount_;
+				return;
+			}
+			++reportedFrameCount_;
+			frameDrawSamples_[frameDrawSampleCursor_] = milliseconds;
+			frameDrawSampleCursor_ = (frameDrawSampleCursor_ + 1) % frameDrawSamples_.size();
+			if (frameDrawSampleCount_ < frameDrawSamples_.size()) {
+				++frameDrawSampleCount_;
+			}
+			if (milliseconds > kFrameDrawBudgetMs) {
+				++overBudgetFrameCount_;
+			}
+			maxFrameDrawMs_ = (std::max)(maxFrameDrawMs_, milliseconds);
+		}
+
+		// 首帧耗时（一次性启动开销，不属于每帧预算）。
+		double FirstFrameDrawMs() const {
+			return firstFrameDrawMs_;
+		}
+
+		double LastFrameDrawMs() const {
+			return lastFrameDrawMs_;
+		}
+
+		// 启动以来的绝对峰值：自检用它判断"有没有超过预算"。
+		double MaxFrameDrawMs() const {
+			return maxFrameDrawMs_;
+		}
+
+		// 最近若干帧的峰值（滚动窗口，避免一次启动尖峰永远挂在脸上）。
+		double RecentMaxFrameDrawMs() const {
+			double peak = 0.0;
+			for (size_t index = 0; index < frameDrawSampleCount_; ++index) {
+				peak = (std::max)(peak, frameDrawSamples_[index]);
+			}
+			return peak;
+		}
+
+		size_t OverBudgetFrameCount() const {
+			return overBudgetFrameCount_;
+		}
+
+		// 预热：第一帧呈现之前，把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
+		// 窗口层循环调用：PrepareWarmupPass() 切到下一个单元并标脏，
+		// 由调用方用 BeginDraw/EndDraw 包住 Render()；返回 false 表示结束。
+		virtual bool WarmupPending() const {
+			return false;
+		}
+
+		virtual bool PrepareWarmupPass() {
+			return false;
+		}
+
+		virtual void FinishWarmup() {
 		}
 
 	private:
@@ -1025,19 +1184,24 @@ namespace fusion::ui {
 		}
 
 		void RenderCacheDiagnostics(ID2D1DeviceContext* context) {
-#ifndef NDEBUG
 			if (!context || !captionFormat_) {
 				return;
 			}
-			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - 228.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 20.0f);
+			const float panelWidth = 318.0f;
+			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - panelWidth - 8.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 20.0f);
 			context->FillRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Primary, detail::MakeColor(1.0f, 1.0f, 1.0f, 0.82f)));
 			context->DrawRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Secondary, detail::MakeColor(0.89f, 0.89f, 0.91f, 1.0f)), 1.0f);
 			std::wstringstream ss;
 			ss << L"Dirty redraws " << lastFrameCacheRebuildCount_ << L" / " << lastFrameRenderedComponentCount_;
-			detail::DrawStyledText(context, graphics_.dwriteFactory.Get(), captionFormat_.Get(), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, detail::MakeColor(0.09f, 0.09f, 0.11f, 1.0f)), ss.str(), D2D1::RectF(panel.left + 10.0f, panel.top + 1.0f, panel.right - 10.0f, panel.bottom - 1.0f));
-#else
-			(void)context;
-#endif
+			ss.setf(std::ios::fixed);
+			ss.precision(2);
+			ss << L"   draw " << lastFrameDrawMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
+			// 超预算直接换红字：不用翻日志就知道这一帧慢了。
+			const bool overBudget = lastFrameDrawMs_ > kFrameDrawBudgetMs;
+			const D2D1_COLOR_F textColor = overBudget
+				? detail::MakeColor(0.78f, 0.16f, 0.16f, 1.0f)
+				: detail::MakeColor(0.09f, 0.09f, 0.11f, 1.0f);
+			detail::DrawStyledText(context, graphics_.dwriteFactory.Get(), captionFormat_.Get(), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor), ss.str(), D2D1::RectF(panel.left + 10.0f, panel.top + 1.0f, panel.right - 10.0f, panel.bottom - 1.0f));
 		}
 
 		// 诊断：设 FUSION_DIRTY_TRACE=<文件路径> 时，每当 (重建数/渲染数) 变化就写一行，
@@ -1579,6 +1743,15 @@ namespace fusion::ui {
 		TextBlock* xyParentBadge_ = nullptr;
 		int lastFrameCacheRebuildCount_ = 0;
 		int lastFrameRenderedComponentCount_ = 0;
+		// 每帧绘制耗时（BeginDraw..EndDraw）的滚动样本，用于峰值与预算判断。
+		double lastFrameDrawMs_ = 0.0;
+		double firstFrameDrawMs_ = 0.0;
+		double maxFrameDrawMs_ = 0.0;
+		size_t reportedFrameCount_ = 0;
+		std::array<double, 120> frameDrawSamples_{};
+		size_t frameDrawSampleCursor_ = 0;
+		size_t frameDrawSampleCount_ = 0;
+		size_t overBudgetFrameCount_ = 0;
 #ifndef NDEBUG
 		// 诊断用：上一次布局给每个卡片子控件算出来的 bounds，用来发现"布局不幂等"。
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastCardItemBounds_;

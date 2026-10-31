@@ -164,6 +164,16 @@ int main() {
 		}
 		const int index = g_selftest.step;
 		if (index >= gallery->PageCount()) {
+			// 每帧绘制耗时（BeginDraw..EndDraw）必须守在预算内，超一帧就算失败。
+			// 首帧是进程里第一次执行 D2D 绘制（建管线），单独报，不计入预算。
+			const double peakMs = gallery->MaxFrameDrawMs();
+			const size_t overBudget = gallery->OverBudgetFrameCount();
+			log("gallery: draw firstMs={:.2f} peakMs={:.2f} budgetMs={:.2f} over={}\n",
+				gallery->FirstFrameDrawMs(), peakMs, fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
+			if (overBudget > 0) {
+				++g_selftest.failures;
+				log("gallery: selftest FAIL reason=draw-over-budget frames={}\n", overBudget);
+			}
 			log("gallery: selftest summary pages={} navItems={} failures={}\n",
 				gallery->PageCount(), gallery->NavItemCount(), g_selftest.failures);
 			log("gallery: selftest {}\n", g_selftest.failures == 0 ? "PASS" : "FAIL");

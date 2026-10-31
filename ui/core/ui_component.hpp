@@ -886,6 +886,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return lastRebuildReason_;
 		}
 
+
 		bool Enabled() const {
 			return enabled_;
 		}
@@ -942,6 +943,12 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		void MarkDirty() {
 			dirty_ = true;
+		}
+
+		// 宿主已经把这一帧画出来了（比如整段按滚动量平移重放），清掉 dirty_。
+		// 只清"要不要重画"，不动缓存内容。
+		void AcknowledgeDraw() {
+			dirty_ = false;
 		}
 
 		void MarkContentChanged() {

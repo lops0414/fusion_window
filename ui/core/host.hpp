@@ -542,6 +542,13 @@ namespace fusion::ui {
 				}
 			}
 			std::stable_sort(host.sortedComponents_.begin(), host.sortedComponents_.end(), [](const UIComponent* lhs, const UIComponent* rhs) {
+				// 打开了弹层的控件（ComboBox 下拉等）永远画在最后，也就是最上层；
+				// 否则会被同一张卡片里排在它后面的兄弟控件盖住。
+				const bool lhsPopup = lhs->HasOpenPopup();
+				const bool rhsPopup = rhs->HasOpenPopup();
+				if (lhsPopup != rhsPopup) {
+					return !lhsPopup;
+				}
 				return lhs->ZIndex() < rhs->ZIndex();
 			});
 			host.zOrderDirty_ = false;
@@ -851,6 +858,18 @@ namespace fusion::ui {
 				return;
 			}
 			animationSystem_.Update();
+			// 弹层开关会改变绘制顺序：状态一变就把 z 序标脏，让弹层浮到最上层。
+			bool anyPopup = false;
+			for (const auto& component : components_) {
+				if (component && component->Visible() && component->HasOpenPopup()) {
+					anyPopup = true;
+					break;
+				}
+			}
+			if (anyPopup != hasOpenPopup_) {
+				hasOpenPopup_ = anyPopup;
+				zOrderDirty_ = true;
+			}
 			// 进度条演示：ProgressAnimation() 没挂 UIAnimation 变量，这里用三角波让它来回跑。
 			const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
 			progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
@@ -1632,6 +1651,7 @@ namespace fusion::ui {
 		RenderEngine<DemoUiHost> renderEngine_{};
 		bool hitIndexDirty_ = true;
 		bool showCacheDiagnostics_ = true;
+		bool hasOpenPopup_ = false;
 		bool singleColumn_ = false;
 		float contentLeftInset_ = 24.0f;
 		float fixedLeftWidth_ = 0.0f;

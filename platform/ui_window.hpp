@@ -46,9 +46,13 @@ namespace fusion::platform {
 		int logicalWidth = 960;
 		int logicalHeight = 600;
 		bool resizable = true;
+		// 启动即最大化：内容区一上来就铺满，不留空边。
+		bool startMaximized = false;
 		// 自绘标题栏：去掉系统标题栏与边框，客户区覆盖整窗。
 		// 顶部 captionHeight（逻辑像素）内是拖动区，右侧 captionButtonsWidth 留给自绘按钮
 		// 接收鼠标点击；四条边仍保留系统缩放边框。
+		// 清屏色：窗口背景（默认 WinUI 的浅灰，不要留黑边）。
+		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
 		bool customCaption = false;
 		float captionHeight = 36.0f;
 		float captionButtonsWidth = 138.0f;
@@ -82,10 +86,13 @@ namespace fusion::platform {
 			ComPtr<ID2D1Bitmap1> targetBitmap;
 			std::unique_ptr<ui::DemoUiHost> host;
 			float dpiScale = 1.0f;
-			bool customCaption = false;
+			// 清屏色：窗口背景（默认 WinUI 的浅灰，不要留黑边）。
+		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
+		bool customCaption = false;
 			float captionHeight = 36.0f;
 			float captionButtonsWidth = 138.0f;
 			UINT frameTimer = 0;
+			bool startMaximized = false;
 			UiWindowHooks hooks;
 			bool initialized = false;
 		};
@@ -227,7 +234,7 @@ namespace fusion::platform {
 			state.host->UpdateViewport(D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight), state.dpiScale);
 
 			state.d2dContext->BeginDraw();
-			state.d2dContext->Clear(D2D1::ColorF(0.078f, 0.078f, 0.094f, 1.0f));
+			state.d2dContext->Clear(state.clearColor);
 			state.host->Render(state.d2dContext.Get());
 			const HRESULT hr = state.d2dContext->EndDraw();
 			if (hr == D2DERR_RECREATE_TARGET) {
@@ -439,6 +446,8 @@ namespace fusion::platform {
 		physicalWidth = (std::min)(physicalWidth, (std::max)(screenWidth - 80, 320));
 		physicalHeight = (std::min)(physicalHeight, (std::max)(screenHeight - 120, 240));
 
+		state.clearColor = config.clearColor;
+		state.startMaximized = config.startMaximized;
 		state.customCaption = config.customCaption;
 		state.captionHeight = config.captionHeight;
 		state.captionButtonsWidth = config.captionButtonsWidth;
@@ -464,7 +473,7 @@ namespace fusion::platform {
 			DwmExtendFrameIntoClientArea(hwnd, &margins);
 		}
 
-		ShowWindow(hwnd, SW_SHOW);
+		ShowWindow(hwnd, state.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
 		UpdateWindow(hwnd);
 
 		MSG msg{};

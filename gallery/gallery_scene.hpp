@@ -151,6 +151,8 @@ namespace gallery {
 			AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
 
 			SetCardSurfaces(leftRaw, rightRaw);
+			// 侧栏定宽 300，内容卡铺满右侧（不要留黑边）。
+			SetCardLayout(300.0f);
 			SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
 			SetCacheDiagnostics(false);
 

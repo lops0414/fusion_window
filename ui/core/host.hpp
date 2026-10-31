@@ -718,6 +718,15 @@ namespace fusion::ui {
 			return &progressAnimation_;
 		}
 
+		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
+		void SetCardLayout(float leftWidth) {
+			fixedLeftWidth_ = leftWidth;
+			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
+			hitIndexDirty_ = true;
+			zOrderDirty_ = true;
+			dynamicDirty_ = true;
+		}
+
 		// 单栏内容模式：隐藏左卡片，右卡片占满 (leftInset, 24)..(右-24, 底-24)。
 		// 控件画廊用它把内容区放到自绘侧栏右侧。
 		void SetContentLayout(bool singleColumn, float leftInset) {
@@ -1424,13 +1433,16 @@ namespace fusion::ui {
 			const float gap = 24.0f;
 			const float inset = singleColumn_ ? (std::max)(contentLeftInset_, 24.0f) : 24.0f;
 			const float availableWidth = viewport_.right - viewport_.left - inset - 24.0f;
-			const bool twoColumn = !singleColumn_ && availableWidth >= 420.0f;
+			const bool fixedLeft = !singleColumn_ && fixedLeftWidth_ > 0.0f;
+			const bool twoColumn = !singleColumn_ && (fixedLeft || availableWidth >= 420.0f);
 			const float top = viewport_.top + 24.0f;
 			const float bottom = viewport_.bottom - 24.0f;
-			const float cardWidth = (std::min)(detail::kCardWidth, twoColumn ? (availableWidth - gap) * 0.5f : (std::max)(300.0f, availableWidth));
+			const float cardWidth = fixedLeft
+				? fixedLeftWidth_
+				: (std::min)(detail::kCardWidth, twoColumn ? (availableWidth - gap) * 0.5f : (std::max)(300.0f, availableWidth));
 			const D2D1_RECT_F leftCardBounds = D2D1::RectF(viewport_.left + 24.0f, top, viewport_.left + 24.0f + cardWidth, bottom);
 			const D2D1_RECT_F rightCardBounds = twoColumn
-				? D2D1::RectF(leftCardBounds.right + gap, top, leftCardBounds.right + gap + cardWidth, bottom)
+				? D2D1::RectF(leftCardBounds.right + gap, top, fixedLeft ? viewport_.right - 24.0f : leftCardBounds.right + gap + cardWidth, bottom)
 				: D2D1::RectF(viewport_.left + inset, top, viewport_.right - 24.0f, bottom);
 			if (TryApplyFastSizeLayout(twoColumn, leftCardBounds, rightCardBounds)) {
 				return;
@@ -1619,6 +1631,7 @@ namespace fusion::ui {
 		bool showCacheDiagnostics_ = true;
 		bool singleColumn_ = false;
 		float contentLeftInset_ = 24.0f;
+		float fixedLeftWidth_ = 0.0f;
 		UIComponent* hovered_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;

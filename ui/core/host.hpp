@@ -721,6 +721,24 @@ namespace fusion::ui {
 		// 场景构建 API：给库外的宿主用。
 		// 库内不再有任何默认场景（那套 sample 场景搬去了 default_host.hpp，
 		// 只有 demo 应用 include 它）。外部宿主组装场景只走这几个入口。
+
+		// 切页/切标签页时优先用显隐，而不是删掉重建：
+		// 删掉重建会让所有控件丢缓存、每帧重新录一遍命令列表；
+		// 显隐只改可见集合，回过头的页面缓存还在，切回去几乎零成本。
+		bool SetSceneComponentVisible(const std::string& id, bool visible) {
+			auto* component = sceneGraph_.FindById(id);
+			if (!component || component->OwnerHidden() == !visible) {
+				return false;
+			}
+			// 走 SetOwnerHidden 而不是 visible 属性：后者会被每一帧 Arrange()
+			// 里的 UpdateComponentVisibility(..., true) 覆盖回去。
+			component->SetOwnerHidden(!visible);
+			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
+			hitIndexDirty_ = true;
+			zOrderDirty_ = true;
+			dynamicDirty_ = true;
+			return true;
+		}
 		void SetRootLayout(std::unique_ptr<LayoutBase> layout) {
 			layout_ = std::move(layout);
 			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
@@ -1027,21 +1045,6 @@ namespace fusion::ui {
 		// 只在数字变化时落盘，避免每帧刷屏。
 		void TraceDirtyFrame() {
 #ifndef NDEBUG
-			static const char* tracePath = std::getenv("FUSION_DIRTY_TRACE");
-			static std::FILE* traceFile = nullptr;
-			static bool traceOpened = false;
-			if (!traceOpened) {
-				traceOpened = true;
-				if (tracePath && *tracePath) {
-					std::FILE* opened = nullptr;
-					if (fopen_s(&opened, tracePath, "wb") == 0) {
-						traceFile = opened;
-					}
-				}
-			}
-			if (!traceFile) {
-				return;
-			}
 			static int lastRebuilds = -1;
 			static int lastRendered = -1;
 			// FUSION_DIRTY_TRACE_ALL 时不折叠相同帧，用来确认"某控件是不是每帧都在重绘"。
@@ -1057,13 +1060,46 @@ namespace fusion::ui {
 			for (auto* component : rebuiltThisFrame_) {
 				line += ' ';
 				line += (component && !component->DebugId().empty()) ? component->DebugId() : "?";
+				if (component) {
+					line += '~';
+					line += static_cast<char>('0' + (component->LastRebuildReason() % 10));
+				}
 			}
 			line += '\n';
-			std::fwrite(line.data(), 1, line.size(), traceFile);
-			std::fflush(traceFile);
+			TraceWrite(line);
 #else
 			rebuiltThisFrame_.clear();
 #endif
+		}
+
+		// FUSION_DIRTY_TRACE 指定的日志文件；没设就是空实现。
+		static void TraceWrite(const std::string& line) {
+#ifndef NDEBUG
+			static std::FILE* traceFile = []() -> std::FILE* {
+				const char* path = std::getenv("FUSION_DIRTY_TRACE");
+				if (!path || !*path) {
+					return nullptr;
+				}
+				std::FILE* opened = nullptr;
+				if (fopen_s(&opened, path, "wb") != 0) {
+					return nullptr;
+				}
+				return opened;
+			}();
+			if (!traceFile) {
+				return;
+			}
+			std::fwrite(line.data(), 1, line.size(), traceFile);
+			std::fflush(traceFile);
+#else
+			(void)line;
+#endif
+		}
+
+		static std::string RectToString(const D2D1_RECT_F& rect) {
+			char buffer[96]{};
+			sprintf_s(buffer, "%.1f,%.1f,%.1f,%.1f", rect.left, rect.top, rect.right, rect.bottom);
+			return buffer;
 		}
 
 		bool RectEquals(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {			return detail::NearlyEqual(lhs.left, rhs.left, 0.01f)
@@ -1177,11 +1213,17 @@ namespace fusion::ui {
 				item->parent = card;
 				item->SetLayoutManaged(true);
 			}
-			float contentHeight = layout_->Arrange(items, card->LayoutBounds(false), dpiScale_, card->ScrollOffset());
+			// 先按"上一帧有没有留滚动条"来排，不要每次都先按不留给一遍。
+			// 那一遍会把所有子控件按另一个宽度挪一次、再挪回来：净结果没变，
+			// 但每个控件都经历了一次 bounds 变化，缓存整片作废——
+			// 切页时"整页重录"就是这么来的（每次布局正好两次多余的重排）。
+			bool reserveScrollBar = card->ShouldReserveVerticalScrollBar();
+			float contentHeight = layout_->Arrange(items, card->LayoutBounds(reserveScrollBar), dpiScale_, card->ScrollOffset());
 			card->RefreshContentMetrics(contentHeight);
-			if (card->ShouldReserveVerticalScrollBar()) {
+			const bool reserveAfterArrange = card->ShouldReserveVerticalScrollBar();
+			if (reserveAfterArrange != reserveScrollBar) {
 				const float arrangedOffset = card->ScrollOffset();
-				contentHeight = layout_->Arrange(items, card->LayoutBounds(true), dpiScale_, arrangedOffset);
+				contentHeight = layout_->Arrange(items, card->LayoutBounds(reserveAfterArrange), dpiScale_, arrangedOffset);
 				card->RefreshContentMetrics(contentHeight);
 				if (card->ScrollOffset() != arrangedOffset) {
 					layout_->Arrange(items, card->LayoutBounds(card->ShouldReserveVerticalScrollBar()), dpiScale_, card->ScrollOffset());
@@ -1189,6 +1231,26 @@ namespace fusion::ui {
 			}
 			lastCardContentHeight_[card] = contentHeight;
 			QueueHitIndexUpdates(items);
+#ifndef NDEBUG
+			// 诊断：谁的位置在每次布局里偷偷变了（布局不幂等会让缓存整片作废）。
+			// 只在设了 FUSION_DIRTY_TRACE 时才跑，平时不付这份开销。
+			static const bool layoutTraceEnabled = std::getenv("FUSION_DIRTY_TRACE") != nullptr;
+			if (layoutTraceEnabled) for (auto* item : items) {
+				if (!item) {
+					continue;
+				}
+				const D2D1_RECT_F now = item->Bounds();
+				auto remembered = lastCardItemBounds_.find(item);
+				if (remembered == lastCardItemBounds_.end()) {
+					lastCardItemBounds_[item] = now;
+					continue;
+				}
+				if (!RectEquals(remembered->second, now)) {
+					TraceWrite("arrange " + item->DebugId() + " " + RectToString(remembered->second) + " -> " + RectToString(now) + "\n");
+					remembered->second = now;
+				}
+			}
+#endif
 		}
 
 		bool CanApplyFastSizeOnlyLayout(CardSurface* card, const D2D1_RECT_F& bounds, bool visible) const {
@@ -1517,6 +1579,10 @@ namespace fusion::ui {
 		TextBlock* xyParentBadge_ = nullptr;
 		int lastFrameCacheRebuildCount_ = 0;
 		int lastFrameRenderedComponentCount_ = 0;
+#ifndef NDEBUG
+		// 诊断用：上一次布局给每个卡片子控件算出来的 bounds，用来发现"布局不幂等"。
+		std::unordered_map<UIComponent*, D2D1_RECT_F> lastCardItemBounds_;
+#endif
 		// 本帧重建过缓存的控件，供 TraceDirtyFrame 输出 id。
 		std::vector<UIComponent*> rebuiltThisFrame_;
 	};

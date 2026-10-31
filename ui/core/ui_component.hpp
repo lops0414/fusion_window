@@ -854,7 +854,36 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		bool Visible() const {
-			return visible_;
+			// 两个来源取与：布局驱动的 visible_（比如单列模式下隐藏左卡）
+			// 和宿主驱动的 ownerHidden_（比如画廊把非当前页整页藏起来）。
+			// 分成两个维度是因为 Arrange() 每次都会把卡片里的控件强行设为可见，
+			// 只用 visible_ 的话，页面级显隐会被下一帧布局覆盖掉。
+			return visible_ && !ownerHidden_;
+		}
+
+		// 宿主级隐藏：切页、切标签页用。不受布局影响。
+		void SetOwnerHidden(bool hidden) {
+			if (ownerHidden_ == hidden) {
+				return;
+			}
+			ownerHidden_ = hidden;
+			if (hidden) {
+				hovered_ = false;
+				pressed_ = false;
+			}
+			// 故意不 MarkGeometryChanged()：显隐不让内容失效。
+			// 重新显示时只要 bounds 没变，缓存的命令列表还能直接重放——
+			// 这正是"切回已看过的页面几乎零成本"的前提。
+			// 若重新布局后 bounds 真的变了，SetLayoutManagedBounds 会自己标脏。
+		}
+
+		bool OwnerHidden() const {
+			return ownerHidden_;
+		}
+
+		// 诊断用：上一帧重绘的原因（1=无缓存控件重画 2=内容脏 3=没有缓存图）。
+		unsigned LastRebuildReason() const {
+			return lastRebuildReason_;
 		}
 
 		bool Enabled() const {
@@ -935,7 +964,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (!SupportsCachedRendering()) {
 				return cacheDirty_;
 			}
-			return cacheDirty_ || !renderCache_;
+			if (cacheDirty_ || !renderCache_) {
+				return true;
+			}
+			// 缓存按控件局部坐标录制，只有**尺寸**变了才需要重录；
+			// 纯平移在绘制时用平移量重放（见 DrawRenderCache）。
+			const float width = bounds_.right - bounds_.left;
+			const float height = bounds_.bottom - bounds_.top;
+			return std::fabs(cacheWidth_ - width) > 0.01f || std::fabs(cacheHeight_ - height) > 0.01f;
 		}
 
 		bool RenderCached(ID2D1DeviceContext* context) {
@@ -943,10 +979,12 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return false;
 			}
 			bool rebuilt = false;
+			lastRebuildReason_ = 0;
 			if (!SupportsCachedRendering()) {
 				// 同理：这里返回的是"这一帧是否真的重绘了内容"，
 				// 而不是 !renderCache_ 恒真——后者会让诊断面板永远显示至少 1。
 				const bool redrew = cacheDirty_;
+				lastRebuildReason_ = redrew ? 1 : 0;
 				Render(context);
 				dirty_ = false;
 				cacheDirty_ = false;
@@ -961,6 +999,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 			if (NeedsCacheRefresh()) {
 				if (!animationOnly) {
+					lastRebuildReason_ = cacheDirty_ ? 2 : 3;
 					RebuildRenderCache(context);
 					rebuilt = true;
 				}
@@ -971,10 +1010,20 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return rebuilt;
 			}
 			if (renderCache_) {
-				context->DrawImage(renderCache_.Get());
+				DrawRenderCache(context);
 			}
 			dirty_ = false;
 			return rebuilt;
+		}
+
+		// 缓存按控件局部坐标录制，所以重放时补一个平移到当前 bounds 原点。
+		// 这样"控件只是被挪了个位置"不需要重录——滚动、切页的绝大部分开销就消了。
+		void DrawRenderCache(ID2D1DeviceContext* context) {
+			D2D1_MATRIX_3X2_F previous{};
+			context->GetTransform(&previous);
+			context->SetTransform(D2D1::Matrix3x2F::Translation(bounds_.left, bounds_.top) * previous);
+			context->DrawImage(renderCache_.Get());
+			context->SetTransform(previous);
 		}
 
 		virtual void OnHover(bool hovered) {
@@ -1198,12 +1247,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				y_.ValueRef() = bounds_.top;
 				positionSyncGuard_ = false;
 			}
-			MarkGeometryChanged();
+			// 只是位置/尺寸变了：不置 cacheDirty_。
+			// 缓存是局部坐标录的，平移能直接重放；尺寸变化由 NeedsCacheRefresh 比较。
+			MarkDirty();
 		}
 
 		void OnPositionPropertyChanged() {
 			if (positionSyncGuard_ || layoutManaged_) {
-				MarkGeometryChanged();
+				MarkDirty();
 				return;
 			}
 			const float width = bounds_.right - bounds_.left;
@@ -1214,7 +1265,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		void OnParentPropertyChanged() {
-			MarkGeometryChanged();
+			MarkDirty();
 		}
 
 		void OnVisiblePropertyChanged() {
@@ -1243,6 +1294,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		bool dirty_ = true;
 		bool cacheDirty_ = true;
 		bool contentChanged_ = true;
+		bool ownerHidden_ = false;
+		mutable unsigned char lastRebuildReason_ = 0;
+		// 录制缓存时的控件尺寸；纯平移不影响缓存，尺寸变化才要重录。
+		float cacheWidth_ = -1.0f;
+		float cacheHeight_ = -1.0f;
 		std::string debugId_;
 		ComPtr<ID2D1CommandList> renderCache_;
 
@@ -1264,10 +1320,18 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (!renderCache_) {
 				return;
 			}
+			// 按局部坐标录制（原点挪到 bounds 左上角），重放时再平移回去。
+			// 这样控件只是被挪位置时缓存依然有效。
+			D2D1_MATRIX_3X2_F previousTransform{};
+			context->GetTransform(&previousTransform);
 			context->SetTarget(renderCache_.Get());
+			context->SetTransform(D2D1::Matrix3x2F::Translation(-bounds_.left, -bounds_.top) * previousTransform);
 			Render(context);
+			context->SetTransform(previousTransform);
 			context->SetTarget(previousTarget.Get());
 			renderCache_->Close();
+			cacheWidth_ = bounds_.right - bounds_.left;
+			cacheHeight_ = bounds_.bottom - bounds_.top;
 			cacheDirty_ = false;
 			ResetContentChanged();
 			dirty_ = false;

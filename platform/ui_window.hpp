@@ -422,8 +422,9 @@ namespace fusion::platform {
 				return 0;
 			case WM_SETFOCUS:
 				// TSF 焦点必须随键盘焦点建立，否则输入法不接管本窗口。
-				// TSF 之外还要保证 IMM32 上下文在位，否则 DefWindowProc 不会把按键交给输入法。
-				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+				// 这里绝不能调 ImmAssociateContextEx(IACE_DEFAULT)：它会把 IME 上下文
+				// 重置为默认状态（通常是英文）。用户已经切到中文再点进输入框，
+				// 焦点一变就打回英文——表现正是"中文输入法下打不出中文"。
 				fusion::platform::FocusTextService();
 				ForwardToUi(wParam, lParam, msg);
 				return 0;
@@ -530,11 +531,11 @@ namespace fusion::platform {
 			if (fusion::platform::detail::g_TextStore) {
 				fusion::platform::detail::g_TextStore->BindTextInput(ti);
 			}
-			// 聚焦变化时把 IMM32 上下文与 TSF 选区/布局状态一起刷新：
-			// 输入法靠这两步判断"可以接管了"，缺了它首键不会被吃掉。
+			// 聚焦变化时刷新 TSF 选区/布局状态，让输入法确认"可以接管了"。
+			// 这里不再调 ImmAssociateContextEx(IACE_DEFAULT)：它会把 IME 上下文
+			// 重置为默认（英文），用户的中文模式会被打掉。
 			const HWND hwnd = fusion::platform::detail::g_TsfAssociatedHwnd;
 			if (ti && hwnd) {
-				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
 				fusion::platform::NotifyTextServiceSelectionChanged();
 				fusion::platform::NotifyTextServiceLayoutChanged();
 			}

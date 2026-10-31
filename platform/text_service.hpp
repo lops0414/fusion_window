@@ -9,6 +9,8 @@
 #include <imm.h>
 #include <wrl/client.h>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -23,7 +25,23 @@ namespace ui_detail = fusion::ui::detail;
 using fusion::ui::kWmAppSyncTextStoreState;
 
 // 原 main.cpp 里的 IME 跟踪日志。库内不落盘，保留空实现以维持原有调用点。
-inline void AppendImeTrace(const std::string&) {}
+// IME 链路诊断日志：设置环境变量 FUSION_TSF_LOG=<文件路径> 后开启，
+// 不设置时零开销、不碰文件系统。排查"候选框不弹 / 位置不对"时用它取证。
+inline void AppendImeTrace(const std::string& message) {
+	static const wchar_t* const path = _wgetenv(L"FUSION_TSF_LOG");
+	if (!path || !*path) {
+		return;
+	}
+	FILE* file = nullptr;
+	// 必须用二进制模式：ccs=UTF-8 是文本模式流，fputs 在 debug CRT 里会直接断言失败
+	// （appcrt\stdio\fputs.cpp 的 _tm_unicode_safe 检查），整个进程当场崩掉。
+	if (_wfopen_s(&file, path, L"ab") != 0 || !file) {
+		return;
+	}
+	std::fwrite(message.data(), 1, message.size(), file);
+	std::fputc('\n', file);
+	std::fclose(file);
+}
 
 // TSF: ITextStoreACP 最小完整实现
 // 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标
@@ -95,11 +113,18 @@ public:
 		}
 	}
 
-	void BindTextInput(ui_detail::TextInput* ti) { textInput_ = ti; }
+	void BindTextInput(ui_detail::TextInput* ti) {
+		textInput_ = ti;
+		detail::AppendImeTrace(std::format("BindTextInput ti={} prev-null={}", static_cast<const void*>(ti), ti ? 0 : 1));
+	}
 
 	// TSF 存储是否绑定到了具体输入框。没绑定时 GetText / GetSelection 一律拿不到
 	// 内容，输入法无法定位组合串，候选框不会弹——但整个链路不会报错，属于静默失效。
 	bool HasBoundInput() const { return textInput_ != nullptr; }
+
+	// TSF 是否已通过 AdviseSink 订阅本存储。为 false 时 RequestLock 一律失败，
+	// 输入法连文档锁都拿不到，候选框和快捷键全部失效。
+	bool HasSink() const { return sink_ != nullptr; }
 
 	// 测试专用：把「模拟一次 TSF 合成」转发给输入框。
 	void SimulateComposition() {
@@ -471,7 +496,29 @@ inline void ShutDownTextService() { detail::UninitTsf(); }
 // 而不是等用户打字时才发现候选窗弹不出来。
 inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
 
+// 窗口获得键盘焦点时把 TSF 焦点设到本窗口的文档管理器，失去焦点时清掉。
+// 这一步不能省：AssociateFocus 只在窗口已有焦点时才会自动切换，若 TSF 初始化
+// 晚于窗口获得焦点，焦点就永远不落在我们的文档管理器上——输入法不接管，
+// 候选框不弹、TSF 快捷键全部失效，而且整条链路不会报任何错。
+inline void FocusTextService() {
+	if (detail::g_TfThreadMgr && detail::g_TfDocMgr) {
+		detail::g_TfThreadMgr->SetFocus(detail::g_TfDocMgr);
+		detail::AppendImeTrace("FocusTextService: SetFocus(docmgr)");
+	}
+}
+
+inline void BlurTextService() {
+	if (detail::g_TfThreadMgr) {
+		detail::g_TfThreadMgr->SetFocus(nullptr);
+		detail::AppendImeTrace("BlurTextService: SetFocus(null)");
+	}
+}
+
 // TSF 存储是否已经接到某个输入框上（见 SimpleTextStore::HasBoundInput 的说明）。
+inline bool TextServiceHasSink() {
+	return detail::g_TextStore != nullptr && detail::g_TextStore->HasSink();
+}
+
 inline bool TextServiceBoundInput() {
 	return detail::g_TextStore != nullptr && detail::g_TextStore->HasBoundInput();
 }

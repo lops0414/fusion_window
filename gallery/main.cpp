@@ -111,8 +111,15 @@ int main() {
 	hooks.onCreated = [&log](HWND hwnd) {
 		RECT client{};
 		GetClientRect(hwnd, &client);
-		log("gallery: window ready selftest={} client={}x{} dpi={}\n",
-			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd));
+		if (g_selftest.enabled) {
+			// 自检是被动启动的，窗口默认没有键盘焦点；没有焦点就不会触发 WM_SETFOCUS，
+			// TSF 也就不会接管本窗口。这里主动要一次焦点，让自检覆盖真实使用路径。
+			SetForegroundWindow(hwnd);
+			SetActiveWindow(hwnd);
+			SetFocus(hwnd);
+		}
+		log("gallery: window ready selftest={} client={}x{} dpi={} focus={}\n",
+			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd), GetFocus() == hwnd);
 		if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
 			gallery->SetPageRequestHandler([hwnd](int index) {
 				PostMessageW(hwnd, kWmGalleryPage, static_cast<WPARAM>(index), 0);
@@ -224,6 +231,8 @@ int main() {
 		}
 		// 存储必须绑到刚聚焦的输入框：绑不上时输入法拿不到内容，候选框不弹。
 		const bool boundOk = fusion::platform::TextServiceBoundInput();
+		const bool sinkOk = fusion::platform::TextServiceHasSink();
+		log("gallery: tsf sink={} bound={}\n", sinkOk, boundOk);
 		if (!boundOk) {
 			log("gallery: note: tsf store unbound (click may not have landed)\n");
 		}

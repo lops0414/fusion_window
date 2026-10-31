@@ -387,12 +387,27 @@ namespace fusion::platform {
 			case WM_IME_STARTCOMPOSITION:
 			case WM_IME_COMPOSITION:
 			case WM_IME_ENDCOMPOSITION:
-			case WM_IME_SETCONTEXT:
 			case WM_IME_NOTIFY:
 				ForwardToUi(wParam, lParam, msg);
-				return 0;
+				// 不能 return 0：TSF / IME 依赖 DefWindowProcW 完成默认处理。
+				// 吞掉这些消息会让输入法彻底收不到按键——表现就是打不出字、
+				// 候选框不弹、Ctrl+Space 之类快捷键全部失效，而且不报任何错。
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			case WM_IME_SETCONTEXT:
+				// 必须改写 lParam：不显式打开候选窗标志，系统输入法会把候选列表
+				// 抑制掉（自绘输入框最常见的"候选框不弹"就是这个）。
+				lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
+				lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_KILLFOCUS:
+				fusion::platform::BlurTextService();
+				ForwardToUi(wParam, lParam, msg);
+				return 0;
 			case WM_SETFOCUS:
+				// TSF 焦点必须随键盘焦点建立，否则输入法不接管本窗口。
+				// TSF 之外还要保证 IMM32 上下文在位，否则 DefWindowProc 不会把按键交给输入法。
+				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+				fusion::platform::FocusTextService();
 				ForwardToUi(wParam, lParam, msg);
 				return 0;
 			case WM_NCDESTROY:
@@ -402,6 +417,7 @@ namespace fusion::platform {
 				// 宿主与设备一起留给进程退出，由操作系统回收。
 				state.hwnd = nullptr;
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
+				break;
 			case WM_DESTROY:
 				fusion::platform::ShutDownTextService();
 				if (state.frameTimer != 0) {
@@ -496,6 +512,14 @@ namespace fusion::platform {
 		state.host->SetTextInputFocusChangedCallback([](fusion::ui::detail::TextInput* ti) {
 			if (fusion::platform::detail::g_TextStore) {
 				fusion::platform::detail::g_TextStore->BindTextInput(ti);
+			}
+			// 聚焦变化时把 IMM32 上下文与 TSF 选区/布局状态一起刷新：
+			// 输入法靠这两步判断"可以接管了"，缺了它首键不会被吃掉。
+			const HWND hwnd = fusion::platform::detail::g_TsfAssociatedHwnd;
+			if (ti && hwnd) {
+				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+				fusion::platform::NotifyTextServiceSelectionChanged();
+				fusion::platform::NotifyTextServiceLayoutChanged();
 			}
 		});
 

@@ -330,6 +330,12 @@ namespace fusion::ui {
 				}
 			}
 
+			// TSF 文本存储接管/释放本输入框时由平台层设置。
+			// 接管期间必须关掉"把字母让给 IMM32"的旧逻辑：TSF 输入法通过
+			// ITextStoreACP 提交文字，IMM32 的转换调用在 TSF 下根本不会执行，
+			// 继续 defer 只会把字母丢掉——表现就是打了字母什么都不出现。
+			void SetTsfTextStoreActive(bool active) { tsfTextStoreActive_ = active; }
+
 			void BindImeWindow(HWND hwnd) {
 				std::unique_lock textLk(textMutex_);
 				if (!hwnd || imeWindow_ == hwnd) return;
@@ -1188,6 +1194,9 @@ namespace fusion::ui {
 
 		private:
 			bool ShouldDeferCharToIme(wchar_t ch) const {
+				if (tsfTextStoreActive_) {
+					return false;
+				}
 				if (!imeWindow_ || ch == L'\r' || ch == L'\n' || ch == L'\b' || ch == 0x7F) {
 					return false;
 				}
@@ -2346,6 +2355,7 @@ namespace fusion::ui {
 			HWND imeWindow_ = nullptr;
 			// 宿主注入的插入符接收方。有它就不再写进程级全局（多窗口才不互相覆盖）。
 			ImeCaretSink imeCaretSink_;
+			bool tsfTextStoreActive_ = false;
 			size_t compositionAnchor_ = 0;
 			size_t compositionReplaceLength_ = 0;
 			mutable std::optional<float> desiredCaretX_;

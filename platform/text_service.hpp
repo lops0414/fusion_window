@@ -114,7 +114,12 @@ public:
 	}
 
 	void BindTextInput(ui_detail::TextInput* ti) {
+		// 只设置新指针：textInput_ 是裸指针，旧输入框在切页时可能已经销毁，
+		// 对它回调等于悬垂访问，会直接破坏堆内存。
 		textInput_ = ti;
+		if (ti) {
+			ti->SetTsfTextStoreActive(true);
+		}
 		detail::AppendImeTrace(std::format("BindTextInput ti={} prev-null={}", static_cast<const void*>(ti), ti ? 0 : 1));
 	}
 
@@ -206,6 +211,7 @@ public:
 	}
 
 	HRESULT STDMETHODCALLTYPE GetSelection(ULONG, ULONG cnt, TS_SELECTION_ACP* pSel, ULONG* pFetched) override {
+		detail::AppendImeTrace(std::format("GetSelection cnt={} locked={} bound={}", cnt, locked_ ? 1 : 0, textInput_ ? 1 : 0));
 		if (!pSel || !pFetched) return E_INVALIDARG;
 		if (!locked_) return TS_E_NOLOCK;
 		if (cnt == 0) { *pFetched = 0; return S_OK; }
@@ -240,6 +246,7 @@ public:
 
 	HRESULT STDMETHODCALLTYPE GetText(LONG acpStart, LONG acpEnd, WCHAR* plainText, ULONG plainTextCapacity, ULONG* plainTextCopied,
 		TS_RUNINFO* runInfo, ULONG runInfoCapacity, ULONG* runInfoCopied, LONG* nextAcp) override {
+		detail::AppendImeTrace(std::format("GetText start={} end={} locked={} bound={}", acpStart, acpEnd, locked_ ? 1 : 0, textInput_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
 		if (!textInput_) {
 			if (plainTextCopied) *plainTextCopied = 0;
@@ -272,6 +279,7 @@ public:
 		return S_OK;
 	}
 	HRESULT STDMETHODCALLTYPE SetText(DWORD, LONG start, LONG end, const WCHAR* text, ULONG length, TS_TEXTCHANGE* p) override {
+		detail::AppendImeTrace(std::format("SetText start={} end={} len={} locked={}", start, end, length, locked_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
 		const auto change = textInput_
 			? textInput_->TsfReplaceRange(start, end, (text && length) ? std::wstring_view(text, length) : std::wstring_view())
@@ -297,6 +305,7 @@ public:
 	}
 	HRESULT STDMETHODCALLTYPE InsertEmbedded(DWORD, LONG, LONG, IDataObject*, TS_TEXTCHANGE*) override { return E_NOTIMPL; }
 	HRESULT STDMETHODCALLTYPE InsertTextAtSelection(DWORD flags, const WCHAR* text, ULONG length, LONG* ps, LONG* pe, TS_TEXTCHANGE* p) override {
+		detail::AppendImeTrace(std::format("InsertTextAtSelection flags=0x{:X} len={} bound={}", flags, length, textInput_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
 		LONG start = 0;
 		LONG end = 0;

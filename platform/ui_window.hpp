@@ -391,17 +391,31 @@ namespace fusion::platform {
 			case WM_IME_COMPOSITION:
 			case WM_IME_ENDCOMPOSITION:
 			case WM_IME_NOTIFY:
+				if (msg == WM_IME_STARTCOMPOSITION || msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION || msg == WM_IME_NOTIFY) {
+					fusion::platform::detail::AppendImeTrace(std::format(
+						"IME msg=0x{:X} wp=0x{:X} lp=0x{:X}", static_cast<unsigned>(msg),
+						static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)));
+				}
 				ForwardToUi(wParam, lParam, msg);
 				// 不能 return 0：TSF / IME 依赖 DefWindowProcW 完成默认处理。
 				// 吞掉这些消息会让输入法彻底收不到按键——表现就是打不出字、
 				// 候选框不弹、Ctrl+Space 之类快捷键全部失效，而且不报任何错。
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_IME_SETCONTEXT:
+				fusion::platform::detail::AppendImeTrace(std::format(
+					"WM_IME_SETCONTEXT wp={} lp=0x{:X}", static_cast<unsigned long long>(wParam),
+					static_cast<unsigned long long>(lParam)));
 				// 必须改写 lParam：不显式打开候选窗标志，系统输入法会把候选列表
 				// 抑制掉（自绘输入框最常见的"候选框不弹"就是这个）。
 				lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
 				lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			case fusion::ui::kWmAppSyncTextStoreState:
+				// SimpleTextStore 写完文本后靠这条消息通知宿主同步。
+				// 不转发就会落到 DefWindowProc 被丢掉，输入法写进去的内容
+				// 永远到不了输入框——表现就是"打不出中文"，且没有任何报错。
+				ForwardToUi(wParam, lParam, msg);
+				return 0;
 			case WM_KILLFOCUS:
 				fusion::platform::BlurTextService();
 				ForwardToUi(wParam, lParam, msg);

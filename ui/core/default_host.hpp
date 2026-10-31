@@ -9,10 +9,10 @@
 
 namespace fusion::ui {
 
-	class DefaultDemoUiHost final : public DemoUiHost {
+	class DefaultUiHost final : public UiHost {
 	public:
-		DefaultDemoUiHost(GraphicsContext graphics, HostCallbacks callbacks)
-			: DemoUiHost(std::move(graphics), std::move(callbacks)) {
+		DefaultUiHost(GraphicsContext graphics, HostCallbacks callbacks)
+			: UiHost(std::move(graphics), std::move(callbacks)) {
 			InitializeScene();
 		}
 

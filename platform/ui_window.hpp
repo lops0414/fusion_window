@@ -3,7 +3,7 @@
 // 可复用的 UI 窗口宿主。
 //
 // 这一层只做「窗口」该做的事：注册窗口类、建 D3D11/D2D/DWrite 设备、建交换链、
-// 转发消息给 fusion::ui::DemoUiHost、按帧驱动重绘、处理光标与 DPI。
+// 转发消息给 fusion::ui::UiHost、按帧驱动重绘、处理光标与 DPI。
 // 它不关心场景里摆了什么——场景由调用方通过 UiWindowHooks::buildHost 注入。
 //
 // 与 main.cpp 里那套宿主相比，这里刻意不做这些事（它们是应用特性，不属于窗口层）：
@@ -62,7 +62,7 @@ namespace fusion::platform {
 
 	struct UiWindowHooks {
 		// 设备就绪后构建场景宿主。返回空表示这一帧没有 UI。
-		std::function<std::unique_ptr<ui::DemoUiHost>(ui::GraphicsContext, ui::HostCallbacks)> buildHost;
+		std::function<std::unique_ptr<ui::UiHost>(ui::GraphicsContext, ui::HostCallbacks)> buildHost;
 		// 窗口创建完成后的钩子（可以在这里做额外初始化）。
 		std::function<void(HWND)> onCreated;
 		// 先于 UI 宿主处理消息；返回 true 表示已经吃掉。
@@ -86,7 +86,7 @@ namespace fusion::platform {
 			ComPtr<ID2D1DeviceContext> d2dContext;
 			ComPtr<IDWriteFactory> dwriteFactory;
 			ComPtr<ID2D1Bitmap1> targetBitmap;
-			std::unique_ptr<ui::DemoUiHost> host;
+			std::unique_ptr<ui::UiHost> host;
 			float dpiScale = 1.0f;
 			// 清屏色：窗口背景（默认 WinUI 的浅灰，不要留黑边）。
 		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);

@@ -655,7 +655,7 @@ inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChan
 namespace fusion::platform {
 
 // 把"插入符矩形从哪里取"接到宿主实例上：每窗口一份，多窗口不再互相覆盖。
-inline bool AttachTextServiceHost(fusion::ui::DemoUiHost* host) {
+inline bool AttachTextServiceHost(fusion::ui::UiHost* host) {
 	if (detail::g_TextStore && host) {
 		detail::g_TextStore->SetCaretProvider([host] { return host->ImeCaret(); });
 		return true;

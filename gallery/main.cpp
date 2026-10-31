@@ -105,7 +105,7 @@ int main() {
 	config.resizable = true;
 
 	fusion::platform::UiWindowHooks hooks;
-	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::DemoUiHost> {
+	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::UiHost> {
 		return std::make_unique<gallery::GalleryHost>(std::move(graphics), std::move(callbacks));
 	};
 	hooks.onCreated = [&log](HWND hwnd) {

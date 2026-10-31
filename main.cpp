@@ -178,7 +178,7 @@ void DestroySystemImeCaret() {
 // 插入符矩形现在由宿主实例持有（多窗口不再互相覆盖），这里只做一次转发。
 namespace {
 	// 主程序是单窗口宿主；这里只保留一个转发指针，真正的插入符矩形仍由宿主实例持有。
-	fusion::ui::DemoUiHost* g_pUiHost = nullptr;
+	fusion::ui::UiHost* g_pUiHost = nullptr;
 }
 
 fusion::ui::ImeCaretRect ReadHostImeCaret() {
@@ -835,7 +835,7 @@ private:
 		if (uiHost || !d2dFactory || !d2dDevice || !d2dContext || !dwriteFactory) {
 			return;
 		}
-		uiHost = std::make_unique<fusion::ui::DefaultDemoUiHost>(
+		uiHost = std::make_unique<fusion::ui::DefaultUiHost>(
 			fusion::ui::GraphicsContext{ d2dFactory, d2dDevice, d2dContext, dwriteFactory },
 			static_cast<Derived*>(this)->CreateUiCallbacks());
 		// TSF 的插入符位置接到本宿主实例上：多窗口时不再共用一份全局状态。
@@ -1169,7 +1169,7 @@ protected:
 	ComPtr<ID2D1Bitmap1> d2dTargetBitmap;
 	ComPtr<ID2D1SolidColorBrush> brushGrid, brushAim, brushHit, brushMenuText, brushBackground, brushPaint, brushTitleText;
 	std::unique_ptr<ImGuiBridge> guiBridge;
-	std::unique_ptr<fusion::ui::DemoUiHost> uiHost;
+	std::unique_ptr<fusion::ui::UiHost> uiHost;
 
 
 	int currentWidth = 0; int currentHeight = 0;

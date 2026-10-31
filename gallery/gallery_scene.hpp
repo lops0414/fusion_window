@@ -23,14 +23,14 @@ namespace gallery {
 	using Microsoft::WRL::ComPtr;
 	using fusion::ui::UIComponent;
 	using fusion::ui::SceneGraph;
-	using fusion::ui::DemoUiHost;
+	using fusion::ui::UiHost;
 	using fusion::ui::GraphicsContext;
 	using fusion::ui::HostCallbacks;
 
-	class GalleryHost final : public fusion::ui::DemoUiHost {
+	class GalleryHost final : public fusion::ui::UiHost {
 	public:
 		GalleryHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks)
-			: DemoUiHost(graphics, std::move(callbacks)),
+			: UiHost(graphics, std::move(callbacks)),
 			  dwriteFactory_(graphics.dwriteFactory),
 			  d2dFactory_(graphics.d2dFactory) {
 			CreateFormats();

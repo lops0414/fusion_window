@@ -3671,7 +3671,8 @@ namespace fusion::ui {
 				return caretNeedsTick
 					|| IsAnimating()
 					|| HorizontalScrollRevealActive()
-					|| VerticalScrollRevealActive();
+					|| VerticalScrollRevealActive()
+					|| dragAutoScrollDir_ != 0;
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
@@ -3735,6 +3736,8 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
+				// 拖拽自动滚动要在拿到共享锁之前推进状态（它需要写锁）。
+				AdvanceDragAutoScroll();
 				std::shared_lock textLk(textMutex_);
 				UpdateCaretBlink();
 				auto visual = ComputeVisualState();
@@ -3955,6 +3958,26 @@ namespace fusion::ui {
 					}
 				}
 				if (draggingSelection_) {
+					dragAutoScrollPoint_ = point;
+					int dir = 0;
+					// 只有多行输入框才有「拖到框外继续滚」这回事：单行输入框纵向拖出去
+					// 仍然走命中测试，行为与以前一致。
+					if (multiline_) {
+						const auto dragVisual = ComputeVisualState();
+						if (point.y < dragVisual.content.top) {
+							dir = -1;
+						}
+						else if (point.y > dragVisual.content.bottom) {
+							dir = 1;
+						}
+					}
+					dragAutoScrollDir_ = dir;
+					if (dir != 0) {
+						// 指针已经拖到框外：先把活动端顶到边缘，之后每帧继续滚。
+						ExtendSelectionToEdge(static_cast<float>(dir), point.x);
+						lastAutoScrollAt_ = std::chrono::steady_clock::now();
+						return;
+					}
 					const size_t newCaret = HitTestText(point);
 					if (newCaret != caret_) {
 						caret_ = newCaret;
@@ -3979,6 +4002,7 @@ namespace fusion::ui {
 				}
 				UIComponent::OnPointerUp(point);
 				draggingSelection_ = false;
+				dragAutoScrollDir_ = 0;
 			}
 
 			void OnHover(bool hovered) override {
@@ -3986,6 +4010,84 @@ namespace fusion::ui {
 				if (!hovered && scrollDragMode_ == ScrollDragMode::None) {
 					AssignAndDirty(horizontalScrollHovered_, false);
 					AssignAndDirty(verticalScrollHovered_, false);
+				}
+			}
+
+			// 按可视行数滚动多行视图，返回实际滚动的行数（被文档边界夹住时小于请求值）。
+			// 用与滚动条拖动同一套「字符 <-> 偏移」模型，所以拖拽自动滚动和拖滚动条
+			// 走到的是同一个锚点区间，不会一个能滚到底、一个提前停住。
+			float ScrollByLines(float lines) {
+				if (!multiline_ || text_.empty() || NearlyEqual(lines, 0.0f, 0.001f)) {
+					return 0.0f;
+				}
+				auto visual = ComputeVisualState();
+				const float viewportPx = (std::max)(1.0f, visual.box.bottom - visual.box.top);
+				const float visibleChars = (std::max)(1.0f, VisibleCharsFor(viewportPx));
+				const float lineHeight = (std::max)(1.0f, EstimateLineHeight());
+				const size_t total = text_.size();
+				// 与滚动条拖动同一套模型：锚点最多到「总字数 - 一屏字数」，再往后视图不动。
+				const size_t visibleCount = static_cast<size_t>(visibleChars);
+				const size_t maxAnchor = (total > visibleCount) ? (total - visibleCount) : 0;
+				const float charsPerLine = (std::max)(1.0f, visibleChars * lineHeight / viewportPx);
+				const float current = static_cast<float>(scrollAnchor_);
+				const float target = (std::clamp)(current + charsPerLine * lines, 0.0f,
+					static_cast<float>(maxAnchor));
+				const size_t nextAnchor = static_cast<size_t>(std::lround(target));
+				if (nextAnchor == scrollAnchor_) {
+					return 0.0f;
+				}
+				const size_t previous = scrollAnchor_;
+				scrollAnchor_ = nextAnchor;
+				lastScrollAt_ = std::chrono::steady_clock::now();
+				ensureCaretVisible_ = false;
+				MarkCacheDirty();
+				return (static_cast<float>(nextAnchor) - static_cast<float>(previous)) / charsPerLine;
+			}
+
+			// 把选区的活动端放到视口的上/下边缘。配合滚动就得到「持续扩大选区」：
+			// 锚点不动，活动端每滚一行换一行，选区只增不减。
+			void ExtendSelectionToEdge(float direction, float pointerX) {
+				auto visual = ComputeVisualState();
+				if (!visual.layout) {
+					return;
+				}
+				const float y = (direction < 0.0f)
+					? visual.content.top + 1.0f
+					: visual.content.bottom - 1.0f;
+				const float minX = visual.content.left + 1.0f;
+				const float maxX = (std::max)(minX, visual.content.right - 1.0f);
+				const D2D1_POINT_2F hit{ (std::clamp)(pointerX, minX, maxX), y };
+				const size_t index = HitTestText(hit);
+				if (index == caret_) {
+					return;
+				}
+				caret_ = index;
+				desiredCaretX_.reset();
+				MarkSelectionMetricsDirty();
+				PublishSharedTextStoreSelectionOnly();
+				ResetCaretBlink();
+			}
+
+			// 拖拽到框外后视图要自己继续滚：指针停着不动也得滚，所以只能由帧循环驱动。
+			void AdvanceDragAutoScroll() {
+				if (dragAutoScrollDir_ == 0) {
+					return;
+				}
+				std::unique_lock textLk(textMutex_);
+				if (!pressed_ || !draggingSelection_) {
+					dragAutoScrollDir_ = 0;
+					return;
+				}
+				const auto now = std::chrono::steady_clock::now();
+				if (now - lastAutoScrollAt_ < std::chrono::milliseconds(28)) {
+					return;
+				}
+				lastAutoScrollAt_ = now;
+				const float moved = ScrollByLines(dragAutoScrollDir_ > 0 ? 1.0f : -1.0f);
+				ExtendSelectionToEdge(static_cast<float>(dragAutoScrollDir_), dragAutoScrollPoint_.x);
+				if (moved == 0.0f) {
+					// 已经滚到文档尽头：停止请求帧，选区停在边缘。
+					dragAutoScrollDir_ = 0;
 				}
 			}
 
@@ -4014,6 +4116,9 @@ namespace fusion::ui {
 					if (!visual.showVerticalScroll) {
 						return false;
 					}
+					const bool hadSelection = (caret_ != selectionAnchor_);
+					const size_t caretSnapshot = caret_;
+					const size_t anchorSnapshot = selectionAnchor_;
 					const size_t before = scrollAnchor_;
 					const size_t total = text_.size();
 					if (visual.layout && total > 0) {
@@ -4043,7 +4148,17 @@ namespace fusion::ui {
 					ensureCaretVisible_ = false;
 					if (scrollAnchor_ != before) {
 						MarkCacheDirty();
-						// 光标跟着一起走，否则滚轮只挪视图，光标被留在可视区外，打字时视图又猛跳回去。
+					}
+					if (hadSelection) {
+						// 有选区时不收掉选区：锚点保持不动，活动端贴到滚动方向的视口边缘，
+						// 于是每滚一格选区就长一截——与拖拽自动滚动同一套语义。
+						caret_ = caretSnapshot;
+						selectionAnchor_ = anchorSnapshot;
+						ExtendSelectionToEdge((delta > 0) ? -1.0f : 1.0f, point.x);
+					}
+					else if (scrollAnchor_ != before) {
+						// 没有选区时保持老行为：光标跟着视图走，否则滚轮只挪视图，
+						// 光标被留在可视区外，打字时视图又猛跳回去。
 						const std::ptrdiff_t shift = static_cast<std::ptrdiff_t>(scrollAnchor_) - static_cast<std::ptrdiff_t>(before);
 						const std::ptrdiff_t limit = static_cast<std::ptrdiff_t>(total);
 						const std::ptrdiff_t shifted = static_cast<std::ptrdiff_t>(caret_) + shift;
@@ -5523,6 +5638,10 @@ namespace fusion::ui {
 			// 最近一次编辑/滚动时间：打字期间把多行排版窗口收窄，滚动时立刻放宽。
 			mutable std::chrono::steady_clock::time_point lastEditAt_{};
 			mutable std::chrono::steady_clock::time_point lastScrollAt_{};
+			// 拖拽自动滚动：指针拖到框外后每隔约 28ms 滚一行，选区活动端始终贴边缘。
+			int dragAutoScrollDir_ = 0;
+			D2D1_POINT_2F dragAutoScrollPoint_{};
+			std::chrono::steady_clock::time_point lastAutoScrollAt_{};
 			static constexpr size_t kUndoLimit = 200;
 			std::vector<EditRecord> undoStack_;
 			std::vector<EditRecord> redoStack_;

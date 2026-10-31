@@ -24,10 +24,17 @@ ui/native_ui.hpp          聚合头（一行一个 include，按依赖排序）
 ui/core/                  ui_component.hpp  组件基类 / Property / 动画槽 / 虚接口
                           layout.hpp        垂直/水平/对齐布局
                           scene_graph.hpp   场景图（lane）+ 四叉树命中索引
-                          host.hpp          DemoUiHost（场景/布局/事件/渲染循环）
-                          default_host.hpp  DefaultDemoUiHost（演示场景，仅供 demo 目标）
+                          host.hpp          DemoUiHost（场景装配/布局/事件/渲染循环）
+                          default_host.hpp  DefaultDemoUiHost（演示场景，**不在聚合头里**）
 ui/components/            common.hpp + 一个控件一个文件
 ```
+
+`ui/native_ui.hpp` 只聚合同库本体（组件 + 宿主），**不包含
+`default_host.hpp`**。那 260 行是 demo 的具体控件组合，放进聚合头会让每个
+消费者都被迫编译它（`ui_gallery` 一度就是这样）。想去掉自己的场景、只留空壳时
+不必删代码，只要不 include 它。
+
+需要那套演示场景就显式 `#include "ui/core/default_host.hpp"`（`main.cpp` 就是这么做的）。
 
 新控件放 `ui/components/`，然后在 `ui/native_ui.hpp` 按依赖顺序追加一行。
 
@@ -115,6 +122,7 @@ for (const auto& check : host->RunFocusContractCheck()) {
 
 ## 7. 已知限制
 
-- `ui/core/default_host.hpp` 里的 `DefaultDemoUiHost` 是**演示场景**，正式项目不要继承它，继承 `DemoUiHost` 即可。
+- `ui/core/default_host.hpp` 里的 `DefaultDemoUiHost` 是**演示场景**，正式项目不要继承它，继承 `DemoUiHost` 即可。它不在 `ui/native_ui.hpp` 里，不 include 就不会被编译。
+- `DemoUiHost` 这个名字带 "Demo"，但它是**通用宿主**（场景装配 + 布局 + 事件 + 渲染循环）；场景内容靠重写 `BuildScene()` 提供，库里不含任何默认场景。
 - 静态渲染缓存按组件粒度；`SupportsCachedRendering()` 返回 `true` 的控件在内容变化时必须 `MarkCacheDirty()`。
 - 弹层（ComboBox 下拉）靠 `HasOpenPopup()` 浮到最上层，自定义弹层控件必须重写它并正确实现 `PopupHitTest`。

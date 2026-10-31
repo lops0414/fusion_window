@@ -79,6 +79,8 @@ constexpr UINT WM_APP_SYNC_TEXTSTORE_STATE = WM_APP + 0x4C;
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
 #include "ui/native_ui.hpp"
+// 默认演示场景不在库聚合头里（库本体不依赖它），demo 自己拿。
+#include "ui/core/default_host.hpp"
 
 namespace ui_detail = fusion::ui::detail;
 

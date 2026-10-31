@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 聚合头：一次性拿到整个组件库。
 //
@@ -8,7 +8,9 @@
 //   ui/components/*.hpp        一个控件一个文件
 //   ui/core/scene_graph.hpp    场景图与命中索引
 //   ui/core/host.hpp           宿主与渲染循环
-//   ui/core/default_host.hpp   默认演示场景
+//
+// 注意：这里**不**包含 ui/core/default_host.hpp（默认演示场景）。
+// 库本体是可复用的控件与宿主；谁要那套 sample 场景，谁自己 include。
 //
 // 新控件请放 ui/components/ 下，并在这里按依赖顺序追加一行。
 
@@ -21,4 +23,4 @@
 #include "ui/components/avatar.hpp"
 #include "ui/components/toggle_button.hpp"
 #include "ui/components/table.hpp"
-#include "ui/core/default_host.hpp"
+#include "ui/core/host.hpp"

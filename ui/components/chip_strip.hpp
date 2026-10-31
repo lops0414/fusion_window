@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ChipStrip：横向胶囊标签串。
 
@@ -50,12 +50,14 @@ namespace fusion::ui {
 				const float laneHeight = (std::max)(1.0f, contentViewport.bottom - contentViewport.top);
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
-					const float pillWidth = (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f);
-					const float pillHeight = (std::min)(laneHeight - 18.0f, (std::max)(24.0f, metrics.height + 10.0f));
+					const float pillWidth = PillWidthFor(metrics.widthIncludingTrailingWhitespace);
+					const float pillHeight = PillHeightFor(laneHeight, metrics.height);
 					const float pillTop = contentViewport.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
 					const D2D1_RECT_F pill = D2D1::RectF(x, pillTop, x + pillWidth, pillTop + pillHeight);
-					const float textTop = pill.top + (std::max)(0.0f, std::floor(((pill.bottom - pill.top) - (std::max)(metrics.height, detail::kLineHeight)) * 0.5f));
-					const D2D1_RECT_F textRect = D2D1::RectF(pill.left + 14.0f, textTop, pill.right - 14.0f, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f);
+					const float textHeight = (std::max)(metrics.height, detail::kLineHeight);
+					// 文字再高也不能被胶囊底部切掉：居中偏移夹在 [0, 胶囊高 - 一行] 里。
+					const float textTop = pill.top + (std::clamp)(std::floor(((pill.bottom - pill.top) - textHeight) * 0.5f), 0.0f, (std::max)(0.0f, (pill.bottom - pill.top) - textHeight));
+					const D2D1_RECT_F textRect = D2D1::RectF(pill.left + 14.0f, textTop, pill.right - 14.0f, textTop + textHeight + 1.0f);
 					context->FillRoundedRectangle(D2D1::RoundedRect(pill, 999.0f, 999.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, index == selectedIndex_ ? 0.18f : 0.08f));
 					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, itemStyleOverride_ ? itemStyle_->color : textColor_), items_[index], textRect, itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
 					x += pillWidth + 12.0f;
@@ -178,11 +180,32 @@ namespace fusion::ui {
 				return MaxScrollOffset() > 1.0f;
 			}
 
+			// 胶囊尺寸的唯一来源。Render / ContentWidth / HitChip 必须都走这里，
+			// 否则"画出来的"和"点得到的"会分叉。
+			//
+			// 宽度：文字左右各留 14px。这里用 +30 而不是 +28，多给 2px 余量——
+			// 正好相等时最后半个字形会因为像素取整被裁掉（窄窗口下尤其明显）。
+			static float PillWidthFor(float textWidth) {
+				return (std::max)(68.0f, textWidth + 30.0f);
+			}
+
+			// 高度：想要 textLine + 10 的内边距，但上限是 laneHeight - 16——
+			// 内容视口上下各内缩 8px 做裁切，超出去的胶囊会被切掉一半。
+			// 早先写的是 min(laneHeight - 18, ...)，车道一矮（窄窗口出现滚动条后
+			// gutter 会再吃掉 18px）就能算出接近 0 的高度，整行文字消失。
+			static float PillHeightFor(float laneHeight, float textHeight) {
+				const float textLine = (std::max)(textHeight, detail::kLineHeight);
+				const float ideal = (std::max)(24.0f, textLine + 10.0f);
+				const float limit = (std::max)(1.0f, laneHeight - 16.0f);
+				const float minimum = (std::min)(textLine + 2.0f, limit);
+				return (std::max)(minimum, (std::min)(ideal, limit));
+			}
+
 			float ContentWidth() const {
 				float total = 12.0f;
 				for (const auto& item : items_) {
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), item, itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
-					total += (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f) + 12.0f;
+					total += PillWidthFor(metrics.widthIncludingTrailingWhitespace) + 12.0f;
 				}
 				return total;
 			}
@@ -222,8 +245,8 @@ namespace fusion::ui {
 				float x = viewport.left + 12.0f - scrollOffset_;
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
-					const float pillWidth = (std::max)(68.0f, metrics.widthIncludingTrailingWhitespace + 28.0f);
-					const float pillHeight = (std::min)(laneHeight - 18.0f, (std::max)(24.0f, metrics.height + 10.0f));
+					const float pillWidth = PillWidthFor(metrics.widthIncludingTrailingWhitespace);
+					const float pillHeight = PillHeightFor(laneHeight, metrics.height);
 					const float pillTop = viewport.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
 					const D2D1_RECT_F pill = D2D1::RectF(x, pillTop, x + pillWidth, pillTop + pillHeight);
 					if (PointInRect(pill, point)) {

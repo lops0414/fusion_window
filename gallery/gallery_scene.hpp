@@ -75,13 +75,28 @@ namespace gallery {
 			if (index < 0 || index >= PageCount()) {
 				return;
 			}
-			ClearPage();
+			const size_t page = static_cast<size_t>(index);
+			// 页面内容只构建一次；之后切页 = 显隐切换。
+			// 以前是 ClearPage() + 重新 AddPage()，等于每次切页都把整页控件删了重建，
+			// 缓存全部作废、所有控件各录一遍命令列表（读数 34/37），切回来还得重录。
+			if (!pageBuilt_[page]) {
+				BuildPageContents(index);
+				pageBuilt_[page] = true;
+			}
+			if (currentPage_ == index) {
+				pageIds_ = pageIdsByPage_[page];
+				return;
+			}
+			if (currentPage_ >= 0) {
+				for (const auto& id : pageIdsByPage_[static_cast<size_t>(currentPage_)]) {
+					SetSceneComponentVisible(id, false);
+				}
+			}
 			currentPage_ = index;
-
-			AddPage(L"title", std::make_unique<gd::TextBlock>(PageName(index), dwriteFactory_, titleFormat_, textColor_), 40.0f, false);
-			AddPage(L"summary", std::make_unique<gd::TextBlock>(kPageSummaries[static_cast<size_t>(index)], dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
-			BuildControlPage(index);
-			AddPage(L"code", std::make_unique<gd::TextBlock>(CodeForPage(index), dwriteFactory_, captionFormat_, mutedTextColor_), 54.0f, false);
+			for (const auto& id : pageIdsByPage_[page]) {
+				SetSceneComponentVisible(id, true);
+			}
+			pageIds_ = pageIdsByPage_[page];
 		}
 
 	protected:
@@ -89,6 +104,17 @@ namespace gallery {
 		}
 
 	private:
+		// 一个页面的控件：标题 / 摘要 / 分类内容 / 代码提示。
+		void BuildPageContents(int index) {
+			buildingPage_ = index;
+			pageIds_.clear();
+			AddPage(L"title", std::make_unique<gd::TextBlock>(PageName(index), dwriteFactory_, titleFormat_, textColor_), 40.0f, false);
+			AddPage(L"summary", std::make_unique<gd::TextBlock>(kPageSummaries[static_cast<size_t>(index)], dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
+			BuildControlPage(index);
+			AddPage(L"code", std::make_unique<gd::TextBlock>(CodeForPage(index), dwriteFactory_, captionFormat_, mutedTextColor_), 54.0f, false);
+			buildingPage_ = -1;
+		}
+
 		// 与 WinUI Gallery 的 17 个分类一一对应。
 		static constexpr const wchar_t* kPageNames[] = {
 			L"Home",
@@ -188,14 +214,21 @@ namespace gallery {
 			AddNav(L"settings", std::make_unique<gd::Button>(L"Settings", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_,
 				[this]() { Note(L"settings clicked"); }, false), 42.0f, true);
 
+			pageIdsByPage_.resize(static_cast<size_t>(PageCount()));
+			pageBuilt_.assign(static_cast<size_t>(PageCount()), false);
 			ShowPage(0);
 		}
-
 		void ClearPage() {
-			for (const auto& id : pageIds_) {
-				RemoveSceneComponentById(id);
+			// 所有已构建页面的控件都要还回场景再析构（退出时一次性清空）。
+			for (auto& ids : pageIdsByPage_) {
+				for (const auto& id : ids) {
+					RemoveSceneComponentById(id);
+				}
+				ids.clear();
 			}
 			pageIds_.clear();
+			pageBuilt_.assign(pageBuilt_.size(), false);
+			currentPage_ = -1;
 		}
 
 		void AddNav(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
@@ -208,8 +241,15 @@ namespace gallery {
 		void AddPage(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
 			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, height);
 			component->zIndex = 1;
+			// 先隐藏，由 ShowPage 决定谁可见：构建中途不会闪出半页控件。
+			// 用 SetOwnerHidden 而不是 visible 属性——布局每帧都会把卡片里的控件
+			// 强行设为可见，属性层面藏不住。
+			component->SetOwnerHidden(true);
 			std::string key = "gallery.page." + std::to_string(pageSeq_++) + "." + ToAscii(id);
 			AddSceneComponent(key, std::move(component), SceneGraph::Lane::RightCard, focusable);
+			if (buildingPage_ >= 0) {
+				pageIdsByPage_[static_cast<size_t>(buildingPage_)].push_back(key);
+			}
 			pageIds_.push_back(std::move(key));
 		}
 
@@ -435,6 +475,10 @@ namespace gallery {
 		}
 
 		std::vector<std::string> pageIds_;
+		// 每页的控件 id（构建一次，之后只切显隐）。pageIds_ 只放当前页的，供自检统计。
+		std::vector<std::vector<std::string>> pageIdsByPage_;
+		std::vector<bool> pageBuilt_;
+		int buildingPage_ = -1;
 		ComPtr<IDWriteFactory> dwriteFactory_;
 		ComPtr<ID2D1Factory1> d2dFactory_;
 		ComPtr<IDWriteTextFormat> titleFormat_;
@@ -445,7 +489,7 @@ namespace gallery {
 		// "光标和选区没对齐文字"。
 		ComPtr<IDWriteTextFormat> fieldFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
-		int currentPage_ = 0;
+		int currentPage_ = -1;
 		int pageSeq_ = 0;
 		std::wstring lastInteraction_;
 		std::function<void(int)> pageRequest_;

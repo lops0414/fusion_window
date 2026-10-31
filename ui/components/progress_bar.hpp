@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ProgressBar：由 UIAnimation 驱动的进度条。
 
@@ -30,8 +30,20 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 			bool SupportsCachedRendering() const override { return false; }
 
+			// 没有动画槽时的静态进度（0..1）。
+			void SetValue(float value) {
+				const float clamped = Clamp01(value);
+				if (NearlyEqual(staticValue_, clamped, 0.0001f)) {
+					return;
+				}
+				staticValue_ = clamped;
+				MarkContentChanged();
+			}
+
+			float Value() const { return animation_ ? Clamp01(animation_->Value()) : staticValue_; }
+
 			void Render(ID2D1DeviceContext* context) override {
-				float progress = Clamp01(animation_ ? animation_->Value() : 0.0f);
+				float progress = Clamp01(animation_ ? animation_->Value() : staticValue_);
 				const int progressPercent = static_cast<int>(progress * 100.0f);
 				if (cachedProgressPercent_ != progressPercent) {
 					std::wstringstream ss;
@@ -56,6 +68,7 @@ namespace fusion::ui {
 			ColorProperty surfaceColor_;
 			ColorProperty accentColor_;
 			UIAnimation* animation_ = nullptr;
+			float staticValue_ = 0.0f;
 			TextStyleProperty textStyle_;
 			mutable int cachedProgressPercent_ = -1;
 			mutable std::wstring cachedProgressLabel_;

@@ -851,6 +851,9 @@ namespace fusion::ui {
 				return;
 			}
 			animationSystem_.Update();
+			// 进度条演示：ProgressAnimation() 没挂 UIAnimation 变量，这里用三角波让它来回跑。
+			const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
+			progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
 			if (HasLayoutDirty()) {
 				Arrange();
 			}

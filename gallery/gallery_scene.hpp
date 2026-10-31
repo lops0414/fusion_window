@@ -154,7 +154,7 @@ namespace gallery {
 			// 侧栏定宽 300，内容卡铺满右侧（不要留黑边）。
 			SetCardLayout(300.0f);
 			SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
-			SetCacheDiagnostics(false);
+			SetCacheDiagnostics(true);
 
 			// ---- 左栏：全部用真实控件拼出来 ----
 			AddNav(L"brand", std::make_unique<gd::TextBlock>(L"控件画廊", dwriteFactory_, titleFormat_, textColor_), 36.0f, false);
@@ -282,7 +282,12 @@ namespace gallery {
 				AddPage(L"switch", std::make_unique<gd::Switch>(L"Switch", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool v) { Note(v ? L"switch on" : L"switch off"); }), 34.0f, true);
 				AddPage(L"slider", std::make_unique<gd::Slider>(L"Slider", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, outlineColor_, 0.4f, [this](float) { Note(L"slider"); }), 52.0f, true);
 				AddPage(L"knob", std::make_unique<gd::Knob>(L"Knob", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
-				AddPage(L"progress", std::make_unique<gd::ProgressBar>(L"ProgressBar", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				{
+					auto staticBar = std::make_unique<gd::ProgressBar>(L"ProgressBar（静态 42%）", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, nullptr);
+					staticBar->SetValue(0.42f);
+					AddPage(L"progress_static", std::move(staticBar), 50.0f, false);
+				}
+				AddPage(L"progress", std::make_unique<gd::ProgressBar>(L"ProgressBar（动态动画）", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
 				AddPage(L"spinner", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				AddPage(L"sep2", std::make_unique<gd::Separator>(dwriteFactory_, captionFormat_, outlineColor_, mutedTextColor_, L"输入与集合"), 26.0f, false);
 				AddPage(L"input", std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", dwriteFactory_, bodyFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentSoftColor_, false, [this](std::wstring_view) { Note(L"text input"); }), 60.0f, true);
@@ -376,7 +381,12 @@ namespace gallery {
 			}
 			case 11: {
 				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
-				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"动画进度（动态）", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				{
+					auto staticBar2 = std::make_unique<gd::ProgressBar>(L"静态进度 65%", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, nullptr);
+					staticBar2->SetValue(0.65f);
+					AddPage(L"pb_static", std::move(staticBar2), 50.0f, false);
+				}
 				AddPage(L"sw", std::make_unique<gd::Switch>(L"启用动效", dwriteFactory_, bodyFormat_, surfaceColor_, accentColor_, textColor_, outlineColor_, true, [this](bool) { Note(L"switch"); }), 34.0f, true);
 				AddPage(L"knob", std::make_unique<gd::Knob>(L"动效强度", dwriteFactory_, captionFormat_, surfaceColor_, accentColor_, outlineColor_, textColor_, 0.5f, [this](float) { Note(L"knob"); }), 92.0f, true);
 				break;
@@ -395,7 +405,7 @@ namespace gallery {
 			}
 			case 14: {
 				AddPage(L"badge", std::make_unique<gd::Badge>(L"Ready", dwriteFactory_, captionFormat_, accentColor_, textColor_), 26.0f, false);
-				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"处理中", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
+				AddPage(L"pb", std::make_unique<gd::ProgressBar>(L"处理中（动态）", dwriteFactory_, captionFormat_, surfaceAltColor_, accentColor_, textColor_, ProgressAnimation()), 50.0f, false);
 				AddPage(L"sp", std::make_unique<gd::Spinner>(d2dFactory_, accentColor_, outlineColor_), 36.0f, false);
 				AddPage(L"avatar", std::make_unique<gd::Avatar>(L"OK", dwriteFactory_, bodyFormat_, accentColor_, surfaceColor_, textColor_), 40.0f, false);
 				break;

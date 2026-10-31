@@ -121,6 +121,18 @@ public:
 			ti->SetTsfTextStoreActive(true);
 		}
 		detail::AppendImeTrace(std::format("BindTextInput ti={} prev-null={}", static_cast<const void*>(ti), ti ? 0 : 1));
+		// 聚焦瞬间的 IME 上下文状态：open=0 表示输入法在本窗口是关的，
+		// 那字母就会直接落进输入框而不进入组合——这正是"打不出中文"的样子。
+		if (hwnd_ && ti) {
+			if (HIMC himc = ImmGetContext(hwnd_)) {
+				DWORD conversion = 0;
+				DWORD sentence = 0;
+				ImmGetConversionStatus(himc, &conversion, &sentence);
+				detail::AppendImeTrace(std::format("聚焦后 IME state open={} conv=0x{:X}",
+					ImmGetOpenStatus(himc) ? 1 : 0, static_cast<unsigned>(conversion)));
+				ImmReleaseContext(hwnd_, himc);
+			}
+		}
 	}
 
 	// TSF 存储是否绑定到了具体输入框。没绑定时 GetText / GetSelection 一律拿不到
@@ -516,7 +528,31 @@ inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
 // 不建它、不 SetCaretPos，候选窗就没有位置可依附——表现就是打不出中文、候选框不弹，
 // 而且整条链路不报任何错。TSF 的 GetTextExt 只负责另一条路径，两者都要有。
 inline void SyncImeCaretToSystem(HWND hwnd, const fusion::ui::ImeCaretRect& caret) {
-	if (!hwnd || !caret.valid) {
+	if (!hwnd) {
+		return;
+	}
+	// 一次性记录本窗口的 IME 上下文状态。输入法"不拦截按键"时，先确认
+	// 上下文是否存在、打开状态是真还是假——这决定该修上下文还是修消息。
+	{
+		static bool stateLogged = false;
+		if (!stateLogged) {
+			stateLogged = true;
+			if (HIMC probe = ImmGetContext(hwnd)) {
+				DWORD conversion = 0;
+				DWORD sentence = 0;
+				const BOOL conversionOk = ImmGetConversionStatus(probe, &conversion, &sentence);
+				detail::AppendImeTrace(std::format(
+					"IME state hwnd={} open={} convOk={} conv=0x{:X} assoc={}",
+					static_cast<const void*>(hwnd), ImmGetOpenStatus(probe) ? 1 : 0,
+					conversionOk ? 1 : 0, static_cast<unsigned>(conversion),
+					ImmGetContext(hwnd) != nullptr ? 1 : 0));
+				ImmReleaseContext(hwnd, probe);
+			} else {
+				detail::AppendImeTrace("IME state: ImmGetContext 返回 null，窗口没有 IME 上下文");
+			}
+		}
+	}
+	if (!caret.valid) {
 		return;
 	}
 	const int height = (std::max)(1, static_cast<int>(caret.lineHeight));
@@ -535,15 +571,10 @@ inline void SyncImeCaretToSystem(HWND hwnd, const fusion::ui::ImeCaretRect& care
 	if (caretCreated) {
 		SetCaretPos(caret.clientX, caret.clientY);
 	}
-	if (HIMC himc = ImmGetContext(hwnd)) {
-		CANDIDATEFORM form{};
-		form.dwIndex = 0;
-		form.dwStyle = CFS_CANDIDATEPOS;
-		form.ptCurrentPos.x = caret.clientX;
-		form.ptCurrentPos.y = caret.clientY + height;
-		ImmSetCandidateWindow(himc, &form);
-		ImmReleaseContext(hwnd, himc);
-	}
+	// 这里绝不能调 ImmSetCandidateWindow：输入法自己通过 IMN_SETCANDIDATEPOS
+	// 管理候选窗位置（也用自己选定的 dwIndex）。每帧强行覆盖会把候选窗推到
+	// 错误坐标——实测表现就是"有组合、有 IMN_SETCANDIDATEPOS，但候选框不出现"。
+	// 输入法真正依赖的只是上面那个系统插入符，那才是必须的部分。
 }
 
 inline void FocusTextService() {

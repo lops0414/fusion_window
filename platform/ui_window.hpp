@@ -234,6 +234,9 @@ namespace fusion::platform {
 
 			state.d2dContext->SetDpi(96.0f * state.dpiScale, 96.0f * state.dpiScale);
 			state.host->UpdateViewport(D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight), state.dpiScale);
+			// 每帧把插入符位置交给系统：建立系统插入符并设置 IMM32 候选窗锚点。
+			// 自绘光标不会自动产生系统插入符，缺这一步 IME 候选框就没有位置可依附。
+			fusion::platform::SyncImeCaretToSystem(state.hwnd, state.host->ImeCaret());
 
 			state.d2dContext->BeginDraw();
 			state.d2dContext->Clear(state.clearColor);

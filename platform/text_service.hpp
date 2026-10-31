@@ -509,6 +509,43 @@ inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
 // 这一步不能省：AssociateFocus 只在窗口已有焦点时才会自动切换，若 TSF 初始化
 // 晚于窗口获得焦点，焦点就永远不落在我们的文档管理器上——输入法不接管，
 // 候选框不弹、TSF 快捷键全部失效，而且整条链路不会报任何错。
+// 把宿主手里的插入符矩形同步给系统：建立系统插入符 + 设置 IMM32 候选窗位置。
+//
+// 这一步不是可选优化。IMM32 输入法（含微软拼音的兼容层）判断候选窗该出现在哪，
+// 依据的是窗口的"系统插入符"位置；宿主用 DirectWrite 自绘光标，系统插入符并不存在。
+// 不建它、不 SetCaretPos，候选窗就没有位置可依附——表现就是打不出中文、候选框不弹，
+// 而且整条链路不报任何错。TSF 的 GetTextExt 只负责另一条路径，两者都要有。
+inline void SyncImeCaretToSystem(HWND hwnd, const fusion::ui::ImeCaretRect& caret) {
+	if (!hwnd || !caret.valid) {
+		return;
+	}
+	const int height = (std::max)(1, static_cast<int>(caret.lineHeight));
+	static bool caretCreated = false;
+	static int caretHeight = 0;
+	if (!caretCreated || caretHeight != height) {
+		DestroyCaret();
+		caretCreated = false;
+		if (CreateCaret(hwnd, nullptr, 1, height)) {
+			ShowCaret(hwnd);
+			HideCaret(hwnd);
+			caretCreated = true;
+			caretHeight = height;
+		}
+	}
+	if (caretCreated) {
+		SetCaretPos(caret.clientX, caret.clientY);
+	}
+	if (HIMC himc = ImmGetContext(hwnd)) {
+		CANDIDATEFORM form{};
+		form.dwIndex = 0;
+		form.dwStyle = CFS_CANDIDATEPOS;
+		form.ptCurrentPos.x = caret.clientX;
+		form.ptCurrentPos.y = caret.clientY + height;
+		ImmSetCandidateWindow(himc, &form);
+		ImmReleaseContext(hwnd, himc);
+	}
+}
+
 inline void FocusTextService() {
 	if (detail::g_TfThreadMgr && detail::g_TfDocMgr) {
 		detail::g_TfThreadMgr->SetFocus(detail::g_TfDocMgr);

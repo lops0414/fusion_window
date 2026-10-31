@@ -1111,8 +1111,7 @@ namespace fusion::ui {
 			lastFramePhases_.animate = toMs(afterAnimate - frameStartedAt);
 			lastFramePhases_.layout = toMs(afterLayout - afterAnimate);
 			lastFramePhases_.engine = toMs(afterEngine - afterLayout);
-			lastFramePhases_.diagnostics = toMs(afterDiagnostics - afterEngine);
-			dynamicDirty_ = false;
+			lastFramePhases_.diagnostics = toMs(afterDiagnostics - afterEngine);			dynamicDirty_ = false;
 		}
 
 		// 一帧里各阶段花的时间（毫秒）。诊断用，不参与预算判定。
@@ -1121,6 +1120,7 @@ namespace fusion::ui {
 			double layout = 0.0;       // 布局 + 命中索引
 			double engine = 0.0;       // 渲染引擎（段重放/缓存重录/动态控件）
 			double diagnostics = 0.0;  // 右上角诊断浮层
+			double endDraw = 0.0;      // D2D 真正执行批次的时间（在 EndDraw 里）
 		};
 
 		const FramePhaseTimes& LastFramePhases() const {
@@ -1139,9 +1139,11 @@ namespace fusion::ui {
 		//
 		// 第一帧不计入预算：那是进程里第一次真正执行 D2D 绘制（建管线、编译着色器），
 		// 属于启动开销而不是循环开销；把它单列出来看 FirstFrameDrawMs()，不做隐瞒。
-		void ReportFrameDrawTime(double wallMs, double cpuMs) {
+		void ReportFrameDrawTime(double wallMs, double cpuMs, double endDrawCpuMs = 0.0) {
 			lastFrameDrawMs_ = wallMs;
 			lastFrameCpuMs_ = cpuMs;
+			lastFrameEndDrawMs_ = endDrawCpuMs;
+			lastFramePhases_.endDraw = endDrawCpuMs;
 			if (reportedFrameCount_ == 0) {
 				firstFrameDrawMs_ = wallMs;
 				firstFrameCpuMs_ = cpuMs;
@@ -1171,6 +1173,12 @@ namespace fusion::ui {
 							rebuiltIds += ' ';
 						}
 						rebuiltIds += (component && !component->DebugId().empty()) ? component->DebugId() : "?";
+						if (component) {
+							// 重录原因：1=不是缓存控件或纯重绘 2=缓存脏(悬停/按下/动画)
+							// 3=内容/尺寸变了。数字用来分辨"为什么又录了一遍"。
+							rebuiltIds += '#';
+							rebuiltIds += static_cast<char>('0' + (component->LastRebuildReason() % 10));
+						}
 					}
 					drawBudgetViolation_(cpuMs, lastOverBudgetRebuilds_, lastOverBudgetRendered_,
 						lastFrameSegmentRebuilds_, lastFrameSegmentMs_, rebuiltIds);
@@ -1900,6 +1908,7 @@ namespace fusion::ui {
 		// 每帧绘制耗时（BeginDraw..EndDraw）的滚动样本，用于峰值与预算判断。
 		double lastFrameDrawMs_ = 0.0;
 		double lastFrameCpuMs_ = 0.0;
+		double lastFrameEndDrawMs_ = 0.0;
 		double firstFrameDrawMs_ = 0.0;
 		double firstFrameCpuMs_ = 0.0;
 		double maxFrameDrawMs_ = 0.0;

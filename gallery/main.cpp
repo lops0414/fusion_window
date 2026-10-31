@@ -135,8 +135,8 @@ int main() {
 			// 超预算的帧自己报现场：耗时、重录数、渲染数。没有它就只能瞎猜。
 			gallery->SetDrawBudgetViolationCallback([&log](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
 				const auto& phases = fusion::platform::detail::State().host->LastFramePhases();
-				log("gallery: draw over budget cpuMs={:.2f} rebuilds={} rendered={} segments={} segmentMs={:.2f} phases(anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f}) ids={}\n",
-					ms, rebuilds, rendered, segments, segmentMs, phases.animate, phases.layout, phases.engine, phases.diagnostics, ids);
+				log("gallery: draw over budget cpuMs={:.2f} rebuilds={} rendered={} segments={} segmentMs={:.2f} phases(anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f} endDraw={:.2f}) ids={}\n",
+					ms, rebuilds, rendered, segments, segmentMs, phases.animate, phases.layout, phases.engine, phases.diagnostics, phases.endDraw, ids);
 			});
 		}
 		// FUSION_GALLERY_PAGE=n：启动后直接停在第 n 页（截图/调试用）。

@@ -295,11 +295,16 @@ namespace fusion::platform {
 			state.d2dContext->BeginDraw();
 			state.d2dContext->Clear(state.clearColor);
 			state.host->Render(state.d2dContext.Get());
+			// D2D 是延迟执行的：Render 里只是把命令排进批次，真正的光栅化
+			// 大多发生在 EndDraw。所以它必须单独计时，否则"阶段耗时"看起来
+			// 只有 0.4ms，总数却是 3.4ms，还以为是系统抢占。
+			const double cpuBeforeEndDraw = ThreadCpuMs();
 			const HRESULT hr = state.d2dContext->EndDraw();
+			const double endDrawCpuMs = ThreadCpuMs() - cpuBeforeEndDraw;
 			const auto drawFinishedAt = std::chrono::steady_clock::now();
 			const double wallMs = std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count();
 			const double cpuMs = ThreadCpuMs() - cpuStartedMs;
-			state.host->ReportFrameDrawTime(wallMs, cpuMs);
+			state.host->ReportFrameDrawTime(wallMs, cpuMs, endDrawCpuMs);
 			if (hr == D2DERR_RECREATE_TARGET) {
 				DiscardTarget(state);
 				return;

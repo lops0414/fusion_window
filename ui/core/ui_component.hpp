@@ -1277,6 +1277,16 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		void OnVisiblePropertyChanged() {
 			if (!visible_) {
+				// 只有"真的处在悬停/按下/聚焦状态"才需要重置并重录。
+				// 无条件重录的话，逐页预热等于白做：每页被隐藏一次就把整页的
+				// 缓存作废，下次切回来还得全部重录（Release 实测 3.1–3.2ms）。
+				const bool needsReset = hovered_ || pressed_ || focused_
+					|| hoverAnimation_.Value() > 1e-3f
+					|| pressAnimation_.Value() > 1e-3f
+					|| focusAnimation_.Value() > 1e-3f;
+				if (!needsReset) {
+					return;
+				}
 				hovered_ = false;
 				pressed_ = false;
 				focused_ = false;
@@ -1288,8 +1298,6 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return;
 			}
 			// 重新显示时内容一个字没变，缓存直接拿来用。
-			// 这里要是也 MarkContentChanged，逐页预热就白做了：
-			// 每切一次页都要把整页控件重录一遍（Debug 实测 3.06ms，正好顶破预算）。
 			MarkDirty();
 		}
 

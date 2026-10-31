@@ -96,8 +96,6 @@ int main() {
 	config.logicalWidth = 1148;
 	config.logicalHeight = 695;
 	config.resizable = true;
-	// 一上来就铺满工作区，避免卡片周围出现大片空白。
-	config.startMaximized = true;
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::DemoUiHost> {

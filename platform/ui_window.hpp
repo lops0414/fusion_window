@@ -328,6 +328,9 @@ namespace fusion::platform {
 			case WM_SIZE:
 				ResizeBuffers(state);
 				InvalidateRect(hwnd, nullptr, FALSE);
+				// 尺寸变化要立刻按新视口重画：窗口静止时既没有动画也不会来 WM_PAINT，
+				// 不主动渲染的话画面停在旧尺寸的布局上（卡片只铺到窗口的七成）。
+				RenderFrame(state);
 				return 0;
 			case WM_DPICHANGED: {
 				state.dpiScale = static_cast<float>(HIWORD(wParam)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);

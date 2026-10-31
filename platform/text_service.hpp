@@ -466,6 +466,34 @@ inline void ShutDownTextService() { detail::UninitTsf(); }
 // TSF 是否真的建立起来了。宿主和自检都用它判断"IME 这条路通不通"，
 // 而不是等用户打字时才发现候选窗弹不出来。
 inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
+
+// TSF 焦点是否已落到本进程的文档管理器：输入法能弹候选窗、TSF 快捷键能被处理的
+// 前提条件。自检用它判断"输入框真的接管了输入"，而不是只建了个空壳。
+inline bool TextServiceFocused() {
+	ITfDocumentMgr* focused = nullptr;
+	if (!detail::g_TfThreadMgr) {
+		return false;
+	}
+	if (FAILED(detail::g_TfThreadMgr->GetFocus(&focused)) || !focused) {
+		return false;
+	}
+	focused->Release();
+	return true;
+}
+
+// 直接向文本服务查询当前插入符矩形（屏幕坐标）。
+// 候选窗就是拿这个矩形定位的，所以它合法且非退化，就说明"光标位置"这条链是通的。
+inline bool TextServiceQueryCaretRect(RECT* out) {
+	if (!detail::g_TextStore || !out) {
+		return false;
+	}
+	TsViewCookie view = 0;
+	BOOL clipped = FALSE;
+	if (FAILED(detail::g_TextStore->GetTextExt(view, 0, 0, out, &clipped))) {
+		return false;
+	}
+	return out->right > out->left && out->bottom > out->top;
+}
 inline HRESULT TextServiceInitError() { return detail::g_TfInitError; }
 inline void NotifyTextServiceLayoutChanged() { detail::NotifyTsfLayoutChange(); }
 inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChange(); }
@@ -475,10 +503,12 @@ inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChan
 namespace fusion::platform {
 
 // 把"插入符矩形从哪里取"接到宿主实例上：每窗口一份，多窗口不再互相覆盖。
-inline void AttachTextServiceHost(fusion::ui::DemoUiHost* host) {
+inline bool AttachTextServiceHost(fusion::ui::DemoUiHost* host) {
 	if (detail::g_TextStore && host) {
 		detail::g_TextStore->SetCaretProvider([host] { return host->ImeCaret(); });
+		return true;
 	}
+	return false;
 }
 
 }  // namespace fusion::platform

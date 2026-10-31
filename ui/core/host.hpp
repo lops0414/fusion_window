@@ -1602,12 +1602,12 @@ namespace fusion::ui {
 			// 聚焦路径不止"鼠标点击"一条（Tab、程序设置焦点也一样），
 			// 所以 IME 窗口在这里统一绑定，别只挂在 WM_LBUTTONDOWN 上。
 			if (auto* textInput = dynamic_cast<TextInput*>(focused_); textInput) {
+				// 顺序很重要：先注入 sink，再绑窗口触发插入符发布。
+				// 反过来的话第一次发布没有接收方（全局已经删了），宿主拿到的位置就是空的。
+				textInput->SetImeCaretSink([this](const ImeCaretRect& rect) { imeCaret_ = rect; });
 				if (hwnd_) {
 					textInput->BindImeWindow(hwnd_);
 				}
-				// 插入符位置改为回流到宿主实例，不再写进程级全局：
-				// 多个窗口同时存在时，全局那份会被互相覆盖，候选窗就会飘。
-				textInput->SetImeCaretSink([this](const ImeCaretRect& rect) { imeCaret_ = rect; });
 			}
 			if (textInputFocusChanged_) {
 				textInputFocusChanged_(dynamic_cast<TextInput*>(focused_));

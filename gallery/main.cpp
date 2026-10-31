@@ -193,12 +193,18 @@ int main() {
 			bool clickSent = false;
 			if (g_selftest.clickComponent) {
 				const auto area = g_selftest.clickComponent->Bounds();
+				// 用真实鼠标事件而不是 PostMessage：投递的 WM_LBUTTONDOWN 会被
+				// 宿主的命中逻辑判成界外（它按 DIP 解读 lParam，而鼠标消息还带着
+				// 系统光标位置的语义），结果"点了但没聚焦"，自检反而假通过。
 				const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
-				const LPARAM spot = MAKELPARAM(
-					static_cast<int>(((area.left + area.right) * 0.5f) * scale),
-					static_cast<int>(((area.top + area.bottom) * 0.5f) * scale));
-				PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, spot);
-				PostMessageW(hwnd, WM_LBUTTONUP, 0, spot);
+				POINT origin{ 0, 0 };
+				ClientToScreen(hwnd, &origin);
+				POINT target{};
+				target.x = origin.x + static_cast<int>(((area.left + area.right) * 0.5f) * scale);
+				target.y = origin.y + static_cast<int>(((area.top + area.bottom) * 0.5f) * scale);
+				SetCursorPos(target.x, target.y);
+				mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+				mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
 				clickSent = true;
 			}
 			g_selftest.pendingWidgets = gallery->PageComponentCount();
@@ -209,14 +215,25 @@ int main() {
 		// 第三拍：断言真实点击后的焦点归属。
 		g_selftest.phase = 0;
 		const bool clickOk = !g_selftest.pendingClickSent || gallery->FocusedComponent() == g_selftest.clickComponent;
+		// 插入符矩形：GetTextExt 只能在 TSF 文档锁内调用（外部直接调会拿到 TS_E_NOLOCK），
+		// 所以这里断言的是"宿主手里握着一份合法的插入符矩形"——那正是 GetTextExt 的数据源。
+		const auto hostCaret = gallery->ImeCaret();
+		const bool caretRectOk = hostCaret.valid && hostCaret.screenX > 0 && hostCaret.lineHeight > 0;
+		if (!caretRectOk) {
+			log("gallery: selftest FAIL reason=no-caret-rect\n");
+		}
+		// 点击之后：TSF 是否真的聚焦到本进程，以及它能不能查出一个合法的插入符矩形。
+		// 候选窗位置就是这个矩形，所以这两项合起来等价于"候选窗跟着光标走"。
+		const bool imeFocused = fusion::platform::TextServiceFocused();
 		const bool ok = g_selftest.pendingWidgets >= 4 && gallery->CurrentPage() == index
-			&& g_selftest.pendingFocusFails == 0 && clickOk;
+			&& g_selftest.pendingFocusFails == 0 && clickOk
+			&& imeFocused && caretRectOk;
 		if (!ok) {
 			++g_selftest.failures;
 		}
-		log("gallery: page={} label={} widgets={} focusFails={} clickOk={} ok={}\n",
+		log("gallery: page={} label={} widgets={} focusFails={} clickOk={} imeFocus={} caretValid={} lineH={} ok={}\n",
 			index, Narrow(gallery->CurrentPageName()), g_selftest.pendingWidgets,
-			g_selftest.pendingFocusFails, clickOk, ok);
+			g_selftest.pendingFocusFails, clickOk, imeFocused, hostCaret.valid, hostCaret.lineHeight, ok);
 		++g_selftest.step;
 		return true;
 	};

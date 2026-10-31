@@ -322,7 +322,13 @@ namespace fusion::ui {
 			}
 
 			// 宿主注入插入符接收方：注入后不再写进程级全局，避免多窗口互相覆盖。
-			void SetImeCaretSink(ImeCaretSink sink) { imeCaretSink_ = std::move(sink); }
+			void SetImeCaretSink(ImeCaretSink sink) {
+				imeCaretSink_ = std::move(sink);
+				// 注入方拿到 sink 就应该立刻看到当前位置，否则要等下一次输入事件。
+				if (focused_ && imeCaretSink_) {
+					CalculateAndPublishImeCaretImmediate(ComputeVisualState());
+				}
+			}
 
 			void BindImeWindow(HWND hwnd) {
 				std::unique_lock textLk(textMutex_);

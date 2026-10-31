@@ -90,6 +90,10 @@ TSF 文档焦点、`GetTextExt` 光标坐标、消息转发、系统插入符、
 见 [`TEXT_INPUT.md`](TEXT_INPUT.md)：调用者传任何 `IDWriteTextFormat` 都可以，
 控件内部所有绘字都走 layout 并统一成段落顶部对齐，不需要为输入框专门准备格式。
 
+Debug 构建右上角那行 `Dirty redraws N / M` 的来历、`IsDynamic()` /
+`SupportsCachedRendering()` 的正确写法、以及怎么用 `FUSION_DIRTY_TRACE`
+定位"到底是谁在每帧重绘"，见 [`RENDER_CACHE.md`](RENDER_CACHE.md)。
+
 ## 5. 控件清单
 
 TextBlock、ExpandableNote、ScrollArea/ScrollBar、Button、ImageButton、ImageFrame、Checkbox、

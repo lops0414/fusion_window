@@ -173,16 +173,26 @@ void DestroySystemImeCaret() {
 	}
 }
 
+// 插入符矩形现在由宿主实例持有（多窗口不再互相覆盖），这里只做一次转发。
+namespace {
+	// 主程序是单窗口宿主；这里只保留一个转发指针，真正的插入符矩形仍由宿主实例持有。
+	fusion::ui::DemoUiHost* g_pUiHost = nullptr;
+}
+
+fusion::ui::ImeCaretRect ReadHostImeCaret() {
+	return g_pUiHost ? g_pUiHost->ImeCaret() : fusion::ui::ImeCaretRect{};
+}
+
 void SyncSystemImeCaretFromSharedState(HWND hwnd) {
 	if (!hwnd || !g_TextInputImeFocused) {
 		return;
 	}
-	if (!fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire)) {
-		return;
+	const fusion::ui::ImeCaretRect caret = ReadHostImeCaret();
+	if (!caret.valid) {
 	}
-	const int caretX = fusion::ui::g_ImeCaretClientX.load(std::memory_order_relaxed);
-	const int caretY = fusion::ui::g_ImeCaretClientY.load(std::memory_order_relaxed);
-	const int caretH = (std::max)(1, fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed));
+	const int caretX = caret.clientX;
+	const int caretY = caret.clientY;
+	const int caretH = (std::max)(1, caret.lineHeight);
 	if (!g_SystemCaretCreated || g_SystemCaretHeight != caretH) {
 		DestroySystemImeCaret();
 		if (CreateCaret(hwnd, nullptr, 1, caretH)) {
@@ -202,12 +212,13 @@ void SyncSystemImeCaretFromSharedState(HWND hwnd) {
 // 同步 IMM32 候选窗位置（兼容层）
 void SyncImm32CandidatePosition(HWND hwnd) {
 	if (!hwnd || !g_TextInputImeFocused) return;
-	if (!fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire)) return;
+	const fusion::ui::ImeCaretRect caret = ReadHostImeCaret();
+	if (!caret.valid) return;
 	HIMC himc = ImmGetContext(hwnd);
 	if (!himc) return;
-	const int cx = fusion::ui::g_ImeCaretClientX.load(std::memory_order_relaxed);
-	const int cy = fusion::ui::g_ImeCaretClientY.load(std::memory_order_relaxed);
-	const int h  = (std::max)(1, fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed));
+	const int cx = caret.clientX;
+	const int cy = caret.clientY;
+	const int h  = (std::max)(1, caret.lineHeight);
 	CANDIDATEFORM cf{};
 	cf.dwIndex          = 0;
 	cf.dwStyle          = CFS_CANDIDATEPOS;
@@ -825,6 +836,9 @@ private:
 		uiHost = std::make_unique<fusion::ui::DefaultDemoUiHost>(
 			fusion::ui::GraphicsContext{ d2dFactory, d2dDevice, d2dContext, dwriteFactory },
 			static_cast<Derived*>(this)->CreateUiCallbacks());
+		// TSF 的插入符位置接到本宿主实例上：多窗口时不再共用一份全局状态。
+		g_pUiHost = uiHost.get();
+		fusion::platform::AttachTextServiceHost(uiHost.get());
 		if (uiHost) {
 			uiHost->SetTextInputFocusChangedCallback([](ui_detail::TextInput* ti) {
 				if (tsf::g_TextStore) {
@@ -1154,6 +1168,7 @@ protected:
 	ComPtr<ID2D1SolidColorBrush> brushGrid, brushAim, brushHit, brushMenuText, brushBackground, brushPaint, brushTitleText;
 	std::unique_ptr<ImGuiBridge> guiBridge;
 	std::unique_ptr<fusion::ui::DemoUiHost> uiHost;
+
 
 	int currentWidth = 0; int currentHeight = 0;
 	bool showGrid = true; float aimRadius = 18.0f; int aimStyle = 0;

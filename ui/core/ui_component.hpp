@@ -180,12 +180,6 @@ struct ImeCaretRect {
 };
 
 using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
-inline std::atomic<int32_t> g_ImeCaretScreenX{ 0 };
-	inline std::atomic<int32_t> g_ImeCaretScreenY{ 0 };
-	inline std::atomic<int32_t> g_ImeCaretClientX{ 0 };
-	inline std::atomic<int32_t> g_ImeCaretClientY{ 0 };
-	inline std::atomic<int32_t> g_ImeCaretLineHeight{ 20 };
-	inline std::atomic<bool>    g_ImeCaretValid{ false };
 
 	struct SharedTextStoreChange {
 		LONG start = 0;

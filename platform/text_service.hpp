@@ -340,13 +340,7 @@ public:
 		*pfClipped = FALSE;
 				const fusion::ui::ImeCaretRect caret = caretProvider_
 					? caretProvider_()
-					: fusion::ui::ImeCaretRect{
-						fusion::ui::g_ImeCaretScreenX.load(std::memory_order_relaxed),
-						fusion::ui::g_ImeCaretScreenY.load(std::memory_order_relaxed),
-						fusion::ui::g_ImeCaretClientX.load(std::memory_order_relaxed),
-						fusion::ui::g_ImeCaretClientY.load(std::memory_order_relaxed),
-						fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed),
-						fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire) };
+					: fusion::ui::ImeCaretRect{};
 				if (caret.valid) {
 					LONG x = caret.screenX;
 					LONG y = caret.screenY;

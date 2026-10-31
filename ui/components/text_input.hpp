@@ -997,14 +997,6 @@ namespace fusion::ui {
 					imeCaretSink_(ImeCaretRect{ screenCaretPt.x, screenCaretPt.y, clientX, clientY,
 						static_cast<int32_t>(lineHeight), true });
 				}
-				else {
-					g_ImeCaretScreenX.store(screenCaretPt.x, std::memory_order_relaxed);
-					g_ImeCaretScreenY.store(screenCaretPt.y, std::memory_order_relaxed);
-					g_ImeCaretClientX.store(clientX, std::memory_order_relaxed);
-					g_ImeCaretClientY.store(clientY, std::memory_order_relaxed);
-					g_ImeCaretLineHeight.store(static_cast<int32_t>(lineHeight), std::memory_order_relaxed);
-					g_ImeCaretValid.store(true, std::memory_order_release);
-				}
 			}
 
 			void OnFocus(bool focused) override {
@@ -1013,7 +1005,7 @@ namespace fusion::ui {
 				if (!focused) {
 					draggingSelection_ = false;
 					scrollDragMode_ = ScrollDragMode::None;
-					g_ImeCaretValid.store(false, std::memory_order_release);
+				if (imeCaretSink_) { imeCaretSink_(ImeCaretRect{}); }
 					AnimateLinear(caretOpacityAnimation_, 0.0f, 0.08);
 					caretTargetVisible_ = false;
 					return;

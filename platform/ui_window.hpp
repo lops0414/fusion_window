@@ -222,6 +222,34 @@ namespace fusion::platform {
 			}
 		}
 
+		// 当前线程累计 CPU 时间（毫秒）。用 QueryThreadCycleTime：分辨率高，
+		// 而且只累计"线程真正在跑"的周期，天然把被系统抢占的时间排除在外。
+		// 不用 GetThreadTimes：它的精度只有一个时钟刻度（实测 ~15.6ms），
+		// 测 1ms 级的帧只会得到 0 或者 15.62 这种数。
+		inline double ThreadCpuMs() {
+			static const double cyclesPerMs = []() -> double {
+				LARGE_INTEGER frequency{};
+				QueryPerformanceFrequency(&frequency);
+				unsigned long long startCycles = 0;
+				unsigned long long endCycles = 0;
+				QueryThreadCycleTime(GetCurrentThread(), &startCycles);
+				LARGE_INTEGER start{}, now{};
+				QueryPerformanceCounter(&start);
+				// 忙等约 4ms 标定一次，整个进程只做这一次。
+				do {
+					QueryPerformanceCounter(&now);
+				} while (static_cast<double>(now.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart) < 4.0);
+				QueryThreadCycleTime(GetCurrentThread(), &endCycles);
+				const double elapsedMs = static_cast<double>(now.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
+				return (endCycles > startCycles && elapsedMs > 0.0) ? static_cast<double>(endCycles - startCycles) / elapsedMs : 0.0;
+			}();
+			unsigned long long cycles = 0;
+			if (cyclesPerMs <= 0.0 || !QueryThreadCycleTime(GetCurrentThread(), &cycles)) {
+				return 0.0;
+			}
+			return static_cast<double>(cycles) / cyclesPerMs;
+		}
+
 		inline void RenderFrame(WindowState& state) {
 			if (!state.host || !state.d2dContext || !state.swapChain) {
 				return;
@@ -259,14 +287,19 @@ namespace fusion::platform {
 				state.host->FinishWarmup();
 			}
 
-			// 只统计"画"的 CPU 时间（BeginDraw..EndDraw），不含 Present 的垂直同步等待。
+			// 只统计"画"的时间（BeginDraw..EndDraw），不含 Present 的垂直同步等待。
+			// 两个数都测：墙钟会混进线程被抢占的时间，CPU 时间才是真正的绘制工作量。
+			// 预算看 CPU，墙钟一并报出来，谁也别遮掩。
 			const auto drawStartedAt = std::chrono::steady_clock::now();
+			const double cpuStartedMs = ThreadCpuMs();
 			state.d2dContext->BeginDraw();
 			state.d2dContext->Clear(state.clearColor);
 			state.host->Render(state.d2dContext.Get());
 			const HRESULT hr = state.d2dContext->EndDraw();
 			const auto drawFinishedAt = std::chrono::steady_clock::now();
-			state.host->ReportFrameDrawTime(std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count());
+			const double wallMs = std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count();
+			const double cpuMs = ThreadCpuMs() - cpuStartedMs;
+			state.host->ReportFrameDrawTime(wallMs, cpuMs);
 			if (hr == D2DERR_RECREATE_TARGET) {
 				DiscardTarget(state);
 				return;

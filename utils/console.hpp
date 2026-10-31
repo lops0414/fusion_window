@@ -11,7 +11,9 @@
 #include <atomic>
 #include <chrono>
 #include <concepts>
+#include <cstdlib>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <ostream>
@@ -322,6 +324,29 @@ namespace utils {
 		return std::apply([&](auto&&... wargs) {
 			return std::vformat(fmt, std::make_format_args(wargs...));
 			}, wrapped);
+	}
+
+	// 环境变量指定的日志文件，**同样走异步队列**写。
+	//
+	// 为什么不在调用点直接 std::ofstream：这些调用点大多在渲染/输入回调里，
+	// 同步写盘就是同步阻塞，掉一帧就够把 3ms 的绘制预算吃掉。
+	// 没设环境变量时返回 nullptr，调用方直接返回，零开销。
+	// 返回的流故意不析构：后台写线程会一直用到进程退出，提前析构就是 use-after-free。
+	inline std::ostream* async_log_file(const wchar_t* env_name, bool append = false) {
+		if (!env_name || !*env_name) {
+			return nullptr;
+		}
+		const wchar_t* path = _wgetenv(env_name);
+		if (!path || !*path) {
+			return nullptr;
+		}
+		const auto mode = std::ios::binary | std::ios::out | (append ? std::ios::app : std::ios::trunc);
+		auto* file = new std::ofstream(path, mode);
+		if (!file->is_open()) {
+			delete file;
+			return nullptr;
+		}
+		return file;
 	}
 
 	template <typename... Args>

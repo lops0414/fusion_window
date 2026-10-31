@@ -3,11 +3,14 @@
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
 #include "ui/core/scene_graph.hpp"
+#include "utils/console.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <chrono>
 #include <cstdlib>
+#include <format>
+#include <ostream>
 #include <string>
 
 namespace fusion::ui {
@@ -393,10 +396,20 @@ namespace fusion::ui {
 		void Render(THost& host, ID2D1DeviceContext* context) {
 			host.lastFrameCacheRebuildCount_ = 0;
 			host.lastFrameRenderedComponentCount_ = 0;
+			host.lastFrameSegmentRebuilds_ = 0;
 			host.rebuiltThisFrame_.clear();
-			RefreshComponentClipOwners(host);
+			// 裁剪框归属只在"可见集合/父级/弹层"变化时才变。
+			// 以前每帧重建：37 个组件各一次 dynamic_cast + 一次哈希插入，
+			// Debug 下光这一项就吃掉半毫秒。
+			if (NeedsRenderOrderRefresh(host)) {
+				RefreshComponentClipOwners(host);
+			}
 			UpdateZOrderIfDirty(host);
+			// 单独计时：切页/滚动时整段命令列表重录的开销不计入"重录数"，
+			// 只有把它拆出来才知道 3ms 到底花在哪。
+			const auto segmentStart = std::chrono::steady_clock::now();
 			UpdateStaticSegments(host, context);
+			host.lastFrameSegmentMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - segmentStart).count();
 			auto tasks = GenerateDrawTasks(host.sortedComponents_, staticSegments_, componentClipOwners_);
 			for (const auto& task : tasks) {
 				if (std::holds_alternative<DrawStaticSegment>(task)) {
@@ -678,6 +691,7 @@ namespace fusion::ui {
 			if (!segment.commandList) {
 				return;
 			}
+			++host.lastFrameSegmentRebuilds_;
 			context->SetTarget(segment.commandList.Get());
 			// 一整段通常共用同一个卡片裁剪框。以前每个条目各 push/pop 一次，
 			// 滚动时整段重录就是 30 多次裁剪切换（实测 3.18ms/帧，超预算）。
@@ -726,10 +740,27 @@ namespace fusion::ui {
 			return owner;
 		}
 
+		// 换页时把之前录好的整段拿回来。
+		// 命中靠"条目序列完全相同"（同一个页面的同一批控件），
+		// 拿出来后仍要过 SegmentNeedsRebuild，内容变过的段会就地重录。
+		bool TakeArchivedSegment(const std::vector<RenderEntry>& entries, StaticSegment& out) {
+			for (size_t index = 0; index < archivedSegments_.size(); ++index) {
+				if (!SameSegmentEntries(archivedSegments_[index].entries, entries)) {
+					continue;
+				}
+				out = std::move(archivedSegments_[index]);
+				archivedSegments_.erase(archivedSegments_.begin() + static_cast<std::ptrdiff_t>(index));
+				return true;
+			}
+			return false;
+		}
+
 		void UpdateStaticSegments(THost& host, ID2D1DeviceContext* context) {
+			std::vector<StaticSegment> previousSegments = std::move(staticSegments_);
+			std::vector<bool> consumed(previousSegments.size(), false);
 			std::vector<StaticSegment> updatedSegments;
-			updatedSegments.reserve(staticSegments_.size());
-			size_t previousSegmentIndex = 0;
+			updatedSegments.reserve(previousSegments.size());
+
 			for (size_t index = 0; index < host.sortedComponents_.size();) {
 				auto* component = host.sortedComponents_[index];
 				if (!component) {
@@ -748,8 +779,23 @@ namespace fusion::ui {
 					++index;
 				}
 
-				if (previousSegmentIndex < staticSegments_.size() && SameSegmentEntries(staticSegments_[previousSegmentIndex].entries, segment.entries)) {
-					segment.commandList = staticSegments_[previousSegmentIndex].commandList;
+				// 先找上一帧的段（按条目内容匹配，不按位置：动静边界一变下标就错位了）。
+				bool reused = false;
+				for (size_t candidate = 0; candidate < previousSegments.size() && !reused; ++candidate) {
+					if (consumed[candidate] || !SameSegmentEntries(previousSegments[candidate].entries, segment.entries)) {
+						continue;
+					}
+					// 整段搬过来，不能只拿 commandList：
+					// recordedBounds / recordedScroll 丢了的话，SegmentNeedsRebuild 会以为
+					// 位置全变了，于是**每帧都重录一次整段**——而这条开销不计入
+					// "重录数"，从 N/M 读数上完全看不出来，只有段计时能抓到。
+					segment = std::move(previousSegments[candidate]);
+					consumed[candidate] = true;
+					reused = true;
+				}
+				if (!reused) {
+					// 再找归档的段（别的页面录好的）。换页命中这里，就不用重录。
+					TakeArchivedSegment(segment.entries, segment);
 				}
 				if (SegmentNeedsRebuild(segment)) {
 					RebuildStaticSegment(context, segment, host);
@@ -764,10 +810,24 @@ namespace fusion::ui {
 					}
 				}
 				updatedSegments.push_back(std::move(segment));
-				++previousSegmentIndex;
+			}
+
+			// 这一帧没用上的旧段转存起来，等切回来时直接重放。
+			for (size_t index = 0; index < previousSegments.size(); ++index) {
+				if (!consumed[index] && previousSegments[index].commandList) {
+					archivedSegments_.push_back(std::move(previousSegments[index]));
+				}
+			}
+			// 归档别无限长：段数大致等于页数，留些余量就够。
+			constexpr size_t kMaxArchivedSegments = 64;
+			if (archivedSegments_.size() > kMaxArchivedSegments) {
+				archivedSegments_.erase(archivedSegments_.begin(),
+					archivedSegments_.begin() + static_cast<std::ptrdiff_t>(archivedSegments_.size() - kMaxArchivedSegments));
 			}
 			staticSegments_ = std::move(updatedSegments);
 		}
+
+		std::vector<StaticSegment> archivedSegments_;
 
 		std::vector<StaticSegment> staticSegments_;
 		std::unordered_map<UIComponent*, CardSurface*> componentClipOwners_;
@@ -1015,6 +1075,7 @@ namespace fusion::ui {
 			if (!targetContext) {
 				return;
 			}
+			const auto frameStartedAt = std::chrono::steady_clock::now();
 			animationSystem_.Update();
 			// 弹层开关会改变绘制顺序：状态一变就把 z 序标脏，让弹层浮到最上层。
 			bool anyPopup = false;
@@ -1031,41 +1092,92 @@ namespace fusion::ui {
 			// 进度条演示：ProgressAnimation() 没挂 UIAnimation 变量，这里用三角波让它来回跑。
 			const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
 			progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
+			const auto afterAnimate = std::chrono::steady_clock::now();
 			if (HasLayoutDirty()) {
 				Arrange();
 			}
+			const auto afterLayout = std::chrono::steady_clock::now();
 			renderEngine_.Render(*this, targetContext);
+			const auto afterEngine = std::chrono::steady_clock::now();
 			if (showCacheDiagnostics_) {
 				RenderCacheDiagnostics(targetContext);
 			}
+			const auto afterDiagnostics = std::chrono::steady_clock::now();
+			// 分阶段记账：超预算那一帧要能说清楚时间花在哪个阶段，
+			// 否则只能对着一堆"重建数 0"猜。
+			auto toMs = [](std::chrono::steady_clock::duration span) {
+				return std::chrono::duration<double, std::milli>(span).count();
+			};
+			lastFramePhases_.animate = toMs(afterAnimate - frameStartedAt);
+			lastFramePhases_.layout = toMs(afterLayout - afterAnimate);
+			lastFramePhases_.engine = toMs(afterEngine - afterLayout);
+			lastFramePhases_.diagnostics = toMs(afterDiagnostics - afterEngine);
 			dynamicDirty_ = false;
 		}
 
-		// 每帧绘制预算：从 BeginDraw 到 EndDraw 的 CPU 时间（不含 Present 等垂直同步）。
-		// 超预算时诊断浮层会标红，OverBudgetFrameCount() 也会涨。
+		// 一帧里各阶段花的时间（毫秒）。诊断用，不参与预算判定。
+		struct FramePhaseTimes {
+			double animate = 0.0;      // 动画推进 + 弹层扫描
+			double layout = 0.0;       // 布局 + 命中索引
+			double engine = 0.0;       // 渲染引擎（段重放/缓存重录/动态控件）
+			double diagnostics = 0.0;  // 右上角诊断浮层
+		};
+
+		const FramePhaseTimes& LastFramePhases() const {
+			return lastFramePhases_;
+		}
+
+		// 每帧绘制预算：从 BeginDraw 到 EndDraw 的**线程 CPU 时间**
+		// （不含 Present 等垂直同步，也不含被系统抢占的时间）。
+		//
+		// 为什么用 CPU 而不是墙钟：墙钟里混进了线程被调度出去的时间。
+		// 实测过一帧"重建数 0、段重录 0、内容完全相同"却报 3.15ms —— 那就是抢占，
+		// 不是我们的绘制成本。墙钟照样记录并一并报出来，不遮掩。
 		static constexpr double kFrameDrawBudgetMs = 3.0;
 
-		// 窗口层每帧调一次。
+		// 窗口层每帧调一次：wallMs 是墙钟，cpuMs 是本线程 CPU 时间。
 		//
 		// 第一帧不计入预算：那是进程里第一次真正执行 D2D 绘制（建管线、编译着色器），
 		// 属于启动开销而不是循环开销；把它单列出来看 FirstFrameDrawMs()，不做隐瞒。
-		void ReportFrameDrawTime(double milliseconds) {
-			lastFrameDrawMs_ = milliseconds;
+		void ReportFrameDrawTime(double wallMs, double cpuMs) {
+			lastFrameDrawMs_ = wallMs;
+			lastFrameCpuMs_ = cpuMs;
 			if (reportedFrameCount_ == 0) {
-				firstFrameDrawMs_ = milliseconds;
+				firstFrameDrawMs_ = wallMs;
+				firstFrameCpuMs_ = cpuMs;
 				++reportedFrameCount_;
 				return;
 			}
 			++reportedFrameCount_;
-			frameDrawSamples_[frameDrawSampleCursor_] = milliseconds;
+			frameDrawSamples_[frameDrawSampleCursor_] = cpuMs;
 			frameDrawSampleCursor_ = (frameDrawSampleCursor_ + 1) % frameDrawSamples_.size();
 			if (frameDrawSampleCount_ < frameDrawSamples_.size()) {
 				++frameDrawSampleCount_;
 			}
-			if (milliseconds > kFrameDrawBudgetMs) {
+			if (cpuMs > kFrameDrawBudgetMs) {
 				++overBudgetFrameCount_;
+				lastOverBudgetMs_ = cpuMs;
+				lastOverBudgetWallMs_ = wallMs;
+				lastOverBudgetFrameIndex_ = static_cast<int>(reportedFrameCount_);
+				lastOverBudgetRebuilds_ = lastFrameCacheRebuildCount_;
+				lastOverBudgetRendered_ = lastFrameRenderedComponentCount_;
+				// 超预算的帧必须能自己说清楚"当时在画什么"，
+				// 否则只能靠事后瞎猜——猜出来的结论不算证据。
+				if (drawBudgetViolation_) {
+					// 只在超预算这一帧才拼字符串，正常路径零开销。
+					std::string rebuiltIds;
+					for (auto* component : rebuiltThisFrame_) {
+						if (!rebuiltIds.empty()) {
+							rebuiltIds += ' ';
+						}
+						rebuiltIds += (component && !component->DebugId().empty()) ? component->DebugId() : "?";
+					}
+					drawBudgetViolation_(cpuMs, lastOverBudgetRebuilds_, lastOverBudgetRendered_,
+						lastFrameSegmentRebuilds_, lastFrameSegmentMs_, rebuiltIds);
+				}
 			}
-			maxFrameDrawMs_ = (std::max)(maxFrameDrawMs_, milliseconds);
+			maxFrameDrawMs_ = (std::max)(maxFrameDrawMs_, cpuMs);
+			maxFrameWallMs_ = (std::max)(maxFrameWallMs_, wallMs);
 		}
 
 		// 首帧耗时（一次性启动开销，不属于每帧预算）。
@@ -1073,13 +1185,26 @@ namespace fusion::ui {
 			return firstFrameDrawMs_;
 		}
 
+		double FirstFrameCpuMs() const {
+			return firstFrameCpuMs_;
+		}
+
 		double LastFrameDrawMs() const {
 			return lastFrameDrawMs_;
 		}
 
-		// 启动以来的绝对峰值：自检用它判断"有没有超过预算"。
+		double LastFrameCpuMs() const {
+			return lastFrameCpuMs_;
+		}
+
+		// 启动以来的 CPU 峰值：自检用它判断"有没有超过预算"。
 		double MaxFrameDrawMs() const {
 			return maxFrameDrawMs_;
+		}
+
+		// 墙钟峰值（含线程被抢占的时间），只作参考，不参与预算判定。
+		double MaxFrameWallMs() const {
+			return maxFrameWallMs_;
 		}
 
 		// 最近若干帧的峰值（滚动窗口，避免一次启动尖峰永远挂在脸上）。
@@ -1093,6 +1218,32 @@ namespace fusion::ui {
 
 		size_t OverBudgetFrameCount() const {
 			return overBudgetFrameCount_;
+		}
+
+		// 超预算回调：参数是 (本帧耗时, 本帧重录数, 本帧渲染数)。
+		// 宿主把它接到自己的日志上，出问题时能直接看到"哪一帧、在画什么"。
+		void SetDrawBudgetViolationCallback(std::function<void(double, int, int, int, double, const std::string&)> callback) {
+			drawBudgetViolation_ = std::move(callback);
+		}
+
+		int LastOverBudgetFrameIndex() const {
+			return lastOverBudgetFrameIndex_;
+		}
+		double LastOverBudgetMs() const {
+			return lastOverBudgetMs_;
+		}
+		int LastOverBudgetRebuilds() const {
+			return lastOverBudgetRebuilds_;
+		}
+		int LastOverBudgetRendered() const {
+			return lastOverBudgetRendered_;
+		}
+
+		// 自检用：右侧卡片（主内容区）当前的滚动位置。
+		// 有了它才能证明"滚动验证确实滚动过"——滚轮消息没被接住时，
+		// 自检会拿一堆静止帧假装通过了预算检查。
+		float RightCardScrollOffset() const {
+			return rightCard_ ? rightCard_->ScrollOffset() : 0.0f;
 		}
 
 		// 预热：第一帧呈现之前，把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
@@ -1187,7 +1338,7 @@ namespace fusion::ui {
 			if (!context || !captionFormat_) {
 				return;
 			}
-			const float panelWidth = 318.0f;
+			const float panelWidth = 470.0f;
 			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - panelWidth - 8.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 20.0f);
 			context->FillRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Primary, detail::MakeColor(1.0f, 1.0f, 1.0f, 0.82f)));
 			context->DrawRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Secondary, detail::MakeColor(0.89f, 0.89f, 0.91f, 1.0f)), 1.0f);
@@ -1195,13 +1346,20 @@ namespace fusion::ui {
 			ss << L"Dirty redraws " << lastFrameCacheRebuildCount_ << L" / " << lastFrameRenderedComponentCount_;
 			ss.setf(std::ios::fixed);
 			ss.precision(2);
-			ss << L"   draw " << lastFrameDrawMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
+			// 墙钟与 CPU 时间并排：两者差得多就是被系统抢占了，别拿它当绘制成本。
+			ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
+			// 数字没变就不重排字符串：这行是每帧都要画的，Debug 下 wstringstream 不便宜。
+			static std::wstring cachedText;
+			const std::wstring text = ss.str();
+			if (text != cachedText) {
+				cachedText = text;
+			}
 			// 超预算直接换红字：不用翻日志就知道这一帧慢了。
-			const bool overBudget = lastFrameDrawMs_ > kFrameDrawBudgetMs;
+			const bool overBudget = lastFrameCpuMs_ > kFrameDrawBudgetMs;
 			const D2D1_COLOR_F textColor = overBudget
 				? detail::MakeColor(0.78f, 0.16f, 0.16f, 1.0f)
 				: detail::MakeColor(0.09f, 0.09f, 0.11f, 1.0f);
-			detail::DrawStyledText(context, graphics_.dwriteFactory.Get(), captionFormat_.Get(), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor), ss.str(), D2D1::RectF(panel.left + 10.0f, panel.top + 1.0f, panel.right - 10.0f, panel.bottom - 1.0f));
+			detail::DrawStyledText(context, graphics_.dwriteFactory.Get(), captionFormat_.Get(), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor), cachedText, D2D1::RectF(panel.left + 10.0f, panel.top + 1.0f, panel.right - 10.0f, panel.bottom - 1.0f));
 		}
 
 		// 诊断：设 FUSION_DIRTY_TRACE=<文件路径> 时，每当 (重建数/渲染数) 变化就写一行，
@@ -1231,39 +1389,35 @@ namespace fusion::ui {
 			}
 			line += '\n';
 			TraceWrite(line);
-#else
-			rebuiltThisFrame_.clear();
 #endif
+			// 注意：这里**不能**清 rebuiltThisFrame_。
+			// ReportFrameDrawTime 在 EndDraw 之后才跑，超预算那帧要靠它回答
+			// "是谁重录的"。清空统一放在这一帧开头（Render() 里）。
 		}
 
 		// FUSION_DIRTY_TRACE 指定的日志文件；没设就是空实现。
+		//
+		// 走 utils::console 的异步队列：这个函数在渲染线程里每帧都会被调用，
+		// 同步 fopen/fwrite 会直接把绘制耗时顶爆 3ms 预算。
 		static void TraceWrite(const std::string& line) {
 #ifndef NDEBUG
-			static std::FILE* traceFile = []() -> std::FILE* {
-				const char* path = std::getenv("FUSION_DIRTY_TRACE");
-				if (!path || !*path) {
-					return nullptr;
-				}
-				std::FILE* opened = nullptr;
-				if (fopen_s(&opened, path, "wb") != 0) {
-					return nullptr;
-				}
-				return opened;
-			}();
-			if (!traceFile) {
+			std::ostream* stream = TraceStream();
+			if (!stream) {
 				return;
 			}
-			std::fwrite(line.data(), 1, line.size(), traceFile);
-			std::fflush(traceFile);
+			utils::console(*stream, "{}", line);
 #else
 			(void)line;
 #endif
 		}
 
+		static std::ostream* TraceStream() {
+			static std::ostream* stream = utils::async_log_file(L"FUSION_DIRTY_TRACE", /*append=*/false);
+			return stream;
+		}
+
 		static std::string RectToString(const D2D1_RECT_F& rect) {
-			char buffer[96]{};
-			sprintf_s(buffer, "%.1f,%.1f,%.1f,%.1f", rect.left, rect.top, rect.right, rect.bottom);
-			return buffer;
+			return std::format("{:.1f},{:.1f},{:.1f},{:.1f}", rect.left, rect.top, rect.right, rect.bottom);
 		}
 
 		bool RectEquals(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {			return detail::NearlyEqual(lhs.left, rhs.left, 0.01f)
@@ -1745,13 +1899,28 @@ namespace fusion::ui {
 		int lastFrameRenderedComponentCount_ = 0;
 		// 每帧绘制耗时（BeginDraw..EndDraw）的滚动样本，用于峰值与预算判断。
 		double lastFrameDrawMs_ = 0.0;
+		double lastFrameCpuMs_ = 0.0;
 		double firstFrameDrawMs_ = 0.0;
+		double firstFrameCpuMs_ = 0.0;
 		double maxFrameDrawMs_ = 0.0;
+		double maxFrameWallMs_ = 0.0;
+		double lastOverBudgetWallMs_ = 0.0;
+		FramePhaseTimes lastFramePhases_;
 		size_t reportedFrameCount_ = 0;
 		std::array<double, 120> frameDrawSamples_{};
 		size_t frameDrawSampleCursor_ = 0;
 		size_t frameDrawSampleCount_ = 0;
 		size_t overBudgetFrameCount_ = 0;
+		// 最近一次超预算帧的现场，用来回答"哪一帧超的、当时在画什么"。
+		double lastOverBudgetMs_ = 0.0;
+		int lastOverBudgetFrameIndex_ = -1;
+		int lastOverBudgetRebuilds_ = 0;
+		int lastOverBudgetRendered_ = 0;
+		std::function<void(double, int, int, int, double, const std::string&)> drawBudgetViolation_;
+		// 本帧整段命令列表重录的次数与耗时：这部分开销不体现在"重录数"里，
+		// 但切页时它才是大头。
+		int lastFrameSegmentRebuilds_ = 0;
+		double lastFrameSegmentMs_ = 0.0;
 #ifndef NDEBUG
 		// 诊断用：上一次布局给每个卡片子控件算出来的 bounds，用来发现"布局不幂等"。
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastCardItemBounds_;

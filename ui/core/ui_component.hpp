@@ -1283,8 +1283,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				Animate(hoverAnimation_, 0.0f, 0.10);
 				Animate(pressAnimation_, 0.0f, 0.10);
 				Animate(focusAnimation_, 0.0f, 0.10);
+				// 隐藏时交互状态被重置了，缓存里的样子不再对，必须重录。
+				MarkContentChanged();
+				return;
 			}
-			MarkContentChanged();
+			// 重新显示时内容一个字没变，缓存直接拿来用。
+			// 这里要是也 MarkContentChanged，逐页预热就白做了：
+			// 每切一次页都要把整页控件重录一遍（Debug 实测 3.06ms，正好顶破预算）。
+			MarkDirty();
 		}
 
 		Property<int> zIndex_;

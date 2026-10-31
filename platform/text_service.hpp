@@ -28,19 +28,13 @@ using fusion::ui::kWmAppSyncTextStoreState;
 // IME 链路诊断日志：设置环境变量 FUSION_TSF_LOG=<文件路径> 后开启，
 // 不设置时零开销、不碰文件系统。排查"候选框不弹 / 位置不对"时用它取证。
 inline void AppendImeTrace(const std::string& message) {
-	static const wchar_t* const path = _wgetenv(L"FUSION_TSF_LOG");
-	if (!path || !*path) {
+	static std::ostream* const stream = utils::async_log_file(L"FUSION_TSF_LOG", /*append=*/true);
+	if (!stream) {
 		return;
 	}
-	FILE* file = nullptr;
-	// 必须用二进制模式：ccs=UTF-8 是文本模式流，fputs 在 debug CRT 里会直接断言失败
-	// （appcrt\stdio\fputs.cpp 的 _tm_unicode_safe 检查），整个进程当场崩掉。
-	if (_wfopen_s(&file, path, L"ab") != 0 || !file) {
-		return;
-	}
-	std::fwrite(message.data(), 1, message.size(), file);
-	std::fputc('\n', file);
-	std::fclose(file);
+	// 异步写。这些回调都在输入链路上（GetTextExt / OnKeyDown），
+	// 同步 fopen+fwrite+fclose 的开销会直接变成输入延迟。
+	utils::console(*stream, "{}\n", message);
 }
 
 // TSF: ITextStoreACP 最小完整实现

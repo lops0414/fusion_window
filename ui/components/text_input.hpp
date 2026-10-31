@@ -3,6 +3,10 @@
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
 #include "ui/components/progress_bar.hpp"
+#include "utils/console.hpp"
+
+#include <ostream>
+#include <sstream>
 
 namespace fusion::ui {
 	namespace detail {
@@ -62,23 +66,24 @@ namespace fusion::ui {
 			}
 			// 测试用：仅在设置了 FUSION_UI_TEST_DUMP 时，按 120ms 节流把滚动几何写入文件。
 			void MaybeDumpScrollState() const {
-				static const std::wstring dumpPath = [] {
-					wchar_t buffer[MAX_PATH]{};
-					const DWORD len = GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", buffer, MAX_PATH);
-					return len > 0 ? std::wstring(buffer, buffer + len) : std::wstring{};
-				}();
-				if (dumpPath.empty()) {
+				static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+				if (!stream) {
 					return;
 				}
 				if (std::chrono::steady_clock::now() - lastDumpAt_ < std::chrono::milliseconds(120)) {
 					return;
 				}
 				lastDumpAt_ = std::chrono::steady_clock::now();
-				DumpMultilineScrollState(dumpPath);
+				DumpMultilineScrollState();
 			}
 			// 自动化测试探针：把多行滚动的几何与状态写成一行，供 selftest 读回。
 			// 只有在设置了 FUSION_UI_TEST_DUMP 环境变量时才会被调用，生产路径无开销。
-			void DumpMultilineScrollState(const std::wstring& path) const {
+			// 写盘走 utils::console 的异步队列——探针跑在渲染线程上，同步写文件会掉帧。
+			void DumpMultilineScrollState() const {
+				static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+				if (!stream) {
+					return;
+				}
 				std::shared_lock lk(textMutex_);
 				const auto visual = ComputeVisualState();
 				const auto track = visual.verticalScroll.TrackBounds();
@@ -95,8 +100,8 @@ namespace fusion::ui {
 					caretY = metrics.top;
 					caretLineHeight = metrics.height;
 				}
-				std::ofstream lf(path, std::ios::app);
-				lf << "text=" << text_.size()
+				std::ostringstream line;
+				line << "text=" << text_.size()
 					<< " caret=" << caret_
 					<< " anchor=" << scrollAnchor_
 					<< " win=" << multilineLayoutOffset_
@@ -112,6 +117,7 @@ namespace fusion::ui {
 					<< " lineH=" << caretLineHeight
 					<< " undo=" << undoStack_.size() << " redo=" << redoStack_.size() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " maxScrollY=" << visual.maxScrollY << "\n";
+				utils::console(*stream, "{}", line.str());
 			}
 
 			// TSF 合成开始 / 结束：合成期间的写入不压栈，结束时合并成一条。

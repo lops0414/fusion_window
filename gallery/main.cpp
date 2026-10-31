@@ -79,10 +79,18 @@ namespace {
 		size_t pendingWidgets = 0;
 		int pendingFocusFails = 0;
 		bool pendingClickSent = false;
+		// 切页跑完之后再滚一轮：滚动是绘制最重的场景（整段平移重放 + 卡片自己重画），
+		// 3ms 预算必须在它上面也成立，不能只测切页。
+		int scrollStep = 0;
+		float scrollBefore = 0.0f;
+		float scrollMax = 0.0f;
+		bool scrollStarted = false;
 	};
 
 	SelftestState g_selftest;
 	constexpr UINT_PTR kSelftestTimer = 0x51;
+	// 来回滚，每种方向 4 次，覆盖"内容从顶到底"。
+	constexpr int kSelftestScrollSteps = 8;
 	// 导航点击延迟到消息循环处理：切页会增删场景组件，不能在事件派发栈里做。
 	constexpr UINT kWmGalleryPage = WM_APP + 0x70;
 
@@ -124,6 +132,12 @@ int main() {
 			gallery->SetPageRequestHandler([hwnd](int index) {
 				PostMessageW(hwnd, kWmGalleryPage, static_cast<WPARAM>(index), 0);
 			});
+			// 超预算的帧自己报现场：耗时、重录数、渲染数。没有它就只能瞎猜。
+			gallery->SetDrawBudgetViolationCallback([&log](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
+				const auto& phases = fusion::platform::detail::State().host->LastFramePhases();
+				log("gallery: draw over budget cpuMs={:.2f} rebuilds={} rendered={} segments={} segmentMs={:.2f} phases(anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f}) ids={}\n",
+					ms, rebuilds, rendered, segments, segmentMs, phases.animate, phases.layout, phases.engine, phases.diagnostics, ids);
+			});
 		}
 		// FUSION_GALLERY_PAGE=n：启动后直接停在第 n 页（截图/调试用）。
 		wchar_t pageText[16]{};
@@ -163,13 +177,46 @@ int main() {
 			}
 		}
 		const int index = g_selftest.step;
+		if (index >= gallery->PageCount() && g_selftest.scrollStep < kSelftestScrollSteps) {
+			// 滚动验证：把累加器里已经记录过的帧算进去，滚完再报一次总账。
+			// 用 PostMessage 而不是 SendMessage，让消息走正常派发路径（命中测试、卡片滚动）。
+			if (!g_selftest.scrollStarted) {
+				// 最后一页内容往往还没超出视口（没得滚），先切回内容最长的那页。
+				g_selftest.scrollStarted = true;
+				gallery->ShowPage(0);
+				g_selftest.scrollBefore = gallery->RightCardScrollOffset();
+				++g_selftest.scrollStep;
+				return true;
+			}			RECT client{};
+			GetClientRect(hwnd, &client);
+			POINT wheelPoint{ client.right / 2, client.bottom / 2 };
+			ClientToScreen(hwnd, &wheelPoint);
+			const int delta = (g_selftest.scrollStep % 2 == 0) ? WHEEL_DELTA : -WHEEL_DELTA;
+			// 必须走真实输入：直接 PostMessage(WM_MOUSEWHEEL) 的坐标不被接收
+			// （实测 offset 一直 0.0，等于没测滚动），所以先移光标再发滚轮。
+			SetCursorPos(wheelPoint.x, wheelPoint.y);
+			mouse_event(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(delta), 0);
+			// 记峰值：来回滚的终点可能又回到 0，只看首尾会误判成"没滚"。
+			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->RightCardScrollOffset());
+			++g_selftest.scrollStep;
+			return true;
+		}
 		if (index >= gallery->PageCount()) {
 			// 每帧绘制耗时（BeginDraw..EndDraw）必须守在预算内，超一帧就算失败。
 			// 首帧是进程里第一次执行 D2D 绘制（建管线），单独报，不计入预算。
 			const double peakMs = gallery->MaxFrameDrawMs();
 			const size_t overBudget = gallery->OverBudgetFrameCount();
-			log("gallery: draw firstMs={:.2f} peakMs={:.2f} budgetMs={:.2f} over={}\n",
-				gallery->FirstFrameDrawMs(), peakMs, fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
+			const float scrollAfter = gallery->RightCardScrollOffset();
+			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, scrollAfter);
+			log("gallery: scroll sweep steps={} offset={:.1f}->{:.1f} max={:.1f}\n",
+				g_selftest.scrollStep, g_selftest.scrollBefore, scrollAfter, g_selftest.scrollMax);
+			if (g_selftest.scrollMax < 1.0f) {
+				// 滚轮没被接住就等于没测滚动，预算结论无效，直接算失败。
+				++g_selftest.failures;
+				log("gallery: selftest FAIL reason=scroll-not-swept\n");
+			}
+			log("gallery: draw firstMs={:.2f} peakMs={:.2f} wallPeakMs={:.2f} budgetMs={:.2f} over={}\n",
+				gallery->FirstFrameCpuMs(), peakMs, gallery->MaxFrameWallMs(), fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
 			if (overBudget > 0) {
 				++g_selftest.failures;
 				log("gallery: selftest FAIL reason=draw-over-budget frames={}\n", overBudget);

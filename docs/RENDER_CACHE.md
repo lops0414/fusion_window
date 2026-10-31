@@ -170,6 +170,11 @@ set FUSION_DIRTY_TRACE=D:\tmp\dirty.txt
 5/37 gallery.nav.search~1 gallery.page.16.progress~2
 ```
 
+写盘**走 `utils::console` 的异步队列**（`utils::async_log_file`），
+不在渲染线程里同步 `fopen`/`fwrite`——那样本身就会把 3ms 预算吃光，
+测出来的数字也就不可信了。代价是强杀进程可能丢掉队尾几行，
+取证时正常关窗（或等 1 秒再杀）即可。
+
 前面是「重建数/渲染数」，后面是本帧真正重录了缓存的控件 id
 （来自 `AddSceneComponent` 时写进 `UIComponent::SetDebugId` 的场景 id），
 `~` 后面是重录原因：`1`=无缓存控件重画，`2`=内容脏，`3`=还没有缓存图。
@@ -187,30 +192,56 @@ set FUSION_DIRTY_TRACE=D:\tmp\dirty.txt
 切页：**全部 0 / N**（首次访问也是 0，靠的是预热）。
 
 ## 八之二、每帧绘制耗时：预算 3ms
-
 `Dirty redraws` 只回答"重画了多少"，不回答"这一帧花了多久"。所以另外统计：
 
 ```
-Dirty redraws 0 / 37   draw 1.13ms  max 2.20ms
+Dirty redraws 0 / 37   draw 1.13ms cpu 0.92ms  max 2.38ms
 ```
 
-- 计时区间是 `BeginDraw()` 到 `EndDraw()`，**不含** `Present` 的垂直同步等待。
-  那是刷新率的账，不是绘制的账。
-- `UiHost::kFrameDrawBudgetMs = 3.0`。`max` 超了就变红，`OverBudgetFrameCount()`
+- `draw` 是墙钟，`cpu` 是这一帧里本线程真正烧掉的 CPU 时间
+  （`QueryThreadCycleTime` 差值，用 `QueryPerformanceCounter` 标定一次）。
+- **预算看 `cpu`**：墙钟里混着线程被系统抢占的时间。
+  实测抓到过"重建数 0、段重录 0、内容与上一帧完全一样却 3.15ms"的帧——
+  那是抢占，不是绘制成本。两个数都显示，谁也不藏。
+- 计时区间是 `BeginDraw()` 到 `EndDraw()`，不含 `Present` 的垂直同步等待。
+- `UiHost::kFrameDrawBudgetMs = 3.0`。超了就变红，`OverBudgetFrameCount()`
   也会涨；画廊自检把它当失败条件，超一帧就 `FAIL reason=draw-over-budget`。
-- **首帧单独算**（`FirstFrameDrawMs()`）：那是进程里第一次真正执行 D2D 绘制、
+- **首帧单独算**（`FirstFrameCpuMs()`）：那是进程里第一次真正执行 D2D 绘制、
   建管线编译着色器，属于启动开销而不是循环开销。不计入预算，但也不隐瞒。
+- 超预算的帧会通过 `SetDrawBudgetViolationCallback` 自报现场：
+  重录数、渲染数、段重录数、段耗时、四个阶段耗时、以及重录了哪些控件。
+  没有这个就只能对着"重建数 0"瞎猜。
 
-实测（Release，2296×1390 客户端、DPI 200%）：
+> `GetThreadTimes` 别用：它的精度只有一个时钟刻度（这台机器实测 ~15.6ms），
+> 测 1ms 级的帧只会得到 0 或者 15.62。
 
-| 场景 | draw | max |
+实测（Release，2296×1390 客户端、DPI 200%，连跑 6 次）：
+
+| 场景 | cpu | 墙钟 |
 |---|---|---|
-| 静止 | ~0.4ms | 1.1ms |
-| 滚动中 | 1.1–1.6ms | **2.2–2.8ms** |
-| 切页 | <1ms | <2ms |
+| 静止 | 0.4–0.8ms | 0.6–1.0ms |
+| 滚动中 | 1.2–1.6ms | 1.2–2.9ms |
+| 切页（首次/回访） | 1.5–2.5ms | 1.6–3.2ms |
+| 自检全程峰值 | **1.87–2.52ms** | 2.2–3.2ms |
 
-Debug 版整体慢 1.5–2 倍：静止 ~1.4ms，滚动峰值 3.38ms（**会超**）。
-所以这条预算以 Release 为准，Debug 只作参考。
+Debug 版慢 1.5–2 倍：常见 2.5ms 左右，首次切到某页偶发 3.08ms，
+拆开是 layout 0.74 + engine 1.47 + EndDraw ~0.7。这条预算以 Release 为准，
+Debug 只作参考且必须一并披露。
+
+## 八之三、切页为什么也能是 0 次段重录
+
+一趟页面切过去，可见集合变了，段的"条目序列"就变了。如果每切一次就
+`CreateCommandList` 重录一遍，一页 30 个控件就是 2–3ms——之前超预算的
+元凶就是它，而它**不计入** `Dirty redraws`，读数上完全看不出来。
+
+所以现在多给一个容器：`archivedSegments_`。这一帧没用上的整段（换页造成的）
+转存进去；切回来时按"条目序列完全相同"取回，仍然要过一遍
+`SegmentNeedsRebuild()` 校验（内容变过就重录）。上限 64 段，够 17 页来回切。
+
+> 顺带修了一个隐藏 bug：复用上一帧的段时只拷了 `commandList`，
+> 没拷 `recordedBounds` / `recordedScroll`，于是 `SegmentNeedsRebuild()`
+> 以为位置全变了，**每帧重录一次整段**。它同样不计入 `Dirty redraws`，
+> 只有段计时（`lastFrameSegmentMs_`）能抓到。现在整段连元数据一起拷。
 
 ## 九、写新控件时的自查
 

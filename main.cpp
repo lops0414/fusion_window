@@ -1984,7 +1984,8 @@ int main() {
 
 		~Console_Res() {
 			FreeConsole();
-			std::cout << "cancel console\n";
+			// 走异步队列：这是进程退出路径，同步写 stdout 会阻塞收尾。
+			utils::console("cancel console\n");
 		}
 	} console_res;
 #endif

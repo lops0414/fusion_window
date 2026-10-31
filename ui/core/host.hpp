@@ -729,6 +729,9 @@ namespace fusion::ui {
 		}
 
 		UIComponent* FocusedComponent() const { return focused_; }
+
+		// 最近一次由 TextInput 发布的插入符矩形（本宿主私有的，不跨窗口共享）。
+		const ImeCaretRect& ImeCaret() const { return imeCaret_; }
 		const std::vector<UIComponent*>& FocusOrder() const { return focusOrder_; }
 
 		// 控件契约自检：对每个可聚焦组件"点它的中心"，报告命中与可聚焦是否成立。
@@ -1598,8 +1601,13 @@ namespace fusion::ui {
 			}
 			// 聚焦路径不止"鼠标点击"一条（Tab、程序设置焦点也一样），
 			// 所以 IME 窗口在这里统一绑定，别只挂在 WM_LBUTTONDOWN 上。
-			if (auto* textInput = dynamic_cast<TextInput*>(focused_); textInput && hwnd_) {
-				textInput->BindImeWindow(hwnd_);
+			if (auto* textInput = dynamic_cast<TextInput*>(focused_); textInput) {
+				if (hwnd_) {
+					textInput->BindImeWindow(hwnd_);
+				}
+				// 插入符位置改为回流到宿主实例，不再写进程级全局：
+				// 多个窗口同时存在时，全局那份会被互相覆盖，候选窗就会飘。
+				textInput->SetImeCaretSink([this](const ImeCaretRect& rect) { imeCaret_ = rect; });
 			}
 			if (textInputFocusChanged_) {
 				textInputFocusChanged_(dynamic_cast<TextInput*>(focused_));
@@ -1692,6 +1700,7 @@ namespace fusion::ui {
 		bool showCacheDiagnostics_ = true;
 		bool hasOpenPopup_ = false;
 		HWND hwnd_ = nullptr;
+		ImeCaretRect imeCaret_;
 		bool singleColumn_ = false;
 		float contentLeftInset_ = 24.0f;
 		float fixedLeftWidth_ = 0.0f;

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
@@ -320,6 +320,9 @@ namespace fusion::ui {
 				MarkContentChanged();
 				ResetCaretBlink();
 			}
+
+			// 宿主注入插入符接收方：注入后不再写进程级全局，避免多窗口互相覆盖。
+			void SetImeCaretSink(ImeCaretSink sink) { imeCaretSink_ = std::move(sink); }
 
 			void BindImeWindow(HWND hwnd) {
 				std::unique_lock textLk(textMutex_);
@@ -990,12 +993,18 @@ namespace fusion::ui {
 				POINT screenCaretPt{ clientX, clientY };
 				ClientToScreen(hwnd, &screenCaretPt);
 
-				g_ImeCaretScreenX.store(screenCaretPt.x, std::memory_order_relaxed);
-				g_ImeCaretScreenY.store(screenCaretPt.y, std::memory_order_relaxed);
-				g_ImeCaretClientX.store(clientX, std::memory_order_relaxed);
-				g_ImeCaretClientY.store(clientY, std::memory_order_relaxed);
-				g_ImeCaretLineHeight.store(static_cast<int32_t>(lineHeight), std::memory_order_relaxed);
-				g_ImeCaretValid.store(true, std::memory_order_release);
+				if (imeCaretSink_) {
+					imeCaretSink_(ImeCaretRect{ screenCaretPt.x, screenCaretPt.y, clientX, clientY,
+						static_cast<int32_t>(lineHeight), true });
+				}
+				else {
+					g_ImeCaretScreenX.store(screenCaretPt.x, std::memory_order_relaxed);
+					g_ImeCaretScreenY.store(screenCaretPt.y, std::memory_order_relaxed);
+					g_ImeCaretClientX.store(clientX, std::memory_order_relaxed);
+					g_ImeCaretClientY.store(clientY, std::memory_order_relaxed);
+					g_ImeCaretLineHeight.store(static_cast<int32_t>(lineHeight), std::memory_order_relaxed);
+					g_ImeCaretValid.store(true, std::memory_order_release);
+				}
 			}
 
 			void OnFocus(bool focused) override {
@@ -2337,6 +2346,8 @@ namespace fusion::ui {
 			std::wstring imeComposition_;
 			LONG imeCursorPos_ = 0;
 			HWND imeWindow_ = nullptr;
+			// 宿主注入的插入符接收方。有它就不再写进程级全局（多窗口才不互相覆盖）。
+			ImeCaretSink imeCaretSink_;
 			size_t compositionAnchor_ = 0;
 			size_t compositionReplaceLength_ = 0;
 			mutable std::optional<float> desiredCaretX_;

@@ -14,6 +14,7 @@
 
 #include "ui/core/ui_component.hpp"
 #include "ui/components/text_input.hpp"
+#include "ui/core/host.hpp"
 
 namespace fusion::platform::detail {
 
@@ -41,6 +42,7 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 	ULONG ref_{ 1 };
 	ComPtr<ITextStoreACPSink> sink_;
 	DWORD sinkMask_ = 0;
+	std::function<fusion::ui::ImeCaretRect()> caretProvider_;
 	bool  locked_ = false;
 	DWORD pendingLockFlags_ = 0;
 	ui_detail::TextInput* textInput_ = nullptr;
@@ -326,14 +328,28 @@ public:
 		return S_OK;
 	}
 
+	public:
+			void SetCaretProvider(std::function<fusion::ui::ImeCaretRect()> provider) {
+				caretProvider_ = std::move(provider);
+			}
+
 	HRESULT STDMETHODCALLTYPE GetTextExt(TsViewCookie, LONG, LONG, RECT* prc, BOOL* pfClipped) override {
 		if (!prc || !pfClipped) return E_INVALIDARG;
 		if (!locked_) return TS_E_NOLOCK;
 		*pfClipped = FALSE;
-		if (fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire)) {
-			LONG x = fusion::ui::g_ImeCaretScreenX.load(std::memory_order_relaxed);
-			LONG y = fusion::ui::g_ImeCaretScreenY.load(std::memory_order_relaxed);
-			LONG h = (std::max)(1L, (LONG)fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed));
+				const fusion::ui::ImeCaretRect caret = caretProvider_
+					? caretProvider_()
+					: fusion::ui::ImeCaretRect{
+						fusion::ui::g_ImeCaretScreenX.load(std::memory_order_relaxed),
+						fusion::ui::g_ImeCaretScreenY.load(std::memory_order_relaxed),
+						fusion::ui::g_ImeCaretClientX.load(std::memory_order_relaxed),
+						fusion::ui::g_ImeCaretClientY.load(std::memory_order_relaxed),
+						fusion::ui::g_ImeCaretLineHeight.load(std::memory_order_relaxed),
+						fusion::ui::g_ImeCaretValid.load(std::memory_order_acquire) };
+				if (caret.valid) {
+					LONG x = caret.screenX;
+					LONG y = caret.screenY;
+					LONG h = (std::max)(1L, static_cast<LONG>(caret.lineHeight));
 			prc->left = x; prc->top = y; prc->right = x + 2; prc->bottom = y + h + fusion::ui::detail::TextInput::CandidateWindowUnderlineSpacingPx();
 			AppendImeTrace(std::format("GetTextExt caret-valid rect=({},{}-{},{})", prc->left, prc->top, prc->right, prc->bottom));
 			return S_OK;
@@ -458,5 +474,16 @@ inline bool TextServiceReady() { return detail::g_TfThreadMgr != nullptr; }
 inline HRESULT TextServiceInitError() { return detail::g_TfInitError; }
 inline void NotifyTextServiceLayoutChanged() { detail::NotifyTsfLayoutChange(); }
 inline void NotifyTextServiceSelectionChanged() { detail::NotifyTsfSelectionChange(); }
+
+}  // namespace fusion::platform
+
+namespace fusion::platform {
+
+// 把"插入符矩形从哪里取"接到宿主实例上：每窗口一份，多窗口不再互相覆盖。
+inline void AttachTextServiceHost(fusion::ui::DemoUiHost* host) {
+	if (detail::g_TextStore && host) {
+		detail::g_TextStore->SetCaretProvider([host] { return host->ImeCaret(); });
+	}
+}
 
 }  // namespace fusion::platform

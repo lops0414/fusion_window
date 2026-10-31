@@ -488,6 +488,7 @@ namespace fusion::platform {
 
 		// 窗口已经可见：挂上 TSF 文本服务，输入框才有候选窗与 TSF 快捷键。
 		fusion::platform::InitTextService(hwnd);
+		fusion::platform::AttachTextServiceHost(state.host.get());
 
 		MSG msg{};
 		while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

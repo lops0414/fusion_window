@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 组件基类：Property / 动画槽 / UIComponent 虚接口约定。
 // 任何新控件都应继承 UIComponent 并只依赖这个文件 + components/common.hpp。
@@ -166,7 +166,21 @@ namespace fusion::ui {
 	};
 
 	
-	inline std::atomic<int32_t> g_ImeCaretScreenX{ 0 };
+	// 插入符矩形。
+// 下面这组进程级全局是历史遗留：多窗口 / 多宿主同时存在时会互相覆盖，
+// 结果就是"候选窗跑到别处去"。新代码应当由宿主通过 ImeCaretSink 接收，
+// 全局仅作为没有注入 sink 时的兼容路径保留。
+struct ImeCaretRect {
+	int32_t screenX = 0;
+	int32_t screenY = 0;
+	int32_t clientX = 0;
+	int32_t clientY = 0;
+	int32_t lineHeight = 20;
+	bool valid = false;
+};
+
+using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
+inline std::atomic<int32_t> g_ImeCaretScreenX{ 0 };
 	inline std::atomic<int32_t> g_ImeCaretScreenY{ 0 };
 	inline std::atomic<int32_t> g_ImeCaretClientX{ 0 };
 	inline std::atomic<int32_t> g_ImeCaretClientY{ 0 };

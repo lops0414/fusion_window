@@ -38,6 +38,7 @@ inline HWND            g_TsfAssociatedHwnd = nullptr;
 inline DWORD g_TfCompositionCookie = 0;
 
 class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
+public:
 	HWND  hwnd_;
 	ULONG ref_{ 1 };
 	ComPtr<ITextStoreACPSink> sink_;

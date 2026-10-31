@@ -892,6 +892,17 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		virtual void Render(ID2D1DeviceContext* context) = 0;
 
+		// 调试用标识：AddSceneComponent 时写入场景 id。
+		// 只服务于 FUSION_DIRTY_TRACE 的诊断输出——"这个帧重建了哪些控件"，
+		// 没有它就只能看到 "5 / 37" 这种数字，无法判断是谁在白白重建。
+		void SetDebugId(std::string id) {
+			debugId_ = std::move(id);
+		}
+
+		const std::string& DebugId() const {
+			return debugId_;
+		}
+
 		virtual bool SupportsCachedRendering() const {
 			return true;
 		}
@@ -917,6 +928,13 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		bool NeedsCacheRefresh() const {
+			// 不支持缓存渲染的控件永远不会生成 renderCache_。
+			// 如果这里仍按 "!renderCache_ 就需要刷新" 判断，它们会让所在的静态段
+			// 每帧都被判定为脏、整段重录——那比每帧画一次还贵。
+			// 对这类控件，"需要刷新"只等于"内容变了"。
+			if (!SupportsCachedRendering()) {
+				return cacheDirty_;
+			}
 			return cacheDirty_ || !renderCache_;
 		}
 
@@ -926,12 +944,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 			bool rebuilt = false;
 			if (!SupportsCachedRendering()) {
-				const bool rebuilt = cacheDirty_ || !renderCache_;
+				// 同理：这里返回的是"这一帧是否真的重绘了内容"，
+				// 而不是 !renderCache_ 恒真——后者会让诊断面板永远显示至少 1。
+				const bool redrew = cacheDirty_;
 				Render(context);
 				dirty_ = false;
 				cacheDirty_ = false;
 				ResetContentChanged();
-				return rebuilt;
+				return redrew;
 			}
 			const bool animationOnly = IsOnlyAnimating();
 			if (WantsFrameTick()) {
@@ -1223,6 +1243,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		bool dirty_ = true;
 		bool cacheDirty_ = true;
 		bool contentChanged_ = true;
+		std::string debugId_;
 		ComPtr<ID2D1CommandList> renderCache_;
 
 	private:

@@ -1,15 +1,19 @@
 #pragma once
 
-// 宿主：DemoUiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
+// 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
 #include "ui/core/scene_graph.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 
 namespace fusion::ui {
 
 	// 宿主窗口约定的自定义消息：应用发它来让 TextInput 同步 TextStore 状态。
 	inline constexpr UINT kWmAppSyncTextStoreState = WM_APP + 0x4C;
 
-	class DemoUiHost;
+	class UiHost;
 
 	class DirtyManager {
 	public:
@@ -387,6 +391,7 @@ namespace fusion::ui {
 		void Render(THost& host, ID2D1DeviceContext* context) {
 			host.lastFrameCacheRebuildCount_ = 0;
 			host.lastFrameRenderedComponentCount_ = 0;
+			host.rebuiltThisFrame_.clear();
 			RefreshComponentClipOwners(host);
 			UpdateZOrderIfDirty(host);
 			UpdateStaticSegments(host, context);
@@ -402,6 +407,7 @@ namespace fusion::ui {
 				}
 				RenderDynamicTask(context, std::get<DrawDynamicControl>(task), host);
 			}
+			host.TraceDirtyFrame();
 		}
 
 		bool NeedsRenderOrderRefresh(const THost& host) const {
@@ -578,7 +584,9 @@ namespace fusion::ui {
 			if (useClip) {
 				context->PopAxisAlignedClip();
 			}
-			(void)host;
+			if (rebuilt) {
+				host.rebuiltThisFrame_.push_back(entry.component);
+			}
 			return rebuilt;
 		}
 
@@ -673,15 +681,15 @@ namespace fusion::ui {
 		size_t cacheGeneration_ = 1;
 	};
 
-	class DemoUiHost {
+	class UiHost {
 	public:
-		DemoUiHost(GraphicsContext graphics, HostCallbacks callbacks)
+		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
 			: graphics_(std::move(graphics)), callbacks_(std::move(callbacks)) {
 			animationSystem_.Initialize();
 			InitializeResources();
 		}
 
-		virtual ~DemoUiHost() = default;
+		virtual ~UiHost() = default;
 
 		void SetTextInputFocusChangedCallback(std::function<void(fusion::ui::detail::TextInput*)> cb) {
 			textInputFocusChanged_ = std::move(cb);
@@ -698,6 +706,7 @@ namespace fusion::ui {
 				return false;
 			}
 			UIComponent* raw = component.get();
+			raw->SetDebugId(id);
 			raw->AttachAnimationSystem(&animationSystem_);
 			components_.push_back(std::move(component));
 			sceneGraph_.AddNode(std::move(id), raw, raw->Parent(), lane, focusable);
@@ -1013,8 +1022,51 @@ namespace fusion::ui {
 #endif
 		}
 
-		bool RectEquals(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {
-			return detail::NearlyEqual(lhs.left, rhs.left, 0.01f)
+		// 诊断：设 FUSION_DIRTY_TRACE=<文件路径> 时，每当 (重建数/渲染数) 变化就写一行，
+		// 行尾跟本帧重建了缓存的控件 id。用来回答"这一页到底是谁在白白重建"。
+		// 只在数字变化时落盘，避免每帧刷屏。
+		void TraceDirtyFrame() {
+#ifndef NDEBUG
+			static const char* tracePath = std::getenv("FUSION_DIRTY_TRACE");
+			static std::FILE* traceFile = nullptr;
+			static bool traceOpened = false;
+			if (!traceOpened) {
+				traceOpened = true;
+				if (tracePath && *tracePath) {
+					std::FILE* opened = nullptr;
+					if (fopen_s(&opened, tracePath, "wb") == 0) {
+						traceFile = opened;
+					}
+				}
+			}
+			if (!traceFile) {
+				return;
+			}
+			static int lastRebuilds = -1;
+			static int lastRendered = -1;
+			// FUSION_DIRTY_TRACE_ALL 时不折叠相同帧，用来确认"某控件是不是每帧都在重绘"。
+			static const bool traceEveryFrame = std::getenv("FUSION_DIRTY_TRACE_ALL") != nullptr;
+			if (!traceEveryFrame
+				&& lastFrameCacheRebuildCount_ == lastRebuilds
+				&& lastFrameRenderedComponentCount_ == lastRendered) {
+				return;
+			}
+			lastRebuilds = lastFrameCacheRebuildCount_;
+			lastRendered = lastFrameRenderedComponentCount_;
+			std::string line = std::to_string(lastRebuilds) + "/" + std::to_string(lastRendered);
+			for (auto* component : rebuiltThisFrame_) {
+				line += ' ';
+				line += (component && !component->DebugId().empty()) ? component->DebugId() : "?";
+			}
+			line += '\n';
+			std::fwrite(line.data(), 1, line.size(), traceFile);
+			std::fflush(traceFile);
+#else
+			rebuiltThisFrame_.clear();
+#endif
+		}
+
+		bool RectEquals(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {			return detail::NearlyEqual(lhs.left, rhs.left, 0.01f)
 				&& detail::NearlyEqual(lhs.top, rhs.top, 0.01f)
 				&& detail::NearlyEqual(lhs.right, rhs.right, 0.01f)
 				&& detail::NearlyEqual(lhs.bottom, rhs.bottom, 0.01f);
@@ -1399,7 +1451,7 @@ namespace fusion::ui {
 
 		// 默认演示场景住在 ui/core/default_host.hpp，不在库本体里；
 		// 它需要直接组装 components_/layout_，所以单独给这一个类开放访问。
-		friend class DefaultDemoUiHost;
+		friend class DefaultUiHost;
 		template <typename> friend class EventDispatcher;
 		template <typename> friend class RenderEngine;
 
@@ -1434,8 +1486,8 @@ namespace fusion::ui {
 		std::unordered_map<CardSurface*, float> lastCardContentHeight_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};
-		EventDispatcher<DemoUiHost> eventDispatcher_{};
-		RenderEngine<DemoUiHost> renderEngine_{};
+		EventDispatcher<UiHost> eventDispatcher_{};
+		RenderEngine<UiHost> renderEngine_{};
 		bool hitIndexDirty_ = true;
 		bool showCacheDiagnostics_ = true;
 		bool hasOpenPopup_ = false;
@@ -1465,6 +1517,8 @@ namespace fusion::ui {
 		TextBlock* xyParentBadge_ = nullptr;
 		int lastFrameCacheRebuildCount_ = 0;
 		int lastFrameRenderedComponentCount_ = 0;
+		// 本帧重建过缓存的控件，供 TraceDirtyFrame 输出 id。
+		std::vector<UIComponent*> rebuiltThisFrame_;
 	};
 
 

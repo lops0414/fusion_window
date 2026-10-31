@@ -265,7 +265,11 @@ namespace fusion::ui {
 				selectionAnchor_ = caret_;
 			}
 
-			bool IsDynamic() const override { return true; }
+			// 只在真的需要每帧更新时才算动态：有焦点（caret 闪烁依赖连续帧）、
+			// 或者有动画/滚动条淡入淡出/拖拽自动滚动在跑。
+			// 其它时候走静态段，内容变化由 MarkContentChanged 触发重录——
+			// 以前这里恒 true，导致每个输入框（哪怕没聚焦）都每帧重绘。
+			bool IsDynamic() const override { return focused_ || WantsFrameTick(); }
 			bool SupportsCachedRendering() const override { return false; }
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::IBeam; }

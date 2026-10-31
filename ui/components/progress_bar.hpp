@@ -27,7 +27,16 @@ namespace fusion::ui {
 				  textStyle(textStyle_) {
 			}
 
-			bool IsDynamic() const override { return true; }
+			// 只有"动画在跑"或"还没把最终值画出来"时才需要每帧重绘。
+			// 以前恒 true，静态进度条也会每帧重画——页面静止时白烧 CPU，
+			// 诊断面板上也永远显示它在重建。
+			bool IsDynamic() const override {
+				if (!animation_) {
+					return false;
+				}
+				return animation_->IsAnimating()
+					|| !NearlyEqual(lastDrawnProgress_, Clamp01(animation_->Value()), 0.0001f);
+			}
 			bool SupportsCachedRendering() const override { return false; }
 
 			// 没有动画槽时的静态进度（0..1）。
@@ -56,6 +65,8 @@ namespace fusion::ui {
 				context->FillRoundedRectangle(D2D1::RoundedRect(track, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
 				D2D1_RECT_F fill = D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * progress, track.bottom);
 				context->FillRoundedRectangle(D2D1::RoundedRect(fill, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_));
+				// 记下画出去的值：动画停了但最终值还没画时，IsDynamic 靠这个再要一帧。
+				lastDrawnProgress_ = progress;
 			}
 
 			Property<std::wstring>& label;
@@ -69,6 +80,8 @@ namespace fusion::ui {
 			ColorProperty accentColor_;
 			UIAnimation* animation_ = nullptr;
 			float staticValue_ = 0.0f;
+			// 上一帧画出去的进度；-1 表示还没画过。
+			mutable float lastDrawnProgress_ = -1.0f;
 			TextStyleProperty textStyle_;
 			mutable int cachedProgressPercent_ = -1;
 			mutable std::wstring cachedProgressLabel_;

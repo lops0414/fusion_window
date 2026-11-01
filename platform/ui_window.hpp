@@ -459,6 +459,18 @@ namespace fusion::platform {
 						"IME msg=0x{:X} wp=0x{:X} lp=0x{:X}", static_cast<unsigned>(msg),
 						static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)));
 				}
+				if (msg == WM_KEYDOWN && State().host) {
+					// 键盘必须真的送到控件。demo 的窗口过程自己调 HandleKeyDown，
+					// 这一层当初少了这一步：打字能进去（WM_CHAR 走另一条路），
+					// 但方向键 / Home / End / Delete / PageUp 永远到不了输入框，
+					// 表现就是"光标不跟着左右移动"。修饰键从 GetKeyState 取，
+					// 和 demo 传的是同一份 KeyModifiers。
+					const fusion::ui::KeyModifiers modifiers{
+						(GetKeyState(VK_CONTROL) & 0x8000) != 0,
+						(GetKeyState(VK_SHIFT) & 0x8000) != 0,
+						(GetKeyState(VK_MENU) & 0x8000) != 0 };
+					State().host->HandleKeyDown(wParam, modifiers);
+				}
 				ForwardToUi(wParam, lParam, msg);
 				// 不能 return 0：TSF / IME 依赖 DefWindowProcW 完成默认处理。
 				// 吞掉这些消息会让输入法彻底收不到按键——表现就是打不出字、

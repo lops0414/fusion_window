@@ -301,18 +301,48 @@ int main() {
 		// 自检是被动启动的，无法保证前台状态，所以只在确实前台时判定点击相关项；
 		// 非前台时只记录观测值——既不把环境因素算成产品缺陷，也不因此放宽标准。
 		const bool foreground = GetForegroundWindow() == hwnd;
+		// 键盘链路自检：平台层必须把 WM_KEYDOWN 送到宿主。这一步曾经漏掉，
+		// 表现是输入框里打字正常、光标却怎么按都不动（WM_CHAR 走的是另一条路）。
+		// 用 SendMessage 走真实的窗口过程，Tab 切焦点是最干净的观测点：
+		// 不碰 IME，也不要求输入框里有字。
+		auto* focusBeforeKey = gallery->FocusedComponent();
+		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0);
+		const bool tabHit = gallery->FocusedComponent() != focusBeforeKey;
+		bool caretChecked = false;
+		bool caretHit = true;
+		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->FocusedComponent())) {
+			const size_t caretBefore = textInput->TextCaret();
+			for (const wchar_t ch : std::wstring_view{ L"abc" }) {
+				SendMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
+			}
+			const size_t caretTyped = textInput->TextCaret();
+			// 字符没进来（输入法把 WM_CHAR 吞了之类）就跳过这条断言，只留观测值，
+			// 别把环境差异伪装成产品缺陷。
+			if (caretTyped == caretBefore + 3) {
+				caretChecked = true;
+				SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
+				SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
+				caretHit = textInput->TextCaret() + 2 == caretTyped;
+			}
+		}
+		const bool keyboardOk = tabHit && (!caretChecked || caretHit);
+		log("gallery: keys tab={} caretChecked={} caretOk={}\n", tabHit, caretChecked, caretHit);
+		if (!keyboardOk) {
+			++g_selftest.failures;
+			log("gallery: selftest FAIL reason=keys-not-dispatched tab={} caret={}\n", tabHit, caretHit);
+		}
 		// 点击相关项（clickOk / imeFocused / caretRectOk / boundOk）只作为观测值输出，
 		// 不参与判定：真实鼠标点击受前台状态与激活时序影响，在自动化环境里不稳定，
 		// 把它算成失败会把环境问题伪装成产品缺陷。真正的产品保证在 Pick 契约
 		// （focusFails）与控件数量上，这两项与环境无关。
 		const bool ok = g_selftest.pendingWidgets >= 4 && gallery->CurrentPage() == index
-			&& g_selftest.pendingFocusFails == 0;
+			&& g_selftest.pendingFocusFails == 0 && keyboardOk;
 		if (!ok) {
 			++g_selftest.failures;
 		}
-		log("gallery: page={} label={} widgets={} focusFails={} clickOk={} imeFocus={} caretValid={} lineH={} bound={} fg={} ok={}\n",
+		log("gallery: page={} label={} widgets={} focusFails={} clickOk={} imeFocus={} caretValid={} lineH={} bound={} fg={} keys={} ok={}\n",
 			index, Narrow(gallery->CurrentPageName()), g_selftest.pendingWidgets,
-			g_selftest.pendingFocusFails, clickOk, imeFocused, hostCaret.valid, hostCaret.lineHeight, boundOk, foreground, ok);
+			g_selftest.pendingFocusFails, clickOk, imeFocused, hostCaret.valid, hostCaret.lineHeight, boundOk, foreground, keyboardOk, ok);
 		++g_selftest.step;
 		return true;
 	};

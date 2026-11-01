@@ -130,6 +130,10 @@ top = content.top + floor((contentHeight - textHeight) * 0.5f);
 - [ ] placeholder / 提示文字 / 装饰线是否用**和正文相同**的定位公式？
       公式抄错一档（比如 `+2.0f`）就会在特定字体下露馅。
 - [ ] 光标高度用 `kLineHeight` 还是字体行高？两者不等，选错会上下戳出文字。
+- [ ] **框够不够高**：一行字 + 滚动条带子 + 上下内缩。算出来比一行字还矮，
+      文字就会被裁（见第 6 节）。
+- [ ] 新窗口壳（不是 demo 那个窗口过程）有没有把 `WM_KEYDOWN` 送进
+      `UiHost::HandleKeyDown`？漏了就是"能打字、方向键全废"（见第 8 节）。
 - [ ] 共用同一份 `IDWriteTextFormat` 时，修改它会不会影响其他控件？
       会的话必须复制。
 
@@ -142,3 +146,68 @@ demo 给输入框单独建了 `fieldFormat_` 并显式设了 `NEAR`
 `ui_gallery` 把通用的 `bodyFormat_`（`CENTER`）直接传进去，问题立刻暴露。
 
 **这正是要把它收进控件的原因**：正确性不能依赖调用者恰好传对了格式。
+
+---
+
+## 6. 高度不够时，滚动条带子会把文字吃掉
+
+**症状**：搜索框里的文字下半截被切掉，一条横滚动条正压在字上，
+看上去像"内容被遮盖"。加高到 demo 的尺寸就好了——于是更容易被当成"布局没给够"。
+
+**根因**：单行输入框的内容矩形是「框内缩 6px」，出现横向滚动时再从底部
+扣掉 `kSingleLineScrollGutter = 12px` 给滚动条让位。框只有 36px 高时，
+内容区 24px 扣掉 12px 只剩 12px，而一行字要 21px——glyph 被外层的
+`PushAxisAlignedClip(visual.content)` 裁掉，滚动条正好落在剩下的空间里。
+
+**改法**：给滚动条让位**不能动文字的行高**。`SingleLineContentRect()` 先算出
+"至少留 `EstimateLineHeight()`"，剩下的空间才给滚动条：
+
+```cpp
+const float available = content.bottom - content.top;
+const float lineHeight = (std::max)(detail::kLineHeight, EstimateLineHeight());
+content.bottom -= (std::clamp)(available - lineHeight, 0.0f, kSingleLineScrollGutter);
+```
+
+**顺带**：`ui_gallery` 的搜索框高度从 56 调到 64（label 18 + 一行字 + 滚动条带子），
+和 demo 的单行输入框取同一个比例。控件侧有兜底，但别指望它把 40px 的框变好看。
+
+## 7. 第 10 个颜色参数是「强调色」，不是柔和底色
+
+`TextInput(surface, outline, text, muted, accent, multiline, onChanged)` 里
+第 5 个颜色同时用于**选区高亮**和**滚动条滑块**（滚动条内部拿它当 accent）。
+
+`ui_gallery` 当初传的是 `accentSoftColor_`（14% 透明度的那种柔和底色），
+结果滚动条滑块几乎看不见，看着像"颜色不对全局"。传 `accentColor_` 就和
+demo、和页面里其他控件一致了。
+
+## 8. 打字能用、方向键没用：平台层漏了 WM_KEYDOWN
+
+**症状**：输入框里能正常打字，但左右方向键不动光标、Home/End/Delete 全无反应。
+demo 里一切正常。
+
+**根因**：`WM_CHAR` 和 `WM_KEYDOWN` 走的是两条不同的路。
+前者在宿主里直接进 `focused_->OnChar()`；后者要靠**窗口层**把
+`WM_KEYDOWN` 翻译成 `KeyModifiers` 再调 `UiHost::HandleKeyDown()`。
+`platform/ui_window.hpp`（画廊用的窗口壳）当初只做了 `ForwardToUi`，
+而宿主的消息分发里没有 `WM_KEYDOWN` 分支——按键到宿主就断了。
+demo 有自己的窗口过程、自己调 `HandleKeyDown`，所以没暴露。
+
+**改法**：窗口壳的 `WM_KEYDOWN` 分支里补齐：
+
+```cpp
+if (msg == WM_KEYDOWN && State().host) {
+    const fusion::ui::KeyModifiers modifiers{
+        (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+        (GetKeyState(VK_SHIFT)   & 0x8000) != 0,
+        (GetKeyState(VK_MENU)    & 0x8000) != 0 };
+    State().host->HandleKeyDown(wParam, modifiers);
+}
+```
+
+注意别顺手 `return 0`：IME/TSF 还要靠 `DefWindowProcW` 做默认处理（见第 9 条）。
+
+**防回归**：画廊自检现在每页都用 `SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0)`
+走真实窗口过程，断言焦点确实换了；焦点落在输入框上时还会再打三个字符、
+按两次 `VK_LEFT`，断言 `TextCaret()` 正好减 2。失败会报
+`reason=keys-not-dispatched`。
+

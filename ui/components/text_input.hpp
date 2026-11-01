@@ -1257,6 +1257,23 @@ namespace fusion::ui {
 			size_t SelectionLength() const { return (std::max)(caret_, selectionAnchor_) - SelectionStart(); }
 			D2D1_RECT_F TextBounds() const { return D2D1::RectF(bounds_.left, bounds_.top + 20.0f, bounds_.right, bounds_.bottom); }
 
+			// 单行输入框的内容矩形。横向滚动条占的是文字下面那条带子，
+			// 但这条带子**不能把文字行高吃掉**：搜索框这类矮输入框（内容区只有
+			// 二十来像素）一旦整段扣掉 kSingleLineScrollGutter，文字就会被
+			// 裁掉下半截、滚动条正好压在字上——用户看到的就是"内容被遮盖"。
+			// 所以这里先保证给文字留够一行，剩下的空间才给滚动条。
+			D2D1_RECT_F SingleLineContentRect(const D2D1_RECT_F& box, bool reserveGutter) const {
+				D2D1_RECT_F content = D2D1::RectF(
+					box.left + 12.0f, box.top + 6.0f, box.right - 12.0f, box.bottom - 6.0f);
+				if (!reserveGutter) {
+					return content;
+				}
+				const float available = (std::max)(0.0f, content.bottom - content.top);
+				const float lineHeight = (std::max)(detail::kLineHeight, EstimateLineHeight());
+				content.bottom -= (std::clamp)(available - lineHeight, 0.0f, kSingleLineScrollGutter);
+				return content;
+			}
+
 			float MeasureMultilineContentHeight(IDWriteTextLayout* layout, const DWRITE_TEXT_METRICS& metrics) const {
 				if (!layout) return 0.0f;
 				return metrics.height;
@@ -1308,13 +1325,10 @@ namespace fusion::ui {
 
 				state.content = multiline_
 					? InflateRect(state.box, 12.0f)
-					: D2D1::RectF(state.box.left + 12.0f, state.box.top + 6.0f, state.box.right - 12.0f, state.box.bottom - 6.0f);
+					: SingleLineContentRect(state.box, hasHorizontalScroll_);
 
 				if (hasVerticalScroll_) {
 					state.content.right -= kScrollGutter;
-				}
-				if (hasHorizontalScroll_) {
-					state.content.bottom -= kSingleLineScrollGutter;
 				}
 
 				state.layout = CreateLayout(state.renderText, state.content);
@@ -1351,8 +1365,7 @@ namespace fusion::ui {
 
 					if (needsScroll != hasHorizontalScroll_) {
 						hasHorizontalScroll_ = needsScroll;
-						state.content = D2D1::RectF(state.box.left + 12.0f, state.box.top + 6.0f, state.box.right - 12.0f, state.box.bottom - 6.0f);
-						if (hasHorizontalScroll_) state.content.bottom -= kSingleLineScrollGutter;
+						state.content = SingleLineContentRect(state.box, hasHorizontalScroll_);
 						state.layout = CreateLayout(state.renderText, state.content);
 						state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
 						state.maxScrollX = (std::max)(0.0f, MeasureSingleLineContentWidth(state.renderText) - (state.content.right - state.content.left) + 8.0f);

@@ -1,4 +1,4 @@
-#include <atomic>
+﻿#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -1229,7 +1229,7 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 // R16：必须走 utils::async_log_file + utils::console 异步队列。
 // =========================================================
 std::ostream* CaptionProbeStream() {
-	static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", true);
+	static std::ostream* stream = utils::async_log_file(L"FUSION_CAPTION_PROBE", true);
 	return stream;
 }
 

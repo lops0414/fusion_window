@@ -288,6 +288,13 @@ namespace fusion::platform {
 			}
 		}
 
+		// 临时的生命周期探针：和 demo 的 CaptionProbeStream 写同一个文件。
+		// 只用于确认 WM_CLOSE -> DestroyWindow -> WM_DESTROY -> join 卡在哪一步。
+		inline std::ostream* LifecycleProbeStream() {
+			static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", true);
+			return stream;
+		}
+
 		inline float QueryDpiScale(HWND hwnd) {
 			const UINT dpi = hwnd ? GetDpiForWindow(hwnd) : USER_DEFAULT_SCREEN_DPI;
 			return dpi == 0 ? 1.0f : static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
@@ -889,11 +896,20 @@ namespace fusion::platform {
 				}
 				// 先取序号再等：干活期间来的通知不会丢。
 				signal = state.wake.Capture();
+				// 防止丢失唤醒：Quit() 可能在循环顶部的检查之后、Capture() 之前
+				// 设置并 Notify，Capture() 会把这个通知当成“旧序号”，随后
+				// HybridWait 用 INFINITE 永久等下去。Capture 后再查一次。
+				if (state.quitRequested.load(std::memory_order_acquire)) {
+					break;
+				}
 				const bool waitAnimating = (state.host && state.host->NeedsContinuousRedraw())
 					|| (state.hooks.wantsFrame && state.hooks.wantsFrame());
 				state.wake.HybridWait(signal, waitAnimating ? 500 : 1500, waitAnimating ? 16 : INFINITE);
 			}
 
+			if (std::ostream* stream = LifecycleProbeStream()) {
+				utils::console(*stream, "render exit\n");
+			}
 			if (state.hooks.onShutdown) {
 				state.hooks.onShutdown();
 			}
@@ -1091,7 +1107,17 @@ namespace fusion::platform {
 				// 设置 IDC_SIZEWE/IDC_SIZENS 等尺寸光标。不能 break 后走
 				// ShouldForwardToHost 的 `return 0`，那会吞掉这条系统链。
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
-			case WM_CLOSE:
+			case WM_CLOSE: {
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "platform close enter\n");
+				}
+				const LRESULT closeResult = DefWindowProcW(hwnd, msg, wParam, lParam);
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "platform close leave ret={}\n",
+						static_cast<long long>(closeResult));
+				}
+				return closeResult;
+			}
 			case WM_ACTIVATE:
 			case WM_ACTIVATEAPP:
 			case WM_NCACTIVATE:
@@ -1111,6 +1137,9 @@ namespace fusion::platform {
 				// HTCLOSE 的默认处理会发 WM_CLOSE；`return 0` 会让三键失效。
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_DESTROY:
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "platform destroy enter\n");
+				}
 				// TSF 的 ShutDownTextService 必须走在这里、join 之前：UiHost 归渲染
 				// 线程所有，先 join 会让 TSF 还持有的 store/host 指针指向已经析构的
 				// 宿主（UAF）。demo 自己管 TSF 时在 hooks.windowProc 里已先关，层这里
@@ -1122,9 +1151,15 @@ namespace fusion::platform {
 				// Present 就是对着已释放的 HWND/交换链写，实测直接 0xC0000005。
 				UiWindowLoop::Instance().Quit();
 				state.wake.Notify();
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "platform destroy before join\n");
+				}
 				if (state.renderThread.joinable()
 					&& state.renderThread.get_id() != std::this_thread::get_id()) {
 					state.renderThread.join();
+				}
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "platform destroy after join\n");
 				}
 				PostQuitMessage(0);
 				return 0;

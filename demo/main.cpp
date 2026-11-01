@@ -1225,6 +1225,14 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 // =========================================================
 // UI 线程：主窗口回调 (接管 DWM 逻辑)
 // =========================================================
+// 临时取证探针：只写日志，不改任何窗口行为。
+// R16：必须走 utils::async_log_file + utils::console 异步队列。
+// =========================================================
+std::ostream* CaptionProbeStream() {
+	static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", true);
+	return stream;
+}
+
 bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
 	static auto init = 0;
 	switch (msg) {
@@ -1298,6 +1306,23 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		ExtendFrameIntoClient(hwnd);
 		result = 0; return true;
 	}
+	case WM_NCLBUTTONDOWN:
+	case WM_NCLBUTTONUP: {
+		// 只取证：记录系统是否真的把 NC 点击送到窗口过程；返回 false 交给平台/系统。
+		if (std::ostream* stream = CaptionProbeStream()) {
+			utils::console(*stream, "ncbutton msg=0x{:X} wparam={} pt=({},{})\n",
+				static_cast<unsigned>(msg), static_cast<unsigned long long>(wParam),
+				GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+		}
+		return false;
+	}
+	case WM_CLOSE: {
+		if (std::ostream* stream = CaptionProbeStream()) {
+			utils::console(*stream, "wmclose wparam={}\n",
+				static_cast<unsigned long long>(wParam));
+		}
+		return false;
+	}
 	case WM_NCCALCSIZE: {
 		if (wParam == TRUE) {
 			NCCALCSIZE_PARAMS* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
@@ -1340,7 +1365,13 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 
 	case WM_NCHITTEST: {
 		LRESULT hit;
-		if (DwmDefWindowProc(hwnd, msg, wParam, lParam, &hit)) { result = hit; return true; }
+		if (DwmDefWindowProc(hwnd, msg, wParam, lParam, &hit)) {
+			if (std::ostream* stream = CaptionProbeStream()) {
+				utils::console(*stream, "dwm hit={} pt=({},{})\n",
+					static_cast<long long>(hit), GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+			}
+			result = hit; return true;
+		}
 
 		RECT windowRect{};
 		GetWindowRect(hwnd, &windowRect);
@@ -1365,9 +1396,12 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (!IsRectEmpty(&buttonRect) && PtInRect(&buttonRect, clientPt)) {
 			int buttonWidth = max((buttonRect.right - buttonRect.left) / 3, 1);
 			int buttonIndex = min(2, max(0, (clientPt.x - buttonRect.left) / buttonWidth));
-			if (buttonIndex == 0) { result = HTMINBUTTON; return true; }
-			if (buttonIndex == 1) { result = HTMAXBUTTON; return true; }
-			result = HTCLOSE; return true;
+			LRESULT buttonHit = buttonIndex == 0 ? HTMINBUTTON : (buttonIndex == 1 ? HTMAXBUTTON : HTCLOSE);
+			if (std::ostream* stream = CaptionProbeStream()) {
+				utils::console(*stream, "nchittest idx={} hit={} pt=({},{})\n",
+					buttonIndex, static_cast<long long>(buttonHit), screenPt.x, screenPt.y);
+			}
+			result = buttonHit; return true;
 		}
 		if (IsInMenuBarBand(clientPt)) {
 			result = HTCLIENT; return true;
@@ -1651,10 +1685,16 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		return false;
 	}
 	case WM_DESTROY: {
+		if (std::ostream* stream = CaptionProbeStream()) {
+			utils::console(*stream, "demo destroy enter\n");
+		}
 		g_TextInputImeFocused = false;
 		DestroySystemImeCaret();
 		g_MainWindowImeContext = nullptr;
 		ShutDownTextService();
+		if (std::ostream* stream = CaptionProbeStream()) {
+			utils::console(*stream, "demo destroy after tsf\n");
+		}
 		// 层：原来的 CmdExit / g_isRunning / PostQuitMessage 由 RunUiWindow 的
 		// WM_DESTROY 分支（Quit + join + PostQuitMessage）承担。
 		return false;

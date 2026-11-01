@@ -1158,7 +1158,12 @@ namespace fusion::platform {
 				}
 				// 键盘与 IME 不能吞：TSF 依赖 DefWindowProcW 的默认处理，
 				// 吞掉会让输入法彻底收不到按键（打不出字、候选框不弹，且不报错）。
-				if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR || msg == WM_SYSKEYDOWN
+				// WM_CLOSE 同理不能吞：默认处理会 DestroyWindow，吞掉就永远关不掉窗口
+				// （三键里的关闭按钮点了没反应）。
+				if (msg == WM_CLOSE || msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONUP
+					|| msg == WM_NCMOUSEMOVE || msg == WM_NCHITTEST
+					|| msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR
+					|| msg == WM_SYSKEYDOWN
 					|| msg == WM_SYSKEYUP || msg == WM_SYSCHAR || msg == WM_IME_STARTCOMPOSITION
 					|| msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION || msg == WM_IME_NOTIFY) {
 					return DefWindowProcW(hwnd, msg, wParam, lParam);

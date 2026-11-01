@@ -1085,7 +1085,10 @@ namespace fusion::platform {
 					ApplyCursor(state);
 					return TRUE;
 				}
-				break;
+				// 非 HTCLIENT 必须交给 DefWindowProcW：系统按 HTLEFT/HTTOP...
+				// 设置 IDC_SIZEWE/IDC_SIZENS 等尺寸光标。不能 break 后走
+				// ShouldForwardToHost 的 `return 0`，那会吞掉这条系统链。
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_LBUTTONDOWN:
 			case WM_RBUTTONDOWN:
 			case WM_MBUTTONDOWN:

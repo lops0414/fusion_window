@@ -130,3 +130,40 @@ for (const auto& check : host->RunFocusContractCheck()) {
 - `UiHost` 这个名字带 "Demo"，但它是**通用宿主**（场景装配 + 布局 + 事件 + 渲染循环）；场景内容靠重写 `BuildScene()` 提供，库里不含任何默认场景。
 - 静态渲染缓存按组件粒度；`SupportsCachedRendering()` 返回 `true` 的控件在内容变化时必须 `MarkCacheDirty()`。
 - 弹层（ComboBox 下拉）靠 `HasOpenPopup()` 浮到最上层，自定义弹层控件必须重写它并正确实现 `PopupHitTest`。
+
+## 窗口层迁移的三条硬伤（P1 实测，2026-11）
+
+按基线 `4e2f3b8:main.cpp` 的语义对齐移植版时，这三处一定会踩，且症状互不相同：
+
+### 1. 窗口默认跑到左上角
+`CreateWindowEx` 用了 `CW_USEDEFAULT` 也会跑偏——真正的元凶是创建后
+`onCreated` 里的 `SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE)`
+**没有 `SWP_NOMOVE`**，把窗口硬移到 `(0,0)`。
+改法：补 `SWP_NOMOVE`，位置完全交给 `CW_USEDEFAULT`。
+验收：连续启动 3 次 `GetWindowRect` 的 `(left,top)` 两两不同且非 `(0,0)`。
+
+### 2. 缩放光标消失（可缩放但光标是箭头）
+不是 `WM_NCHITTEST` 的错——拖拽真能放大说明 HT 码是对的。
+真因在 `WM_SETCURSOR`：平台层把非 `HTCLIENT` 的 `WM_SETCURSOR` 当普通消息
+转发给宿主后 `return 0`，`DefWindowProcW` 从未收到，系统便没机会按
+`HTLEFT/HTTOP/...` 设置 `IDC_SIZEWE/IDC_SIZENS`。
+改法：非 `HTCLIENT` 显式 `return DefWindowProcW(...)`。
+验收（R19：**非客户区必须用窗口相对坐标**，客户区坐标指不到边框）：
+外框相对 8 个点各取 `GetCursorInfo().hCursor`，与
+`LoadCursorW(NULL, IDC_SIZEWE...)` 的**句柄**比较（不是资源 ID！）。
+
+### 3. 点关闭后窗口没了但进程不退
+`WM_DESTROY` 里先 `renderThread.join()` 再 `PostQuitMessage(0)`：一旦渲染线程
+没退干净，消息线程永远停在 join 上，`WM_QUIT` 投不出去，进程和调试控制台窗口
+一起挂着。
+改法：`PostQuitMessage(0)` 放在 `Quit()`/`Notify()` 之后、`join()` 之前；
+同时补"捕获后再查一次 quitRequested"防丢失唤醒。
+验收：真实点击关闭按钮后 6 秒内**进程退出**（判断进程，不要判断窗口句柄——
+窗口销毁后 `MainWindowHandle` 会落到控制台窗口上，看起来"窗口还在"）。
+
+### 方法论教训
+这四条"量具错误"会连续误导判断，全部踩过：
+资源 ID 当句柄 / 客户区坐标指边框 / 最大化或拖动后用旧矩形算按钮点 /
+用 `MainWindowHandle` 判断窗口存活。
+规矩：**每次点击前重新取 `GetWindowRect` + `DWMWA_CAPTION_BUTTON_BOUNDS`；
+存活一律查进程。**

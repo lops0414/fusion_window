@@ -1052,12 +1052,14 @@ namespace fusion::platform {
 				if (state.config.manageTextService) {
 					FocusTextService();
 				}
-				break;  // 继续走白名单，转给宿主
+				// 焦点不是宿主消息：基线在 WndProc 里处理完就返回，平台兜底也必须
+				// 交回 DefWindowProcW，不能转给宿主队列后 return 0。
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_KILLFOCUS:
 				if (state.config.manageTextService) {
 					BlurTextService();
 				}
-				break;
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case kSyncCaretMessage: {
 				if (!state.config.manageTextService) {
 					return 0;
@@ -1089,16 +1091,25 @@ namespace fusion::platform {
 				// 设置 IDC_SIZEWE/IDC_SIZENS 等尺寸光标。不能 break 后走
 				// ShouldForwardToHost 的 `return 0`，那会吞掉这条系统链。
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
-			case WM_LBUTTONDOWN:
-			case WM_RBUTTONDOWN:
-			case WM_MBUTTONDOWN:
-				SetCapture(hwnd);
-				break;
-			case WM_LBUTTONUP:
-			case WM_RBUTTONUP:
-			case WM_MBUTTONUP:
-				ReleaseCapture();
-				break;
+			case WM_CLOSE:
+			case WM_ACTIVATE:
+			case WM_ACTIVATEAPP:
+			case WM_NCACTIVATE:
+			case WM_NCLBUTTONDOWN:
+			case WM_NCLBUTTONUP:
+			case WM_NCLBUTTONDBLCLK:
+			case WM_NCRBUTTONDOWN:
+			case WM_NCRBUTTONUP:
+			case WM_NCRBUTTONDBLCLK:
+			case WM_NCMBUTTONDOWN:
+			case WM_NCMBUTTONUP:
+			case WM_NCMBUTTONDBLCLK:
+			case WM_NCMOUSEMOVE:
+			case WM_NCMOUSELEAVE:
+				// 这些是窗口/非客户区语义，不属于宿主的客户区输入。
+				// 钩子不处理时必须原样交回系统，尤其 WM_NCLBUTTONDOWN=
+				// HTCLOSE 的默认处理会发 WM_CLOSE；`return 0` 会让三键失效。
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_DESTROY:
 				// TSF 的 ShutDownTextService 必须走在这里、join 之前：UiHost 归渲染
 				// 线程所有，先 join 会让 TSF 还持有的 store/host 指针指向已经析构的
@@ -1158,11 +1169,9 @@ namespace fusion::platform {
 				}
 				// 键盘与 IME 不能吞：TSF 依赖 DefWindowProcW 的默认处理，
 				// 吞掉会让输入法彻底收不到按键（打不出字、候选框不弹，且不报错）。
-				// WM_CLOSE 同理不能吞：默认处理会 DestroyWindow，吞掉就永远关不掉窗口
-				// （三键里的关闭按钮点了没反应）。
-				if (msg == WM_CLOSE || msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONUP
-					|| msg == WM_NCMOUSEMOVE || msg == WM_NCHITTEST
-					|| msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR
+				// 非客户区/关闭类消息已在 switch 里显式交回 DefWindowProcW，
+				// 不会进入这个客户区白名单。
+				if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR
 					|| msg == WM_SYSKEYDOWN
 					|| msg == WM_SYSKEYUP || msg == WM_SYSCHAR || msg == WM_IME_STARTCOMPOSITION
 					|| msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION || msg == WM_IME_NOTIFY) {
@@ -1173,7 +1182,9 @@ namespace fusion::platform {
 			return DefWindowProcW(hwnd, msg, wParam, lParam);
 		}
 
-		// 需要搬给渲染线程的消息。含输入、焦点、IME、捕获、计时器与自定义消息。
+		// 需要搬给渲染线程的唯一一类窗口消息：客户区鼠标、键盘、IME、计时器
+		// 与 WM_APP 自定义消息。非客户区/焦点/激活/关闭/光标一律在 UiWindowProc
+		// 里走系统默认处理，不能进这个白名单。
 		inline bool ShouldForwardToHost(UINT msg) {
 			switch (msg) {
 			case WM_MOUSEMOVE:
@@ -1188,22 +1199,18 @@ namespace fusion::platform {
 			case WM_MOUSEWHEEL:
 			case WM_MOUSEHWHEEL:
 			case WM_MOUSELEAVE:
-			case WM_SETCURSOR:
 			case WM_KEYDOWN:
 			case WM_KEYUP:
 			case WM_CHAR:
 			case WM_SYSKEYDOWN:
 			case WM_SYSKEYUP:
 			case WM_SYSCHAR:
-			case WM_SETFOCUS:
-			case WM_KILLFOCUS:
 			case WM_TIMER:
 			case WM_IME_STARTCOMPOSITION:
 			case WM_IME_COMPOSITION:
 			case WM_IME_ENDCOMPOSITION:
 			case WM_IME_NOTIFY:
 			case WM_IME_SETCONTEXT:
-			case WM_CAPTURECHANGED:
 				return true;
 			default:
 				// WM_APP 起的自定义消息：宿主自己发给自己用（页面切换、同步请求等）。

@@ -1339,17 +1339,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	}
 
 	case WM_NCHITTEST: {
-		LRESULT hit = 0;
-		if (DwmDefWindowProc(hwnd, msg, wParam, lParam, &hit)) {
-			// DWM 可能把整条 caption 统一报成 HTCAPTION/HTCLIENT，从而盖住
-			// 下面按 DWMWA_CAPTION_BUTTON_BOUNDS 算出的三键格。只接受 DWM
-			// 给出的具体非客户区命中码；泛化的 caption/client 命中继续走
-			// 基线的“边框 → 三键 → 菜单 → 拖动区”判定。
-			if (hit != HTCAPTION && hit != HTCLIENT) {
-				result = hit;
-				return true;
-			}
-		}
+		LRESULT hit;
+		if (DwmDefWindowProc(hwnd, msg, wParam, lParam, &hit)) { result = hit; return true; }
 
 		RECT windowRect{};
 		GetWindowRect(hwnd, &windowRect);

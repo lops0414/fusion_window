@@ -18,7 +18,7 @@ project(fusion_window)
 
 # ==================== 源文件 ====================
 set(SOURCES
-    main.cpp
+    demo/main.cpp
     ui/native_ui.hpp
 )
 

@@ -1,48 +1,83 @@
 #pragma once
 
-// 可复用的 UI 窗口宿主。
+// 可复用的 UI 窗口宿主（v2：与 demo 同一套线程模型）。
 //
-// 这一层只做「窗口」该做的事：注册窗口类、建 D3D11/D2D/DWrite 设备、建交换链、
-// 转发消息给 fusion::ui::UiHost、按帧驱动重绘、处理光标与 DPI。
+// 这一层只做「窗口 + 设备 + 线程」该做的事：
+//   注册窗口类 · 建 D3D11/DXGI/DComp/D2D/DWrite 设备 · 跑渲染线程 ·
+//   把 WM_* 搬成命令 · resize 握手 · 每帧 Present · 帧计时 · DPI · 光标 · IME 插入符。
 // 它不关心场景里摆了什么——场景由调用方通过 UiWindowHooks::buildHost 注入。
 //
-// 与 main.cpp 里那套宿主相比，这里刻意不做这些事（它们是应用特性，不属于窗口层）：
-//   - 独立渲染线程（画廊是单线程同步渲染，够用且简单）
-//   - DirectComposition 多视觉合成（标题栏 / UI / 画布各一层）
-//   - 自绘标题栏与菜单条
-//   - TSF 文本服务（ITextStoreACP）
-// 需要这些的宿主可以自己再包一层，或者后续把 main.cpp 迁到这一层上。
+// 线程模型（与 demo 完全一致，见 docs/DESIGN.md §1）：
+//   UI 线程    ：纯消息泵。只做两件同步的事——WM_NCHITTEST/WM_NCCALCSIZE 这类
+//                系统要求立即回答的消息，以及窗口线程专属的系统调用（插入符）。
+//   渲染线程   ：拥有 UiHost 与全部 GPU 资源。排空命令队列（含把 CmdWin32Message
+//                再喂给 host->HandleWin32Message）→ 需要时画一帧 → Present → 等唤醒。
+//
+// 为什么必须这样：画廊以前是单线程、在 WM_PAINT 里画。那样没有"渲染线程帧"这个概念，
+// 它的 peakMs/over 根本不能用于 R15 验收，输入延迟也被 Present 绑架。
+//
+// 硬约束：自绘标题栏与菜单条是同一层（titleVisual），且必须位于 UiHost 层之下。
+// 见 docs/WINDOW_LAYER.md §2：这条被破坏即验收不合格。
 
 #include "text_service.hpp"
-
-#include <chrono>
-
-#pragma comment(lib, "d3d11.lib")
-#pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "d2d1.lib")
-#pragma comment(lib, "dwrite.lib")
-#pragma comment(lib, "user32.lib")
-#pragma comment(lib, "imm32.lib")
-#pragma comment(lib, "dwmapi.lib")
+#include "ui/core/concurrency.hpp"
+#include "utils/console.hpp"
+#include "ui/native_ui.hpp"
 
 #include <windows.h>
 #include <windowsx.h>
 
 #include <d2d1_1.h>
 #include <d3d11.h>
-#include <dwmapi.h>
+#include <dcomp.h>
 #include <dwrite.h>
 #include <dxgi1_3.h>
 #include <wrl.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
+#include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
-#include "ui/native_ui.hpp"
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "dcomp.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "imm32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 namespace fusion::platform {
+
+	// 除"窗口里要放原生 Win32 子控件"的窗口外，一律用 WS_EX_NOREDIRECTIONBITMAP：
+	// 不分配 DWM 重定向位图，窗口内容只由交换链/DComp 合成，少一次整窗拷贝、
+	// 少一张全屏大小的位图。纯自绘窗口（画廊、大多数应用窗口）都该这么开。
+	//
+	// 反过来，老式 Win32 控件（原生 EDIT / BUTTON / COMBOBOX / ListView 等）是画在
+	// 重定向表面上的：一旦去掉这张位图，它们就是**不可见**的，而且不报任何错。
+	// demo 需要兼容这类控件，所以那里必须把 noRedirectionBitmap 设成 false。
+	// 用宏给整体默认值，方便一次性切换（也方便排查"某些子控件看不见"）。
+#ifndef FUSION_UI_WINDOW_NOREDIRECTION_BITMAP
+#define FUSION_UI_WINDOW_NOREDIRECTION_BITMAP 1
+#endif
+
+	// 一层 = 一张可绘制表面 + 一个绘制回调。按 vector 顺序自底向上合成。
+	struct UiWindowLayer {
+		enum class Surface { SwapChain, Composition };  // 最底层通常是交换链，其余走 DComp surface
+		enum class Role { Host, App };                  // Host：由本层画 UiHost；App：交给回调自绘
+		Surface surface = Surface::Composition;
+		Role role = Role::App;
+		// App 层的绘制（demo：画布里的网格/准星/命中标记；标题栏的位图与文字）。
+		std::function<void(ID2D1DeviceContext*, const D2D1_RECT_F& bounds)> draw;
+		// Host 层额外决定绘制区域（demo 用 VisibleUiBounds 裁剪，画廊铺满客户区）。
+		std::function<D2D1_RECT_F()> hostBounds;
+	};
 
 	struct UiWindowConfig {
 		const wchar_t* title = L"Fusion UI";
@@ -50,25 +85,90 @@ namespace fusion::platform {
 		int logicalWidth = 960;
 		int logicalHeight = 600;
 		bool resizable = true;
-		// 启动即最大化：内容区一上来就铺满，不留空边。
 		bool startMaximized = false;
 		// 自绘标题栏：去掉系统标题栏与边框，客户区覆盖整窗。
-		// 顶部 captionHeight（逻辑像素）内是拖动区，右侧 captionButtonsWidth 留给自绘按钮
-		// 接收鼠标点击；四条边仍保留系统缩放边框。
-		// 清屏色：窗口背景（默认 WinUI 的浅灰，不要留黑边）。
-		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
 		bool customCaption = false;
 		float captionHeight = 36.0f;
 		float captionButtonsWidth = 138.0f;
+		// 清屏色：最底层（交换链）的背景。
+		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
+		// 自底向上的层。空 = 单个 Host 层铺在交换链上（画廊用的就是默认）。
+		std::vector<UiWindowLayer> layers;
+		// 不分配 DWM 重定向位图（WS_EX_NOREDIRECTIONBITMAP）。默认跟随编译期宏；
+		// 窗口里要放原生 Win32 子控件时必须显式设 false，否则那些控件不可见。
+		bool noRedirectionBitmap = FUSION_UI_WINDOW_NOREDIRECTION_BITMAP != 0;
+		// WS_CLIPCHILDREN：子窗口占的矩形父窗口不再画一遍。窗口里放原生控件面板
+		// 时必须开着 —— 关掉时父窗口每帧把面板那块重画一次，面板会闪、会露底
+		// （实测：去掉这一位，左侧面板直接被父窗口内容盖掉）。
+		bool clipChildren = true;
+		// 是否由窗口层托管 TSF/IME（默认 true，画廊与纯自绘窗口直接受益）。
+		// demo 保留基线自己的 TSF 初始化/绑定/焦点/关闭序列（见 demo/main.cpp），
+		// 这里必须设 false：否则层会再 Init 一次、再绑一次，同一窗口出现两套
+		// TSF 客户端，焦点和候选窗会互相覆盖。关掉后层的 InitTextService /
+		// AttachTextServiceHost / kHostReadyMessage / kTextInputFocusMessage /
+		// 焦点绑定 / ShutDownTextService / 系统插入符 全部不参与。
+		bool manageTextService = true;
+	};
+
+	// 这一层自己处理的框架命令。应用的业务状态走 UiWindowHooks::onCommand。
+	struct FrameCommand {
+		enum class Kind { Win32Message, Resize, Quit };
+		Kind kind = Kind::Win32Message;
+		HWND hwnd = nullptr;
+		UINT msg = 0;
+		WPARAM wParam = 0;
+		LPARAM lParam = 0;
+		int width = 0;
+		int height = 0;
 	};
 
 	struct UiWindowHooks {
-		// 设备就绪后构建场景宿主。返回空表示这一帧没有 UI。
+		// 渲染线程：设备就绪后建场景宿主。
 		std::function<std::unique_ptr<ui::UiHost>(ui::GraphicsContext, ui::HostCallbacks)> buildHost;
-		// 窗口创建完成后的钩子（可以在这里做额外初始化）。
+		// UI 线程：窗口建好之后（建子窗口、挂 TSF、要焦点都在这里）。
+		// 渲染线程在它**返回之后**才启动：demo 要在这里把 DComp 目标子窗口建出来。
 		std::function<void(HWND)> onCreated;
-		// 先于 UI 宿主处理消息；返回 true 表示已经吃掉。
+		// UI 线程同步：在整个 UiWindowProc 的**最前面**调用（先于层的任何逻辑）。
+		// 返回 true 表示应用已经处理并给出 LRESULT，层直接返回它；返回 false 才走层。
+		// 这是给"整套自家窗口过程"留的入口（自绘标题栏拖动、边框缩放、原生菜单…）。
+		// 约束：只能做窗口线程该做的事，**不要碰 UiHost**。
+		std::function<bool(HWND, UINT, WPARAM, LPARAM, LRESULT&)> windowProc;
+		// 渲染线程：DComp / 交换链要绑定的 HWND。demo 绑自己的画布子窗口，
+		// 这样 `UiHost` 与自绘标题栏仍然合成在同一张目标上。返回 0 表示用顶层窗口。
+		// 注意：返回非顶层窗口时交换链必须是 CreateSwapChainForComposition（层自动切换）。
+		std::function<HWND(HWND topLevel)> compositionTarget;
+		// 渲染线程：UiHost 的逻辑视口（默认整个客户区）。demo 的界面被左侧原生面板
+		// 和自绘标题栏夹在中间，所以这里返回那块内容矩形；画廊不设，行为不变。
+		std::function<D2D1_RECT_F()> hostViewport;
+		// UI 线程同步：先于框架处理消息；返回 true 表示已经吃掉。
+		// 约束：只能做窗口线程该做的事，**不要碰 UiHost**。
 		std::function<bool(HWND, UINT, WPARAM, LPARAM)> onMessage;
+		// UI 线程同步：自绘标题栏的命中（菜单条热区、标题栏按钮）。
+		// 只允许读原子量或只读几何，不能碰 UiHost。
+		std::function<LRESULT(HWND, POINT clientPt, const RECT& client)> onHitTest;
+		// UI 线程同步：必须立即回答的其它消息（原生菜单过滤、TSF 同步请求）。
+		std::function<bool(HWND, UINT, WPARAM, LPARAM, LRESULT& result)> onSyncMessage;
+		// 渲染线程：业务命令（demo 的颜色/网格/准星半径/命中标记……）。
+		std::function<void(const FrameCommand&)> onCommand;
+		// 渲染线程：每帧一次，在布局与绘制之前 —— 应用推进自己的动画/进度。
+		std::function<void(ui::UiHost&)> onFrame;
+		// 渲染线程：一帧 Present 之后。
+		std::function<void()> onAfterPresent;
+		// 渲染线程：退出前。
+		std::function<void()> onShutdown;
+		// 渲染线程：此刻是否还需要下一帧（自检、定时驱动这类非动画需求）。
+		// 没有它，空闲时循环会等 INFINITE，onFrame 就再也不会被调用。
+		std::function<bool()> wantsFrame;
+	};
+
+	// 窗口过程 / 其它线程向渲染线程投递命令的入口（内部就是队列 + Notify）。
+	class UiWindowLoop {
+	public:
+		static UiWindowLoop& Instance();
+		void PostCommand(FrameCommand command);
+		void RequestRedraw();
+		void Quit();
+		[[nodiscard]] bool Running() const;
 	};
 
 	// 阻塞式跑消息循环，退出码原样返回。
@@ -78,35 +178,114 @@ namespace fusion::platform {
 
 		using Microsoft::WRL::ComPtr;
 
+		// 一个合成层的运行时资源。
+		struct LayerState {
+			UiWindowLayer spec;
+			ComPtr<IDCompositionVisual> visual;
+			ComPtr<IDCompositionSurface> surface;
+			D2D1_RECT_F bounds{};  // 逻辑坐标
+		};
+
 		struct WindowState {
 			HWND hwnd = nullptr;
+			UiWindowConfig config;
+			UiWindowHooks hooks;
+
+			// GPU（全部归渲染线程）
 			ComPtr<ID3D11Device> d3dDevice;
 			ComPtr<ID3D11DeviceContext> d3dContext;
 			ComPtr<IDXGISwapChain1> swapChain;
+			ComPtr<IDCompositionDevice> dcompDevice;
+			ComPtr<IDCompositionTarget> dcompTarget;
+			ComPtr<IDCompositionVisual> rootVisual;
+			// compositionTarget 钩子指定、DComp / 交换链真正绑定的窗口（可能是子窗口）。
+			HWND targetHwnd = nullptr;
+			// 目标不是顶层窗口时，交换链必须是 CreateSwapChainForComposition，
+			// 由 DComp 视觉承载（与 demo 原来的 mainVisual 一致）。
+			bool swapChainComposition = false;
+			ComPtr<IDCompositionVisual> swapChainVisual;
 			ComPtr<ID2D1Factory1> d2dFactory;
 			ComPtr<ID2D1Device> d2dDevice;
 			ComPtr<ID2D1DeviceContext> d2dContext;
 			ComPtr<IDWriteFactory> dwriteFactory;
-			ComPtr<ID2D1Bitmap1> targetBitmap;
+			ComPtr<ID2D1Bitmap1> swapChainTarget;
+			std::vector<LayerState> layers;
+
 			std::unique_ptr<ui::UiHost> host;
+			std::atomic<ui::UiHost*> publicHost{ nullptr };
+			// 焦点落到哪个输入框：渲染线程写、UI 线程读（绑 TSF 存储用）。
+			std::atomic<ui::detail::TextInput*> pendingBind{ nullptr };
 			float dpiScale = 1.0f;
-			// 清屏色：窗口背景（默认 WinUI 的浅灰，不要留黑边）。
-		D2D1_COLOR_F clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
-		bool customCaption = false;
-			float captionHeight = 36.0f;
-			float captionButtonsWidth = 138.0f;
-			UINT frameTimer = 0;
-			bool startMaximized = false;
-			UiWindowHooks hooks;
-			bool initialized = false;
+
+			// 跨线程邮箱
+			fusion::core::PmrRecyclingSPSCQueue<FrameCommand> commands;
+			fusion::core::FutexEvent wake;
+			std::atomic<bool> quitRequested{ false };
+			std::atomic<bool> redrawRequested{ false };
+			std::atomic<bool> resizePending{ false };
+			std::atomic<int> resizeWidth{ 0 };
+			std::atomic<int> resizeHeight{ 0 };
+			std::atomic<bool> running{ false };
+			std::atomic<bool> deviceReady{ false };
+			// 键盘修饰键状态：**必须**在 UI 线程的 WM_KEYDOWN 里取（GetKeyState 对
+			// 没有输入队列的渲染线程只会返回 0，Ctrl+Z/Ctrl+A 会全部失效），渲染线程读。
+			std::atomic<bool> ctrlDown{ false };
+			std::atomic<bool> shiftDown{ false };
+			std::atomic<bool> altDown{ false };
+			std::thread renderThread;
+
+			// IME 插入符：渲染线程发布，UI 线程执行系统调用（CreateCaret 是窗口线程专属）。
+			std::atomic<int> caretX{ 0 };
+			std::atomic<int> caretY{ 0 };
+			std::atomic<int> caretHeight{ 0 };
+			std::atomic<bool> caretValid{ false };
+			std::atomic<bool> caretDirty{ false };
 		};
 
 		inline WindowState& State() {
-			// 故意不析构：进程退出时才轮到它，这时候再按成员顺序释放
-			// 设备/交换链容易踩到静态析构顺序问题（实际踩到过 AV）。
-			// 场景宿主在 RunUiWindow 末尾显式 reset，设备交给操作系统回收。
+			// 故意不析构：进程退出时才轮到它，这时候再按成员顺序释放设备/交换链
+			// 容易踩静态析构顺序问题（实际踩到过 AV）。宿主在 RunUiWindow 末尾显式 reset。
 			static WindowState* state = new WindowState();
 			return *state;
+		}
+
+		// 曾用 WM_APP + 0x51，与 demo 的"模拟 TSF 合成"测试消息（0x8051）撞车：
+		// 应用的 windowProc 先于层执行，会把层的插入符同步整条吃掉。0x54 起避开。
+		inline constexpr UINT kSyncCaretMessage = WM_APP + 0x54;
+		// 宿主在渲染线程建好之后，需要回到 UI 线程做 TSF 初始化（TF 线程管理器是窗口线程专属）。
+		inline constexpr UINT kHostReadyMessage = WM_APP + 0x52;
+		// 焦点落到输入框：把"绑定文本存储"这件事搬回 UI 线程（TSF API 全是窗口线程的）。
+		inline constexpr UINT kTextInputFocusMessage = WM_APP + 0x53;
+
+		// 受控诊断：设了 FUSION_WINDOW_TRACE_LOG=<path> 才输出（写文件走异步日志，
+		// 不在渲染线程上做同步 I/O）。窗口层出问题最常见的是"窗口开着但一片白"，
+		// 没有这些行只能靠猜。
+		inline bool TraceEnabled() {
+			static const bool enabled = std::getenv("FUSION_WINDOW_TRACE_LOG") != nullptr;
+			return enabled;
+		}
+
+		inline std::ostream* TraceStream() {
+			// 用户口径：文件流由调用方持有，输出仍走 utils::console(流, 格式, 参数)。
+			static std::ofstream* stream = []() -> std::ofstream* {
+				const char* path = std::getenv("FUSION_WINDOW_TRACE_LOG");
+				if (!path) {
+					return nullptr;
+				}
+				auto* file = new std::ofstream(path, std::ios::binary | std::ios::trunc);
+				return file->is_open() ? file : nullptr;
+			}();
+			return stream;
+		}
+
+		template <typename... Args>
+		inline void Trace(const utils::log_format& fmt, Args&&... args) {
+			if (!TraceEnabled()) {
+				return;
+			}
+			if (std::ostream* stream = TraceStream()) {
+				utils::console(*stream, fmt, std::forward<Args>(args)...);
+			}
 		}
 
 		inline float QueryDpiScale(HWND hwnd) {
@@ -114,8 +293,11 @@ namespace fusion::platform {
 			return dpi == 0 ? 1.0f : static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
 		}
 
-		inline void DiscardTarget(WindowState& state) {
-			state.targetBitmap.Reset();
+		inline void DiscardTargets(WindowState& state) {
+			state.swapChainTarget.Reset();
+			for (auto& layer : state.layers) {
+				layer.surface.Reset();
+			}
 			if (state.d2dContext) {
 				state.d2dContext->SetTarget(nullptr);
 			}
@@ -126,15 +308,18 @@ namespace fusion::platform {
 				return true;
 			}
 			D3D_FEATURE_LEVEL levels[]{ D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
-			if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-				levels, static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION, &state.d3dDevice, nullptr, &state.d3dContext))) {
+			const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+			if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+				levels, static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION,
+				&state.d3dDevice, nullptr, &state.d3dContext))) {
 				return false;
 			}
 			ComPtr<IDXGIDevice> dxgiDevice;
 			if (FAILED(state.d3dDevice.As(&dxgiDevice))) {
 				return false;
 			}
-			if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), reinterpret_cast<void**>(state.d2dFactory.GetAddressOf())))) {
+			if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1),
+				reinterpret_cast<void**>(state.d2dFactory.GetAddressOf())))) {
 				return false;
 			}
 			if (FAILED(state.d2dFactory->CreateDevice(dxgiDevice.Get(), &state.d2dDevice))) {
@@ -143,13 +328,20 @@ namespace fusion::platform {
 			if (FAILED(state.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &state.d2dContext))) {
 				return false;
 			}
-			if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(state.dwriteFactory.GetAddressOf())))) {
+			if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+				reinterpret_cast<IUnknown**>(state.dwriteFactory.GetAddressOf())))) {
 				return false;
 			}
 			return true;
 		}
 
-		inline bool CreateSwapChain(WindowState& state) {
+		// 交换链的 alpha 模式：合成交换链必须 PREMULTIPLIED（D2D 目标位图也要一致，
+		// 否则 CreateBitmapFromDxgiSurface 直接拒绝）。绑 HWND 时保持原来的 IGNORE。
+		inline D2D1_ALPHA_MODE SwapChainAlphaMode(const WindowState& state) {
+			return state.swapChainComposition ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE;
+		}
+
+		inline bool EnsureSwapChain(WindowState& state) {
 			if (state.swapChain) {
 				return true;
 			}
@@ -168,20 +360,24 @@ namespace fusion::platform {
 			RECT client{};
 			GetClientRect(state.hwnd, &client);
 			DXGI_SWAP_CHAIN_DESC1 desc{};
-			desc.Width = static_cast<UINT>(std::max<LONG>(client.right - client.left, 1));
-			desc.Height = static_cast<UINT>(std::max<LONG>(client.bottom - client.top, 1));
+			desc.Width = static_cast<UINT>((std::max)(client.right - client.left, 1L));
+			desc.Height = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
 			desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 			desc.SampleDesc.Count = 1;
 			desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 			desc.BufferCount = 2;
 			desc.Scaling = DXGI_SCALING_STRETCH;
 			desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-			desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+			desc.AlphaMode = state.swapChainComposition ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+			if (state.swapChainComposition) {
+				return SUCCEEDED(factory->CreateSwapChainForComposition(
+					state.d3dDevice.Get(), &desc, nullptr, &state.swapChain));
+			}
 			return SUCCEEDED(factory->CreateSwapChainForHwnd(state.d3dDevice.Get(), state.hwnd, &desc, nullptr, nullptr, &state.swapChain));
 		}
 
-		inline bool EnsureTargetBitmap(WindowState& state) {
-			if (state.targetBitmap) {
+		inline bool EnsureSwapChainTarget(WindowState& state) {
+			if (state.swapChainTarget) {
 				return true;
 			}
 			if (!state.swapChain || !state.d2dContext) {
@@ -193,39 +389,138 @@ namespace fusion::platform {
 			}
 			const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
 				D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-				D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-			if (FAILED(state.d2dContext->CreateBitmapFromDxgiSurface(surface.Get(), &props, &state.targetBitmap))) {
+				D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, SwapChainAlphaMode(state)));
+			return SUCCEEDED(state.d2dContext->CreateBitmapFromDxgiSurface(surface.Get(), &props, &state.swapChainTarget));
+		}
+
+		// 合成层：DComp surface + 每帧 BeginDraw/EndDraw。
+		inline void ReleaseLayerSurfaces(WindowState& state) {
+			for (auto& layer : state.layers) {
+				layer.surface.Reset();
+			}
+		}
+
+		inline bool EnsureDcomp(WindowState& state) {
+			if (state.dcompDevice) {
+				return true;
+			}
+			ComPtr<IDXGIDevice> dxgiDevice;
+			if (FAILED(state.d3dDevice.As(&dxgiDevice))) {
 				return false;
 			}
-			state.d2dContext->SetTarget(state.targetBitmap.Get());
+			if (FAILED(DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&state.dcompDevice)))) {
+				return false;
+			}
+			if (FAILED(state.dcompDevice->CreateTargetForHwnd(
+				state.targetHwnd ? state.targetHwnd : state.hwnd, TRUE, &state.dcompTarget))) {
+				return false;
+			}
+			if (FAILED(state.dcompDevice->CreateVisual(&state.rootVisual))) {
+				return false;
+			}
+			return SUCCEEDED(state.dcompTarget->SetRoot(state.rootVisual.Get()));
+		}
+
+		// 建层：交换链层是底，其余依次用 DComp visual 叠上去。
+		inline bool BuildLayers(WindowState& state) {
+			// 第一次进来时按 config.layers 铺开运行时层表；之后（resize）只重建表面，
+			// 不能重复 push，否则每次缩放都会多出一层。
+			if (state.layers.empty()) {
+				state.layers.reserve(state.config.layers.size());
+				for (const auto& spec : state.config.layers) {
+					LayerState layer;
+					layer.spec = spec;
+					state.layers.push_back(std::move(layer));
+				}
+			}
+			RECT client{};
+			GetClientRect(state.hwnd, &client);
+			const UINT pixelWidth = static_cast<UINT>((std::max)(client.right - client.left, 1L));
+			const UINT pixelHeight = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
+			const float logicalWidth = static_cast<float>(pixelWidth) / state.dpiScale;
+			const float logicalHeight = static_cast<float>(pixelHeight) / state.dpiScale;
+
+			bool hasComposition = false;
+			for (const auto& layer : state.config.layers) {
+				if (layer.surface == UiWindowLayer::Surface::Composition) {
+					hasComposition = true;
+				}
+			}
+			// 合成交换链也要 DComp：它自己就是 root 最底下的那张视觉。
+			if ((hasComposition || state.swapChainComposition) && !EnsureDcomp(state)) {
+				Trace("BuildLayers: EnsureDcomp FAILED target={} top={}\n",
+					static_cast<const void*>(state.targetHwnd), static_cast<const void*>(state.hwnd));
+				return false;
+			}
+
+			ComPtr<IDCompositionVisual> previous;
+			if (state.swapChainComposition && state.dcompDevice) {
+				// 交换链视觉垫在最底下；后面所有合成层都挂在它之上。
+				// 这就是 demo 原来的 mainVisual -> titleVisual -> uiVisual 的次序。
+				if (!state.swapChainVisual) {
+					if (FAILED(state.dcompDevice->CreateVisual(&state.swapChainVisual))) {
+						return false;
+					}
+					if (FAILED(state.rootVisual->AddVisual(state.swapChainVisual.Get(), FALSE, nullptr))) {
+						return false;
+					}
+				}
+				if (FAILED(state.swapChainVisual->SetContent(state.swapChain.Get()))) {
+					return false;
+				}
+				previous = state.swapChainVisual;
+			}
+			for (auto& layer : state.layers) {
+				layer.bounds = layer.spec.hostBounds ? layer.spec.hostBounds() : D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight);
+				if (layer.spec.surface == UiWindowLayer::Surface::SwapChain) {
+					continue;
+				}
+				layer.surface.Reset();
+				if (FAILED(state.dcompDevice->CreateSurface(pixelWidth, pixelHeight,
+					DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &layer.surface))) {
+					return false;
+				}
+				if (!layer.visual) {
+					if (FAILED(state.dcompDevice->CreateVisual(&layer.visual))) {
+						return false;
+					}
+					layer.visual->SetContent(layer.surface.Get());
+					// 自底向上：第一个层挂到 root，之后挂到前一层之上。
+					if (previous) {
+						state.rootVisual->AddVisual(layer.visual.Get(), TRUE, previous.Get());
+					}
+					else {
+						state.rootVisual->AddVisual(layer.visual.Get(), TRUE, nullptr);
+					}
+				}
+				else {
+					layer.visual->SetContent(layer.surface.Get());
+				}
+				previous = layer.visual;
+			}
+			if (state.dcompDevice) {
+				state.dcompDevice->Commit();
+			}
 			return true;
 		}
 
-		inline void ResizeBuffers(WindowState& state) {
+		inline void ResizeSwapChain(WindowState& state) {
 			if (!state.swapChain) {
 				return;
 			}
 			RECT client{};
 			GetClientRect(state.hwnd, &client);
-			const UINT width = static_cast<UINT>(std::max<LONG>(client.right - client.left, 1));
-			const UINT height = static_cast<UINT>(std::max<LONG>(client.bottom - client.top, 1));
-			DiscardTarget(state);
+			const UINT width = static_cast<UINT>((std::max)(client.right - client.left, 1L));
+			const UINT height = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
+			DiscardTargets(state);
 			if (SUCCEEDED(state.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
 			}
-		}
-
-		inline void ForwardToUi(WPARAM wParam, LPARAM lParam, UINT msg) {
-			WindowState& state = State();
-			if (state.host) {
-				state.host->HandleWin32Message(state.hwnd, msg, wParam, lParam);
-			}
+			(void)BuildLayers(state);
 		}
 
 		// 当前线程累计 CPU 时间（毫秒）。用 QueryThreadCycleTime：分辨率高，
 		// 而且只累计"线程真正在跑"的周期，天然把被系统抢占的时间排除在外。
-		// 不用 GetThreadTimes：它的精度只有一个时钟刻度（实测 ~15.6ms），
-		// 测 1ms 级的帧只会得到 0 或者 15.62 这种数。
 		inline double ThreadCpuMs() {
 			static const double cyclesPerMs = []() -> double {
 				LARGE_INTEGER frequency{};
@@ -235,7 +530,6 @@ namespace fusion::platform {
 				QueryThreadCycleTime(GetCurrentThread(), &startCycles);
 				LARGE_INTEGER start{}, now{};
 				QueryPerformanceCounter(&start);
-				// 忙等约 4ms 标定一次，整个进程只做这一次。
 				do {
 					QueryPerformanceCounter(&now);
 				} while (static_cast<double>(now.QuadPart - start.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart) < 4.0);
@@ -250,71 +544,197 @@ namespace fusion::platform {
 			return static_cast<double>(cycles) / cyclesPerMs;
 		}
 
-		inline void RenderFrame(WindowState& state) {
-			if (!state.host || !state.d2dContext || !state.swapChain) {
+		// 画一层。返回 false 表示要丢弃目标（设备丢失）。
+		inline bool DrawLayer(WindowState& state, LayerState& layer) {
+			ID2D1DeviceContext* context = state.d2dContext.Get();
+			if (!context) {
+				return false;
+			}
+			ComPtr<IDXGISurface> pendingSurface;
+			bool swapChainLayer = layer.spec.surface == UiWindowLayer::Surface::SwapChain;
+			POINT offset{ 0, 0 };
+			if (swapChainLayer) {
+				if (!EnsureSwapChainTarget(state)) {
+					return false;
+				}
+				context->SetTarget(state.swapChainTarget.Get());
+			}
+			else {
+				if (!layer.surface) {
+					return true;
+				}
+				ComPtr<IDXGISurface> dxgiSurface;
+				if (FAILED(layer.surface->BeginDraw(nullptr, IID_PPV_ARGS(&dxgiSurface), &offset))) {
+					return true;
+				}
+				pendingSurface = dxgiSurface;
+				const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+					D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+				ComPtr<ID2D1Bitmap1> bitmap;
+				if (FAILED(context->CreateBitmapFromDxgiSurface(dxgiSurface.Get(), &props, &bitmap))) {
+					(void)layer.surface->EndDraw();
+					return true;
+				}
+				context->SetTarget(bitmap.Get());
+			}
+
+			context->SetDpi(96.0f * state.dpiScale, 96.0f * state.dpiScale);
+			context->BeginDraw();
+			// DComp 返回的 offset 是图集里的物理像素偏移，必须按逻辑像素平移；
+			// 交换链层要显式复位成单位矩阵，否则会继承上一个合成层的平移。
+			if (swapChainLayer) {
+				context->SetTransform(D2D1::Matrix3x2F::Identity());
+			}
+			else {
+				context->SetTransform(D2D1::Matrix3x2F::Translation(
+					static_cast<float>(offset.x) / state.dpiScale,
+					static_cast<float>(offset.y) / state.dpiScale));
+			}
+			if (swapChainLayer) {
+				context->Clear(state.config.clearColor);
+			}
+			else {
+				context->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+			if (layer.spec.role == UiWindowLayer::Role::Host) {
+				// 宿主层的绘制区域由 hostBounds 决定（demo 传 VisibleUiBounds）。
+				// 每帧现取：宿主布局（卡片位置）会随窗口尺寸/DPI 变。
+				D2D1_RECT_F clip = layer.spec.hostBounds ? layer.spec.hostBounds() : layer.bounds;
+				const bool clipValid = clip.right > clip.left && clip.bottom > clip.top;
+				if (clipValid) {
+					context->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				}
+				if (state.host) {
+					state.host->Render(context);
+				}
+				if (clipValid) {
+					context->PopAxisAlignedClip();
+				}
+			}
+			else if (layer.spec.draw) {
+				layer.spec.draw(context, layer.bounds);
+			}
+			const HRESULT hr = context->EndDraw();
+			context->SetTarget(nullptr);
+			if (!swapChainLayer) {
+				(void)layer.surface->EndDraw();
+			}
+			if (hr == D2DERR_RECREATE_TARGET) {
+				return false;
+			}
+			return true;
+		}
+
+		inline void PublishCaret(WindowState& state) {
+			if (!state.host || !state.config.manageTextService) {
 				return;
 			}
-			if (!EnsureTargetBitmap(state)) {
+			const ui::ImeCaretRect caret = state.host->ImeCaret();
+			const int x = caret.clientX;
+			const int y = caret.clientY;
+			const int h = (std::max)(1, caret.lineHeight);
+			const bool valid = caret.valid;
+			const bool changed = x != state.caretX.load(std::memory_order_relaxed)
+				|| y != state.caretY.load(std::memory_order_relaxed)
+				|| h != state.caretHeight.load(std::memory_order_relaxed)
+				|| valid != state.caretValid.load(std::memory_order_relaxed);
+			state.caretX.store(x, std::memory_order_relaxed);
+			state.caretY.store(y, std::memory_order_relaxed);
+			state.caretHeight.store(h, std::memory_order_relaxed);
+			state.caretValid.store(valid, std::memory_order_relaxed);
+			if (changed) {
+				state.caretDirty.store(true, std::memory_order_relaxed);
+				PostMessageW(state.hwnd, kSyncCaretMessage, 0, 0);
+			}
+		}
+
+		// 一帧：把每层画一遍 → Present → DComp 提交。
+		inline void RenderFrame(WindowState& state) {
+			if (!state.host || !state.d2dContext || !state.swapChain || state.layers.empty()) {
 				return;
 			}
 			RECT client{};
 			GetClientRect(state.hwnd, &client);
-			const float logicalWidth = static_cast<float>(std::max<LONG>(client.right - client.left, 1)) / state.dpiScale;
-			const float logicalHeight = static_cast<float>(std::max<LONG>(client.bottom - client.top, 1)) / state.dpiScale;
+			const float logicalWidth = static_cast<float>((std::max)(client.right - client.left, 1L)) / state.dpiScale;
+			const float logicalHeight = static_cast<float>((std::max)(client.bottom - client.top, 1L)) / state.dpiScale;
 
 			state.d2dContext->SetDpi(96.0f * state.dpiScale, 96.0f * state.dpiScale);
-			state.host->UpdateViewport(D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight), state.dpiScale);
-			// 每帧把插入符位置交给系统：建立系统插入符并设置 IMM32 候选窗锚点。
-			// 自绘光标不会自动产生系统插入符，缺这一步 IME 候选框就没有位置可依附。
-			fusion::platform::SyncImeCaretToSystem(state.hwnd, state.host->ImeCaret());
+			D2D1_RECT_F viewport = D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight);
+			if (state.hooks.hostViewport) {
+				const D2D1_RECT_F requested = state.hooks.hostViewport();
+				if (requested.right > requested.left && requested.bottom > requested.top) {
+					viewport = requested;
+				}
+			}
+			state.host->UpdateViewport(viewport, state.dpiScale);
 
-			// 预热：把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
-			// 只录制缓存、不 Present，所以用户看不到中间页闪过。
-			// 代价是一次性启动时间（画廊 17 页约 0.2–0.4s），换来之后切页恒为 0 次重录。
+			// 预热：把还没画过、因而还没有命令列表缓存的界面提前录一遍。只录制不 Present。
 			if (state.host->WarmupPending()) {
 				for (int pass = 0; pass < 128; ++pass) {
 					if (!state.host->PrepareWarmupPass()) {
 						break;
 					}
-					state.d2dContext->BeginDraw();
-					state.d2dContext->Clear(state.clearColor);
-					state.host->Render(state.d2dContext.Get());
-					if (state.d2dContext->EndDraw() == D2DERR_RECREATE_TARGET) {
-						DiscardTarget(state);
-						return;
+					for (auto& layer : state.layers) {
+						(void)DrawLayer(state, layer);
 					}
 				}
 				state.host->FinishWarmup();
 			}
 
-			// 只统计"画"的时间（BeginDraw..EndDraw），不含 Present 的垂直同步等待。
-			// 两个数都测：墙钟会混进线程被抢占的时间，CPU 时间才是真正的绘制工作量。
-			// 预算看 CPU，墙钟一并报出来，谁也别遮掩。
 			const auto drawStartedAt = std::chrono::steady_clock::now();
 			const double cpuStartedMs = ThreadCpuMs();
-			state.d2dContext->BeginDraw();
-			state.d2dContext->Clear(state.clearColor);
-			state.host->Render(state.d2dContext.Get());
-			// D2D 是延迟执行的：Render 里只是把命令排进批次，真正的光栅化
-			// 大多发生在 EndDraw。所以它必须单独计时，否则"阶段耗时"看起来
-			// 只有 0.4ms，总数却是 3.4ms，还以为是系统抢占。
-			const double cpuBeforeEndDraw = ThreadCpuMs();
-			const HRESULT hr = state.d2dContext->EndDraw();
-			const double endDrawCpuMs = ThreadCpuMs() - cpuBeforeEndDraw;
+			bool recreate = false;
+			for (auto& layer : state.layers) {
+				if (!DrawLayer(state, layer)) {
+					recreate = true;
+					break;
+				}
+			}
+			const double endDrawCpuMs = ThreadCpuMs() - cpuStartedMs;
 			const auto drawFinishedAt = std::chrono::steady_clock::now();
 			const double wallMs = std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count();
-			const double cpuMs = ThreadCpuMs() - cpuStartedMs;
-			state.host->ReportFrameDrawTime(wallMs, cpuMs, endDrawCpuMs);
-			if (hr == D2DERR_RECREATE_TARGET) {
-				DiscardTarget(state);
+			(void)endDrawCpuMs;
+			state.host->ReportFrameDrawTime(wallMs, endDrawCpuMs);
+			if (recreate) {
+				DiscardTargets(state);
 				return;
 			}
-			DXGI_PRESENT_PARAMETERS present{};
-			(void)state.swapChain->Present1(1, 0, &present);
+
+			bool hasSwapChainLayer = false;
+			for (const auto& layer : state.layers) {
+				if (layer.spec.surface == UiWindowLayer::Surface::SwapChain) {
+					hasSwapChainLayer = true;
+					break;
+				}
+			}
+			if (hasSwapChainLayer) {
+				HRESULT presentResult = S_OK;
+				if (state.swapChainComposition) {
+					// 合成交换链与 demo 原来一致：不锁垂直同步（CPU 口径不受影响，
+					// 但保持动画帧率一致）。
+					presentResult = state.swapChain->Present(0, 0);
+				}
+				else {
+					DXGI_PRESENT_PARAMETERS present{};
+					presentResult = state.swapChain->Present1(1, 0, &present);
+				}
+				if (FAILED(presentResult)) {
+					Trace("present: hr=0x{:08X}\n", static_cast<unsigned>(presentResult));
+				}
+			}
+			if (state.dcompDevice) {
+				state.dcompDevice->Commit();
+			}
+			PublishCaret(state);
+			if (state.hooks.onAfterPresent) {
+				state.hooks.onAfterPresent();
+			}
 		}
 
 		inline void ApplyCursor(WindowState& state) {
 			if (!state.host) {
+				SetCursor(LoadCursor(nullptr, IDC_ARROW));
 				return;
 			}
 			LPCWSTR id = IDC_ARROW;
@@ -331,10 +751,198 @@ namespace fusion::platform {
 			SetCursor(LoadCursor(nullptr, id));
 		}
 
+		[[nodiscard]] inline bool AnyPopupOpen(const WindowState& state) {
+			return false;  // 弹层的置顶由 UiHost 自己处理；这里保留挂点。
+		}
+
+		inline void DispatchCommand(WindowState& state, const FrameCommand& command) {
+			switch (command.kind) {
+			case FrameCommand::Kind::Win32Message:
+				if (state.host) {
+					if (command.msg == WM_KEYDOWN) {
+						// 键盘必须真的送到控件。以前这一层少了这一步：打字能进去
+						// （WM_CHAR 走另一条路），但方向键/Home/End/Delete/PageUp
+						// 永远到不了输入框，表现是"光标不跟着左右移动"。
+						// 修饰键用 UI 线程抓好的快照（本地 GetKeyState 在这里恒为 0）。
+						const ui::KeyModifiers modifiers{
+							state.ctrlDown.load(std::memory_order_relaxed),
+							state.shiftDown.load(std::memory_order_relaxed),
+							state.altDown.load(std::memory_order_relaxed) };
+						state.host->HandleKeyDown(command.wParam, modifiers);
+					}
+					state.host->HandleWin32Message(command.hwnd, command.msg, command.wParam, command.lParam);
+				}
+				break;
+			case FrameCommand::Kind::Resize:
+				state.resizeWidth.store(command.width, std::memory_order_relaxed);
+				state.resizeHeight.store(command.height, std::memory_order_relaxed);
+				state.resizePending.store(true, std::memory_order_relaxed);
+				break;
+			case FrameCommand::Kind::Quit:
+				state.quitRequested.store(true, std::memory_order_relaxed);
+				break;
+			}
+			if (state.hooks.onCommand) {
+				state.hooks.onCommand(command);
+			}
+		}
+
+		inline void RenderThreadMain() {
+			WindowState& state = State();
+			state.running.store(true, std::memory_order_release);
+
+			if (!CreateDeviceResources(state)) {
+				Trace("render thread: CreateDeviceResources FAILED\n");
+				state.running.store(false, std::memory_order_release);
+				return;
+			}
+			// 目标窗口必须在建交换链之前定下来：合成交换链和 DComp target 都绑它。
+			state.targetHwnd = state.hwnd;
+			if (state.hooks.compositionTarget) {
+				const HWND target = state.hooks.compositionTarget(state.hwnd);
+				if (target) {
+					state.targetHwnd = target;
+				}
+			}
+			// 交换链什么时候必须是"DComp 视觉承载的合成交换链"：
+			//   a) 目标是子窗口（CreateSwapChainForHwnd 绑不到子窗口上）；
+			//   b) 有 Composition 层 —— 那就一定会挂 DComp 视觉树，交换链必须
+			//      垫在视觉树最底下（基线 demo 就是 mainVisual 在根节点下）。
+			// 只有"没有合成层、目标就是顶层窗口"时才走 CreateSwapChainForHwnd，
+			// 画廊走的正是这条（默认层配置里没有 Composition 层）。
+			bool hasCompositionLayer = false;
+			for (const auto& layer : state.config.layers) {
+				if (layer.surface == UiWindowLayer::Surface::Composition) {
+					hasCompositionLayer = true;
+					break;
+				}
+			}
+			state.swapChainComposition = (state.targetHwnd != state.hwnd) || hasCompositionLayer;
+			Trace("render thread: target={} top={} compositionSwapChain={}\n",
+				static_cast<const void*>(state.targetHwnd), static_cast<const void*>(state.hwnd),
+				state.swapChainComposition);
+			if (!EnsureSwapChain(state)) {
+				Trace("render thread: EnsureSwapChain FAILED\n");
+				state.running.store(false, std::memory_order_release);
+				return;
+			}
+			Trace("render thread: device+swapchain ok client={}x{}\n",
+				static_cast<int>(state.config.logicalWidth), static_cast<int>(state.config.logicalHeight));
+			state.dpiScale = QueryDpiScale(state.hwnd);
+			if (!BuildLayers(state)) {
+				Trace("render thread: BuildLayers FAILED layers={}\n", state.layers.size());
+				state.running.store(false, std::memory_order_release);
+				return;
+			}
+			Trace("render thread: layers={}\n", state.layers.size());
+			if (state.hooks.buildHost) {
+				const ui::GraphicsContext graphics{ state.d2dFactory, state.d2dDevice, state.d2dContext, state.dwriteFactory };
+				ui::HostCallbacks callbacks{};
+				state.host = state.hooks.buildHost(graphics, std::move(callbacks));
+				state.publicHost.store(state.host.get(), std::memory_order_release);
+				if (state.host && state.config.manageTextService) {
+					// 焦点切换时把输入框交给 TSF 存储。TSF 的接口全部是窗口线程专属，
+					// 所以这里只把指针塞进原子量、发一条消息回 UI 线程去做真正的绑定。
+					state.host->SetTextInputFocusChangedCallback([](ui::detail::TextInput* textInput) {
+						WindowState& windowState = State();
+						windowState.pendingBind.store(textInput, std::memory_order_release);
+						PostMessageW(windowState.hwnd, kTextInputFocusMessage, 0, 0);
+					});
+				}
+				if (state.config.manageTextService) {
+					// 宿主就绪 -> UI 线程初始化 TSF（InitTextService/AttachTextServiceHost）。
+					PostMessageW(state.hwnd, kHostReadyMessage, 0, 0);
+				}
+			}
+			Trace("render thread: host={}\n", state.host ? "ok" : "null");
+			state.deviceReady.store(true, std::memory_order_release);
+
+			LONG signal = state.wake.Capture();
+			for (;;) {
+				FrameCommand command;
+				bool received = false;
+				while (state.commands.pop(command)) {
+					received = true;
+					DispatchCommand(state, command);
+				}
+				if (state.quitRequested.load(std::memory_order_relaxed)) {
+					break;
+				}
+				if (state.resizePending.exchange(false, std::memory_order_relaxed)) {
+					ResizeSwapChain(state);
+					(void)received;
+				}
+				if (state.host && state.hooks.onFrame) {
+					state.hooks.onFrame(*state.host);
+				}
+				const bool wantsTick = state.hooks.wantsFrame && state.hooks.wantsFrame();
+				const bool animating = (state.host && state.host->NeedsContinuousRedraw()) || wantsTick;
+				const bool shouldDraw = animating
+					|| state.redrawRequested.exchange(false, std::memory_order_relaxed)
+					|| state.resizePending.load(std::memory_order_relaxed);
+				Trace("loop: animating={} redraw={} resize={} host={}\n", animating,
+					static_cast<bool>(state.redrawRequested.load(std::memory_order_relaxed)),
+					static_cast<bool>(state.resizePending.load(std::memory_order_relaxed)),
+					state.host ? "ok" : "null");
+				if (shouldDraw) {
+					RenderFrame(state);
+				}
+				// 先取序号再等：干活期间来的通知不会丢。
+				signal = state.wake.Capture();
+				const bool waitAnimating = (state.host && state.host->NeedsContinuousRedraw())
+					|| (state.hooks.wantsFrame && state.hooks.wantsFrame());
+				state.wake.HybridWait(signal, waitAnimating ? 500 : 1500, waitAnimating ? 16 : INFINITE);
+			}
+
+			if (state.hooks.onShutdown) {
+				state.hooks.onShutdown();
+			}
+			state.publicHost.store(nullptr, std::memory_order_release);
+			state.host.reset();
+			state.running.store(false, std::memory_order_release);
+		}
+
+		inline bool ShouldForwardToHost(UINT msg);
+
 		inline LRESULT CALLBACK UiWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			WindowState& state = State();
-			if (msg == WM_NCCREATE) {
-				state.hwnd = hwnd;
+
+			// 键盘修饰键必须在**这个线程**取：渲染线程没有输入队列，GetKeyState 一律 0。
+			// 而且不能只信 GetKeyState —— 测试/注入的按键（PostMessage/SendInput 的
+			// 部分路径）不会改线程键状态，Ctrl+Z 会整段失效；所以自己按 keydown/up 记账。
+			if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+				if (wParam == VK_CONTROL) state.ctrlDown.store(true, std::memory_order_relaxed);
+				else if (wParam == VK_SHIFT) state.shiftDown.store(true, std::memory_order_relaxed);
+				else if (wParam == VK_MENU) state.altDown.store(true, std::memory_order_relaxed);
+				else {
+					// 只做"或"：注入的 Ctrl 没有真实键状态，直接覆盖会把它擦掉，
+					// 表现就是 Ctrl+Z 永远收到 ctrl=0。
+					state.ctrlDown.store(state.ctrlDown.load(std::memory_order_relaxed) || (GetKeyState(VK_CONTROL) & 0x8000) != 0, std::memory_order_relaxed);
+					state.shiftDown.store(state.shiftDown.load(std::memory_order_relaxed) || (GetKeyState(VK_SHIFT) & 0x8000) != 0, std::memory_order_relaxed);
+					state.altDown.store(state.altDown.load(std::memory_order_relaxed) || (GetKeyState(VK_MENU) & 0x8000) != 0, std::memory_order_relaxed);
+				}
+			}
+			else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+				if (wParam == VK_CONTROL) state.ctrlDown.store(false, std::memory_order_relaxed);
+				else if (wParam == VK_SHIFT) state.shiftDown.store(false, std::memory_order_relaxed);
+				else if (wParam == VK_MENU) state.altDown.store(false, std::memory_order_relaxed);
+			}
+
+			// 0) 应用优先：整套自家窗口过程挂在这里。返回 true 表示它已经给出答案，
+			//    层连自己的逻辑都不再走（demo 的标题栏拖动/边框缩放/原生菜单都在那）。
+			if (state.hooks.windowProc) {
+				LRESULT result = 0;
+				if (state.hooks.windowProc(hwnd, msg, wParam, lParam, result)) {
+					return result;
+				}
+			}
+
+			// 1) 应用自己的同步钩子（窗口线程，不碰 UiHost）。
+			if (state.hooks.onSyncMessage) {
+				LRESULT result = 0;
+				if (state.hooks.onSyncMessage(hwnd, msg, wParam, lParam, result)) {
+					return result;
+				}
 			}
 			if (state.hooks.onMessage && state.hooks.onMessage(hwnd, msg, wParam, lParam)) {
 				return 0;
@@ -342,23 +950,28 @@ namespace fusion::platform {
 
 			switch (msg) {
 			case WM_NCCALCSIZE:
-				if (state.customCaption && wParam != 0) {
-					// 客户区覆盖整窗；四条边的缩放命中由 WM_NCHITTEST 自己给。
-					return 0;
-				}
+				// 兜底不再把非客户区全吃掉：demo 的窗口过程会按基线保留 top，
+				// 没有应用钩子时交给 DefWindowProcW，避免 DWM caption 几何被清空。
 				break;
 			case WM_NCHITTEST: {
-				if (!state.customCaption) {
+				if (!state.config.customCaption) {
 					break;
 				}
 				POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 				ScreenToClient(hwnd, &pt);
 				RECT client{};
 				GetClientRect(hwnd, &client);
+				// 应用优先：菜单条热区、标题栏按钮。
+				if (state.hooks.onHitTest) {
+					const LRESULT hit = state.hooks.onHitTest(hwnd, pt, client);
+					if (hit != -1) {
+						return hit;
+					}
+				}
 				const float dpi = state.dpiScale;
 				const int border = static_cast<int>(6.0f * dpi);
-				const int captionHeight = static_cast<int>(state.captionHeight * dpi);
-				const int buttonsWidth = static_cast<int>(state.captionButtonsWidth * dpi);
+				const int caption = static_cast<int>(state.config.captionHeight * dpi);
+				const int buttons = static_cast<int>(state.config.captionButtonsWidth * dpi);
 				const bool left = pt.x < border;
 				const bool right = pt.x >= client.right - border;
 				const bool top = pt.y < border;
@@ -371,55 +984,100 @@ namespace fusion::platform {
 				if (right) return HTRIGHT;
 				if (top) return HTTOP;
 				if (bottom) return HTBOTTOM;
-				if (pt.y < captionHeight) {
-					// 右侧留给自己画的三个按钮，其余是拖动区。
-					return pt.x >= client.right - buttonsWidth ? HTCLIENT : HTCAPTION;
+				if (pt.y < caption) {
+					return pt.x >= client.right - buttons ? HTCLIENT : HTCAPTION;
 				}
 				return HTCLIENT;
 			}
-			case WM_CREATE: {
-				state.dpiScale = QueryDpiScale(hwnd);
-				if (!CreateDeviceResources(state) || !CreateSwapChain(state)) {
-					return -1;
-				}
-				const ui::GraphicsContext graphics{ state.d2dFactory, state.d2dDevice, state.d2dContext, state.dwriteFactory };
-				ui::HostCallbacks callbacks{};
-				if (state.hooks.buildHost) {
-					state.host = state.hooks.buildHost(graphics, std::move(callbacks));
-				}
-				state.frameTimer = SetTimer(hwnd, 1, 16, nullptr);
-				if (state.hooks.onCreated) {
-					state.hooks.onCreated(hwnd);
-				}
+			case WM_SIZE: {
+				FrameCommand command;
+				command.kind = FrameCommand::Kind::Resize;
+				command.width = LOWORD(lParam);
+				command.height = HIWORD(lParam);
+				state.commands.push(command);
+				state.redrawRequested.store(true, std::memory_order_relaxed);
+				state.wake.Notify();
 				return 0;
 			}
-			case WM_SIZE:
-				ResizeBuffers(state);
-				InvalidateRect(hwnd, nullptr, FALSE);
-				// 尺寸变化要立刻按新视口重画：窗口静止时既没有动画也不会来 WM_PAINT，
-				// 不主动渲染的话画面停在旧尺寸的布局上（卡片只铺到窗口的七成）。
-				RenderFrame(state);
-				return 0;
 			case WM_DPICHANGED: {
-				state.dpiScale = static_cast<float>(HIWORD(wParam)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
-				// 不照抄系统的建议矩形：它按新 DPI 放大窗口，会让窗口大过屏幕。
-				// 只更新缩放系数并重建后备缓冲，尺寸交给用户。
-				ResizeBuffers(state);
-				InvalidateRect(hwnd, nullptr, FALSE);
+				FrameCommand command;
+				command.kind = FrameCommand::Kind::Resize;
+				RECT client{};
+				GetClientRect(hwnd, &client);
+				command.width = client.right - client.left;
+				command.height = client.bottom - client.top;
+				state.commands.push(command);
+				state.redrawRequested.store(true, std::memory_order_relaxed);
+				state.wake.Notify();
 				return 0;
 			}
-			case WM_TIMER:
-				if (state.host && state.host->NeedsContinuousRedraw()) {
-					RenderFrame(state);
+			case kHostReadyMessage: {
+				if (!state.config.manageTextService) {
+					return 0;
+				}
+				// TSF 是窗口线程专属：渲染线程只能发消息，真正的初始化在这里做。
+				InitTextService(hwnd);
+				(void)AttachTextServiceHost(state.publicHost.load(std::memory_order_acquire));
+				// 宿主就绪时窗口可能已经聚焦（开机即前台/自检拉起）：
+				// 那时 WM_SETFOCUS 早就到过、宿主还不存在，补一次给它。
+				if (GetFocus() == hwnd) {
+					FocusTextService();
+					FrameCommand focusCommand;
+					focusCommand.kind = FrameCommand::Kind::Win32Message;
+					focusCommand.hwnd = hwnd;
+					focusCommand.msg = WM_SETFOCUS;
+					state.commands.push(focusCommand);
+					state.wake.Notify();
 				}
 				return 0;
-			case WM_PAINT: {
-				PAINTSTRUCT ps{};
-				BeginPaint(hwnd, &ps);
-				RenderFrame(state);
-				EndPaint(hwnd, &ps);
+			}
+			case kTextInputFocusMessage: {
+				if (!state.config.manageTextService) {
+					return 0;
+				}
+				auto* textInput = state.pendingBind.load(std::memory_order_acquire);
+				if (g_TextStore) {
+					g_TextStore->BindTextInput(textInput);
+				}
+				const HWND associated = g_TsfAssociatedHwnd;
+				if (textInput && associated && g_TfThreadMgr && g_TfDocMgr) {
+					ImmAssociateContextEx(associated, nullptr, IACE_DEFAULT);
+					g_TfThreadMgr->SetFocus(g_TfDocMgr);
+					NotifyTextServiceSelectionChanged();
+					NotifyTextServiceLayoutChanged();
+				}
 				return 0;
 			}
+			case WM_SETFOCUS:
+				if (state.config.manageTextService) {
+					FocusTextService();
+				}
+				break;  // 继续走白名单，转给宿主
+			case WM_KILLFOCUS:
+				if (state.config.manageTextService) {
+					BlurTextService();
+				}
+				break;
+			case kSyncCaretMessage: {
+				if (!state.config.manageTextService) {
+					return 0;
+				}
+				// 系统插入符是窗口线程专属：渲染线程只发布坐标，这里做系统调用。
+				if (state.caretDirty.exchange(false, std::memory_order_relaxed)) {
+					ui::ImeCaretRect caret{};
+					caret.clientX = state.caretX.load(std::memory_order_relaxed);
+					caret.clientY = state.caretY.load(std::memory_order_relaxed);
+					caret.lineHeight = state.caretHeight.load(std::memory_order_relaxed);
+					caret.valid = state.caretValid.load(std::memory_order_relaxed);
+					SyncImeCaretToSystem(hwnd, caret);
+				}
+				return 0;
+			}
+			case WM_PAINT:
+				// 不在窗口线程绘制：要一帧就唤醒渲染线程。
+				ValidateRect(hwnd, nullptr);
+				UiWindowLoop::Instance().RequestRedraw();
+				return 0;
 			case WM_ERASEBKGND:
 				return 1;
 			case WM_SETCURSOR:
@@ -428,209 +1086,240 @@ namespace fusion::platform {
 					return TRUE;
 				}
 				break;
-			case WM_MOUSEMOVE:
-			case WM_MOUSEWHEEL:
-			case WM_MOUSELEAVE:
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
 			case WM_LBUTTONDOWN:
-				SetCapture(hwnd);
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
-			case WM_LBUTTONUP:
-				ReleaseCapture();
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
 			case WM_RBUTTONDOWN:
-			case WM_RBUTTONUP:
 			case WM_MBUTTONDOWN:
+				SetCapture(hwnd);
+				break;
+			case WM_LBUTTONUP:
+			case WM_RBUTTONUP:
 			case WM_MBUTTONUP:
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
-			case WM_CHAR:
-			case WM_KEYDOWN:
-			case WM_KEYUP:
-			case WM_IME_STARTCOMPOSITION:
-			case WM_IME_COMPOSITION:
-			case WM_IME_ENDCOMPOSITION:
-			case WM_IME_NOTIFY:
-				if (msg == WM_IME_STARTCOMPOSITION || msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION || msg == WM_IME_NOTIFY) {
-					fusion::platform::detail::AppendImeTrace(std::format(
-						"IME msg=0x{:X} wp=0x{:X} lp=0x{:X}", static_cast<unsigned>(msg),
-						static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)));
-				}
-				if (msg == WM_KEYDOWN && State().host) {
-					// 键盘必须真的送到控件。demo 的窗口过程自己调 HandleKeyDown，
-					// 这一层当初少了这一步：打字能进去（WM_CHAR 走另一条路），
-					// 但方向键 / Home / End / Delete / PageUp 永远到不了输入框，
-					// 表现就是"光标不跟着左右移动"。修饰键从 GetKeyState 取，
-					// 和 demo 传的是同一份 KeyModifiers。
-					const fusion::ui::KeyModifiers modifiers{
-						(GetKeyState(VK_CONTROL) & 0x8000) != 0,
-						(GetKeyState(VK_SHIFT) & 0x8000) != 0,
-						(GetKeyState(VK_MENU) & 0x8000) != 0 };
-					State().host->HandleKeyDown(wParam, modifiers);
-				}
-				ForwardToUi(wParam, lParam, msg);
-				// 不能 return 0：TSF / IME 依赖 DefWindowProcW 完成默认处理。
-				// 吞掉这些消息会让输入法彻底收不到按键——表现就是打不出字、
-				// 候选框不弹、Ctrl+Space 之类快捷键全部失效，而且不报任何错。
-				return DefWindowProcW(hwnd, msg, wParam, lParam);
-			case WM_IME_SETCONTEXT:
-				fusion::platform::detail::AppendImeTrace(std::format(
-					"WM_IME_SETCONTEXT wp={} lp=0x{:X}", static_cast<unsigned long long>(wParam),
-					static_cast<unsigned long long>(lParam)));
-				// 必须改写 lParam：不显式打开候选窗标志，系统输入法会把候选列表
-				// 抑制掉（自绘输入框最常见的"候选框不弹"就是这个）。
-				lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
-				lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;
-				return DefWindowProcW(hwnd, msg, wParam, lParam);
-			case fusion::ui::kWmAppSyncTextStoreState:
-				// SimpleTextStore 写完文本后靠这条消息通知宿主同步。
-				// 不转发就会落到 DefWindowProc 被丢掉，输入法写进去的内容
-				// 永远到不了输入框——表现就是"打不出中文"，且没有任何报错。
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
-			case WM_KILLFOCUS:
-				fusion::platform::BlurTextService();
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
-			case WM_SETFOCUS:
-				// TSF 焦点必须随键盘焦点建立，否则输入法不接管本窗口。
-				// 这里绝不能调 ImmAssociateContextEx(IACE_DEFAULT)：它会把 IME 上下文
-				// 重置为默认状态（通常是英文）。用户已经切到中文再点进输入框，
-				// 焦点一变就打回英文——表现正是"中文输入法下打不出中文"。
-				fusion::platform::FocusTextService();
-				ForwardToUi(wParam, lParam, msg);
-				return 0;
-			case WM_NCDESTROY:
-				// 窗口彻底没了：后续消息走默认路径。
-				// 注意这里不销毁场景宿主：它的 UIAnimationSystem 析构会 CoUninitialize，
-				// 在窗口销毁回调里卸载 COM 会直接炸掉进程（实测 0xC000041D）。
-				// 宿主与设备一起留给进程退出，由操作系统回收。
-				state.hwnd = nullptr;
-				return DefWindowProcW(hwnd, msg, wParam, lParam);
+				ReleaseCapture();
 				break;
 			case WM_DESTROY:
-				fusion::platform::ShutDownTextService();
-				if (state.frameTimer != 0) {
-					KillTimer(hwnd, state.frameTimer);
-					state.frameTimer = 0;
+				// TSF 的 ShutDownTextService 必须走在这里、join 之前：UiHost 归渲染
+				// 线程所有，先 join 会让 TSF 还持有的 store/host 指针指向已经析构的
+				// 宿主（UAF）。demo 自己管 TSF 时在 hooks.windowProc 里已先关，层这里
+				// 只负责 gallery 的 manageTextService=true 路径，顺序与基线一致。
+				if (state.config.manageTextService) {
+					ShutDownTextService();
+				}
+				// 必须先停渲染线程再让窗口真的走掉：窗口一销毁，渲染线程再
+				// Present 就是对着已释放的 HWND/交换链写，实测直接 0xC0000005。
+				UiWindowLoop::Instance().Quit();
+				state.wake.Notify();
+				if (state.renderThread.joinable()
+					&& state.renderThread.get_id() != std::this_thread::get_id()) {
+					state.renderThread.join();
 				}
 				PostQuitMessage(0);
 				return 0;
 			default:
 				break;
 			}
+
+			// 其余消息：只有宿主真正关心的才搬给渲染线程（它拥有 UiHost，
+			// 命中/焦点/文本都在那边完成）；其它一律交回系统。
+			// 这里必须是白名单：以前那段"全部入队并 return 0"会把 WM_CLOSE、
+			// 激活、系统菜单之类的默认处理一起吞掉，窗口关都关不掉。
+			if (msg == WM_IME_SETCONTEXT) {
+				// 不显式打开候选窗标志，系统输入法会把候选列表抑制掉
+				// （自绘输入框最常见的"候选框不弹"就是这个）。改写后仍要交回系统。
+				lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
+				lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;
+				if (ShouldForwardToHost(msg)) {
+					FrameCommand imeCommand;
+					imeCommand.kind = FrameCommand::Kind::Win32Message;
+					imeCommand.hwnd = hwnd;
+					imeCommand.msg = msg;
+					imeCommand.wParam = wParam;
+					imeCommand.lParam = lParam;
+					state.commands.push(imeCommand);
+					state.wake.Notify();
+				}
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			}
+			if (ShouldForwardToHost(msg)) {
+				FrameCommand command;
+				command.kind = FrameCommand::Kind::Win32Message;
+				command.hwnd = hwnd;
+				command.msg = msg;
+				command.wParam = wParam;
+				command.lParam = lParam;
+				state.commands.push(command);
+				state.wake.Notify();
+				if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP
+					|| msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL
+					|| msg == WM_KEYDOWN || msg == WM_CHAR || msg == WM_TIMER) {
+					state.redrawRequested.store(true, std::memory_order_relaxed);
+				}
+				// 键盘与 IME 不能吞：TSF 依赖 DefWindowProcW 的默认处理，
+				// 吞掉会让输入法彻底收不到按键（打不出字、候选框不弹，且不报错）。
+				if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR || msg == WM_SYSKEYDOWN
+					|| msg == WM_SYSKEYUP || msg == WM_SYSCHAR || msg == WM_IME_STARTCOMPOSITION
+					|| msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION || msg == WM_IME_NOTIFY) {
+					return DefWindowProcW(hwnd, msg, wParam, lParam);
+				}
+				return 0;
+			}
 			return DefWindowProcW(hwnd, msg, wParam, lParam);
 		}
 
+		// 需要搬给渲染线程的消息。含输入、焦点、IME、捕获、计时器与自定义消息。
+		inline bool ShouldForwardToHost(UINT msg) {
+			switch (msg) {
+			case WM_MOUSEMOVE:
+			case WM_LBUTTONDOWN:
+			case WM_LBUTTONUP:
+			case WM_LBUTTONDBLCLK:
+			case WM_RBUTTONDOWN:
+			case WM_RBUTTONUP:
+			case WM_RBUTTONDBLCLK:
+			case WM_MBUTTONDOWN:
+			case WM_MBUTTONUP:
+			case WM_MOUSEWHEEL:
+			case WM_MOUSEHWHEEL:
+			case WM_MOUSELEAVE:
+			case WM_SETCURSOR:
+			case WM_KEYDOWN:
+			case WM_KEYUP:
+			case WM_CHAR:
+			case WM_SYSKEYDOWN:
+			case WM_SYSKEYUP:
+			case WM_SYSCHAR:
+			case WM_SETFOCUS:
+			case WM_KILLFOCUS:
+			case WM_TIMER:
+			case WM_IME_STARTCOMPOSITION:
+			case WM_IME_COMPOSITION:
+			case WM_IME_ENDCOMPOSITION:
+			case WM_IME_NOTIFY:
+			case WM_IME_SETCONTEXT:
+			case WM_CAPTURECHANGED:
+				return true;
+			default:
+				// WM_APP 起的自定义消息：宿主自己发给自己用（页面切换、同步请求等）。
+				return msg >= WM_APP;
+			}
+		}
+
+	} // namespace detail
+
+	inline UiWindowLoop& UiWindowLoop::Instance() {
+		static UiWindowLoop loop;
+		return loop;
+	}
+
+	inline void UiWindowLoop::PostCommand(FrameCommand command) {
+		auto& state = detail::State();
+		state.commands.push(command);
+		state.wake.Notify();
+	}
+
+	inline void UiWindowLoop::RequestRedraw() {
+		auto& state = detail::State();
+		state.redrawRequested.store(true, std::memory_order_relaxed);
+		state.wake.Notify();
+	}
+
+	inline void UiWindowLoop::Quit() {
+		auto& state = detail::State();
+		state.quitRequested.store(true, std::memory_order_release);
+		state.wake.Notify();
+	}
+
+	inline bool UiWindowLoop::Running() const {
+		return detail::State().running.load(std::memory_order_acquire);
 	}
 
 	inline int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {
-		detail::WindowState& state = detail::State();
+		auto& state = detail::State();
+		state.config = config;
 		state.hooks = std::move(hooks);
+		if (state.config.layers.empty()) {
+			UiWindowLayer host{};
+			host.surface = UiWindowLayer::Surface::SwapChain;
+			host.role = UiWindowLayer::Role::Host;
+			state.config.layers.push_back(host);
+		}
 
-		// TSF（ITextStoreACP）与 UIAnimation 都走 COM。窗口层自己初始化，
-		// 调用方不必记得先 CoInitializeEx——否则 IME 会静默失效（候选窗弹不出来）。
-		const HRESULT coInitHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-
-		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-
+		const HINSTANCE instance = GetModuleHandleW(nullptr);
 		WNDCLASSEXW wc{};
 		wc.cbSize = sizeof(wc);
 		wc.style = CS_HREDRAW | CS_VREDRAW;
 		wc.lpfnWndProc = detail::UiWindowProc;
-		wc.hInstance = GetModuleHandleW(nullptr);
-		wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+		wc.hInstance = instance;
+		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 		wc.hbrBackground = nullptr;
-		wc.lpszClassName = config.className;
-		RegisterClassExW(&wc);
-
-		float scale = 1.0f;
-		{
-			HDC screen = GetDC(nullptr);
-			if (screen) {
-				scale = static_cast<float>(GetDeviceCaps(screen, LOGPIXELSX)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
-				ReleaseDC(nullptr, screen);
-			}
+		wc.lpszClassName = state.config.className;
+		if (!RegisterClassExW(&wc)) {
+			return -1;
 		}
 
-		// 物理尺寸别超过屏幕工作区：192dpi 下 1040 逻辑会变成 2080 物理，
-		// 宽到屏幕装不下，右边那张卡片就被显示器边缘裁掉了。
-		const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
-		const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
-		int physicalWidth = static_cast<int>(config.logicalWidth * scale);
-		int physicalHeight = static_cast<int>(config.logicalHeight * scale);
-		physicalWidth = (std::min)(physicalWidth, (std::max)(screenWidth - 80, 320));
-		physicalHeight = (std::min)(physicalHeight, (std::max)(screenHeight - 120, 240));
+		// 必须与 demo 一致：Per-Monitor V2。少了这一句，进程在 200% 屏上被 DWM
+		// 当位图整体拉伸，整个界面都会糊（文字边缘发虚，一眼就能看出来）。
+		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+		state.dpiScale = static_cast<float>(GetDpiForSystem()) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
 
-		state.clearColor = config.clearColor;
-		state.startMaximized = config.startMaximized;
-		state.customCaption = config.customCaption;
-		state.captionHeight = config.captionHeight;
-		state.captionButtonsWidth = config.captionButtonsWidth;
-
-		DWORD style = config.customCaption
-			? (WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
-			: WS_OVERLAPPEDWINDOW;
-		if (!config.resizable) {
-			style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+		DWORD style = WS_OVERLAPPEDWINDOW;
+		if (state.config.customCaption) {
+			style = WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
 		}
-		RECT rc{ 0, 0, physicalWidth, physicalHeight };
-		AdjustWindowRectExForDpi(&rc, style, FALSE, 0, static_cast<UINT>(96.0f * scale));
-		HWND hwnd = CreateWindowExW(0, wc.lpszClassName, config.title, style,
-			CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
-			nullptr, nullptr, wc.hInstance, nullptr);
+		// 有子窗口（demo 的面板）时必须裁剪子窗口区域，否则父窗口一擦背景
+		// 就会盖在子窗口上。对没有子窗口的窗口无副作用。
+		if (state.config.clipChildren) {
+			style |= WS_CLIPCHILDREN;
+		}
+		if (!state.config.resizable) {
+			style &= ~WS_THICKFRAME;
+		}
+		const int width = static_cast<int>(static_cast<float>(state.config.logicalWidth) * state.dpiScale);
+		const int height = static_cast<int>(static_cast<float>(state.config.logicalHeight) * state.dpiScale);
+		RECT rect{ 0, 0, width, height };
+		AdjustWindowRectExForDpi(&rect, style, FALSE, 0, GetDpiForSystem());
+		// 默认去掉重定向位图：纯自绘窗口不需要它。需要原生子控件的窗口（demo）
+		// 在 config 里关掉——否则老式控件没有可画的表面，直接不可见。
+		const DWORD exStyle = state.config.noRedirectionBitmap ? WS_EX_NOREDIRECTIONBITMAP : 0;
+		detail::Trace("create window: exStyle=0x{:08X} noRedirectionBitmap={}\n",
+			static_cast<unsigned>(exStyle), state.config.noRedirectionBitmap);
+		const HWND hwnd = CreateWindowExW(exStyle, state.config.className, state.config.title, style,
+			CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
+			nullptr, nullptr, instance, nullptr);
 		if (!hwnd) {
-			return 1;
+			return -1;
 		}
-		if (config.customCaption) {
-			const DWORD corner = 2; // DWMWCP_ROUND
-			DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
-			const MARGINS margins{ 1, 1, 1, 1 };
-			DwmExtendFrameIntoClientArea(hwnd, &margins);
-		}
+		state.hwnd = hwnd;
+		state.dpiScale = detail::QueryDpiScale(hwnd);
 
-		ShowWindow(hwnd, state.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+		if (state.config.startMaximized) {
+			ShowWindow(hwnd, SW_MAXIMIZE);
+		}
+		else {
+			ShowWindow(hwnd, SW_SHOW);
+		}
 		UpdateWindow(hwnd);
 
-		// 窗口已经可见：挂上 TSF 文本服务，输入框才有候选窗与 TSF 快捷键。
-		fusion::platform::InitTextService(hwnd);
-		fusion::platform::AttachTextServiceHost(state.host.get());
+		// 先让应用把子窗口建出来（demo 的 DComp 目标就是画布子窗口），
+		// 再起渲染线程：否则渲染线程会拿着还没创建的 HWND 去建交换链。
+		if (state.hooks.onCreated) {
+			state.hooks.onCreated(hwnd);
+		}
 
-		// 焦点切换时把输入框交给 TSF 存储。这一步不能省：GetText / GetSelection
-		// 都经由它取组合串，绑不上时输入法拿不到上下文，候选框根本不会弹。
-		// 单行多行都要走同一条路，所以挂在宿主的统一焦点回调上。
-		state.host->SetTextInputFocusChangedCallback([](fusion::ui::detail::TextInput* ti) {
-			if (fusion::platform::detail::g_TextStore) {
-				fusion::platform::detail::g_TextStore->BindTextInput(ti);
-			}
-			// 聚焦变化时刷新 TSF 选区/布局状态，让输入法确认"可以接管了"。
-			// 这里不再调 ImmAssociateContextEx(IACE_DEFAULT)：它会把 IME 上下文
-			// 重置为默认（英文），用户的中文模式会被打掉。
-			const HWND hwnd = fusion::platform::detail::g_TsfAssociatedHwnd;
-			if (ti && hwnd) {
-				// 1:1 对齐 demo 的 WM_APP_SET_TEXTINPUT_IME，顺序不能变：
-				// 关联 IMM32 上下文 -> SetFocus(docMgr) -> 通知选区/布局就绪。
-				ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
-				if (fusion::platform::detail::g_TfThreadMgr && fusion::platform::detail::g_TfDocMgr) {
-					fusion::platform::detail::g_TfThreadMgr->SetFocus(fusion::platform::detail::g_TfDocMgr);
-				}
-				fusion::platform::NotifyTextServiceSelectionChanged();
-				fusion::platform::NotifyTextServiceLayoutChanged();
-			}
-		});
+		// 渲染线程要在窗口可见且子窗口就绪之后再起：swapchain 绑定的客户区尺寸才稳定。
+		state.renderThread = std::thread(detail::RenderThreadMain);
 
 		MSG msg{};
 		while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg);
 		}
-		if (SUCCEEDED(coInitHr)) {
-			CoUninitialize();
+
+		state.quitRequested.store(true, std::memory_order_release);
+		state.wake.Notify();
+		if (state.renderThread.joinable()) {
+			state.renderThread.join();
 		}
 		return static_cast<int>(msg.wParam);
 	}
 
-}
+} // namespace fusion::platform

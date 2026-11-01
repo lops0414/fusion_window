@@ -951,6 +951,16 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			dirty_ = false;
 		}
 
+		// 静态命令列表已经按当前内容重录完成。直接画（RenderCached 的非缓存分支）
+		// 只代表这一帧画了，不代表静态段已经重录；只有录完这一段才能清内容脏标记，
+		// 否则下一次悬停结束复用旧段时，TextInput 的 cacheDirty_ 已被直接画清掉，
+		// SegmentNeedsRebuild 会误判"没变"并重放注入前的旧文字。
+		void AcknowledgeStaticRecording() {
+			dirty_ = false;
+			cacheDirty_ = false;
+			ResetContentChanged();
+		}
+
 		void MarkContentChanged() {
 			contentChanged_ = true;
 			cacheDirty_ = true;
@@ -994,8 +1004,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				lastRebuildReason_ = redrew ? 1 : 0;
 				Render(context);
 				dirty_ = false;
-				cacheDirty_ = false;
-				ResetContentChanged();
+				// 不在这里清 cacheDirty_/contentChanged_：直接画不等于静态段已重录。
+				// 由 RebuildStaticSegment 录完这一段后调用 AcknowledgeStaticRecording()。
 				return redrew;
 			}
 			const bool animationOnly = IsOnlyAnimating();

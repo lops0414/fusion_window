@@ -1,4 +1,4 @@
-# 性能踩坑清单（每一条都真踩过）
+﻿# 性能踩坑清单（每一条都真踩过）
 
 这份文档只记一件事：**怎么让一帧画在 3ms 以内**，以及那些
 "读数很好看、其实每帧都在烧钱"的坑。
@@ -299,3 +299,34 @@ Start-Process 'build\Release\ui_gallery.exe' -PassThru -Wait
 分场景（Release）：静止 0.63–0.85ms（悬停在卡片上也是这个数）、
 滚动 0.86–1.42ms（`Dirty redraws 0 / 37`）、切页 1.5–1.9ms。
 20 秒静止 soak：0 超预算帧。
+
+## 12. 悬停进出时控件内容整块"翻回旧文字"（静态段复用骗过了脏标记）
+
+**症状**：多行输入框灌满文本、点框外失焦后，鼠标移入移出，画面可见明显闪烁。
+`FUSION_UI_TEST_DUMP` 全程 `text=1508 / scrollY=536.021 / anchor=1353 / win=228 /
+content=` **零变化**，`staticDirty` 三条件全 false——几何探针完全看不见问题。
+120fps 逐帧录像（`-draw_mouse 0`）才暴露真相：459 帧里 **353 帧是注入前的旧文字**
+（墨迹 3789）、106 帧是新文字（7065），**24 次来回翻转**，且翻转 bbox 只覆盖文字区
+`28,37,457,175`，边框与相邻控件不动。
+
+**根因**：控件的 `cacheDirty_` / `contentChanged_` 在**直接画**路径里被清掉，
+而直接画 != 静态命令列表已重录。
+
+```text
+注入 text=1508 -> MarkContentChanged() -> cacheDirty_=true
+悬停进入 -> TextInput IsDynamic() -> 宿主走 DrawDynamicControl
+        -> RenderCached() 非缓存分支直接 Render() -> 旧代码在这里清 cacheDirty_
+悬停离开 -> 宿主复用旧 StaticSegment
+        -> SegmentNeedsRebuild() 查 NeedsCacheRefresh() 得到 false
+        -> 重放注入前录制的旧 commandList（旧 text=76 的内容）
+```
+
+**改法**：把"清内容脏标记"从直接画分支挪到**静态段录完之后**。
+`ui/core/ui_component.hpp` 新增 `AcknowledgeStaticRecording()`；
+`ui/core/host.hpp` 的 `RebuildStaticSegment` 录完这一段后对所有 entry 调用它；
+`RenderCached()` 的动态直画分支不再清 `cacheDirty_` / `contentChanged_`。
+滚动条淡入淡出逻辑一行未动（用户明确要求保留该设计）。
+
+**证据**：同一场景修前/修后各录一次，我用独立脚本数帧：
+修前 459 帧、旧内容 353 帧、翻转 24 次；修后 427 帧、旧内容 **0** 帧、翻转 **0** 次、
+墨迹恒定 7065。Release/Debug/gallery 三目标编译零错误。

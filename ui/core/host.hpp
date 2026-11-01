@@ -731,6 +731,14 @@ namespace fusion::ui {
 			if (clipPushed) {
 				context->PopAxisAlignedClip();
 			}
+			// 这一段已按当前内容录完，内容是新的；此时才允许清 cacheDirty_。
+			// 若在动态直画分支里提前清，下一次悬停结束复用旧段时
+			// SegmentNeedsRebuild 会被骗过，重放注入前的旧文字。
+			for (const auto& entry : segment.entries) {
+				if (entry.component) {
+					entry.component->AcknowledgeStaticRecording();
+				}
+			}
 			context->SetTarget(previousTarget.Get());
 			segment.commandList->Close();
 			// 记下这一段的"基准状态"：所属卡片、当时的滚动量、每个控件当时的位置。

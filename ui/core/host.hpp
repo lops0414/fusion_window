@@ -415,7 +415,23 @@ namespace fusion::ui {
 				if (std::holds_alternative<DrawStaticSegment>(task)) {
 					const auto& staticTask = std::get<DrawStaticSegment>(task);
 					if (staticTask.commandList) {
-						context->DrawImage(staticTask.commandList, staticTask.offset, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+						// 滚动平移：改变换矩阵 + 零偏移重放，**不要**给 DrawImage 传偏移量。
+						//
+						// 传偏移量（哪怕插值选 NEAREST）会让 D2D 把命令列表当成"图像"
+						// 处理：走中间表面 + 采样合成，等于每帧把整段光栅化一遍。
+						// 实测同一页同一次滚动：传偏移 1.42ms，改变换 0.86ms（Release），
+						// 差值全在 EndDraw 里，而且从"重建数"上完全看不出来。
+						// 命令本来就在页面坐标系里录的，套一个平移矩阵就是最直白的做法。
+						if (staticTask.offset.x != 0.0f || staticTask.offset.y != 0.0f) {
+							D2D1_MATRIX_3X2_F previous{};
+							context->GetTransform(&previous);
+							context->SetTransform(D2D1::Matrix3x2F::Translation(staticTask.offset.x, staticTask.offset.y) * previous);
+							context->DrawImage(staticTask.commandList);
+							context->SetTransform(previous);
+						}
+						else {
+							context->DrawImage(staticTask.commandList);
+						}
 					}
 					host.lastFrameRenderedComponentCount_ += static_cast<int>(staticTask.componentCount);
 					continue;
@@ -1356,18 +1372,38 @@ namespace fusion::ui {
 			ss.precision(2);
 			// 墙钟与 CPU 时间并排：两者差得多就是被系统抢占了，别拿它当绘制成本。
 			ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
-			// 数字没变就不重排字符串：这行是每帧都要画的，Debug 下 wstringstream 不便宜。
+			// 这行每帧都要画，但它**不需要**每帧都重排：重排 + 建 DWrite 布局
+			// 在 Debug 下要 0.2ms 左右，白扔在诊断自身上。
+			// 规则：计数一变（用户要看的真相）或超预算（要立刻标红）就立刻刷新，
+			// 否则最多 150ms 刷一次，毫秒数看个趋势足够。
 			static std::wstring cachedText;
-			const std::wstring text = ss.str();
-			if (text != cachedText) {
-				cachedText = text;
-			}
+			static int cachedRebuilds = -1;
+			static int cachedRendered = -1;
+			static std::chrono::steady_clock::time_point lastRefresh{};
+			const auto now = std::chrono::steady_clock::now();
 			// 超预算直接换红字：不用翻日志就知道这一帧慢了。
 			const bool overBudget = lastFrameCpuMs_ > kFrameDrawBudgetMs;
+			const bool countersChanged = lastFrameCacheRebuildCount_ != cachedRebuilds
+				|| lastFrameRenderedComponentCount_ != cachedRendered;
+			if (overBudget || countersChanged || cachedText.empty()
+				|| now - lastRefresh > std::chrono::milliseconds(150)) {
+				cachedText = ss.str();
+				cachedRebuilds = lastFrameCacheRebuildCount_;
+				cachedRendered = lastFrameRenderedComponentCount_;
+				lastRefresh = now;
+				diagnosticsLayout_.Reset();
+			}
+			if (!diagnosticsLayout_) {
+				diagnosticsLayout_ = detail::CreateStyledTextLayout(graphics_.dwriteFactory.Get(), captionFormat_.Get(),
+					cachedText, panel.right - panel.left - 20.0f, panel.bottom - panel.top - 2.0f, nullptr);
+			}
 			const D2D1_COLOR_F textColor = overBudget
 				? detail::MakeColor(0.78f, 0.16f, 0.16f, 1.0f)
 				: detail::MakeColor(0.09f, 0.09f, 0.11f, 1.0f);
-			detail::DrawStyledText(context, graphics_.dwriteFactory.Get(), captionFormat_.Get(), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor), cachedText, D2D1::RectF(panel.left + 10.0f, panel.top + 1.0f, panel.right - 10.0f, panel.bottom - 1.0f));
+			ID2D1Brush* textBrush = detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor);
+			if (diagnosticsLayout_) {
+				context->DrawTextLayout(D2D1::Point2F(panel.left + 10.0f, panel.top + 1.0f), diagnosticsLayout_.Get(), textBrush);
+			}
 		}
 
 		// 诊断：设 FUSION_DIRTY_TRACE=<文件路径> 时，每当 (重建数/渲染数) 变化就写一行，
@@ -1926,6 +1962,8 @@ namespace fusion::ui {
 		int lastOverBudgetRebuilds_ = 0;
 		int lastOverBudgetRendered_ = 0;
 		std::function<void(double, int, int, int, double, const std::string&)> drawBudgetViolation_;
+		// 诊断浮层的文本布局缓存：文字没变就不重建（见 RenderCacheDiagnostics）。
+		ComPtr<IDWriteTextLayout> diagnosticsLayout_;
 		// 本帧整段命令列表重录的次数与耗时：这部分开销不体现在"重录数"里，
 		// 但切页时它才是大头。
 		int lastFrameSegmentRebuilds_ = 0;

@@ -23,14 +23,18 @@
   画廊自检已经内置这三段（切页 17 页 + 真实滚轮 8 次，滚轮没生效会直接判失败）。
 - 首帧单独记账（`FirstFrameCpuMs()`）：那是进程里第一次真正执行 D2D 绘制、
   建管线编译着色器，属启动开销。它不计入预算，但**也不许拿它去抵消**后面的超预算帧。
-- 标准出口（Release，客户端 2296×1390、DPI 200%）：静止 ~0.4–0.8ms；
-  滚动/切页峰值 **1.9–2.5ms**；墙钟峰值 2.2–3.2ms（差额就是被抢占的时间）。
+- 标准出口（Release，客户端 2296×1390、DPI 200%）：静止 0.63–0.85ms（悬停在卡片上
+  也是这个数）；滚动 0.86–1.42ms；切页 1.5–1.9ms；自检全程峰值 **1.70–1.93ms**。
+  Debug 版慢 1.5–2 倍，自检峰值 **2.47–2.58ms**。**两个配置都必须 <3ms**，
+  没有"只报 Release"的余地。
+- 滚动平移必须用变换矩阵，**不许**给 `DrawImage(commandList, offset, 插值)` 传偏移量：
+  那会让 D2D 把命令列表当图像处理（中间表面 + 采样合成），实测 1.42ms 对 0.86ms。
 - 画廊自检把"超一帧"当失败条件：`FAIL reason=draw-over-budget frames=N`，
   并打印 `gallery: draw firstMs=… peakMs=… wallPeakMs=… budgetMs=3.00 over=…`。
-  超预算的那一帧还会自报现场：`rebuilds= rendered= segments= segmentMs= phases(anim/layout/engine/diag) ids=`。
-- 结论用 Release 数字；Debug 慢 1.5–2 倍，只作参考，**必须一并披露**，
-  不许只报 Release 装作 Debug 也过。Debug 现状：常见 2.5ms 左右，
-  首次切到某页偶发 3.08ms（超 3%），原因是 Debug 下布局 + EndDraw 没法压。
+  超预算的那一帧还会自报现场：`rebuilds= rendered= segments= segmentMs= phases(anim/layout/engine/diag/endDraw) ids=`。
+  其中 `ids` 带重录原因码：`#2` 缓存脏（悬停/按下/动画）、`#3` 压根没缓存、
+  `#4` 尺寸变了——别小看这三个码，`#3`/`#4` 往往意味着预热白做了。
+- 结论用 Release 数字，Debug 数字一并列；两边都要在预算内。
 - 取证物：诊断浮层截图 `Dirty redraws N / M   draw X.XXms cpu Y.YYms  max Z.ZZms`
   （`cpu` 超预算时文字变红），或自检日志行。
 

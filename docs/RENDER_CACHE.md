@@ -215,18 +215,17 @@ Dirty redraws 0 / 37   draw 1.13ms cpu 0.92ms  max 2.38ms
 > `GetThreadTimes` 别用：它的精度只有一个时钟刻度（这台机器实测 ~15.6ms），
 > 测 1ms 级的帧只会得到 0 或者 15.62。
 
-实测（Release，2296×1390 客户端、DPI 200%，连跑 6 次）：
+实测（Release，2296×1390 客户端、DPI 200%，自检连跑 3 次）：
 
 | 场景 | cpu | 墙钟 |
 |---|---|---|
-| 静止 | 0.4–0.8ms | 0.6–1.0ms |
-| 滚动中 | 1.2–1.6ms | 1.2–2.9ms |
-| 切页（首次/回访） | 1.5–2.5ms | 1.6–3.2ms |
-| 自检全程峰值 | **1.87–2.52ms** | 2.2–3.2ms |
+| 静止（含悬停在卡片上） | 0.63–0.85ms | 0.6–1.0ms |
+| 滚动中 | 0.86–1.42ms | 1.4–2.0ms |
+| 切页（首次/回访） | 1.5–1.9ms | 1.6–2.3ms |
+| 自检全程峰值 | **1.70–1.93ms** | 1.7–2.1ms |
 
-Debug 版慢 1.5–2 倍：常见 2.5ms 左右，首次切到某页偶发 3.08ms，
-拆开是 layout 0.74 + engine 1.47 + EndDraw ~0.7。这条预算以 Release 为准，
-Debug 只作参考且必须一并披露。
+Debug 版慢 1.5–2 倍，自检峰值 **2.47–2.58ms**，同样在预算内。
+两个配置都过，没有"只报 Release"的余地。
 
 ## 八之三、切页为什么也能是 0 次段重录
 
@@ -242,6 +241,41 @@ Debug 只作参考且必须一并披露。
 > 没拷 `recordedBounds` / `recordedScroll`，于是 `SegmentNeedsRebuild()`
 > 以为位置全变了，**每帧重录一次整段**。它同样不计入 `Dirty redraws`，
 > 只有段计时（`lastFrameSegmentMs_`）能抓到。现在整段连元数据一起拷。
+
+## 八之四、滚动平移：别给 `DrawImage` 传偏移量
+
+命令列表是按页面坐标录的，滚动时整段平移重放。**平移必须用变换矩阵**：
+
+```cpp
+context->GetTransform(&previous);
+context->SetTransform(Matrix3x2F::Translation(offset.x, offset.y) * previous);
+context->DrawImage(segment.commandList);          // 对
+context->SetTransform(previous);
+
+context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);  // 错
+```
+
+传偏移量的写法会让 D2D 把命令列表当成"图像"处理——走中间表面 + 采样合成，
+等于每帧把整段光栅化一次。实测同一页、同一次滚动手势：
+
+| 写法 | 每帧 CPU | 说明 |
+|---|---|---|
+| `DrawImage(cmd, offset, NEAREST)` | 1.42ms | 差值全在 `EndDraw` 里 |
+| `DrawImage(cmd, offset)`（默认插值） | 1.42ms | 一样贵 |
+| `SetTransform(平移)` + `DrawImage(cmd)` | **0.86ms** | 与静止帧持平 |
+
+注意这只是"命令已经在缓存里"的两种重放方式的差别，**不是**要不要缓存的问题。
+命令列表缓存是对的，错的是给它套了一个图像的偏移参数。
+
+## 八之五、诊断浮层也要省
+
+浮层每帧都画，但重排字符串 + 建 `IDWriteTextLayout` 在 Debug 下要 0.2ms 左右，
+白扔在诊断自己身上。现在的规则：
+
+- 计数（`Dirty redraws N / M`）一变就立刻刷新——那是用户要看的真相；
+- 超预算立刻刷新并把数字标红；
+- 其余情况最多 150ms 刷一次，毫秒数看趋势足够了；
+- 布局对象缓存复用（`diagnosticsLayout_`），文字没变就不重建。
 
 ## 九、写新控件时的自查
 

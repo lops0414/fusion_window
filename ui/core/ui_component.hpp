@@ -1006,7 +1006,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 			if (NeedsCacheRefresh()) {
 				if (!animationOnly) {
-					lastRebuildReason_ = cacheDirty_ ? 2 : 3;
+					// 3=压根没有缓存 4=尺寸变了（缓存是按尺寸录的）
+					// 2=缓存脏（悬停/按下/动画）
+					lastRebuildReason_ = cacheDirty_ ? 2 : (renderCache_ ? 4 : 3);
 					RebuildRenderCache(context);
 					rebuilt = true;
 				}

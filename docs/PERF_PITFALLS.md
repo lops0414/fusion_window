@@ -1,0 +1,291 @@
+# 性能踩坑清单（每一条都真踩过）
+
+这份文档只记一件事：**怎么让一帧画在 3ms 以内**，以及那些
+"读数很好看、其实每帧都在烧钱"的坑。
+
+先记住这一轮最大的教训：
+
+> `Dirty redraws N / M` 只统计"控件缓存重录"。
+> **命令列表重录、命令重放、D2D 光栅化，全都不在里面。**
+> 所以 `0 / 37` 完全可能是 3.5ms 的一帧。
+
+下面每一条都是按"症状 → 根因 → 改法 → 证据"写的，照着抄不会错。
+
+---
+
+## 1. 复用静态段时只拷 `commandList`
+
+**症状**：静止不动，`Dirty redraws 0 / 37`，可每帧还是 1ms 出头。
+当时连 `segments=` 这个计数都还没有，等于**完全看不出来**；现在会看到
+`segments=` 每帧都是 1 以上——那就是它。
+
+**根因**：`UpdateStaticSegments()` 复用上一帧的段时，只搬了 `commandList`，
+`recordedBounds` / `recordedScroll` 还停在默认值。于是
+`SegmentNeedsRebuild()` 拿"当前坐标"和"零坐标"比，判定位置全变了，
+**每帧都重录一遍整段**。这条开销不计入 `Dirty redraws`，只有
+`lastFrameSegmentMs_`（日志里的 `segmentMs=`）能抓到。
+
+**改法**：整段连元数据一起搬，不要手写字段拷贝：
+
+```cpp
+// 对
+segment = std::move(previousSegments[candidate]);
+// 错：只拷了半条命
+segment.commandList = previousSegments[candidate].commandList;
+```
+
+**顺带**：匹配段不要按下标，按"条目序列（组件指针 + 裁剪归属）"比。
+动静边界一变化下标就错位，按下标比会莫名其妙判成"不匹配"。
+
+---
+
+## 2. 隐藏控件时无条件 `MarkContentChanged()`
+
+**症状**：预热明明跑过了，第一次切到某页还是要重录 8–10 个控件
+（`ids=...#3` 或 `#4`），Release 3.1–3.2ms、Debug 3.5ms。
+
+**根因**：`OnVisiblePropertyChanged()` 里无条件 `MarkContentChanged()`。
+隐藏一次 → 整页缓存作废 → 预热完全白做（预热就是靠"每页先画一遍"）。
+
+**改法**：只有真的需要重置时才作废：
+
+```cpp
+if (!visible_) {
+    const bool needsReset = hovered_ || pressed_ || focused_
+        || hoverAnimation_.Value() > 1e-3f
+        || pressAnimation_.Value() > 1e-3f
+        || focusAnimation_.Value() > 1e-3f;
+    if (!needsReset) {
+        return;                      // 没交互状态，缓存原样留着
+    }
+    ...重置状态...
+    MarkContentChanged();            // 状态变了，缓存里的样子不再对
+    return;
+}
+MarkDirty();                          // 重新显示：内容没变，只标脏
+```
+
+**验证**：悬停一个按钮 → 切页 → 切回来，按钮不能残留悬停态
+（见 `artifacts/pic/hover_after_switch.png`）。
+
+---
+
+## 3. 给 `DrawImage` 传偏移量来做滚动平移
+
+**症状**：滚动时每帧 1.4–1.5ms 涨到 3.0ms 以上；`rebuilds=0`、`segments=0`、
+内容与上一帧完全一样，而日志里 `endDraw=2.0~2.6ms`。
+
+**根因**：`DrawImage(commandList, offset, 插值模式)` 会让 D2D 把命令列表
+当成**图像**处理——走中间表面 + 采样合成，等于每帧把整段光栅化一次。
+插值选 `NEAREST_NEIGHBOR` 也一样贵，不是插值的问题。
+
+**改法**：平移用变换矩阵，命令列表自身零偏移：
+
+```cpp
+// 对：命令按页面坐标录的，套个平移矩阵就是最直白的做法
+D2D1_MATRIX_3X2_F previous{};
+context->GetTransform(&previous);
+context->SetTransform(D2D1::Matrix3x2F::Translation(offset.x, offset.y) * previous);
+context->DrawImage(segment.commandList);
+context->SetTransform(previous);
+
+// 错：会被当成图像
+context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+```
+
+**证据**（Release，同一页、同一次滚动手势）：
+
+| 写法 | 每帧 CPU |
+|---|---|
+| `DrawImage(cmd, offset, NEAREST)` | 1.42ms |
+| `DrawImage(cmd, offset)`（默认插值） | 1.42ms |
+| `SetTransform(平移)` + `DrawImage(cmd)` | **0.86ms** |
+
+改完滚动帧和静止帧持平，`artifacts/pic/budget_final_scroll.png`。
+
+---
+
+## 4. 用 `GetThreadTimes` 量 1ms 级的帧
+
+**症状**：`cpuMs` 永远是 0 或者 15.62 这种整齐得可疑的数字。
+
+**根因**：线程/进程 CPU 时间只按时钟刻度更新，这台机器一个刻度约 15.6ms。
+测 1ms 级的帧根本不够用。
+
+**改法**：`QueryThreadCycleTime()` 取周期数，`QueryPerformanceCounter()`
+标定一次"每毫秒多少周期"：
+
+```cpp
+static const double cyclesPerMs = [] {
+    // 忙等约 4ms 标定一次，整个进程只做一次
+    ...
+    return static_cast<double>(endCycles - startCycles) / elapsedMs;
+}();
+```
+
+它只累计"线程真正在跑"的周期，天然把被系统抢占的时间排除在外——
+这正是我们要的口径。
+
+**另一条**：墙钟同时记录并显示（`draw` 是墙钟、`cpu` 是 CPU 时间）。
+实测抓到过"重建 0、段重录 0、内容与上一帧一样却 3.15ms"的墙钟帧，
+那就是抢占，不是绘制成本。两个数都摆出来，谁也不藏。
+
+---
+
+## 5. 只按阶段计时，忘了 `EndDraw` 才是干活的地方
+
+**症状**：阶段加起来只有 0.8ms，总耗时却是 3.4ms，看着像系统抢占。
+
+**根因**：D2D 是延迟执行的。`Render()` 里只是把命令排进批次，
+真正的光栅化大多发生在 `EndDraw()`。所以"阶段耗时"必须包含 `EndDraw`。
+
+**改法**：`EndDraw` 前后各取一次线程 CPU 时间，作为 `phases.endDraw` 单列。
+
+**怎么读这些数**：
+
+| 哪个字段大 | 说明什么 |
+|---|---|
+| `endDraw` | D2D 在执行批次：画得太多，或者把命令列表当图像用了（见第 3 条） |
+| `engine` | 控件缓存重录 / 动态控件渲染 |
+| `segments` + `segmentMs` | 静态段在重录（见第 1 条、第 6 条） |
+| `layout` | 重新布局 + 重建命中索引 |
+| `diag` | 诊断浮层自己花的钱（见第 7 条） |
+
+---
+
+## 6. 换页时整页重录（`archivedSegments_` 的意义）
+
+**症状**：切页帧 `segments=3~4`、`segmentMs≈1ms`，页面上 30 个控件
+重录一遍就是 2–3ms。
+
+**根因**：换页后可见集合变了，段的"条目序列"也变了，于是每切一次就
+`CreateCommandList` 重录一遍。同样不计入 `Dirty redraws`。
+
+**改法**：这一帧没用上的整段转存进 `archivedSegments_`，切回来时按
+"条目序列完全相同"取回，**仍然要过一遍 `SegmentNeedsRebuild()` 校验**
+（内容变过就重录）。上限 64 段，够 17 页来回切。
+
+---
+
+## 7. 诊断浮层自己也要省
+
+**症状**：`diag=0.2~0.4ms`，每帧白扔。
+
+**根因**：每帧重排字符串 + 建 `IDWriteTextLayout`，Debug 下尤其贵。
+
+**改法**：
+- 计数一变立刻刷新（那是用户要看的真相），超预算立刻刷新并标红；
+- 其余情况最多 150ms 刷一次，毫秒数看趋势足够了；
+- `IDWriteTextLayout` 缓存复用（`diagnosticsLayout_`）。
+
+---
+
+## 8. 每帧重建裁剪归属 / 其他"每帧都跑一遍"的活
+
+**症状**：Debug 静止帧也要 1.4ms。
+
+**根因**：`RefreshComponentClipOwners()` 每帧对 37 个组件各做一次
+`dynamic_cast` + 一次哈希插入；诊断还每帧重建 `wstringstream`。
+
+**改法**：加 `NeedsRenderOrderRefresh()` 门控，只在可见集合/父级/弹层变化时刷。
+记住一条：**凡是"每帧都跑"的循环，都要问自己凭什么是每帧。**
+
+---
+
+## 9. 指标会骗人：三个码要会用
+
+超预算日志里的 `ids=` 带重录原因码：
+
+| 码 | 含义 | 通常意味着 |
+|---|---|---|
+| `#2` | 缓存脏（悬停/按下/动画） | 正常，交互导致 |
+| `#3` | 压根没有缓存 | 预热没覆盖到，或控件不支持缓存渲染 |
+| `#4` | 尺寸变了 | 缓存按尺寸录的，布局在反复改宽度（顺带查布局是否幂等） |
+
+看到 `#3`/`#4` 成片出现，基本就是"预热白做"或"布局不幂等"。
+
+---
+
+## 10. 在渲染线程/输入回调里同步写日志
+
+**症状**：某个**打开日志**的版本比关日志慢一截；滚动时偶尔卡一下；
+输入延迟肉眼可见。
+
+**根因**：这些调用点大多每帧都跑（脏区追踪、滚动状态转储、IME 日志），
+`std::ofstream` / `fopen_s + fwrite` / `std::cout <<` 都是同步 I/O，
+一次落盘就是几十微秒到几毫秒，直接把 3ms 预算吃掉。
+
+**改法**：控制台走 `utils::console(...)`（无锁栈 + 后台写线程，调用线程只入队）；
+写文件先拿流再入队：
+
+```cpp
+// 没设环境变量就返回 nullptr：调用方直接返回，零开销、不碰文件系统
+std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+if (!stream) {
+    return;
+}
+utils::console(*stream, "{}", line);
+```
+
+**注意**：异步写线程会丢尾巴——进程被硬杀（`Stop-Process -Force`）时，
+队列里没写出去的几条就没了。看日志前先让它**优雅退出**（`CloseMainWindow()`）。
+
+**规则原文**见 [AGENTS.md](../AGENTS.md) 的 R16，含一条可直接跑的自查命令。
+
+---
+
+## 11. 已知未解现象：失焦会话里的零星 3.3–3.6ms
+
+**现象**：有一次手动会话（`git` 里 `focus=false`，窗口始终没拿到焦点）
+出现 2 帧 3.33ms / 3.60ms，特征是：
+
+```
+frame=… rebuilds=0 rendered=37 segments=0 segmentMs=0.05
+phases(anim=0.10 layout=0.00 engine=1.16 diag=0.24 endDraw=2.04)
+```
+
+零重录、零段重录、内容与前一帧完全相同，成本全在 `endDraw` 里。
+之后 20 秒静止 soak、十几个交互 soak（滚动 + 切页 + 控件点击）都没能复现。
+
+**当前判断**：跟窗口激活状态切换（DXGI 呈现路径变化、表面重建）有关，
+与我们画的什么无关。**没有当成已修好**，先记在这里；以后再遇到同样的
+指纹（`rebuilds=0 segments=0` 而 `endDraw` 很大），先查这一条，
+别又从头猜一遍。
+
+---
+
+## 定位流程（照这个顺序走，别乱试）
+
+1. 跑自检，看有没有 `draw over budget` 行；没有就看 `peakMs=` 离 3.00 还有多少。
+2. 有超预算帧，先读 `phases` 四个数和 `endDraw`：
+   - `endDraw` 大 → 第 3 条（命令列表当图像）或单纯画得太多；
+   - `engine` 大 → 第 1/2/6 条（重录）；看 `ids=` 的原因码；
+   - `layout` 大 → 布局在反复跑，查第 8 条与"布局幂等"；
+   - `diag` 大 → 第 7 条。
+3. `rebuilds=0 && segments=0 && endDraw` 大 → 先把墙钟和 CPU 时间对比，
+   差得多就是抢占；差不多就落到第 11 条，别硬猜。
+4. 改完必须三种场景都跑：静止 / 滚动 / 切页。自检已经内置
+   （17 页切页 + 8 次真实滚轮，滚轮没生效会直接判 `scroll-not-swept`）。
+
+## 复现命令
+
+```powershell
+# 画廊自检（切页 + 滚轮 + 控件点击，超一帧即失败）
+$env:FUSION_GALLERY_SELFTEST = '1'
+$env:FUSION_GALLERY_LOG = "$PWD\artifacts\log\gallery.txt"
+Start-Process 'build\Release\ui_gallery.exe' -PassThru -Wait
+```
+
+看浮层：`Dirty redraws N / M   draw 墙钟ms cpu CPU ms  max 会话峰值`，
+`cpu` 超预算时文字变红。
+
+## 当前出口数字
+
+| 配置 | 自检 firstMs | 峰值 cpu | 墙钟峰值 | 超预算帧 |
+|---|---|---|---|---|
+| Release | 1.42 | **1.76** | 1.79 | 0 |
+| Debug | 1.62 | **2.30** | 2.30 | 0 |
+
+分场景（Release）：静止 0.63–0.85ms（悬停在卡片上也是这个数）、
+滚动 0.86–1.42ms（`Dirty redraws 0 / 37`）、切页 1.5–1.9ms。
+20 秒静止 soak：0 超预算帧。

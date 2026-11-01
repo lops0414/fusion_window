@@ -1,15 +1,21 @@
-# 渲染缓存与 Dirty redraws
+﻿# 渲染缓存与 Dirty redraws
 
-Debug 构建右上角那块浮层显示的就是本文说的东西：
+右上角那块浮层显示的就是本文说的东西：
 
 ```
-Dirty redraws 3 / 37
+Dirty redraws 3 / 37   draw 0.80ms cpu 0.63ms  max 1.79ms
             ↑   ↑
             │   └─ 本帧一共画了多少个控件（静态段里的一整段按控件个数计）
             └───── 本帧真正重录了缓存的控件个数
 ```
 
-它**只是计数器**，不打日志、不进 Release。要看是谁在重绘，见第六节。
+> ⚠️ **它只统计"控件缓存重录"。** 命令列表重录、命令重放、D2D 光栅化
+> 都不在这个数里。所以 `0 / 37` 完全可能是 3.5ms 的一帧。
+> 遇到"读数很干净但帧很慢"，直接看
+> [PERF_PITFALLS.md](PERF_PITFALLS.md)，那里按症状列了十一条坑和定位流程。
+
+浮层 Release 也显示（要贴每帧耗时的证据），每个数字的含义见第八节之二。
+`FUSION_DIRTY_TRACE` 那份逐帧日志才是 Debug 专用的，见第八节。
 
 ## 一、两种绘制路径
 
@@ -125,7 +131,11 @@ context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_
 - `Visible()` = `visible_ && !ownerHidden_`，两个维度分开。
 - `UiHost::SetSceneComponentVisible(id, visible)` 走的就是 `ownerHidden`，
   并顺手把布局/渲染顺序/命中索引标脏。
-- **显隐不置 `cacheDirty_`**：重新显示时只要 `bounds` 没变，缓存直接重放。
+- **重新显示不置 `cacheDirty_`**：只要 `bounds` 没变，缓存直接重放。
+- **隐藏也不该无条件置脏**：只有控件真的处在悬停/按下/聚焦状态（或动画未归零）
+  才需要重置交互状态并重录；没交互过的控件被隐藏时，缓存原样留着。
+  这一条早期写成无条件 `MarkContentChanged()`，结果每页被隐藏一次就把整页
+  缓存作废、预热全白做——详见 [PERF_PITFALLS.md](PERF_PITFALLS.md) 第 2 条。
 
 画廊那 17 个页面就是这么做的：每页内容只构建一次，切页只切显隐。
 
@@ -147,6 +157,10 @@ virtual void FinishWarmup();          // 恢复成用户该看到的那个界面
 换来之后**每次切页都是 0 次重录**。
 
 画廊的实现就是 `ShowPage(0..16)` 各走一遍再 `ShowPage(0)` 收尾。
+
+> 预热能成立的前提是「隐藏不作废缓存」（见上一节）。这个前提被破坏过一次，
+> 表现就是"预热明明跑了，首次切页还是重录 8–10 个控件"。
+> 看到成片的 `#3`/`#4` 原因码先查这里。
 
 ## 七、布局必须幂等
 

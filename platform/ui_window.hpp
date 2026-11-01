@@ -873,6 +873,9 @@ namespace fusion::platform {
 					DispatchCommand(state, command);
 				}
 				if (state.quitRequested.load(std::memory_order_relaxed)) {
+					if (std::ostream* stream = LifecycleProbeStream()) {
+						utils::console(*stream, "render quit at loop top\n");
+					}
 					break;
 				}
 				if (state.resizePending.exchange(false, std::memory_order_relaxed)) {
@@ -900,6 +903,9 @@ namespace fusion::platform {
 				// 设置并 Notify，Capture() 会把这个通知当成“旧序号”，随后
 				// HybridWait 用 INFINITE 永久等下去。Capture 后再查一次。
 				if (state.quitRequested.load(std::memory_order_acquire)) {
+					if (std::ostream* stream = LifecycleProbeStream()) {
+						utils::console(*stream, "render quit after capture\n");
+					}
 					break;
 				}
 				const bool waitAnimating = (state.host && state.host->NeedsContinuousRedraw())
@@ -908,14 +914,23 @@ namespace fusion::platform {
 			}
 
 			if (std::ostream* stream = LifecycleProbeStream()) {
-				utils::console(*stream, "render exit\n");
+				utils::console(*stream, "render shutdown enter\n");
 			}
 			if (state.hooks.onShutdown) {
 				state.hooks.onShutdown();
 			}
+			if (std::ostream* stream = LifecycleProbeStream()) {
+				utils::console(*stream, "render shutdown after hook\n");
+			}
 			state.publicHost.store(nullptr, std::memory_order_release);
 			state.host.reset();
+			if (std::ostream* stream = LifecycleProbeStream()) {
+				utils::console(*stream, "render shutdown after host reset\n");
+			}
 			state.running.store(false, std::memory_order_release);
+			if (std::ostream* stream = LifecycleProbeStream()) {
+				utils::console(*stream, "render shutdown leave\n");
+			}
 		}
 
 		inline bool ShouldForwardToHost(UINT msg);
@@ -1151,6 +1166,11 @@ namespace fusion::platform {
 				// Present 就是对着已释放的 HWND/交换链写，实测直接 0xC0000005。
 				UiWindowLoop::Instance().Quit();
 				state.wake.Notify();
+				// 先把 WM_QUIT 放进线程队列，再 join：join 正常返回后，
+				// DispatchMessage 结束即可退出消息循环，不再依赖 join 之后
+				// 的语句。注意 PostQuitMessage 不切换线程，若 join 真死锁，
+				// UI 线程仍然回不到 GetMessage；下面的探针用于定位这种情形。
+				PostQuitMessage(0);
 				if (std::ostream* stream = LifecycleProbeStream()) {
 					utils::console(*stream, "platform destroy before join\n");
 				}
@@ -1161,7 +1181,6 @@ namespace fusion::platform {
 				if (std::ostream* stream = LifecycleProbeStream()) {
 					utils::console(*stream, "platform destroy after join\n");
 				}
-				PostQuitMessage(0);
 				return 0;
 			default:
 				break;

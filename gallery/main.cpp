@@ -1,4 +1,4 @@
-﻿// 控件画廊入口：把组件库挂到可复用的窗口层上。
+// 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动
 //   gallery/gallery_scene.hpp 场景（自绘侧栏 + 真实控件内容区，17 页）
@@ -24,6 +24,33 @@
 #include "utils/console.hpp"
 
 namespace {
+
+	// 自检是被动启动的：进程既没有前台权限、也没接收过用户的输入事件，
+	// SetForegroundWindow 会**静默失败**（返回 FALSE 或干脆返回 TRUE 但没生效），
+	// 于是 GetFocus() 拿不到、TSF 不接管、后续注入的按键全部落空——这正是
+	// 自检报 keys-not-dispatched / fg=false 的直接原因。
+	// 兜底办法：先 AttachThreadInput 借前台线程的输入状态，再抢一次，然后分离。
+	bool ForceForeground(HWND hwnd) {
+		if (GetForegroundWindow() == hwnd) {
+			SetFocus(hwnd);
+			return GetFocus() == hwnd;
+		}
+		const DWORD selfThread = GetCurrentThreadId();
+		DWORD foregroundThread = 0;
+		if (HWND foreground = GetForegroundWindow()) {
+			foregroundThread = GetWindowThreadProcessId(foreground, nullptr);
+		}
+		const bool attached = foregroundThread != 0 && foregroundThread != selfThread
+			&& AttachThreadInput(selfThread, foregroundThread, TRUE) != FALSE;
+		SetForegroundWindow(hwnd);
+		SetActiveWindow(hwnd);
+		SetFocus(hwnd);
+		const bool ok = GetForegroundWindow() == hwnd && GetFocus() == hwnd;
+		if (attached) {
+			AttachThreadInput(selfThread, foregroundThread, FALSE);
+		}
+		return ok;
+	}
 
 	void AttachOrCreateConsole() {
 		if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -122,9 +149,10 @@ int main() {
 		if (g_selftest.enabled) {
 			// 自检是被动启动的，窗口默认没有键盘焦点；没有焦点就不会触发 WM_SETFOCUS，
 			// TSF 也就不会接管本窗口。这里主动要一次焦点，让自检覆盖真实使用路径。
-			SetForegroundWindow(hwnd);
-			SetActiveWindow(hwnd);
-			SetFocus(hwnd);
+			// 抢不到前台就直接判失败，别再往下跑出一堆误导性的 keys=false。
+			if (!ForceForeground(hwnd)) {
+				log("gallery: selftest FAIL reason=cannot-take-foreground\n");
+			}
 		}
 		log("gallery: window ready selftest={} client={}x{} dpi={} focus={}\n",
 			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd), GetFocus() == hwnd);
@@ -305,13 +333,27 @@ int main() {
 		// 表现是输入框里打字正常、光标却怎么按都不动（WM_CHAR 走的是另一条路）。
 		// 用 SendMessage 走真实的窗口过程，Tab 切焦点是最干净的观测点：
 		// 不碰 IME，也不要求输入框里有字。
+		// 自检必须等渲染线程真的处理完按键命令。
+		// SendMessageW 只是把 FrameCommand 塞进队列就返回；DispatchCommand 在渲染线程上
+		// 才调用 HandleKeyDown。原来这里发完立刻同步读焦点，读到的是"还没处理"的旧值——
+		// 于是 17 页全报 keys-not-dispatched，实际上按键早就到了。
+		const auto waitFor = [](auto&& predicate, int timeoutMs) {
+			const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(timeoutMs);
+			while (GetTickCount64() < deadline) {
+				if (predicate()) {
+					return true;
+				}
+				Sleep(1);
+			}
+			return predicate();
+		};
 		auto* focusBeforeKey = gallery->FocusedComponent();
 		// WM_KEYDOWN 的 lParam 有结构：低 16 位重复次数=1，16-23 位扫描码。
-		// 传 0 等于"重复 0 次、扫描码 0"，平台翻译时会被丢弃（keys-not-dispatched 的根因）。
+		// 传 0 等于"重复 0 次、扫描码 0"，平台翻译时会被丢弃。
 		const LPARAM keyLParam = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_TAB, MAPVK_VK_TO_VSC)) << 16);
 		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, keyLParam);
 		SendMessageW(hwnd, WM_KEYUP, VK_TAB, keyLParam | 0xC0000000);
-		const bool tabHit = gallery->FocusedComponent() != focusBeforeKey;
+		const bool tabHit = waitFor([&] { return gallery->FocusedComponent() != focusBeforeKey; }, 300);
 		bool caretChecked = false;
 		bool caretHit = true;
 		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->FocusedComponent())) {
@@ -319,6 +361,7 @@ int main() {
 			for (const wchar_t ch : std::wstring_view{ L"abc" }) {
 				SendMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
 			}
+			waitFor([&] { return textInput->TextCaret() != caretBefore; }, 300);
 			const size_t caretTyped = textInput->TextCaret();
 			// 字符没进来（输入法把 WM_CHAR 吞了之类）就跳过这条断言，只留观测值，
 			// 别把环境差异伪装成产品缺陷。
@@ -326,6 +369,7 @@ int main() {
 				caretChecked = true;
 				SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
 				SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
+				waitFor([&] { return textInput->TextCaret() + 2 == caretTyped; }, 300);
 				caretHit = textInput->TextCaret() + 2 == caretTyped;
 			}
 		}

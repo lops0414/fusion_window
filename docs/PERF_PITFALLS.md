@@ -441,3 +441,70 @@ static bool IsDrawTimeDynamic(const UIComponent& component) {
 **通用教训**：凡是"能不能缓存"这类**结构性**属性，必须由 `SupportsCachedRendering()`
 这类稳定能力位决定；`IsDynamic()` 是会随时间翻转的运行态，把它当分组依据，
 就会在状态翻转的那一帧产生错位。这条对以后新增的任何自绘控件都适用。
+
+## 第十四条：自检自己出错——"按键没派发"其实是两个自检缺陷
+
+**症状**：画廊自检 17 页全部 `FAIL reason=keys-not-dispatched tab=false caret=true`，
+`page=` 行里 `fg=false keys=false`，`failures=34/35`；Release 与 Debug 一致，
+回退到修前提交也照样失败（排除"最近改动引入"）。
+
+**根因一：进程拿不到前台，`SetForegroundWindow` 静默失败。**
+自检是被 PowerShell `Start-Process` 被动拉起的，进程既没有前台权限、也没接收过
+用户输入事件，`SetForegroundWindow` 会失败而且不报错。窗口没焦点 → 不触发
+`WM_SETFOCUS` → TSF 不接管 → 注入的按键落空。
+
+```cpp
+// 借前台线程的输入状态，抢一次，再分离
+DWORD foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+AttachThreadInput(selfThread, foregroundThread, TRUE);
+SetForegroundWindow(hwnd); SetActiveWindow(hwnd); SetFocus(hwnd);
+AttachThreadInput(selfThread, foregroundThread, FALSE);
+```
+
+抢不到就直接记 `FAIL reason=cannot-take-foreground` 并停，别让后面几十条断言
+在错误前提下跑出一堆误导性结论。修完 `fg`/`focus`/`imeFocus` 全变 true，
+失败数从 35 降到 17——说明另外一半失败也是它引起的。
+
+**根因二（剩下那 17 条）：自检同步读状态，撞上渲染线程异步派发。**
+
+```cpp
+SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, lParam);   // 只是把 FrameCommand 入队
+gallery->FocusedComponent();                       // 渲染线程还没处理，读到旧值
+```
+
+`DispatchCommand` 在**渲染线程**上才调用 `HandleKeyDown`，而 `SendMessageW`
+把命令塞进队列就返回。自检紧接着读焦点，必然读到"还没处理"的状态。这不是产品
+缺陷，是测试的竞态。
+
+改法：发完按键轮询目标状态直到变化或超时，而不是立刻断言。
+
+```cpp
+const auto waitFor = [](auto&& pred, int timeoutMs) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    while (GetTickCount64() < deadline) { if (pred()) return true; Sleep(1); }
+    return pred();
+};
+SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, lParam);
+const bool tabHit = waitFor([&]{ return gallery->FocusedComponent() != before; }, 300);
+```
+
+`WM_CHAR` 打字符、`VK_LEFT` 移光标同样要等（它们也走 `HandleWin32Message` 队列）。
+
+**证据（修后，本机 3072×1920 / DPI 200%）**：
+
+| 配置 | 运行 | firstMs | peakMs | wallPeakMs | over | 结果 |
+|---|---|---|---|---|---|---|
+| Release | 1 | 0.79 | 2.40 | 2.41 | 0 | PASS，17 页 0 失败 |
+| Release | 2 | 0.75 | 2.31 | 2.45 | 0 | PASS |
+| Release | 3 | 0.70 | 1.63 | 1.67 | 0 | PASS |
+| Debug | 1 | 2.06 | 2.98 | 2.87 | 0 | PASS |
+| Debug | 2 | 1.59 | 2.36 | 2.35 | 0 | PASS |
+| Debug | 3 | 1.74 | 2.82 | 2.62 | 0 | PASS |
+
+页覆盖 0–16 全 17 页，`navItems=17`，`failures=0`。
+
+**通用教训**：自检失败先怀疑自检。三条判别信号——
+① 回退到"已知好"的提交仍然失败 → 环境或自检问题；
+② 失败项里混着 `fg=false` 这类环境观测量 → 先把环境修对再看产品；
+③ 往入队式异步架构里注入输入后**立刻**读状态 → 一定是竞态，
+   要么等状态变化，要么等服务端回执，不能拿"读到的旧值"当结论。

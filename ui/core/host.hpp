@@ -507,6 +507,14 @@ namespace fusion::ui {
 			float recordedScroll = 0.0f;
 		};
 
+		// 一个控件只有在"允许缓存"且"当前不是动态"时才能被扫进静态命令列表。
+		// SupportsCachedRendering()==false 的控件（进度条等）自报不可缓存，但它的
+		// IsDynamic() 会在动画停/启的一瞬间翻成 false —— 那一刻它会被录进静态段，
+		// 之后几帧重放的是那一帧的旧值，表现为扇区内容闪一下。
+		static bool IsDrawTimeDynamic(const UIComponent& component) {
+			return component.IsDynamic() || !component.SupportsCachedRendering();
+		}
+
 		static Generator<DrawTask> GenerateDrawTasks(
 			std::vector<UIComponent*> sortedSnapshot,
 			std::vector<StaticSegment> staticSegmentsSnapshot,
@@ -523,14 +531,14 @@ namespace fusion::ui {
 					++index;
 					continue;
 				}
-				if (component->IsDynamic()) {
+				if (IsDrawTimeDynamic(*component)) {
 					co_yield DrawDynamicControl{ RenderEntry{ component, clipOwnerFor(component) } };
 					++index;
 					continue;
 				}
 
 				const size_t segmentStart = index;
-				while (index < sortedSnapshot.size() && sortedSnapshot[index] && !sortedSnapshot[index]->IsDynamic()) {
+				while (index < sortedSnapshot.size() && sortedSnapshot[index] && !IsDrawTimeDynamic(*sortedSnapshot[index])) {
 					++index;
 				}
 				const size_t segmentCount = index - segmentStart;
@@ -791,13 +799,13 @@ namespace fusion::ui {
 					++index;
 					continue;
 				}
-				if (component->IsDynamic()) {
+				if (IsDrawTimeDynamic(*component)) {
 					++index;
 					continue;
 				}
 
 				StaticSegment segment;
-				while (index < host.sortedComponents_.size() && host.sortedComponents_[index] && !host.sortedComponents_[index]->IsDynamic()) {
+				while (index < host.sortedComponents_.size() && host.sortedComponents_[index] && !IsDrawTimeDynamic(*host.sortedComponents_[index])) {
 					auto* staticComponent = host.sortedComponents_[index];
 					segment.entries.push_back(RenderEntry{ staticComponent, ClipOwnerForComponent(staticComponent) });
 					++index;

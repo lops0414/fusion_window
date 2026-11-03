@@ -1,4 +1,4 @@
-﻿#include <atomic>
+#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -1342,19 +1342,28 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			int newWidth = params->rgrc[0].right - params->rgrc[0].left;
 			int newHeight = params->rgrc[0].bottom - params->rgrc[0].top;
 
-			// 层：原来 push(CmdResize) + g_ResizeDoneEvent 阻塞等待；现在只投给层命令
-			// 队列，ResizeBuffers/Present 由 platform/ui_window.hpp 的渲染线程做。
+			// 层：ResizeBuffers/Present 由 platform/ui_window.hpp 的渲染线程做，
+			// 但必须像基线那样等它把新尺寸的第一帧 Present 完成再返回，否则
+			// 窗口已经变大、新帧还没上屏，中间会露出重定向表面 = 缩放闪烁。
 			static int s_lastWidth = 0, s_lastHeight = 0;
 			if (newWidth > 0 && newHeight > 0 && (newWidth != s_lastWidth || newHeight != s_lastHeight)) {
 				s_lastWidth = newWidth;
 				s_lastHeight = newHeight;
 
 				PushTitleBarInfoToGPU(hwnd);
+				// 防闪靠"新表面画完才 Commit"（ResizeSwapChain → BuildLayers(state,false)）。
+				// 这里只等到**至多一帧**：既保证常见情况下新帧已上屏，又不会像基线那样
+				// 用 1500ms 超时把 ResizeBuffers + 重建表面的成本整段压到 UI 线程上
+				// （那正是"拖动时偶尔卡一下"的来源）。
+				const LONG resizeSignal = uiwin::UiWindowLoop::Instance().CaptureResizeSignal();
 				uiwin::FrameCommand resizeCommand;
 				resizeCommand.kind = uiwin::FrameCommand::Kind::Resize;
 				resizeCommand.width = newWidth;
 				resizeCommand.height = newHeight;
 				uiwin::UiWindowLoop::Instance().PostCommand(std::move(resizeCommand));
+				if (uiwin::UiWindowLoop::Instance().Running()) {
+					uiwin::UiWindowLoop::Instance().WaitResizeDone(resizeSignal, 16);
+				}
 			}
 
 			result = 0;

@@ -1088,9 +1088,10 @@ namespace fusion::ui {
 
 		void UpdateAnimationProgress(float normalizedProgress) {
 			progressAnimation_.ObserveValue((std::clamp)(normalizedProgress, 0.0f, 1.0f));
-			if (progressBar_) {
-				progressBar_->MarkDirty();
-			}
+			// 进度条是 SupportsCachedRendering()=false 的动态组件，它每帧都在动态层
+			// 重画，IsDynamic() 自己会保证动画期间要帧。这里再 MarkDirty() 会把
+			// "静态段重建"也拉起来：动画 60Hz 每 tick 重建一次，鼠标移动又叠加
+			// 一次悬停重建，重建窗口内静态层被清空重录，表现为进度条那块闪烁。
 			dynamicDirty_ = true;
 		}
 

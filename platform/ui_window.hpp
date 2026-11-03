@@ -169,6 +169,10 @@ namespace fusion::platform {
 		void RequestRedraw();
 		void Quit();
 		[[nodiscard]] bool Running() const;
+		// resize 上屏信号：Capture 拿序号 → 投 Resize 命令 → WaitResizeDone(序号)。
+		// 与基线 g_ResizeDoneEvent 同语义：UI 线程阻塞到新尺寸的第一帧 Present 完成。
+		[[nodiscard]] LONG CaptureResizeSignal() const;
+		bool WaitResizeDone(LONG expected, DWORD timeoutMs);
 	};
 
 	// 阻塞式跑消息循环，退出码原样返回。
@@ -220,6 +224,9 @@ namespace fusion::platform {
 			// 跨线程邮箱
 			fusion::core::PmrRecyclingSPSCQueue<FrameCommand> commands;
 			fusion::core::FutexEvent wake;
+			// 一次 resize 真的"上屏"之后才通知：UI 线程阻塞等它，
+			// 避免窗口已经变大、新帧还没 Present 之间露出重定向表面（缩放闪烁）。
+			fusion::core::FutexEvent resizeDone;
 			std::atomic<bool> quitRequested{ false };
 			std::atomic<bool> redrawRequested{ false };
 			std::atomic<bool> resizePending{ false };
@@ -429,7 +436,10 @@ namespace fusion::platform {
 		}
 
 		// 建层：交换链层是底，其余依次用 DComp visual 叠上去。
-		inline bool BuildLayers(WindowState& state) {
+		// commitVisuals=false 用于 resize：新建的 DComp surface 是空的，此时提交
+		// 会让 DWM 先合成一张空表面（黑/透明）——每拖一格闪一次就是这个。必须
+		// 等 RenderFrame 画完、Present 之后再统一提交（RenderFrame 末尾的 Commit）。
+		inline bool BuildLayers(WindowState& state, bool commitVisuals = true) {
 			// 第一次进来时按 config.layers 铺开运行时层表；之后（resize）只重建表面，
 			// 不能重复 push，否则每次缩放都会多出一层。
 			if (state.layers.empty()) {
@@ -505,7 +515,7 @@ namespace fusion::platform {
 				}
 				previous = layer.visual;
 			}
-			if (state.dcompDevice) {
+			if (commitVisuals && state.dcompDevice) {
 				state.dcompDevice->Commit();
 			}
 			return true;
@@ -523,7 +533,9 @@ namespace fusion::platform {
 			if (SUCCEEDED(state.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
 			}
-			(void)BuildLayers(state);
+			// 不在这里提交：新表面还是空的，提交出去就是一帧黑。
+			// 让随后的 RenderFrame 画完再提交（它末尾本来就有 Commit）。
+			(void)BuildLayers(state, false);
 		}
 
 		// 当前线程累计 CPU 时间（毫秒）。用 QueryThreadCycleTime：分辨率高，
@@ -878,7 +890,11 @@ namespace fusion::platform {
 					}
 					break;
 				}
-				if (state.resizePending.exchange(false, std::memory_order_relaxed)) {
+				// 注意：exchange 之后再读 resizePending 一定是 false，所以必须把
+				// "这一轮刚做过 resize" 单独记下来喂给 shouldDraw —— 否则交换链
+				// ResizeBuffers 了却不画不 Present，窗口露出重定向表面就是缩放闪烁。
+				const bool resizedThisPass = state.resizePending.exchange(false, std::memory_order_relaxed);
+				if (resizedThisPass) {
 					ResizeSwapChain(state);
 					(void)received;
 				}
@@ -887,7 +903,7 @@ namespace fusion::platform {
 				}
 				const bool wantsTick = state.hooks.wantsFrame && state.hooks.wantsFrame();
 				const bool animating = (state.host && state.host->NeedsContinuousRedraw()) || wantsTick;
-				const bool shouldDraw = animating
+				const bool shouldDraw = animating || resizedThisPass
 					|| state.redrawRequested.exchange(false, std::memory_order_relaxed)
 					|| state.resizePending.load(std::memory_order_relaxed);
 				Trace("loop: animating={} redraw={} resize={} host={}\n", animating,
@@ -896,6 +912,10 @@ namespace fusion::platform {
 					state.host ? "ok" : "null");
 				if (shouldDraw) {
 					RenderFrame(state);
+				}
+				if (resizedThisPass) {
+					// 新尺寸的第一帧已经 Present，放行在 WM_NCCALCSIZE 里等待的 UI 线程。
+					state.resizeDone.Notify();
 				}
 				// 先取序号再等：干活期间来的通知不会丢。
 				signal = state.wake.Capture();
@@ -1299,6 +1319,17 @@ namespace fusion::platform {
 
 	inline bool UiWindowLoop::Running() const {
 		return detail::State().running.load(std::memory_order_acquire);
+	}
+
+	inline LONG UiWindowLoop::CaptureResizeSignal() const {
+		return detail::State().resizeDone.Capture();
+	}
+
+	inline bool UiWindowLoop::WaitResizeDone(LONG expected, DWORD timeoutMs) {
+		auto& state = detail::State();
+		// 捕获态等待：渲染线程在 ResizeSwapChain 之后、Present 之后 Notify。
+		// 超时也要返回，绝不能把 UI 线程永久挂住（基线同样是 1500ms 超时）。
+		return state.resizeDone.HybridWait(expected, 1500, timeoutMs);
 	}
 
 	inline int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {

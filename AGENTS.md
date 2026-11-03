@@ -56,7 +56,7 @@
 
   ```powershell
   Get-ChildItem -Recurse -Include *.hpp,*.cpp -File |
-    Where-Object { $_.FullName -notmatch '\\build\\|\\console\.hpp|\\diagnostics\\aver\.hpp' } |
+    Where-Object { $_.FullName -notmatch '\\build\\|\\console\.hpp|\\utils\\aver\.hpp' } |
     Select-String -Pattern 'std::cout\s*<<|std::cerr\s*<<|printf|fwrite|fopen_s\(|std::ofstream\s+\w+\('
   ```
 
@@ -93,7 +93,7 @@
 
 ## R21 — 一切断言与运行期诊断必须走 `aver::verify`
 
-- 头文件：`deps/utils/diagnostics/aver.hpp`（`#include "utils/diagnostics/aver.hpp"`，deps 是搜索根）。
+- 头文件：`deps/utils/aver.hpp`（`#include "utils/aver.hpp"`，deps 是搜索根）。
 - 用法：`aver::verify(condition, "这句失败时到底说明什么");`
   第二个参数必须是**能定位问题**的中文说明，不许写 `"failed"`、`"assert"` 这种废话。
 - 它自动捕获调用点的文件名/行/列/函数名，失败时打印
@@ -114,7 +114,7 @@
 
 ```
 include/      本项目头文件：ui/ platform/ gallery/
-deps/         外部来源代码：utils/（console.hpp、diagnostics/aver.hpp），deps 也是搜索根
+deps/         外部来源代码：utils/（console.hpp、aver.hpp），deps 也是搜索根
 src/          所有实现：src/demo.cpp、src/gallery.cpp
 
 ```

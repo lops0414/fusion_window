@@ -22,7 +22,7 @@
 #include "gallery/gallery_scene.hpp"
 #include "platform/ui_window.hpp"
 #include "utils/console.hpp"
-#include "utils/diagnostics/aver.hpp"
+#include "utils/aver.hpp"
 
 namespace {
 

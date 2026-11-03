@@ -56,6 +56,10 @@ namespace {
 	void AttachOrCreateConsole() {
 		if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
 			AllocConsole();
+			// 只最小化自己新建的控制台；挂父进程时那是用户的 shell，不能动。
+			if (HWND consoleWindow = GetConsoleWindow()) {
+				ShowWindow(consoleWindow, SW_SHOWMINNOACTIVE);
+			}
 		}
 		FILE* out = nullptr;
 		if (freopen_s(&out, "CONOUT$", "w", stdout) != 0) {

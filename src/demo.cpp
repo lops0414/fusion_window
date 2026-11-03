@@ -1986,6 +1986,10 @@ int main() {
 
 		Console_Res() {
 			AllocConsole();
+			// 控制台只收日志，别抢前台：最小化且不激活（SW_MINIMIZE 会把焦点从主窗口抢走）。
+			if (HWND consoleWindow = GetConsoleWindow()) {
+				ShowWindow(consoleWindow, SW_SHOWMINNOACTIVE);
+			}
 			freopen_s(&stream, "CONOUT$", "w+t", stdout);
 			freopen_s(&stream, "CONIN$", "r+t", stdin);
 		}

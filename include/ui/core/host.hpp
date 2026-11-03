@@ -909,6 +909,13 @@ namespace fusion::ui {
 
 		}
 
+		// 平台层注入的"请下一帧"钩子：宿主在 UI 线程直接改场景（切页/布局）时
+		// 调它叫醒渲染线程。渲染线程停帧后会睡在 HybridWait(INFINITE) 上，
+		// 没有这个钩子，场景改了也没人画。
+		void SetFrameRequestCallback(std::function<void()> cb) {
+			frameRequest_ = std::move(cb);
+		}
+
 		void InitializeScene() {
 			BuildScene();
 			RebuildSceneGraph();
@@ -950,6 +957,10 @@ namespace fusion::ui {
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
 			dynamicDirty_ = true;
+			// 场景可见集合是从 UI 线程直接改的（切页），不经过 PostCommand。
+			// 停帧时渲染线程睡在 HybridWait 上，必须显式叫醒，否则新页要等
+			// 下一次输入才布局/绘制（自检会看到命中索引还停在上一页）。
+			RequestFrame();
 			return true;
 		}
 		void SetRootLayout(std::unique_ptr<LayoutBase> layout) {
@@ -958,6 +969,7 @@ namespace fusion::ui {
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
 			dynamicDirty_ = true;
+			RequestFrame();
 		}
 
 		LayoutBase* RootLayout() const {
@@ -1010,6 +1022,7 @@ namespace fusion::ui {
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
 			dynamicDirty_ = true;
+			RequestFrame();
 		}
 
 		// 单栏内容模式：隐藏左卡片，右卡片占满 (leftInset, 24)..(右-24, 底-24)。
@@ -1021,6 +1034,7 @@ namespace fusion::ui {
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
 			dynamicDirty_ = true;
+			RequestFrame();
 		}
 
 		// 左右两张卡片由宿主自己创建并 AdoptComponent，这里只登记指针。
@@ -1995,6 +2009,12 @@ namespace fusion::ui {
 			layoutDirtyFlags_ |= flags;
 		}
 
+		void RequestFrame() {
+			if (frameRequest_) {
+				frameRequest_();
+			}
+		}
+
 		bool HasLayoutDirty(unsigned flags = kLayoutDirtyAll) const {
 			return (layoutDirtyFlags_ & flags) != 0;
 		}
@@ -2013,6 +2033,7 @@ namespace fusion::ui {
 
 		GraphicsContext graphics_;
 		HostCallbacks callbacks_;
+		std::function<void()> frameRequest_;
 		std::function<void(fusion::ui::detail::TextInput*)> textInputFocusChanged_;
 		D2D1_RECT_F viewport_{ D2D1::RectF() };
 		float dpiScale_ = 1.0f;

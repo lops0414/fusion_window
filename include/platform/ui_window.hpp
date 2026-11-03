@@ -883,11 +883,25 @@ namespace fusion::platform {
 					PostMessageW(state.hwnd, kHostReadyMessage, 0, 0);
 				}
 			}
+			if (state.host) {
+				// 宿主在 UI 线程直接改场景时要能叫醒渲染线程。停帧时渲染线程
+				// 睡在 HybridWait(INFINITE) 上，只标脏不发通知的话，新页/新布局
+				// 要等下一次输入才被画出来。
+				state.host->SetFrameRequestCallback([] {
+					WindowState& windowState = State();
+					windowState.redrawRequested.store(true, std::memory_order_relaxed);
+					windowState.wake.Notify();
+				});
+			}
 			Trace("render thread: host={}\n", state.host ? "ok" : "null");
 			state.deviceReady.store(true, std::memory_order_release);
 
-			LONG signal = state.wake.Capture();
 			for (;;) {
+				// 必须先取序号再干活：干活期间到达的 Notify 会把序号推高，
+				// 下面的 HybridWait(signal) 立刻返回。反过来（干完活再取序号）
+				// 会把"干活期间"的唤醒折进新序号里，等待者以为没有新通知，
+				// 命令就躺在队列里没人派发——停帧后按 Tab 会卡满整个超时窗口。
+				const LONG signal = state.wake.Capture();
 				FrameCommand command;
 				bool received = false;
 				while (state.commands.pop(command)) {
@@ -927,14 +941,11 @@ namespace fusion::platform {
 					// 新尺寸的第一帧已经 Present，放行在 WM_NCCALCSIZE 里等待的 UI 线程。
 					state.resizeDone.Notify();
 				}
-				// 先取序号再等：干活期间来的通知不会丢。
-				signal = state.wake.Capture();
-				// 防止丢失唤醒：Quit() 可能在循环顶部的检查之后、Capture() 之前
-				// 设置并 Notify，Capture() 会把这个通知当成“旧序号”，随后
-				// HybridWait 用 INFINITE 永久等下去。Capture 后再查一次。
+				// 序号已经在循环顶部取过：干活期间来的通知一定比它新，
+				// HybridWait 不会漏掉，也就不会永久睡死。
 				if (state.quitRequested.load(std::memory_order_acquire)) {
 					if (std::ostream* stream = LifecycleProbeStream()) {
-						utils::console(*stream, "render quit after capture\n");
+						utils::console(*stream, "render quit before wait\n");
 					}
 					break;
 				}

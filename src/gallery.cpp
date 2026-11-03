@@ -56,9 +56,20 @@ namespace {
 	void AttachOrCreateConsole() {
 		if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
 			AllocConsole();
-			// 只最小化自己新建的控制台；挂父进程时那是用户的 shell，不能动。
-			if (HWND consoleWindow = GetConsoleWindow()) {
-				ShowWindow(consoleWindow, SW_SHOWMINNOACTIVE);
+			// 与 demo 同一套：静默最小化——窗口不闪出来，但仍在任务栏可找。
+			// 挂到父进程（PowerShell）时那是用户的 shell，绝不动它。
+			wchar_t visibleFlag[8] = {};
+			const DWORD flagLen = GetEnvironmentVariableW(L"FUSION_CONSOLE", visibleFlag, 8);
+			const bool keepConsoleVisible = flagLen > 0 && (visibleFlag[0] == L'1' || visibleFlag[0] == L'y' || visibleFlag[0] == L'Y');
+			if (!keepConsoleVisible) {
+				if (HWND consoleWindow = GetConsoleWindow()) {
+					WINDOWPLACEMENT placement{};
+					placement.length = sizeof(WINDOWPLACEMENT);
+					if (GetWindowPlacement(consoleWindow, &placement)) {
+						placement.showCmd = SW_SHOWMINNOACTIVE;
+						SetWindowPlacement(consoleWindow, &placement);
+					}
+				}
 			}
 		}
 		FILE* out = nullptr;

@@ -82,7 +82,7 @@
 所有踩坑与设计文档都在 `docs/`：`PERF_PITFALLS.md`（**性能踩坑清单**，
 每帧 3ms 相关的十一条坑 + 定位流程）、`PORTING.md`（移植须知）、
 `RENDER_CACHE.md`（缓存/脏区/绘制预算）、`TEXT_INPUT.md`（输入控件）、
-`TSF_IME.md`（IME 链路）。新增文档也放这里，别散落在 `include/` 下。`docs/DIAGNOSTICS.md` 是断言/诊断的使用说明。
+`TSF_IME.md`（IME 链路）、`CONSOLE.md`（附加控制台的静默最小化）。新增文档也放这里，别散落在 `include/` 下。`docs/DIAGNOSTICS.md` 是断言/诊断的使用说明。
 
 **遇到"读数很干净但帧很慢"，先翻 `docs/PERF_PITFALLS.md`**；
 解决完一个新坑，**必须**按那里的格式补一条（症状 → 根因 → 改法 → 证据），

@@ -1,4 +1,4 @@
-// 控件画廊入口：把组件库挂到可复用的窗口层上。
+﻿// 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动
 //   gallery/gallery_scene.hpp 场景（自绘侧栏 + 真实控件内容区，17 页）
@@ -306,7 +306,11 @@ int main() {
 		// 用 SendMessage 走真实的窗口过程，Tab 切焦点是最干净的观测点：
 		// 不碰 IME，也不要求输入框里有字。
 		auto* focusBeforeKey = gallery->FocusedComponent();
-		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0);
+		// WM_KEYDOWN 的 lParam 有结构：低 16 位重复次数=1，16-23 位扫描码。
+		// 传 0 等于"重复 0 次、扫描码 0"，平台翻译时会被丢弃（keys-not-dispatched 的根因）。
+		const LPARAM keyLParam = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_TAB, MAPVK_VK_TO_VSC)) << 16);
+		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, keyLParam);
+		SendMessageW(hwnd, WM_KEYUP, VK_TAB, keyLParam | 0xC0000000);
 		const bool tabHit = gallery->FocusedComponent() != focusBeforeKey;
 		bool caretChecked = false;
 		bool caretHit = true;

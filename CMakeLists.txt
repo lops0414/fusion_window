@@ -1,4 +1,4 @@
-# CMake最低版本要求（适配C++20）
+﻿# CMake最低版本要求（适配C++20）
 cmake_minimum_required(VERSION 3.20)
 
 # ==================== VS工程美化配置 ====================
@@ -98,3 +98,27 @@ target_compile_options(fusion_window PUBLIC "/utf-8")
 target_link_options(fusion_window PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT fusion_window)
+
+# ==================== 版本资源：属性框里直接看 tag + 6 位哈希 ====================
+# 目的：右键 exe → 属性 → 详细信息，"文件说明"里就是 <target>  <tag>  <hash>，
+# 免得对着 build\Release 里一堆同名 exe 猜"刚才录的是哪一版"。
+# 哈希在 cmake 配置阶段读取：打了新 tag 或新提交之后要重跑一次配置（cmake -S . -B build）。
+if(WIN32)
+    foreach(_version_target fusion_window ui_gallery)
+        if(TARGET ${_version_target})
+            set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
+            execute_process(
+                COMMAND ${CMAKE_COMMAND}
+                        "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}"
+                        "-DOUT=${_version_rc}"
+                        "-DTARGET_NAME=${_version_target}"
+                        "-DEXE_NAME=${_version_target}.exe"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake")
+            if(EXISTS "${_version_rc}")
+                target_sources(${_version_target} PRIVATE "${_version_rc}")
+            else()
+                message(WARNING "版本资源没生成: ${_version_rc}")
+            endif()
+        endif()
+    endforeach()
+endif()

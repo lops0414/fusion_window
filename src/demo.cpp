@@ -1988,14 +1988,21 @@ int main() {
 			AllocConsole();
 			// 控制台只收日志，不该让人看见任何动作。
 			// SW_MINIMIZE / SW_SHOWMINNOACTIVE 都是"先显示再收起"，会看到窗口一闪一收；
-			// 这里直接 SW_HIDE：窗口从创建到销毁都不显示，也没有最小化动画。
+			// 这里用 SetWindowPlacement 把状态直接置为"最小化且不激活"，不触发显示动画。
 			// 需要看控制台时设 FUSION_CONSOLE=1。
 			wchar_t visibleFlag[8] = {};
 			const DWORD flagLen = GetEnvironmentVariableW(L"FUSION_CONSOLE", visibleFlag, 8);
 			const bool keepConsoleVisible = flagLen > 0 && (visibleFlag[0] == L'1' || visibleFlag[0] == L'y' || visibleFlag[0] == L'Y');
 			if (!keepConsoleVisible) {
 				if (HWND consoleWindow = GetConsoleWindow()) {
-					ShowWindow(consoleWindow, SW_HIDE);
+					// 静默最小化：SetWindowPlacement 只写窗口位置状态，不走 ShowWindow 的
+					// "显示 -> 播最小化动画 -> 收起" 那一套，所以看不到动作，窗口也仍在任务栏可找。
+					WINDOWPLACEMENT placement{};
+					placement.length = sizeof(WINDOWPLACEMENT);
+					if (GetWindowPlacement(consoleWindow, &placement)) {
+						placement.showCmd = SW_SHOWMINNOACTIVE;
+						SetWindowPlacement(consoleWindow, &placement);
+					}
 				}
 			}
 			freopen_s(&stream, "CONOUT$", "w+t", stdout);

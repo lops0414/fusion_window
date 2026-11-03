@@ -1986,9 +1986,17 @@ int main() {
 
 		Console_Res() {
 			AllocConsole();
-			// 控制台只收日志，别抢前台：最小化且不激活（SW_MINIMIZE 会把焦点从主窗口抢走）。
-			if (HWND consoleWindow = GetConsoleWindow()) {
-				ShowWindow(consoleWindow, SW_SHOWMINNOACTIVE);
+			// 控制台只收日志，不该让人看见任何动作。
+			// SW_MINIMIZE / SW_SHOWMINNOACTIVE 都是"先显示再收起"，会看到窗口一闪一收；
+			// 这里直接 SW_HIDE：窗口从创建到销毁都不显示，也没有最小化动画。
+			// 需要看控制台时设 FUSION_CONSOLE=1。
+			wchar_t visibleFlag[8] = {};
+			const DWORD flagLen = GetEnvironmentVariableW(L"FUSION_CONSOLE", visibleFlag, 8);
+			const bool keepConsoleVisible = flagLen > 0 && (visibleFlag[0] == L'1' || visibleFlag[0] == L'y' || visibleFlag[0] == L'Y');
+			if (!keepConsoleVisible) {
+				if (HWND consoleWindow = GetConsoleWindow()) {
+					ShowWindow(consoleWindow, SW_HIDE);
+				}
 			}
 			freopen_s(&stream, "CONOUT$", "w+t", stdout);
 			freopen_s(&stream, "CONIN$", "r+t", stdin);

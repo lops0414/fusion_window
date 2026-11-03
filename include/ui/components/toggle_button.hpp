@@ -35,6 +35,12 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || pressAnimation_.IsAnimating(); }
 
+			// 按下进度 0..1（底色 / 描边 / 文字色共用这条曲线）。
+			// 逐帧动画探针用它取证；运行期没有别的消费者。
+			float ToggleAmount() const {
+				return pressAnimation_.Value();
+			}
+
 			void OnAttachAnimations() override {
 				if (animator_) {
 					animator_->Attach(pressAnimation_, pressedValue_.Get() ? 1.0f : 0.0f);

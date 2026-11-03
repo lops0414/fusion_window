@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -59,6 +60,16 @@ namespace gallery {
 
 		size_t PageComponentCount() const {
 			return pageIds_.size();
+		}
+
+		// 按"页号 + 页内短 id"找控件。
+		// 只服务于 FUSION_ANIM_PROBE 逐帧取证：探针要在渲染线程上直接
+		// 调 OnPointerDown/OnHover 触发动画，拿到控件指针才有办法读补间值。
+		// 没设该环境变量时没有任何调用点。
+		UIComponent* FindPageComponent(int page, const wchar_t* localId) const {
+			const auto key = std::to_string(page) + "." + ToAscii(localId);
+			auto found = pageComponentById_.find(key);
+			return found == pageComponentById_.end() ? nullptr : found->second;
 		}
 
 		int NavItemCount() const {
@@ -252,6 +263,7 @@ namespace gallery {
 				ids.clear();
 			}
 			pageIds_.clear();
+			pageComponentById_.clear();
 			pageBuilt_.assign(pageBuilt_.size(), false);
 			currentPage_ = -1;
 		}
@@ -270,10 +282,14 @@ namespace gallery {
 			// 用 SetOwnerHidden 而不是 visible 属性——布局每帧都会把卡片里的控件
 			// 强行设为可见，属性层面藏不住。
 			component->SetOwnerHidden(true);
+			UIComponent* raw = component.get();
 			std::string key = "gallery.page." + std::to_string(pageSeq_++) + "." + ToAscii(id);
 			AddSceneComponent(key, std::move(component), SceneGraph::Lane::RightCard, focusable);
 			if (buildingPage_ >= 0) {
-				pageIdsByPage_[static_cast<size_t>(buildingPage_)].push_back(key);
+				const size_t page = static_cast<size_t>(buildingPage_);
+				pageIdsByPage_[page].push_back(key);
+				// 探针查找表：页内短 id 唯一（同一页不会出现重复 id）。
+				pageComponentById_[std::to_string(buildingPage_) + "." + ToAscii(id)] = raw;
 			}
 			pageIds_.push_back(std::move(key));
 		}
@@ -502,6 +518,8 @@ namespace gallery {
 		std::vector<std::string> pageIds_;
 		// 每页的控件 id（构建一次，之后只切显隐）。pageIds_ 只放当前页的，供自检统计。
 		std::vector<std::vector<std::string>> pageIdsByPage_;
+		// "页号.短id" -> 控件，供 FUSION_ANIM_PROBE 查找。
+		std::unordered_map<std::string, UIComponent*> pageComponentById_;
 		std::vector<bool> pageBuilt_;
 		int buildingPage_ = -1;
 		ComPtr<IDWriteFactory> dwriteFactory_;

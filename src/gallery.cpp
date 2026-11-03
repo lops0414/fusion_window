@@ -13,7 +13,10 @@
 
 #include <windows.h>
 
+#include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <ostream>
 #include <string>
@@ -137,6 +140,384 @@ namespace {
 	// 导航点击延迟到消息循环处理：切页会增删场景组件，不能在事件派发栈里做。
 	constexpr UINT kWmGalleryPage = WM_APP + 0x70;
 
+	// -----------------------------------------------------------------------
+	// FUSION_ANIM_PROBE：五段动画的逐帧取证
+	// -----------------------------------------------------------------------
+	// 只在自检流程末尾、且设了 FUSION_ANIM_PROBE 时执行；探针关闭时下面
+	// 这几个钩子函数第一行就早返回（一次 bool 判断），不做任何其它事。
+	//
+	// 它做三件事：
+	//   1. 在渲染线程上把五个控件的补间各程序化触发一次；
+	//   2. 触发后逐帧记下被补间的属性值 + 当帧诊断浮层的 detail=（原因码）；
+	//   3. 记录写 FUSION_ANIM_LOG 指定的文件（函数内 static ofstream +
+	//      utils::console，R16；没设路径就不打开任何文件）。
+	//
+	// 触发必须在渲染线程做：UIAnimation 变量与控件状态都归渲染线程，
+	// 自检定时器（UI 线程）只负责等它跑完，然后照旧收尾。
+
+	constexpr int kProbeSettleFrames = 3;
+	constexpr int kProbeMinSamples = 6;
+	constexpr int kProbeMaxSamples = 80;
+
+	// 每个探针目标 = 一页 + 一个触发动作 + 一个目标值。
+	// table-out 是 Table 的悬停退出，用来证明"进入/退出各只有一次 #2"。
+	enum ProbeControl {
+		kProbeTabs = 0,
+		kProbeCombo,
+		kProbeToggle,
+		kProbeChips,
+		kProbeTableIn,
+		kProbeTableOut,
+		kProbeControlCount,
+	};
+
+	constexpr const char* kProbeNames[] = { "tabs", "combo", "toggle", "chips", "table-in", "table-out" };
+	constexpr const wchar_t* kProbeIds[] = { L"tabs", L"combo", L"tg", L"chips", L"table", L"table" };
+	constexpr int kProbePages[] = { 12, 6, 7, 10, 5, 5 };
+	constexpr float kProbeTargets[] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f };
+
+	struct AnimProbeState {
+		bool enabled = false;
+		std::atomic<bool> started{ false };
+		std::atomic<bool> finished{ false };
+		ULONGLONG startedAt = 0;
+	};
+
+	AnimProbeState g_animProbe;
+
+	struct AnimProbeBindings {
+		fusion::ui::detail::Tabs* tabs = nullptr;
+		fusion::ui::detail::ComboBox* combo = nullptr;
+		fusion::ui::detail::ToggleButton* toggle = nullptr;
+		fusion::ui::detail::ChipStrip* chips = nullptr;
+		fusion::ui::detail::Table* table = nullptr;
+	};
+
+	struct AnimProbeRuntime {
+		int control = 0;
+		int settle = 0;
+		int samples = 0;
+		bool needPage = true;
+		bool sampling = false;
+		bool done = false;
+		// 自检的真实点击落在客户区中心，可能把第 5/6 页的 ComboBox 点开并
+		// 一直留着弹层。触发前先把它关掉并等收尾，否则录到的是关闭补间。
+		bool popupClosed = false;
+		int popupWait = 0;
+		// 同理，真实点击也可能把 Tabs / ChipStrip / ToggleButton 拨到终态。
+		// 起始值不是 0 就先反向拨回去，等补间归零再开始取证。
+		int resetWait = 0;
+		gallery::GalleryHost* host = nullptr;
+		AnimProbeBindings bindings;
+	};
+
+	AnimProbeRuntime g_animProbeRuntime;
+
+	// 探针关闭时所有钩子都从这里早返回。
+	bool AnimProbeActive() {
+		return g_animProbe.enabled
+			&& g_animProbe.started.load(std::memory_order_acquire)
+			&& !g_animProbe.finished.load(std::memory_order_acquire);
+	}
+
+	// 记录文件：函数内 static ofstream，只在设了 FUSION_ANIM_LOG 时打开。
+	// 写入统一走 utils::console 的异步队列，渲染线程上不做同步 I/O（R16）。
+	std::ostream* AnimProbeFile() {
+		static std::ofstream stream = [] {
+			wchar_t path[MAX_PATH]{};
+			if (GetEnvironmentVariableW(L"FUSION_ANIM_LOG", path, MAX_PATH) == 0) {
+				return std::ofstream{};
+			}
+			return std::ofstream{ path, std::ios::binary | std::ios::trunc };
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	template <class... Args>
+	void AnimProbeWrite(utils::log_format fmt, Args&&... args) {
+		utils::console(fmt, args...);
+		if (std::ostream* stream = AnimProbeFile()) {
+			utils::console(*stream, fmt, args...);
+		}
+	}
+
+	bool AnimProbeLogEnabled() {
+		wchar_t path[MAX_PATH]{};
+		return GetEnvironmentVariableW(L"FUSION_ANIM_LOG", path, MAX_PATH) != 0;
+	}
+
+	// detail 里用的是控件的页内短 id（page 7 的 ToggleButton 叫 tg），
+	// 和探针日志里的控制名（toggle/table-in/table-out）不是一回事。
+	const std::wstring& ProbeDetailName(int index) {
+		static const std::wstring names[] = { L"tabs", L"combo", L"tg", L"chips", L"table", L"table" };
+		return names[index];
+	}
+
+	// detail 里只有控件短名、数字和标点，宽字符折成 ASCII 足够。
+	std::string NarrowDetail(std::wstring_view text) {
+		std::string out;
+		out.reserve(text.size());
+		for (wchar_t ch : text) {
+			out.push_back(ch < 128 ? static_cast<char>(ch) : '?');
+		}
+		return out;
+	}
+
+	// detail= 里找 "table#5" 这样的片段，返回原因码；没列出该控件返回 -1。
+	int ProbeReasonFor(const std::wstring& detail, const std::wstring& name) {
+		const std::wstring needle = name + L'#';
+		const size_t at = detail.find(needle);
+		if (at == std::wstring::npos) {
+			return -1;
+		}
+		const size_t code = at + needle.size();
+		if (code >= detail.size() || detail[code] < L'0' || detail[code] > L'9') {
+			return -1;
+		}
+		return static_cast<int>(detail[code] - L'0');
+	}
+
+	bool BindProbeControl(gallery::GalleryHost& host, int index, AnimProbeBindings& bindings) {
+		using namespace fusion::ui::detail;
+		switch (index) {
+		case kProbeTabs:
+			bindings.tabs = dynamic_cast<Tabs*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.tabs != nullptr;
+		case kProbeCombo:
+			bindings.combo = dynamic_cast<ComboBox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.combo != nullptr;
+		case kProbeToggle:
+			bindings.toggle = dynamic_cast<ToggleButton*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.toggle != nullptr;
+		case kProbeChips:
+			bindings.chips = dynamic_cast<ChipStrip*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.chips != nullptr;
+		case kProbeTableIn:
+		case kProbeTableOut:
+			bindings.table = dynamic_cast<Table*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.table != nullptr;
+		default:
+			return false;
+		}
+	}
+
+	float ProbeValue(int index, const AnimProbeBindings& bindings) {
+		using namespace fusion::ui::detail;
+		switch (index) {
+		case kProbeTabs:
+			return bindings.tabs ? bindings.tabs->AnimationSlotValue(L"tabIndicator") : -1.0f;
+		case kProbeCombo:
+			return bindings.combo ? bindings.combo->OpenAmount() : -1.0f;
+		case kProbeToggle:
+			return bindings.toggle ? bindings.toggle->ToggleAmount() : -1.0f;
+		case kProbeChips:
+			return bindings.chips ? bindings.chips->AnimationSlotValue(ChipStrip::SelectionKey(1)) : -1.0f;
+		case kProbeTableIn:
+		case kProbeTableOut:
+			return bindings.table ? bindings.table->AnimationSlotValue(Table::RowHoverKey(1)) : -1.0f;
+		default:
+			return -1.0f;
+		}
+	}
+
+	void ClickComponentCenter(fusion::ui::UIComponent& component) {
+		const auto area = component.Bounds();
+		const D2D1_POINT_2F point = D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f);
+		component.OnPointerDown(point);
+		component.OnPointerUp(point);
+	}
+
+	void TriggerProbeControl(int index, const AnimProbeBindings& bindings) {
+		switch (index) {
+		case kProbeTabs: {
+			// 点第 2 项：3 等分，第 2 项中心在 1.5 个格宽处。
+			const auto area = bindings.tabs->Bounds();
+			const float itemWidth = (area.right - area.left) / 3.0f;
+			const D2D1_POINT_2F point = D2D1::Point2F(area.left + itemWidth * 1.5f, (area.top + area.bottom) * 0.5f);
+			bindings.tabs->OnPointerDown(point);
+			bindings.tabs->OnPointerUp(point);
+			break;
+		}
+		case kProbeCombo:
+			ClickComponentCenter(*bindings.combo);
+			break;
+		case kProbeToggle:
+			ClickComponentCenter(*bindings.toggle);
+			break;
+		case kProbeChips: {
+			// 胶囊最小宽 68、间距 12：第二个胶囊中心约在 left + 12 + 68 + 12 + 34。
+			// 纵向取 22px 标题之下、车道中心（ChipStrip bounds 高 68）。
+			const auto area = bindings.chips->Bounds();
+			const D2D1_POINT_2F point = D2D1::Point2F(area.left + 12.0f + 68.0f + 12.0f + 24.0f, area.top + 45.0f);
+			bindings.chips->OnPointerDown(point);
+			bindings.chips->OnPointerUp(point);
+			break;
+		}
+		case kProbeTableIn: {
+			// 行高 30、表头 30：第 2 行中心 = top + 30 + 30 + 15。
+			const auto area = bindings.table->Bounds();
+			bindings.table->OnHover(true);
+			bindings.table->CursorAt(D2D1::Point2F((area.left + area.right) * 0.5f, area.top + 75.0f));
+			break;
+		}
+		case kProbeTableOut:
+			bindings.table->OnHover(false);
+			break;
+		default:
+			break;
+		}
+	}
+
+	// 起始值不为 0 时反向拨回：真实点击可能把目标控件留在终态。
+	void ResetProbeControl(int index, const AnimProbeBindings& bindings) {
+		switch (index) {
+		case kProbeTabs: {
+			const auto area = bindings.tabs->Bounds();
+			const float itemWidth = (area.right - area.left) / 3.0f;
+			const D2D1_POINT_2F point = D2D1::Point2F(area.left + itemWidth * 0.5f, (area.top + area.bottom) * 0.5f);
+			bindings.tabs->OnPointerDown(point);
+			bindings.tabs->OnPointerUp(point);
+			break;
+		}
+		case kProbeChips: {
+			const auto area = bindings.chips->Bounds();
+			const D2D1_POINT_2F point = D2D1::Point2F(area.left + 12.0f + 34.0f, area.top + 45.0f);
+			bindings.chips->OnPointerDown(point);
+			bindings.chips->OnPointerUp(point);
+			break;
+		}
+		case kProbeToggle:
+			ClickComponentCenter(*bindings.toggle);
+			break;
+		case kProbeTableIn:
+		case kProbeTableOut:
+			bindings.table->OnHover(false);
+			break;
+		default:
+			break;
+		}
+	}
+
+	void AnimProbeFinish(const char* reason) {
+		g_animProbeRuntime.done = true;
+		g_animProbe.finished.store(true, std::memory_order_release);
+		AnimProbeWrite("probe: done controls={} reason={}\n", kProbeControlCount, reason);
+	}
+
+	// 渲染线程：绘制前推进探针状态机（切页 -> 等布局 -> 触发）。
+	void AnimProbeBeginFrame(fusion::ui::UiHost& host) {
+		if (!AnimProbeActive()) {
+			return;
+		}
+		auto* gallery = dynamic_cast<gallery::GalleryHost*>(&host);
+		if (!gallery) {
+			return;
+		}
+		auto& runtime = g_animProbeRuntime;
+		runtime.host = gallery;
+		if (runtime.done || runtime.sampling || runtime.control >= kProbeControlCount) {
+			return;
+		}
+		if (runtime.needPage) {
+			// 触发点要用布局之后的 bounds，所以先切页、再空跑几帧等布局稳定。
+			runtime.needPage = false;
+			runtime.settle = kProbeSettleFrames;
+			gallery->ShowPage(kProbePages[runtime.control]);
+			return;
+		}
+		if (runtime.settle > 0) {
+			--runtime.settle;
+			return;
+		}
+		if (!runtime.popupClosed) {
+			// 第 5/6 页的 ComboBox 可能被自检的真实点击留成展开状态：
+			// 直接触发 ComboBox 会录到"关闭"补间（1→0），Table 页也会多出
+			// 一个 combo#5 挡住视线。先关掉弹层、等它的收尾动画跑完。
+			auto* stale = dynamic_cast<fusion::ui::detail::ComboBox*>(
+				gallery->FindPageComponent(kProbePages[runtime.control], L"combo"));
+			if (stale && stale->HasOpenPopup()) {
+				if (runtime.popupWait == 0) {
+					ClickComponentCenter(*stale);
+					AnimProbeWrite("probe: prepare control={} action=close-stale-popup\n",
+						kProbeNames[runtime.control]);
+				}
+				// 关闭补间 0.16s，按 60Hz 约 10 帧；给到 30 帧的余量。
+				if (++runtime.popupWait < 30) {
+					return;
+				}
+				AnimProbeWrite("probe: prepare control={} action=close-timeout\n", kProbeNames[runtime.control]);
+			}
+			runtime.popupClosed = true;
+			runtime.popupWait = 0;
+		}
+		if (!BindProbeControl(*gallery, runtime.control, runtime.bindings)) {
+			AnimProbeWrite("probe: FAIL control={} page={} reason=component-not-found\n",
+				kProbeNames[runtime.control], kProbePages[runtime.control]);
+			AnimProbeFinish("component-not-found");
+			return;
+		}
+		// table-out 的起点本来就是 1（紧接着 table-in），不能预先归零。
+		if (runtime.control != kProbeCombo && runtime.control != kProbeTableOut) {
+			const float start = ProbeValue(runtime.control, runtime.bindings);
+			if (start > 0.01f) {
+				if (runtime.resetWait == 0) {
+					ResetProbeControl(runtime.control, runtime.bindings);
+					AnimProbeWrite("probe: prepare control={} action=reset start={:.3f}\n",
+						kProbeNames[runtime.control], start);
+				}
+				// 复位也是 0.16s 的补间；给 60 帧余量。
+				if (++runtime.resetWait < 60) {
+					return;
+				}
+				AnimProbeWrite("probe: prepare control={} action=reset-timeout\n", kProbeNames[runtime.control]);
+			}
+			runtime.resetWait = 0;
+		}
+		AnimProbeWrite("probe: begin control={} page={} target={:.3f}\n",
+			kProbeNames[runtime.control], kProbePages[runtime.control], kProbeTargets[runtime.control]);
+		TriggerProbeControl(runtime.control, runtime.bindings);
+		runtime.sampling = true;
+		runtime.samples = 0;
+	}
+
+	// 渲染线程：一帧 Present 之后，记录这一帧的补间值与原因码。
+	// 放在 Present 之后是刻意的：此时 rebuiltThisFrame_ 已经是"刚画完那一帧"的内容。
+	void AnimProbeAfterPresent() {
+		if (!AnimProbeActive()) {
+			return;
+		}
+		auto& runtime = g_animProbeRuntime;
+		if (runtime.done || !runtime.sampling || !runtime.host) {
+			return;
+		}
+		const int index = runtime.control;
+		const float value = ProbeValue(index, runtime.bindings);
+		const float target = kProbeTargets[index];
+		const std::wstring detail = runtime.host->FrameRebuildDetail();
+		const int reason = ProbeReasonFor(detail, ProbeDetailName(index));
+		AnimProbeWrite("probe: frame control={} page={} n={} value={:.4f} target={:.3f} reason={} detail={}\n",
+			kProbeNames[index], kProbePages[index], runtime.samples, value, target, reason, NarrowDetail(detail));
+		++runtime.samples;
+		// 稳定判定要等动画真正落到目标值：1e-3 会让 0.9991 提前收尾，
+		// 录不到"结算帧"（Table 的那一次 #2 就在结算帧上）。
+		const bool stable = std::fabs(value - target) <= 1e-4f;
+		// 至少记满 6 帧；稳定帧一定包含在内，未稳定则记到上限为止。
+		if (runtime.samples < kProbeMinSamples || (!stable && runtime.samples < kProbeMaxSamples)) {
+			return;
+		}
+		AnimProbeWrite("probe: end control={} frames={} stable={} final={:.4f}\n",
+			kProbeNames[index], runtime.samples, stable, value);
+		runtime.sampling = false;
+		++runtime.control;
+		runtime.needPage = true;
+		runtime.popupClosed = false;
+		runtime.popupWait = 0;
+		runtime.resetWait = 0;
+		if (runtime.control >= kProbeControlCount) {
+			AnimProbeFinish("finished");
+		}
+	}
+
 }
 
 int main() {
@@ -147,6 +528,15 @@ int main() {
 
 	wchar_t selftestFlag[8]{};
 	g_selftest.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_SELFTEST", selftestFlag, 8) != 0;
+
+	// 逐帧动画探针：只在变量存在时开启。置位发生在任何线程启动之前，
+	// 渲染线程读它是无锁且安全的；关闭时钩子里只多一次 bool 判断。
+	wchar_t probeFlag[8]{};
+	g_animProbe.enabled = GetEnvironmentVariableW(L"FUSION_ANIM_PROBE", probeFlag, 8) != 0;
+	if (g_animProbe.enabled && !g_selftest.enabled) {
+		// 探针挂在自检流程末尾；没有自检就没有"末尾"可挂。
+		g_animProbe.enabled = false;
+	}
 
 	fusion::platform::UiWindowConfig config;
 	// 标题栏交给系统：三键由 DWM 绘制与处理，我们只负责内容区。
@@ -198,6 +588,25 @@ int main() {
 		if (g_selftest.enabled) {
 			SetTimer(hwnd, kSelftestTimer, 200, nullptr);
 		}
+	};
+	// 逐帧动画探针的三个钩子（见上面 FUSION_ANIM_PROBE 段落）。
+	// 关闭时每次调用只做一次 bool 判断就返回。
+	hooks.onFrame = [](fusion::ui::UiHost& host) {
+		if (!g_animProbe.enabled) {
+			return;
+		}
+		AnimProbeBeginFrame(host);
+	};
+	hooks.onAfterPresent = [] {
+		if (!g_animProbe.enabled) {
+			return;
+		}
+		AnimProbeAfterPresent();
+	};
+	hooks.wantsFrame = [] {
+		// 探针跑的时候持续要帧：既保证 16ms 的采样节奏，也保证
+		// 渲染线程不会在两次触发之间睡回 INFINITE。
+		return g_animProbe.enabled && AnimProbeActive();
 	};
 	hooks.onMessage = [&log](HWND hwnd, UINT msg, WPARAM wParam, LPARAM) -> bool {
 		if (msg == kWmGalleryPage) {
@@ -252,6 +661,24 @@ int main() {
 			return true;
 		}
 		if (index >= gallery->PageCount()) {
+			// 动画探针（FUSION_ANIM_PROBE）：放在既有自检流程末尾、判定之前跑完。
+			// 它只收集逐帧证据，不参与 failures 计数，也不改任何既有断言。
+			if (g_animProbe.enabled && !g_animProbe.finished.load(std::memory_order_acquire)) {
+				if (!g_animProbe.started.load(std::memory_order_acquire)) {
+					g_animProbe.startedAt = GetTickCount64();
+					g_animProbe.started.store(true, std::memory_order_release);
+					log("gallery: anim-probe start controls={} log={}\n", kProbeControlCount, AnimProbeLogEnabled() ? "on" : "off");
+					// 渲染线程可能睡在 INFINITE 上：主动叫醒它，之后的帧由
+					// hooks.wantsFrame 持续供给。
+					fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+					return true;
+				}
+				if (GetTickCount64() - g_animProbe.startedAt < 30000) {
+					return true;   // 探针在渲染线程上跑，200ms 后再看
+				}
+				g_animProbe.finished.store(true, std::memory_order_release);
+				log("gallery: anim-probe FAIL reason=timeout\n");
+			}
 			// 每帧绘制耗时（BeginDraw..EndDraw）必须守在预算内，超一帧就算失败。
 			// 首帧是进程里第一次执行 D2D 绘制（建管线），单独报，不计入预算。
 			const double peakMs = gallery->MaxFrameDrawMs();

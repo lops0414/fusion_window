@@ -1202,6 +1202,40 @@ namespace fusion::ui {
 			return lastFramePhases_;
 		}
 
+		// 本帧"逐组件重绘明细"：短名 + 原因码（如 table#5,spinner#5）。
+		// 右上角诊断浮层和 FUSION_ANIM_PROBE 共用这一个来源，避免两份格式
+		// 各写一遍、日后慢慢分叉；探针要的是"这一帧"的码，所以按需现算，
+		// 不做浮层那套 150ms 折叠。
+		std::wstring FrameRebuildDetail() const {
+			constexpr size_t kMaxDetailItems = 8;
+			std::wstring detail;
+			size_t listed = 0;
+			for (auto* component : rebuiltThisFrame_) {
+				if (!component || listed >= kMaxDetailItems) {
+					continue;
+				}
+				if (!detail.empty()) {
+					detail += L',';
+				}
+				const std::string& rawId = component->DebugId();
+				const size_t dot = rawId.find_last_of('.');
+				const std::string_view name = dot == std::string::npos
+					? std::string_view(rawId)
+					: std::string_view(rawId).substr(dot + 1);
+				for (char character : name) {
+					detail += static_cast<wchar_t>(static_cast<unsigned char>(character));
+				}
+				detail += L'#';
+				detail += static_cast<wchar_t>(L'0' + (component->LastRebuildReason() % 10));
+				++listed;
+			}
+			const size_t omitted = rebuiltThisFrame_.size() > listed ? rebuiltThisFrame_.size() - listed : 0;
+			if (!detail.empty() && omitted > 0) {
+				detail += L",+" + std::to_wstring(omitted);
+			}
+			return detail;
+		}
+
 		// 每帧绘制预算：从 BeginDraw 到 EndDraw 的**线程 CPU 时间**
 		// （不含 Present 等垂直同步，也不含被系统抢占的时间）。
 		//
@@ -1453,34 +1487,10 @@ namespace fusion::ui {
 				ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
 				// 逐组件明细：短名 + 原因码，例如 detail=progress#5,spinner#5。
 				// 只列前 8 个，超出的折成 +N，避免长列表把面板撑爆。
-				std::wstring detail;
-				constexpr size_t kMaxDetailItems = 8;
-				size_t listed = 0;
-				for (auto* component : rebuiltThisFrame_) {
-					if (!component || listed >= kMaxDetailItems) {
-						continue;
-					}
-					if (!detail.empty()) {
-						detail += L',';
-					}
-					const std::string& rawId = component->DebugId();
-					const size_t dot = rawId.find_last_of('.');
-					const std::string_view name = dot == std::string::npos
-						? std::string_view(rawId)
-						: std::string_view(rawId).substr(dot + 1);
-					for (char character : name) {
-						detail += static_cast<wchar_t>(static_cast<unsigned char>(character));
-					}
-					detail += L'#';
-					detail += static_cast<wchar_t>(L'0' + (component->LastRebuildReason() % 10));
-					++listed;
-				}
-				const size_t omitted = rebuiltThisFrame_.size() > listed ? rebuiltThisFrame_.size() - listed : 0;
+				// 明细文本与 FUSION_ANIM_PROBE 共用 FrameRebuildDetail()。
+				const std::wstring detail = FrameRebuildDetail();
 				if (!detail.empty()) {
 					ss << L"  detail=" << detail;
-					if (omitted > 0) {
-						ss << L",+" << omitted;
-					}
 				}
 				cachedText = ss.str();
 				cachedRebuilds = lastFrameCacheRebuildCount_;

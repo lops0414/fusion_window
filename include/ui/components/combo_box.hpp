@@ -31,6 +31,12 @@ namespace fusion::ui {
 				return open_ || openAnimation_.Value() > 0.01f;
 			}
 
+			// 弹层展开进度 0..1（透明度与纵向位移共用这条曲线）。
+			// 逐帧动画探针用它取证；运行期没有别的消费者。
+			float OpenAmount() const {
+				return openAnimation_.Value();
+			}
+
 			bool CapturePointerOutsidePopup() const override {
 				return true;
 			}

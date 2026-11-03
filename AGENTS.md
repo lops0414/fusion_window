@@ -46,20 +46,21 @@
   - `fopen_s` + `fwrite` / `fputs` / `fputc` 直接落盘
   - `std::ofstream` 就地打开写、`OutputDebugString`
 - 控制台输出：`utils::console(fmt, args...)`。
-- 需要写文件：`utils::async_log_file(env_name, append)` 拿流，
-  再 `utils::console(*stream, fmt, args...)`。
-  没设环境变量时它返回 `nullptr`，调用方直接返回，零开销、不碰文件系统。
+- 需要写文件：调用点自己持有**函数内静态** `std::ofstream`（按环境变量打开），
+  再 `utils::console(stream, fmt, args...)` 走异步队列。
+  没设环境变量时流保持未打开，调用方直接返回，零开销、不碰文件系统。
+  新版 `console.hpp` 是 MPMC 队列实现，**没有** `async_log_file`，别再引用它。
 - 理由：这些调用点大多在渲染线程或输入回调里（每帧都跑），
   同步 I/O 会直接把 R15 的 3ms 预算吃掉，并变成输入延迟。
 - 自查（结果除注释外必须为空）：
 
   ```powershell
   Get-ChildItem -Recurse -Include *.hpp,*.cpp -File |
-    Where-Object { $_.FullName -notmatch '\\build\\|\\utils\\console\.hpp' } |
+    Where-Object { $_.FullName -notmatch '\\build\\|\\console\.hpp|\\diagnostics\\aver\.hpp' } |
     Select-String -Pattern 'std::cout\s*<<|std::cerr\s*<<|printf|fwrite|fopen_s\(|std::ofstream\s+\w+\('
   ```
 
-  唯一允许出现 `std::cout <<` 的地方是 `utils/console.hpp` 自己——
+  唯一允许出现 `std::cout <<` 的地方是 `include/utils/console.hpp` 自己——
   那些写在**后台写线程**里，不在调用线程，正是这条规则要的效果。
 
 - 注释/文档里的反例说明不算违例，但别照抄。
@@ -81,8 +82,41 @@
 所有踩坑与设计文档都在 `docs/`：`PERF_PITFALLS.md`（**性能踩坑清单**，
 每帧 3ms 相关的十一条坑 + 定位流程）、`PORTING.md`（移植须知）、
 `RENDER_CACHE.md`（缓存/脏区/绘制预算）、`TEXT_INPUT.md`（输入控件）、
-`TSF_IME.md`（IME 链路）。新增文档也放这里，别散落在 `ui/` 下。
+`TSF_IME.md`（IME 链路）。新增文档也放这里，别散落在 `include/` 下。`docs/DIAGNOSTICS.md` 是断言/诊断的使用说明。
 
 **遇到"读数很干净但帧很慢"，先翻 `docs/PERF_PITFALLS.md`**；
 解决完一个新坑，**必须**按那里的格式补一条（症状 → 根因 → 改法 → 证据），
 不许只留在提交信息里——提交信息会被人翻不到，文档不会。
+
+
+---
+
+## R21 — 一切断言与运行期诊断必须走 `aver::verify`
+
+- 头文件：`include/utils/diagnostics/aver.hpp`（`#include "utils/diagnostics/aver.hpp"`）。
+- 用法：`aver::verify(condition, "这句失败时到底说明什么");`
+  第二个参数必须是**能定位问题**的中文说明，不许写 `"failed"`、`"assert"` 这种废话。
+- 它自动捕获调用点的文件名/行/列/函数名，失败时打印
+  `[ASSERTION FAILED] <说明> at [file:line:col func]` 然后 `std::terminate()`。
+- **禁止**再用 `assert`、`ATLASSERT`、`__debugbreak()`、`std::abort()` 做同类判断；
+  也不要写 `if (!cond) { log(...); return; }` 把不变量当普通分支吞掉——
+  不变量被破坏时程序已经不可能给出正确结果，必须立刻停。
+- 什么叫不变量（该断言）：指针/句柄非空、索引在界内、计数非负、
+  耗时/尺寸落在物理可能的区间、状态机顺序、COM 接口返回值。
+  什么叫业务判断（不该断言）：用户输入是否合法、自检里的功能项是否通过——
+  那些走 `failures` 计数并如实报告，不许把"测试没过"变成"进程崩了"。
+- 断言只放在**错误即不可继续**的地方；热路径上不要用它做每帧检查
+  （分支可预测但失败即终止，不适合放渲染循环里当报警器）。
+- R16 的唯一例外：`aver.hpp` 内部用 `std::cerr` 同步输出。只在断言失败路径触发，
+  此刻进程即将终止，不存在掉帧问题；别照抄到别处。
+
+## 目录约定（2026-11 重组后）
+
+```
+include/      所有头文件：ui/ platform/ utils/ gallery/
+src/          所有实现：src/demo/main.cpp、src/gallery/main.cpp
+deps/         第三方依赖（目前为空）
+```
+- 顶层不许再出现新的源码目录；新模块一律挂在 `include/<模块>/` 与 `src/<模块>/` 下。
+- 包含写法保持 `#include "ui/core/host.hpp"`——`include/` 是搜索根，不是前缀。
+- `docs/` `artifacts/` `samples/` `records/` `cmake/` 是文档与证据目录，不属于源码。

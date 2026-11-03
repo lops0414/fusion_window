@@ -881,7 +881,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return ownerHidden_;
 		}
 
-		// 诊断用：上一帧重绘的原因（1=无缓存控件重画 2=内容脏 3=没有缓存图）。
+		// 诊断用：上一帧重新生成绘制内容的原因。
+		// 1=不可缓存控件内容变了 2=缓存脏 3=没有缓存 4=尺寸变了
+		// 5=动画 frame-tick 直绘（每帧都要重画，属正常但必须计入分子）。
 		unsigned LastRebuildReason() const {
 			return lastRebuildReason_;
 		}
@@ -951,6 +953,19 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			dirty_ = false;
 		}
 
+		// 组件这一帧完全落在裁剪框外，宿主没有画它。
+		// 对不可缓存控件（TextInput / ProgressBar）没有"旧缓存"可言，
+		// 把 cacheDirty_ 一并清掉：不清的话它会永远挂着"待重画"，
+		// 宿主误以为还有脏控件、每帧空转，诊断面板也会永远把它算成重录。
+		// 可缓存控件的 cacheDirty_ 必须保留——重新进入视区时还要按它重录。
+		void AcknowledgeCulledDraw() {
+			dirty_ = false;
+			if (!SupportsCachedRendering()) {
+				cacheDirty_ = false;
+				ResetContentChanged();
+			}
+		}
+
 		// 静态命令列表已经按当前内容重录完成。直接画（RenderCached 的非缓存分支）
 		// 只代表这一帧画了，不代表静态段已经重录；只有录完这一段才能清内容脏标记，
 		// 否则下一次悬停结束复用旧段时，TextInput 的 cacheDirty_ 已被直接画清掉，
@@ -1000,33 +1015,49 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (!SupportsCachedRendering()) {
 				// 同理：这里返回的是"这一帧是否真的重绘了内容"，
 				// 而不是 !renderCache_ 恒真——后者会让诊断面板永远显示至少 1。
-				const bool redrew = cacheDirty_;
-				lastRebuildReason_ = redrew ? 1 : 0;
+				// 除了 MarkContentChanged 引起的 cacheDirty_，动画直绘
+				// （frame tick：ProgressBar 的三角波、TextInput 的焦点态）也
+				// 每帧重新生成命令，必须计入，否则"有动画却 0 次重绘"。
+				const bool frameTick = WantsFrameTick();
+				const bool redrew = frameTick || cacheDirty_;
+				lastRebuildReason_ = frameTick ? 5 : 1;
 				Render(context);
 				dirty_ = false;
-				// 不在这里清 cacheDirty_/contentChanged_：直接画不等于静态段已重录。
-				// 由 RebuildStaticSegment 录完这一段后调用 AcknowledgeStaticRecording()。
+				// 这类控件根本没有 renderCache_，不存在"等静态段录完再清"的问题：
+				// 画到屏幕上就是最终状态，必须在这里清。以前不清，cacheDirty_ 一旦
+				// 被 MarkContentChanged() 置真就永远为真——诊断面板每帧都把它们算成
+				// "重录"（Home 页静止时那 5 个就是它们），宿主也会因为
+				// NeedsRedraw() 恒真而不停出帧。真正的动态重绘由
+				// IsDynamic()/WantsFrameTick() 决定，不靠这个脏标记。
+				cacheDirty_ = false;
+				ResetContentChanged();
 				return redrew;
 			}
 			const bool animationOnly = IsOnlyAnimating();
 			if (WantsFrameTick()) {
+				// 每帧直绘（动画在跑）：内容是真的重新生成了，必须计入分子。
+				// 以前这里返回 false，读数就变成"动画明明每帧在重画，却 0 次重绘"。
+				lastRebuildReason_ = 5;
 				Render(context);
 				dirty_ = false;
-				return rebuilt;
+				return true;
 			}
 			if (NeedsCacheRefresh()) {
 				if (!animationOnly) {
-					// 3=压根没有缓存 4=尺寸变了（缓存是按尺寸录的）
-					// 2=缓存脏（悬停/按下/动画）
+					// 2=缓存脏（悬停/按下/动画） 3=压根没有缓存 4=尺寸变了
+					// 5=frame-tick 直绘（动画每帧重画，见上面）
 					lastRebuildReason_ = cacheDirty_ ? 2 : (renderCache_ ? 4 : 3);
 					RebuildRenderCache(context);
 					rebuilt = true;
 				}
 			}
 			if (animationOnly || !renderCache_) {
+				// 动画期间刻意不重建缓存（直接画当前帧），或者缓存建立失败：
+				// 这一帧的内容反正都是刚生成的，按直绘记账。
+				lastRebuildReason_ = animationOnly ? 5 : 3;
 				Render(context);
 				dirty_ = false;
-				return rebuilt;
+				return true;
 			}
 			if (renderCache_) {
 				DrawRenderCache(context);

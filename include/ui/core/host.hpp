@@ -411,7 +411,7 @@ namespace fusion::ui {
 			const auto segmentStart = std::chrono::steady_clock::now();
 			UpdateStaticSegments(host, context);
 			host.lastFrameSegmentMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - segmentStart).count();
-			auto tasks = GenerateDrawTasks(host.sortedComponents_, staticSegments_, componentClipOwners_);
+			auto tasks = GenerateDrawTasks(host, host.sortedComponents_, staticSegments_, componentClipOwners_);
 			for (const auto& task : tasks) {
 				if (std::holds_alternative<DrawStaticSegment>(task)) {
 					const auto& staticTask = std::get<DrawStaticSegment>(task);
@@ -434,7 +434,9 @@ namespace fusion::ui {
 							context->DrawImage(staticTask.commandList);
 						}
 					}
-					host.lastFrameRenderedComponentCount_ += static_cast<int>(staticTask.componentCount);
+					// 分母只数"真的可能出现在屏幕上的组件"：整段命令列表虽然整体提交了，
+					// 但其中的视区外条目已被裁剪框挡掉，不该再冒充"本帧渲染过的控件"。
+					host.lastFrameRenderedComponentCount_ += static_cast<int>(staticTask.visibleComponentCount);
 					continue;
 				}
 				RenderDynamicTask(context, std::get<DrawDynamicControl>(task), host);
@@ -489,7 +491,9 @@ namespace fusion::ui {
 
 		struct DrawStaticSegment {
 			ID2D1CommandList* commandList = nullptr;
-			size_t componentCount = 0;
+			// 本帧真正落在裁剪框内、可能被看到的条目数。视区外的条目虽然还在
+			// 命令列表里（整体重放时由 D2D 的裁剪丢弃），但不计入分母。
+			size_t visibleComponentCount = 0;
 			// 录制后卡片滚动过时，整段平移这么多重放（不会重录）。
 			D2D1_POINT_2F offset{};
 		};
@@ -517,6 +521,7 @@ namespace fusion::ui {
 		}
 
 		static Generator<DrawTask> GenerateDrawTasks(
+			const THost& host,
 			std::vector<UIComponent*> sortedSnapshot,
 			std::vector<StaticSegment> staticSegmentsSnapshot,
 			std::unordered_map<UIComponent*, CardSurface*> clipOwnersSnapshot) {
@@ -550,7 +555,14 @@ namespace fusion::ui {
 						// 取整像素再平移：分数偏移会让 D2D 重采样整段（实测更慢，还糊）。
 						offset.y = std::round(segment.recordedScroll - segment.clipOwner->ScrollOffset());
 					}
-					co_yield DrawStaticSegment{ segment.commandList.Get(), segmentCount, offset };
+					// 分母只数视区内的条目；整段重放本身不变，不能因此改变段结构。
+					size_t visibleCount = 0;
+					for (const auto& entry : segment.entries) {
+						if (entry.component && host.ComponentPaintsInViewport(*entry.component)) {
+							++visibleCount;
+						}
+					}
+					co_yield DrawStaticSegment{ segment.commandList.Get(), visibleCount, offset };
 				}
 				else {
 					for (size_t itemIndex = segmentStart; itemIndex < index; ++itemIndex) {
@@ -637,13 +649,25 @@ namespace fusion::ui {
 			if (useClip) {
 				context->PopAxisAlignedClip();
 			}
-			if (rebuilt) {
+			// 只记"真的可能被看到"的组件：整段重录会连视区外的条目一起录，
+			// 那些不该出现在诊断明细里，也不该算进分子（见 RenderDynamicTask 的注释）。
+			if (rebuilt && host.ComponentPaintsInViewport(*entry.component)) {
 				host.rebuiltThisFrame_.push_back(entry.component);
 			}
 			return rebuilt;
 		}
 
 		void RenderDynamicTask(ID2D1DeviceContext* context, const DrawDynamicControl& task, THost& host) {
+			if (!task.entry.component || !host.ComponentPaintsInViewport(*task.entry.component)) {
+				// 视区外（完全落在裁剪矩形之外）：不画、不重录、也不进分母。
+				// 以前这里只靠 PushAxisAlignedClip 让 D2D 在光栅化时丢弃图元，
+				// Render() 本身照样执行：文本排版、圆角矩形、DrawGeometry 一个不少，
+				// 不可缓存控件还会因为 cacheDirty_ 被算成"重录"。
+				if (task.entry.component) {
+					task.entry.component->AcknowledgeCulledDraw();
+				}
+				return;
+			}
 			if (RenderEntryWithClip(context, task.entry, host)) {
 				++host.lastFrameCacheRebuildCount_;
 			}
@@ -733,7 +757,10 @@ namespace fusion::ui {
 				context->PushAxisAlignedClip(segment.entries[0].clipOwner->ContentClipBounds(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			}
 			for (const auto& entry : segment.entries) {
-				if (RenderEntryWithClip(context, entry, host, clipPushed)) {
+				// 整段重录时视区外的条目也会被重新录制（命令列表没法只录一半），
+				// 但那是"段重建"的成本，不该冒充"本帧可见控件重绘"。
+				const bool visible = entry.component && host.ComponentPaintsInViewport(*entry.component);
+				if (RenderEntryWithClip(context, entry, host, clipPushed) && visible) {
 					++host.lastFrameCacheRebuildCount_;
 				}
 			}
@@ -1208,8 +1235,9 @@ namespace fusion::ui {
 						}
 						rebuiltIds += (component && !component->DebugId().empty()) ? component->DebugId() : "?";
 						if (component) {
-							// 重录原因：1=不是缓存控件或纯重绘 2=缓存脏(悬停/按下/动画)
-							// 3=内容/尺寸变了。数字用来分辨"为什么又录了一遍"。
+							// 重录原因：1=不可缓存控件内容变了 2=缓存脏(悬停/按下/动画)
+							// 3=没有缓存 4=尺寸变了 5=动画 frame-tick 直绘（每帧重画）。
+							// 数字用来分辨"为什么又画了一遍"。
 							rebuiltIds += '#';
 							rebuiltIds += static_cast<char>('0' + (component->LastRebuildReason() % 10));
 						}
@@ -1381,19 +1409,18 @@ namespace fusion::ui {
 				return;
 			}
 			const float panelWidth = 470.0f;
-			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - panelWidth - 8.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 20.0f);
+			// 高度留两行：逐组件明细（detail=progress#5,spinner#5）在 470px 内会折行，
+			// 折出来的第二行也得落在浮层背景里，不能悬在内容上。
+			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - panelWidth - 8.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 36.0f);
 			context->FillRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Primary, detail::MakeColor(1.0f, 1.0f, 1.0f, 0.82f)));
 			context->DrawRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Secondary, detail::MakeColor(0.89f, 0.89f, 0.91f, 1.0f)), 1.0f);
 			std::wstringstream ss;
-			ss << L"Dirty redraws " << lastFrameCacheRebuildCount_ << L" / " << lastFrameRenderedComponentCount_;
-			ss.setf(std::ios::fixed);
-			ss.precision(2);
-			// 墙钟与 CPU 时间并排：两者差得多就是被系统抢占了，别拿它当绘制成本。
-			ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
 			// 这行每帧都要画，但它**不需要**每帧都重排：重排 + 建 DWrite 布局
 			// 在 Debug 下要 0.2ms 左右，白扔在诊断自身上。
 			// 规则：计数一变（用户要看的真相）或超预算（要立刻标红）就立刻刷新，
 			// 否则最多 150ms 刷一次，毫秒数看个趋势足够。
+			// 连字符串拼接也只在刷新时做——逐组件明细挂在同一行后面，
+			// 若每帧拼就是拿 R15 的 3ms 预算换诊断，绝对不行（R16 同理，这里不碰 IO）。
 			static std::wstring cachedText;
 			static int cachedRebuilds = -1;
 			static int cachedRendered = -1;
@@ -1405,6 +1432,42 @@ namespace fusion::ui {
 				|| lastFrameRenderedComponentCount_ != cachedRendered;
 			if (overBudget || countersChanged || cachedText.empty()
 				|| now - lastRefresh > std::chrono::milliseconds(150)) {
+				ss << L"Dirty redraws " << lastFrameCacheRebuildCount_ << L" / " << lastFrameRenderedComponentCount_;
+				ss.setf(std::ios::fixed);
+				ss.precision(2);
+				// 墙钟与 CPU 时间并排：两者差得多就是被系统抢占了，别拿它当绘制成本。
+				ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
+				// 逐组件明细：短名 + 原因码，例如 detail=progress#5,spinner#5。
+				// 只列前 8 个，超出的折成 +N，避免长列表把面板撑爆。
+				std::wstring detail;
+				constexpr size_t kMaxDetailItems = 8;
+				size_t listed = 0;
+				for (auto* component : rebuiltThisFrame_) {
+					if (!component || listed >= kMaxDetailItems) {
+						continue;
+					}
+					if (!detail.empty()) {
+						detail += L',';
+					}
+					const std::string& rawId = component->DebugId();
+					const size_t dot = rawId.find_last_of('.');
+					const std::string_view name = dot == std::string::npos
+						? std::string_view(rawId)
+						: std::string_view(rawId).substr(dot + 1);
+					for (char character : name) {
+						detail += static_cast<wchar_t>(static_cast<unsigned char>(character));
+					}
+					detail += L'#';
+					detail += static_cast<wchar_t>(L'0' + (component->LastRebuildReason() % 10));
+					++listed;
+				}
+				const size_t omitted = rebuiltThisFrame_.size() > listed ? rebuiltThisFrame_.size() - listed : 0;
+				if (!detail.empty()) {
+					ss << L"  detail=" << detail;
+					if (omitted > 0) {
+						ss << L",+" << omitted;
+					}
+				}
 				cachedText = ss.str();
 				cachedRebuilds = lastFrameCacheRebuildCount_;
 				cachedRendered = lastFrameRenderedComponentCount_;
@@ -1866,9 +1929,50 @@ namespace fusion::ui {
 			return UIComponent::PointInRect(viewport_, point);
 		}
 
+		// 组件在"本帧真正会被看到"的矩形里有没有像素：视口 ∩ 所属卡片 bounds。
+		// 只用卡片的 bounds、不再抠它内部 2px 的内容裁剪框——宁可多画一点，
+		// 也不能因为边界取整把压边的控件裁掉。坐标一律客户端逻辑坐标（R19），
+		// 滚动已经体现在组件的 bounds 上（布局按 scrollOffset 平移过）。
+		//
+		// 有弹层的控件永远不裁：ComboBox 下拉这类内容会画到 bounds 之外。
+		bool ComponentPaintsInViewport(const UIComponent& component) const {
+			if (component.HasOpenPopup()) {
+				return true;
+			}
+			const D2D1_RECT_F bounds = component.Bounds();
+			if (bounds.right <= viewport_.left || bounds.left >= viewport_.right
+				|| bounds.bottom <= viewport_.top || bounds.top >= viewport_.bottom) {
+				return false;
+			}
+			// 落在视口内，再按所属卡片收紧（左卡/右卡是唯二有裁剪的容器）。
+			const CardSurface* card = nullptr;
+			UIComponent* parent = component.Parent();
+			if (parent == leftCard_) {
+				card = leftCard_;
+			}
+			else if (parent == rightCard_) {
+				card = rightCard_;
+			}
+			else if (parent) {
+				card = dynamic_cast<const CardSurface*>(parent);
+			}
+			if (!card) {
+				return true;
+			}
+			const D2D1_RECT_F cardBounds = card->Bounds();
+			return bounds.right > cardBounds.left && bounds.left < cardBounds.right
+				&& bounds.bottom > cardBounds.top && bounds.top < cardBounds.bottom;
+		}
+
 		bool HasPendingFrameTicks() const {
 			for (const auto& component : components_) {
-				if (component && component->Visible() && component->WantsFrameTick()) {
+				// 先做便宜且能一票否决的可见性判断：视区外的动画控件不再要帧，
+				// 否则一个滚出屏幕的 Spinner/进度条就能让整个窗口永远 60fps 空转。
+				// 它用的都是时间驱动的值（GetTickCount64 / UIAnimation 时钟），
+				// 重新滚进视区时下一帧就能算到当前值，不会"停住"。
+				if (component && component->Visible()
+					&& ComponentPaintsInViewport(*component)
+					&& component->WantsFrameTick()) {
 					return true;
 				}
 			}
@@ -1877,7 +1981,10 @@ namespace fusion::ui {
 
 		bool HasDirtyComponents() const {
 			for (const auto& component : components_) {
-				if (component && component->Visible() && component->NeedsRedraw()) {
+				// 看不见的组件不参与"要重画吗"：它脏着也要等滚回来再画。
+				if (component && component->Visible()
+					&& ComponentPaintsInViewport(*component)
+					&& component->NeedsRedraw()) {
 					return true;
 				}
 			}

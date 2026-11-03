@@ -39,6 +39,12 @@ namespace fusion::ui {
 			}
 			bool SupportsCachedRendering() const override { return false; }
 
+			// 值由宿主每帧推进的三角波驱动（见 UiHost::Render），但这个控件
+			// 以前从不自己"要帧"：别的动画控件一动它才跟着动，别的动画一停
+			// 它就冻在最后一格上。WantsFrameTick 必须跟 IsDynamic 对齐，
+			// 动画才真的每一帧都算数，诊断分子也才会把它记成 #5 直绘。
+			bool WantsFrameTick() const override { return IsDynamic(); }
+
 			// 没有动画槽时的静态进度（0..1）。
 			void SetValue(float value) {
 				const float clamped = Clamp01(value);

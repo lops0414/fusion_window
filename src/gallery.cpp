@@ -203,6 +203,10 @@ int main() {
 		if (msg == kWmGalleryPage) {
 			if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
 				gallery->ShowPage(static_cast<int>(wParam));
+				// 停帧后渲染线程可能在 HybridWait(INFINITE) 上睡死：UI 线程直接改场景
+				// （切页/显隐）不会经过鼠标消息那条 RequestRedraw 路径，必须显式叫醒，
+				// 否则页面要等下一次输入才画出来（自检里表现为命中索引还是上一页）。
+				fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 			}
 			return true;
 		}
@@ -232,6 +236,7 @@ int main() {
 				// 最后一页内容往往还没超出视口（没得滚），先切回内容最长的那页。
 				g_selftest.scrollStarted = true;
 				gallery->ShowPage(0);
+				fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 				g_selftest.scrollBefore = gallery->RightCardScrollOffset();
 				++g_selftest.scrollStep;
 				return true;
@@ -280,6 +285,8 @@ int main() {
 		if (g_selftest.phase == 0) {
 			// 第一拍：切页。布局要等下一帧 Render 才跑，此时做点击断言会打在旧命中索引上。
 			gallery->ShowPage(index);
+			// 与 kWmGalleryPage 同理：停帧时这一步没有输入消息帮忙叫醒渲染线程。
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 			g_selftest.phase = 1;
 			return true;
 		}

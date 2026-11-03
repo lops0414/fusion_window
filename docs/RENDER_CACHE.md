@@ -1,4 +1,4 @@
-﻿# 渲染缓存与 Dirty redraws
+# 渲染缓存与 Dirty redraws
 
 右上角那块浮层显示的就是本文说的东西：
 
@@ -100,10 +100,14 @@ context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_
 
 2. `RenderCached()` 的返回值不能是 `cacheDirty_ || !renderCache_`。
    那个返回值会累加进 `Dirty redraws`，恒真就意味着浮层读数**永远至少等于
-   这类控件的个数**，把真正的 churn 埋掉。
+   这类控件的个数**，把真正的 churn 埋掉。但它也不能只等于 `cacheDirty_`：
+   动画直绘（`WantsFrameTick()`，例如进度条的三角波、输入框的焦点态）每帧
+   都重新生成命令，只认 `cacheDirty_` 会得到"有动画却 0 次重绘"。
 
    ```cpp
-   const bool redrew = cacheDirty_;   // 这一帧到底重画没重画
+   const bool frameTick = WantsFrameTick();
+   const bool redrew = frameTick || cacheDirty_;   // 这一帧到底重画没重画
+   lastRebuildReason_ = frameTick ? 5 : 1;         // 5=动画 frame-tick 直绘
    ```
 
 ## 五、`IsDynamic()` 别图省事写 true

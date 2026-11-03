@@ -508,3 +508,70 @@ const bool tabHit = waitFor([&]{ return gallery->FocusedComponent() != before; }
 ② 失败项里混着 `fg=false` 这类环境观测量 → 先把环境修对再看产品；
 ③ 往入队式异步架构里注入输入后**立刻**读状态 → 一定是竞态，
    要么等状态变化，要么等服务端回执，不能拿"读到的旧值"当结论。
+
+## 第十五条：视区外的动画控件仍在重画，`Dirty redraws` 分子分母都失真
+
+**症状**
+
+画廊 Home 页静止时浮层读数为 `Dirty redraws 5 / 37`，`ids` 是
+`nav.search~1 page.15.progress_static~1 page.16.progress~1 page.19.input~1 page.20.memo~1`
+——这五个全是 `SupportsCachedRendering()==false` 的 TextInput / ProgressBar。
+其中 `page.16.progress` 在卡片视口下方（`arrange` 里 y=766..816，卡片底 671），
+根本看不见，却每帧都被算成"重绘"，而且屏幕内容并没有变化：窗口在空转。
+滚到 Spinner 处才暴露出第二个问题：Spinner 明明每帧都在转，分子却是 1，
+因为进度条的三角波被它顺带带着画了却不计数。
+
+**根因（三层，都是"读数≠事实"）**
+
+1. 动效 tick 没有标脏（`animationSystem_.Update()` / `ObserveValue` 只推进数值），
+   所以不是 (a)"动画把组件标脏"。真正的浪费在绘制阶段：
+   `IsDrawTimeDynamic()` 让不可缓存控件每帧进动态层，`RenderDynamicTask` 只
+   `PushAxisAlignedClip` 让 D2D 在光栅化时丢弃图元，`Render()` 本身照样跑
+   （文本排版、圆角矩形、几何一个不少），诊断也照样 +1。
+2. 不可缓存控件的 `cacheDirty_` 只有 `AcknowledgeStaticRecording()` 会清，
+   而它们永远进不了静态段 ⇒ 一旦 `MarkContentChanged()` 置真就永远为真，
+   `RenderCached()` 永远返回 true、`NeedsRedraw()` 永远为真：宿主不停出帧、
+   分子恒等于这几个控件的个数。分母 37 又是"场景全部组件"，把视区外的也数进去。
+3. `ProgressBar` 的值由宿主每帧的三角波推进，但它从不 `WantsFrameTick()`：
+   只有别的动画在跑时才顺带被画。别的动画一停，进度条就冻住；诊断分子也
+   只算那个"主动要帧"的 Spinner，漏掉真实重绘的进度条。
+
+**改法**
+
+- `UiHost::ComponentPaintsInViewport()`：按 `viewport_` + 所属卡片 `Bounds()`
+  做保守剔除（有弹层的一律不剔，避免 ComboBox 下拉被裁）。动态层任务在
+  `RenderDynamicTask` 里先剔除：不画、不重录、**不进分母**；
+  `AcknowledgeCulledDraw()` 只对不可缓存控件清 `cacheDirty_`（可缓存控件
+  必须留着，滚回来要按它重录）。
+- 分母改成"本帧真的可能被看到的组件数"：静态段逐条判视区（段结构不变，
+  整段仍整体重放），动态任务只数未被剔除的。
+- 分子改成"本帧真的重新生成过绘制内容/命令的组件数"：新增原因码
+  `#5 = 动画 frame-tick 直绘`；不可缓存控件的 `redrew = WantsFrameTick() || cacheDirty_`。
+- `ProgressBar::WantsFrameTick() = IsDynamic()`：动画自己驱动帧，不再靠别的控件带。
+- 浮层追加 `detail=progress#5,spinner#5`（短名+原因码，最多 8 个，超出折成 `+N`）；
+  字符串只在计数变化/超预算/150ms 节流点重建，动画/热路径不碰 I/O（R16）。
+- 停帧后渲染线程会在 `HybridWait(INFINITE)` 上睡死：UI 线程直接改场景
+  （自检的 `ShowPage`、`kWmGalleryPage`）必须显式 `RequestRedraw()`，
+  否则命中索引还停在上一页——自检会报一堆 `focusFails`，这是暴露出来的
+  旧唤醒缺口，不是剔除逻辑本身的问题。
+
+**证据（本机 200% DPI，Release）**
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| Home 静止（无动画可见） | `5 / 37`，ids 含 4 个视区外控件 | `0 / 20`，无 detail |
+| 滚到进度条+Spinner 可见 | `1 / 18`（只算 Spinner） | `2 / 18 detail=progress#5,spinner#5` |
+| 滚到底（无动画可见） | — | `1 / 14 detail=card#2`（滚动条淡出结算帧） |
+| 滚回顶部 | — | 内容正确、`1 / 20 detail=card#2`，再按无状态键后 `0 / 20` |
+
+截图：`artifacts/pic/dirty_home_static_after.png`、
+`dirty_scroll_mid_after.png`、`dirty_scroll_bottom_after.png`、
+`dirty_scroll_back_after.png`；逐帧日志 `artifacts/log/dirty_all_mid.txt`
+（连续 34 帧 `2/18 ... progress~5 spinner~5`）。
+
+自检：Release `firstMs=0.49 peakMs=1.31 wallPeakMs=1.50 over=0 PASS`；
+Debug `firstMs=1.24 peakMs=1.83 wallPeakMs=2.02 over=0 PASS`。
+
+**教训**：`Dirty redraws` 的分子分母必须能各自独立回答两个问题——
+"这一帧谁真的重画了"和"这一帧谁真的可能被看到"。只要分母里混着视区外的
+控件、分子里漏掉动画直绘，读数就会同时骗过"停帧优化"和"动画是否在跑"。

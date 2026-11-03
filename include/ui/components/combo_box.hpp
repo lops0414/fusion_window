@@ -59,8 +59,11 @@ namespace fusion::ui {
 					return;
 				}
 				D2D1_RECT_F popup = PopupBounds(openAmount);
-				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_), 1.5f);
+				// 弹层透明度与位移共用一条 0.16s 曲线：只改 alpha，不改尺寸/布局，
+				// 不会触发静态段重录，也不会出现"框没动、内容先跳出来"。
+				const float popupAlpha = (std::clamp)(openAmount, 0.0f, 1.0f);
+				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, popupAlpha));
+				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, popupAlpha), 1.5f);
 				const bool renderScrollBar = NeedsPopupScrollBar() || PopupScrollBarOpacity() > 0.01f;
 				const D2D1_RECT_F popupContent = PopupContentBounds(popup, renderScrollBar);
 				if (popupContent.right > popupContent.left && popupContent.bottom > popupContent.top) {
@@ -74,12 +77,14 @@ namespace fusion::ui {
 						const float textTop = rowRect.top + (std::max)(0.0f, std::floor(((rowRect.bottom - rowRect.top) - (std::max)(metrics.height, detail::kLineHeight)) * 0.5f));
 						const D2D1_RECT_F textRect = D2D1::RectF(rowRect.left + 12.0f, textTop, rowRect.right - 12.0f, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f);
 						if (index == selectedIndex_) {
-							context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, 0.14f + 0.1f * openAmount));
+							context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, (0.14f + 0.1f * openAmount) * popupAlpha));
 						}
 						if (hoveredIndex_ && *hoveredIndex_ == index) {
-							context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, index == selectedIndex_ ? 0.26f : 0.18f));
+							context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, (index == selectedIndex_ ? 0.26f : 0.18f) * popupAlpha));
 						}
-						DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyleOverride_ ? textStyle_->color : textColor_), items_[index], textRect, textStyleOverride_ ? &textStyle_.Get() : nullptr);
+						D2D1_COLOR_F rowText = textStyleOverride_ ? textStyle_->color : textColor_;
+						rowText.a *= popupAlpha;
+						DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, rowText), items_[index], textRect, textStyleOverride_ ? &textStyle_.Get() : nullptr);
 					}
 					context->PopAxisAlignedClip();
 				}
@@ -372,7 +377,7 @@ namespace fusion::ui {
 				AssignAndDirty(hoveredIndex_, items_.empty() ? std::optional<size_t>{} : std::optional<size_t>(selectedIndex_));
 				EnsureSelectedVisible();
 				MarkCacheDirty();
-				Animate(openAnimation_, 1.0f, 0.14);
+				Animate(openAnimation_, 1.0f, 0.16, 0.3, 0.3);
 				if (NeedsPopupScrollBar()) {
 					TouchPopupScrollReveal();
 				}
@@ -385,7 +390,7 @@ namespace fusion::ui {
 				AssignAndDirty(hoveredIndex_, std::optional<size_t>{});
 				MarkCacheDirty();
 				UpdatePopupScrollBarAnimation(false);
-				Animate(openAnimation_, 0.0f, 0.14);
+				Animate(openAnimation_, 0.0f, 0.16, 0.3, 0.3);
 			}
 
 			void DrawIndicatorChevron(ID2D1DeviceContext* context, float openAmount) {

@@ -31,13 +31,20 @@ namespace fusion::ui {
 			// 以前恒 true，静态进度条也会每帧重画——页面静止时白烧 CPU，
 			// 诊断面板上也永远显示它在重建。
 			bool IsDynamic() const override {
-				if (!animation_) {
-					return false;
+				if (animation_) {
+					return animation_->IsAnimating()
+						|| !NearlyEqual(lastDrawnProgress_, Clamp01(animation_->Value()), 0.0001f);
 				}
-				return animation_->IsAnimating()
-					|| !NearlyEqual(lastDrawnProgress_, Clamp01(animation_->Value()), 0.0001f);
+				return valueAnimation_.IsAnimating()
+					|| !NearlyEqual(lastDrawnProgress_, staticValue_, 0.0001f);
 			}
 			bool SupportsCachedRendering() const override { return false; }
+
+			void OnAttachAnimations() override {
+				if (animator_) {
+					animator_->Attach(valueAnimation_, staticValue_);
+				}
+			}
 
 			// 值由宿主每帧推进的三角波驱动（见 UiHost::Render），但这个控件
 			// 以前从不自己"要帧"：别的动画控件一动它才跟着动，别的动画一停
@@ -52,13 +59,14 @@ namespace fusion::ui {
 					return;
 				}
 				staticValue_ = clamped;
-				MarkContentChanged();
+				// 有宿主时钟时做 0.16s 补间；没有动画系统时 Animate 自动退化为直接赋值。
+				Animate(valueAnimation_, clamped, 0.16, 0.3, 0.3);
 			}
 
 			float Value() const { return animation_ ? Clamp01(animation_->Value()) : staticValue_; }
 
 			void Render(ID2D1DeviceContext* context) override {
-				float progress = Clamp01(animation_ ? animation_->Value() : staticValue_);
+				float progress = Clamp01(animation_ ? animation_->Value() : valueAnimation_.Value());
 				const int progressPercent = static_cast<int>(progress * 100.0f);
 				if (cachedProgressPercent_ != progressPercent) {
 					std::wstringstream ss;
@@ -85,6 +93,7 @@ namespace fusion::ui {
 			ColorProperty surfaceColor_;
 			ColorProperty accentColor_;
 			UIAnimation* animation_ = nullptr;
+			UIAnimation valueAnimation_{};
 			float staticValue_ = 0.0f;
 			// 上一帧画出去的进度；-1 表示还没画过。
 			mutable float lastDrawnProgress_ = -1.0f;

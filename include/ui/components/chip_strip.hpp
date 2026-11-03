@@ -30,7 +30,16 @@ namespace fusion::ui {
 
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"scrollbarVisibility", 0.0f);
+				// 每个胶囊一个 0..1 的选中权重：切换时旧的淡出、新的淡入，
+				// 只改底色 alpha，不动布局/尺寸，因此不会触发静态段重录。
+				for (size_t index = 0; index < items_.size(); ++index) {
+					RegisterAnimationSlot(SelectionKey(index), index == selectedIndex_ ? 1.0f : 0.0f);
+				}
 				embeddedBar_.AttachAnimationSystem(animator_);
+			}
+
+			static std::wstring SelectionKey(size_t index) {
+				return L"chipSelection" + std::to_wstring(index);
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -58,7 +67,8 @@ namespace fusion::ui {
 					// 文字再高也不能被胶囊底部切掉：居中偏移夹在 [0, 胶囊高 - 一行] 里。
 					const float textTop = pill.top + (std::clamp)(std::floor(((pill.bottom - pill.top) - textHeight) * 0.5f), 0.0f, (std::max)(0.0f, (pill.bottom - pill.top) - textHeight));
 					const D2D1_RECT_F textRect = D2D1::RectF(pill.left + 14.0f, textTop, pill.right - 14.0f, textTop + textHeight + 1.0f);
-					context->FillRoundedRectangle(D2D1::RoundedRect(pill, 999.0f, 999.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, index == selectedIndex_ ? 0.18f : 0.08f));
+					const float selection = (std::clamp)(AnimationSlotValue(SelectionKey(index), index == selectedIndex_ ? 1.0f : 0.0f), 0.0f, 1.0f);
+					context->FillRoundedRectangle(D2D1::RoundedRect(pill, 999.0f, 999.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, 0.08f + 0.10f * selection));
 					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, itemStyleOverride_ ? itemStyle_->color : textColor_), items_[index], textRect, itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
 					x += pillWidth + 12.0f;
 				}
@@ -92,7 +102,9 @@ namespace fusion::ui {
 				if (hit) {
 					if (selectedIndex_ != *hit) {
 						selectedIndex_ = *hit;
-						MarkCacheDirty();
+						for (size_t index = 0; index < items_.size(); ++index) {
+							AnimateSlot(SelectionKey(index), index == selectedIndex_ ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
+						}
 					}
 				}
 			}

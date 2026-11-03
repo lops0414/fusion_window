@@ -24,7 +24,7 @@ namespace fusion::ui {
 				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
 				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  pressedValue_(initialValue, [this]() { MarkCacheDirty(); }),
+				  pressedValue_(initialValue, [this]() { MarkDirty(); }),
 				  onChanged_(std::move(onChanged)),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  text(text_),
@@ -33,19 +33,32 @@ namespace fusion::ui {
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || pressAnimation_.IsAnimating(); }
+
+			void OnAttachAnimations() override {
+				if (animator_) {
+					animator_->Attach(pressAnimation_, pressedValue_.Get() ? 1.0f : 0.0f);
+				}
+			}
 
 			void Render(ID2D1DeviceContext* context) override {
-				const bool active = pressedValue_.Get();
+				// 0..1 的按下进度：底色、描边、文字色都按同一条曲线过渡，
+				// 只改颜色不改几何，不会让静态段重录。
+				const float t = (std::clamp)(pressAnimation_.Value(), 0.0f, 1.0f);
+				const D2D1_COLOR_F surface = surfaceColor_.Get();
+				const D2D1_COLOR_F accent = accentColor_.Get();
+				auto mix = [t](const D2D1_COLOR_F& from, const D2D1_COLOR_F& to) {
+					return MakeColor(from.r + (to.r - from.r) * t, from.g + (to.g - from.g) * t,
+						from.b + (to.b - from.b) * t, from.a + (to.a - from.a) * t);
+				};
 				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, active ? accentColor_ : surfaceColor_, active ? 0.9f : 1.0f));
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, mix(surface, accent), 1.0f - 0.1f * t));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, active ? accentColor_ : outlineColor_, 0.6f + 0.4f * FocusProgress()), 1.0f);
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, mix(outlineColor_.Get(), accent), 0.6f + 0.4f * FocusProgress()), 1.0f);
 				TextStyle style = textStyle_.Get();
 				style.horizontalAlign = HorizontalAlign::Center;
 				style.verticalAlign = VerticalAlign::Center;
-				if (active) {
-					style.color = MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
-				}
+				style.color = mix(style.color, MakeColor(1.0f, 1.0f, 1.0f, 1.0f));
 				DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color),
 					text_.Get(), bounds_, &style);
 			}
@@ -53,6 +66,7 @@ namespace fusion::ui {
 			void OnPointerUp(D2D1_POINT_2F point) override {
 				if (pressed_ && PointInRect(bounds_, point)) {
 					pressedValue_ = !pressedValue_;
+					Animate(pressAnimation_, pressedValue_.Get() ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
 					if (onChanged_) {
 						onChanged_(pressedValue_.Get());
 					}
@@ -73,6 +87,7 @@ namespace fusion::ui {
 			ColorProperty accentColor_;
 			ColorProperty outlineColor_;
 			Property<bool> pressedValue_;
+			UIAnimation pressAnimation_{};
 			std::function<void(bool)> onChanged_;
 			TextStyleProperty textStyle_;
 		};

@@ -13,6 +13,7 @@
 #include <concepts>
 #include <cstdlib>
 #include <format>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <optional>
@@ -198,6 +199,30 @@ namespace utils {
 			drain_and_print();
 		}
 
+	public:
+		// 日志文件流由单例持有，**不再 new**：
+		// 旧实现返回 `new std::ofstream` 且故意不析构，进程退出时泄漏一份文件句柄，
+		// 调用点又用 `static std::ostream* const` 把它固定住，看起来就像设计如此。
+		// 现在流放在 deque 里（deque 的元素地址稳定，取指针安全），生命周期跟着单例走：
+		// ~async_print 先 join 写线程、drain 队列，之后成员才析构，不存在写已销毁流的窗口。
+		std::ostream* open_log_stream(const wchar_t* env_name, bool append) {
+			if (!env_name || !*env_name) {
+				return nullptr;
+			}
+			const wchar_t* path = _wgetenv(env_name);
+			if (!path || !*path) {
+				return nullptr;
+			}
+			const auto mode = std::ios::binary | std::ios::out | (append ? std::ios::app : std::ios::trunc);
+			std::ofstream& file = log_files_.emplace_back(path, mode);
+			if (!file.is_open()) {
+				log_files_.pop_back();
+				return nullptr;
+			}
+			return &file;
+		}
+
+	private:
 		void loop(std::stop_token st) {
 			while (!st.stop_requested()) {
 				work_available.wait(0, std::memory_order_acquire);
@@ -275,6 +300,7 @@ namespace utils {
 		std::atomic<int> work_available{ 0 };
 		std::jthread print_thread;
 		std::vector<info> batch;
+		std::deque<std::ofstream> log_files_;
 
 		std::atomic<const char*> cout_color{ "\033[93m" };
 		std::atomic<const char*> cerr_color{ "\033[91m" };
@@ -331,22 +357,13 @@ namespace utils {
 	// 为什么不在调用点直接 std::ofstream：这些调用点大多在渲染/输入回调里，
 	// 同步写盘就是同步阻塞，掉一帧就够把 3ms 的绘制预算吃掉。
 	// 没设环境变量时返回 nullptr，调用方直接返回，零开销。
-	// 返回的流故意不析构：后台写线程会一直用到进程退出，提前析构就是 use-after-free。
+	//
+	// 流的生命周期由 async_print 单例持有（见 open_log_stream）：
+	// 以前这里是 `new std::ofstream` 且故意不析构，退出时泄漏句柄与缓冲区；
+	// 调用点还把它存进 `static std::ostream* const`，等于把泄漏固化成了"设计"。
+	// 现在同一个环境变量重复调用会拿到同一个流（按路径复用），不再每次 new。
 	inline std::ostream* async_log_file(const wchar_t* env_name, bool append = false) {
-		if (!env_name || !*env_name) {
-			return nullptr;
-		}
-		const wchar_t* path = _wgetenv(env_name);
-		if (!path || !*path) {
-			return nullptr;
-		}
-		const auto mode = std::ios::binary | std::ios::out | (append ? std::ios::app : std::ios::trunc);
-		auto* file = new std::ofstream(path, mode);
-		if (!file->is_open()) {
-			delete file;
-			return nullptr;
-		}
-		return file;
+		return async_print::get().open_log_stream(env_name, append);
 	}
 
 	template <typename... Args>

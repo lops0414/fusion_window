@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // 可复用的 UI 窗口宿主（v2：与 demo 同一套线程模型）。
 //
@@ -1087,13 +1087,11 @@ namespace fusion::platform {
 					return 0;
 				}
 				auto* textInput = state.pendingBind.load(std::memory_order_acquire);
-				if (g_TextStore) {
-					g_TextStore->BindTextInput(textInput);
-				}
-				const HWND associated = g_TsfAssociatedHwnd;
-				if (textInput && associated && g_TfThreadMgr && g_TfDocMgr) {
+					fusion::platform::detail::TextService::Instance().BindTextInput(textInput);
+				const HWND associated = fusion::platform::detail::TextService::Instance().AssociatedWindow();
+				if (textInput && associated && fusion::platform::detail::TextService::Instance().ThreadMgr()) {
 					ImmAssociateContextEx(associated, nullptr, IACE_DEFAULT);
-					g_TfThreadMgr->SetFocus(g_TfDocMgr);
+					fusion::platform::detail::TextService::Instance().Focus();
 					NotifyTextServiceSelectionChanged();
 					NotifyTextServiceLayoutChanged();
 				}

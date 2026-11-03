@@ -1,4 +1,4 @@
-#include <atomic>
+﻿#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -1260,8 +1260,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (focusedTextInput) {
 			ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
 			SyncSystemImeCaretFromSharedState(hwnd);
-			if (tsf::g_TfThreadMgr && tsf::g_TfDocMgr) {
-				tsf::g_TfThreadMgr->SetFocus(tsf::g_TfDocMgr);
+			if (tsf::TextService::Instance().ThreadMgr() && tsf::TextService::Instance().DocMgr()) {
+				tsf::TextService::Instance().Focus();
 			}
 			// 关键修复：主动告知 TSF 选区和布局已全部就绪，微软拼音首键立即接管！
 			fusion::platform::NotifyTextServiceSelectionChanged();
@@ -1273,7 +1273,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 				ImmReleaseContext(hwnd, himc);
 			}
 			DestroySystemImeCaret();
-			if (tsf::g_TfThreadMgr) tsf::g_TfThreadMgr->SetFocus(nullptr);
+			if (tsf::TextService::Instance().ThreadMgr()) tsf::TextService::Instance().Blur();
 		}
 		result = 0; return true;
 	}
@@ -1281,15 +1281,15 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		SyncSystemImeCaretFromSharedState(hwnd);
 		result = 0; return true;
 	case WM_SETFOCUS:
-		if (g_TextInputImeFocused && tsf::g_TfThreadMgr && tsf::g_TfDocMgr) {
-			tsf::g_TfThreadMgr->SetFocus(tsf::g_TfDocMgr);
+		if (g_TextInputImeFocused && tsf::TextService::Instance().ThreadMgr() && tsf::TextService::Instance().DocMgr()) {
+			tsf::TextService::Instance().Focus();
 			SyncSystemImeCaretFromSharedState(hwnd);
 		}
 		result = 0; return true;
 	case WM_KILLFOCUS:
 		DestroySystemImeCaret();
-		if (tsf::g_TfThreadMgr) {
-			tsf::g_TfThreadMgr->SetFocus(nullptr);
+		if (tsf::TextService::Instance().ThreadMgr()) {
+			tsf::TextService::Instance().Blur();
 		}
 		result = 0; return true;
 	case WM_IME_SETCONTEXT:
@@ -1609,8 +1609,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", probePath, MAX_PATH) == 0) {
 			result = 0; return true;
 		}
-		if (tsf::g_TextStore) {
-			tsf::g_TextStore->SimulateComposition();
+		if (tsf::TextService::Instance().Store()) {
+			tsf::TextService::Instance().Store()->SimulateComposition();
 		}
 		result = 0; return true;
 	}
@@ -1742,8 +1742,8 @@ void HandleDemoCommand(const uiwin::FrameCommand& command) {
 	if (command.msg == WM_APP_DEMO_WIN32) {
 		const UINT msg = static_cast<UINT>(command.width);
 		// 同步消息即将被消费，先放开去重标志，避免本轮处理期间产生的新通知被吞掉。
-		if (msg == WM_APP_SYNC_TEXTSTORE_STATE && tsf::g_TextStore) {
-			tsf::g_TextStore->MarkSyncConsumed();
+		if (msg == WM_APP_SYNC_TEXTSTORE_STATE && tsf::TextService::Instance().Store()) {
+			tsf::TextService::Instance().Store()->MarkSyncConsumed();
 		}
 		if (g_guiBridge) {
 			g_guiBridge->HandleWin32Message(command.hwnd, msg, command.wParam, command.lParam);
@@ -1867,8 +1867,8 @@ uiwin::UiWindowHooks BuildHooks() {
 		fusion::platform::AttachTextServiceHost(uiHost.get());
 		if (uiHost) {
 			uiHost->SetTextInputFocusChangedCallback([](ui_detail::TextInput* ti) {
-				if (tsf::g_TextStore) {
-					tsf::g_TextStore->BindTextInput(ti);
+				if (tsf::TextService::Instance().Store()) {
+					tsf::TextService::Instance().Store()->BindTextInput(ti);
 				}
 			});
 		}

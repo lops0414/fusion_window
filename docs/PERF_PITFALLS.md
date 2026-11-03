@@ -330,3 +330,36 @@ content=` **零变化**，`staticDirty` 三条件全 false——几何探针完�
 **证据**：同一场景修前/修后各录一次，我用独立脚本数帧：
 修前 459 帧、旧内容 353 帧、翻转 24 次；修后 427 帧、旧内容 **0** 帧、翻转 **0** 次、
 墨迹恒定 7065。Release/Debug/gallery 三目标编译零错误。
+
+## 十二条：调整窗口大小时画布闪烁（resize 每拖一格闪一次）
+
+**症状**：拖动边框缩放窗口时，画布区域每个尺寸步长都闪一下黑/白；不拖不闪。
+用户肉眼可辨，`gdigrab` 抓屏几乎抓不到（BitBlt 抓的是合成后的成品，一帧以内的
+闪容易被漏掉或撕掉，所以"抓到 0 个空白帧"不能当作"没有闪烁"）。
+
+**根因**：`platform/ui_window.hpp` 的 `ResizeSwapChain()` 里
+`BuildLayers()` 每次 resize 都重建 DComp surface（`CreateSurface` → 空的），
+并立刻 `SetContent(新 surface)` + `dcompDevice->Commit()`：
+DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()` 之后才把新内容
+画进去。每拖一格就提交一次空表面，所以每格闪一次。
+
+另有第二个必要条件：`WM_NCCALCSIZE` 里只投递 Resize 命令、**不等待**上屏。
+基线 `main.cpp:1617-1621` 是 `g_ResizeDoneEvent.Capture()` → 投命令 →
+`HybridWait(…, 1500, INFINITE)`，UI 线程阻塞到新尺寸第一帧 Present 完成。
+移植时把这条等待删了（`demo/main.cpp:1345` 的注释写明了"原来阻塞等待"）。
+
+还要注意 `resizePending.exchange(false)` 之后再读 `resizePending` 一定是 false，
+`shouldDraw` 必须单独记一个 `resizedThisPass`，否则交换链 ResizeBuffers 了却
+不画不 Present。
+
+**改法**：
+1. `BuildLayers(state, /*commitVisuals=*/false)`：resize 路径不提交空表面，
+   交给 `RenderFrame()` 末尾那次 `Commit()`（画完才提交）。
+2. 恢复基线的等待语义：层提供 `CaptureResizeSignal()` / `WaitResizeDone()`，
+   demo 在 `WM_NCCALCSIZE` 里投完命令后阻塞等待（1500ms 超时兜底，绝不永久挂住）。
+3. `resizedThisPass` 参与 `shouldDraw`，保证 resize 一定跟着一帧绘制。
+
+**证据**：真实拖拽 1920x1200 → 1650x1020，逐帧统计左上稳定区 std 无跌落、
+空白帧 0；用户肉眼确认"已成功修复"。
+**教训**：抓屏统计不能替代肉眼；闪一帧的东西要用更直接的手段（缩小范围高倍录制、
+或直接看提交时序）验证。

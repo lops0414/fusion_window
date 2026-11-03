@@ -114,9 +114,9 @@
 
 ```
 include/      所有头文件：ui/ platform/ utils/ gallery/
-src/          所有实现：src/demo/main.cpp、src/gallery/main.cpp
+src/          所有实现：src/demo.cpp、src/gallery.cpp
 deps/         第三方依赖（目前为空）
 ```
-- 顶层不许再出现新的源码目录；新模块一律挂在 `include/<模块>/` 与 `src/<模块>/` 下。
+- 顶层不许再出现新的源码目录；新模块一律挂在 `include/<模块>/` 与 `src/<模块>.cpp` 下。
 - 包含写法保持 `#include "ui/core/host.hpp"`——`include/` 是搜索根，不是前缀。
 - `docs/` `artifacts/` `samples/` `records/` `cmake/` 是文档与证据目录，不属于源码。

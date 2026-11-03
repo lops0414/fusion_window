@@ -346,7 +346,7 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
 另有第二个必要条件：`WM_NCCALCSIZE` 里只投递 Resize 命令、**不等待**上屏。
 基线 `main.cpp:1617-1621` 是 `g_ResizeDoneEvent.Capture()` → 投命令 →
 `HybridWait(…, 1500, INFINITE)`，UI 线程阻塞到新尺寸第一帧 Present 完成。
-移植时把这条等待删了（`demo/main.cpp:1345` 的注释写明了"原来阻塞等待"）。
+移植时把这条等待删了（`src/demo.cpp` 的注释写明了"原来阻塞等待"）。
 
 还要注意 `resizePending.exchange(false)` 之后再读 `resizePending` 一定是 false，
 `shouldDraw` 必须单独记一个 `resizedThisPass`，否则交换链 ResizeBuffers 了却

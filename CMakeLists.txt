@@ -16,7 +16,7 @@ project(fusion_window)
 # ==================== 目录约定 ====================
 # 顶层只保留三处源码相关目录：
 #   include/  所有头文件（按模块分子目录：ui/ platform/ utils/ gallery/）
-#   src/      所有 .cpp（src/demo、src/gallery）
+#   src/      所有 .cpp（src/demo.cpp、src/gallery.cpp）
 #   deps/     第三方依赖（目前为空，全部依赖系统 SDK）
 # 头文件包含写法不变（"ui/core/host.hpp"），只是搜索根从工程根换成 include/。
 set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -32,11 +32,11 @@ target_compile_features(fusion_ui INTERFACE cxx_std_20)
 target_compile_options(fusion_ui INTERFACE "/utf-8")
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
-add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo/demo_main.cpp" ${FUSION_HEADERS})
+add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" ${FUSION_HEADERS})
 target_link_libraries(fusion_window PRIVATE fusion_ui)
 
 # ==================== 控件画廊（仿 WinUI Gallery） ====================
-add_executable(ui_gallery WIN32 "${FUSION_SRC_DIR}/gallery/gallery_main.cpp" ${FUSION_HEADERS})
+add_executable(ui_gallery WIN32 "${FUSION_SRC_DIR}/gallery.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_gallery PRIVATE fusion_ui)
 target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

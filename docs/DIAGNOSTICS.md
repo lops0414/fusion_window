@@ -68,8 +68,8 @@ aver::verify(p != nullptr, "assert");     // 不许
 
 | 位置 | 断言 |
 |---|---|
-| `src/gallery/main.cpp` `onCreated` | `hwnd != nullptr` |
-| `src/gallery/main.cpp` 超预算回调 | `cpuMs ∈ (0, 10000)`、`rebuilds/rendered/segments >= 0` |
-| `src/gallery/main.cpp` 每页自检 | `gallery != nullptr` |
+| `src/gallery.cpp` `onCreated` | `hwnd != nullptr` |
+| `src/gallery.cpp` 超预算回调 | `cpuMs ∈ (0, 10000)`、`rebuilds/rendered/segments >= 0` |
+| `src/gallery.cpp` 每页自检 | `gallery != nullptr` |
 
 新增不变量时就近加，不要攒。

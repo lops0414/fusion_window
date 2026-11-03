@@ -73,8 +73,8 @@
   资源一律 RAII / `ComPtr`，不出现裸 `new`/`delete`）。
 - **R14**：当我觉得"这是不是可以更简单"时，必须**先停下来问**，
   不许自己偷偷缩减需求或替换方案。
-- 稳定性优先：改完必须跑 `selftest/entrypoint/verify.ps1 -Mode Native`（demo 全功能自检）
-  和画廊自检（`FUSION_GALLERY_SELFTEST=1`），两套全绿才算完工。`-Mode Visual` / `-Mode GalleryIme` / `-Mode All` 是另外三个入口。
+- 稳定性优先：改完必须跑 `artifacts/selftest/entrypoint/verify.ps1 -Mode Native`（demo 全功能自检）
+  和画廊自检（`FUSION_GALLERY_SELFTEST=1`），两套全绿才算完工。`-Mode Visual` / `-Mode GalleryIme` / `-Mode Stats` / `-Mode Refactor` / `-Mode All` 是另外几个模式。
 - 结论必须有实测证据（截图 / 日志 / 数字），"应该是吧"不算结论。
 
 ## 踩坑文档

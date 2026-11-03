@@ -395,3 +395,49 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
 
 **教训**：`IsDynamic()` 是会随时间翻转的状态，不能用来做"结构性分组"的唯一依据；
 结构性分组要用"组件能力"（能否缓存）判定，动态与否只决定"这一帧画不画"。
+
+### 确认与复盘（用户实测通过后补记）
+
+**现象**：鼠标在画布视区内移动时，"UIAnimation bridge N%" 这条 GPU 进度条整块
+消失一帧、下一帧恢复；鼠标不动时不出现。
+
+**根因（一句话）**：这是一个"自报不可缓存、却又被允许进静态段"的控件，在
+`IsDynamic()` 短暂翻假的那一帧被录成静态命令列表，随后几帧重放的是那一帧的旧值。
+
+拆开看是三个事实叠在一起：
+
+1. `ui/components/progress_bar.hpp` 里 `SupportsCachedRendering()` 返回 `false`
+   —— 作者本意就是"别缓存我，我每帧都要重画"；
+2. 但静态段切分（`UpdateStaticSegments`）与绘制任务生成（`GenerateDrawTasks`）
+   做结构性分组时**只看 `IsDynamic()`**，没看 `SupportsCachedRendering()`；
+3. `ProgressBar::IsDynamic()` 的判定是
+   `animation_->IsAnimating() || !NearlyEqual(lastDrawnProgress_, value)`，
+   在动画**停/启交界**会短暂返回 `false`。就在那一帧，它被当成静态控件扫进静态段，
+   `DrawImage(commandList)` 被录下来；之后几帧 `IsDynamic()` 又变回 `true`，
+   但静态段里那份**旧的**命令列表仍在被重放，于是进度条显示的是过期快照，
+   看上去就是"整块消失一帧"。
+
+鼠标移动之所以是触发条件：悬停会让静态段判定为脏、触发重建，段内容一变，
+这条错位路径就被走到；鼠标静止时脚本不重建，问题不显形。
+
+**修法**：
+
+```cpp
+// 结构性分组只看"能力"，动态与否只决定"这一帧画不画"。
+static bool IsDrawTimeDynamic(const UIComponent& component) {
+    return component.IsDynamic() || !component.SupportsCachedRendering();
+}
+```
+
+`UpdateStaticSegments` 与 `GenerateDrawTasks` 两处切分统一改用它：**自报不可缓存的
+控件永远不进静态段**。
+
+**证据**：
+- 修前：120fps 区域录制，逐帧取进度条填充段最长连续深色像素长度，342 帧里
+  30 帧骤降（最低只剩 20 个暗像素 ≈ 整块没了）；
+- 修后：348 帧，min=247 / max=534 / 中位=395，**骤降帧 0**；
+- 用户肉眼实测确认闪烁消失。
+
+**通用教训**：凡是"能不能缓存"这类**结构性**属性，必须由 `SupportsCachedRendering()`
+这类稳定能力位决定；`IsDynamic()` 是会随时间翻转的运行态，把它当分组依据，
+就会在状态翻转的那一帧产生错位。这条对以后新增的任何自绘控件都适用。

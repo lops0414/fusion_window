@@ -15,15 +15,17 @@ project(fusion_window)
 
 # ==================== 目录约定 ====================
 # 顶层只保留三处源码相关目录：
-#   include/  所有头文件（按模块分子目录：ui/ platform/ utils/ gallery/）
+#   include/  本项目头文件（ui/ platform/ gallery/）
+#   deps/     外部来源代码（utils/：console.hpp、diagnostics/aver.hpp），deps 也是搜索根
 #   src/      所有 .cpp（src/demo.cpp、src/gallery.cpp）
-#   deps/     第三方依赖（目前为空，全部依赖系统 SDK）
 # 头文件包含写法不变（"ui/core/host.hpp"），只是搜索根从工程根换成 include/。
 set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(FUSION_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps")
 set(FUSION_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-file(GLOB_RECURSE FUSION_HEADERS CONFIGURE_DEPENDS "${FUSION_INCLUDE_DIR}/*.hpp")
+file(GLOB_RECURSE FUSION_HEADERS CONFIGURE_DEPENDS
+    "${FUSION_INCLUDE_DIR}/*.hpp"
+    "${FUSION_DEPS_DIR}/*.hpp")
 
 # ==================== 可复用的 UI 库 ====================
 add_library(fusion_ui INTERFACE)

@@ -60,7 +60,7 @@
     Select-String -Pattern 'std::cout\s*<<|std::cerr\s*<<|printf|fwrite|fopen_s\(|std::ofstream\s+\w+\('
   ```
 
-  唯一允许出现 `std::cout <<` 的地方是 `include/utils/console.hpp` 自己——
+  唯一允许出现 `std::cout <<` 的地方是 `deps/utils/console.hpp` 自己——
   那些写在**后台写线程**里，不在调用线程，正是这条规则要的效果。
 
 - 注释/文档里的反例说明不算违例，但别照抄。
@@ -93,7 +93,7 @@
 
 ## R21 — 一切断言与运行期诊断必须走 `aver::verify`
 
-- 头文件：`include/utils/diagnostics/aver.hpp`（`#include "utils/diagnostics/aver.hpp"`）。
+- 头文件：`deps/utils/diagnostics/aver.hpp`（`#include "utils/diagnostics/aver.hpp"`，deps 是搜索根）。
 - 用法：`aver::verify(condition, "这句失败时到底说明什么");`
   第二个参数必须是**能定位问题**的中文说明，不许写 `"failed"`、`"assert"` 这种废话。
 - 它自动捕获调用点的文件名/行/列/函数名，失败时打印
@@ -113,10 +113,11 @@
 ## 目录约定（2026-11 重组后）
 
 ```
-include/      所有头文件：ui/ platform/ utils/ gallery/
+include/      本项目头文件：ui/ platform/ gallery/
+deps/         外部来源代码：utils/（console.hpp、diagnostics/aver.hpp），deps 也是搜索根
 src/          所有实现：src/demo.cpp、src/gallery.cpp
-deps/         第三方依赖（目前为空）
+
 ```
 - 顶层不许再出现新的源码目录；新模块一律挂在 `include/<模块>/` 与 `src/<模块>.cpp` 下。
 - 包含写法保持 `#include "ui/core/host.hpp"`——`include/` 是搜索根，不是前缀。
-- `docs/` `artifacts/` `samples/` `records/` `cmake/` 是文档与证据目录，不属于源码。
+- `docs/` `artifacts/` `cmake/` 是文档与证据目录，不属于源码（样本与记录都放在 `artifacts/` 下）。

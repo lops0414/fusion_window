@@ -5,7 +5,7 @@
 
 ## 1. 它是什么
 
-`include/utils/diagnostics/aver.hpp`，来自 LockFreeAtomicSharedPtr 项目测试套件的断言助手，
+`deps/utils/diagnostics/aver.hpp`（`deps/` 是搜索根，包含写法仍是 `#include "utils/diagnostics/aver.hpp"`），来自 LockFreeAtomicSharedPtr 项目测试套件的断言助手，
 原样引入（只去掉了对 `stackdump.hpp` 的依赖）。核心就一个函数：
 
 ```cpp

@@ -1226,11 +1226,17 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 // UI 线程：主窗口回调 (接管 DWM 逻辑)
 // =========================================================
 // 临时取证探针：只写日志，不改任何窗口行为。
-// R16：必须走 utils::async_log_file + utils::console 异步队列。
+// R16：日志一律走 utils::console 的异步队列（新版 console.hpp 为 MPMC 实现）。
 // =========================================================
 std::ostream* CaptionProbeStream() {
-	static std::ostream* stream = utils::async_log_file(L"FUSION_CAPTION_PROBE", true);
-	return stream;
+	static std::ofstream stream = [] {
+		const wchar_t* path = _wgetenv(L"FUSION_CAPTION_PROBE");
+		if (!path || !*path) {
+			return std::ofstream{};
+		}
+		return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+	}();
+	return stream.is_open() ? &stream : nullptr;
 }
 
 bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {

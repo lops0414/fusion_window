@@ -1,10 +1,11 @@
-#pragma once
+﻿#pragma once
 
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
 #include "ui/components/progress_bar.hpp"
 #include "utils/console.hpp"
 
+#include <fstream>
 #include <ostream>
 #include <sstream>
 
@@ -66,7 +67,17 @@ namespace fusion::ui {
 			}
 			// 测试用：仅在设置了 FUSION_UI_TEST_DUMP 时，按 120ms 节流把滚动几何写入文件。
 			void MaybeDumpScrollState() const {
-				static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+				// 函数内静态对象持有流：不 new、不依赖已移除的 utils::async_log_file。
+				static std::ofstream stream = [] {
+					const wchar_t* path = _wgetenv(L"FUSION_UI_TEST_DUMP");
+					if (!path || !*path) {
+						return std::ofstream{};
+					}
+					return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+				}();
+				if (!stream.is_open()) {
+					return;
+				}
 				if (!stream) {
 					return;
 				}
@@ -80,7 +91,17 @@ namespace fusion::ui {
 			// 只有在设置了 FUSION_UI_TEST_DUMP 环境变量时才会被调用，生产路径无开销。
 			// 写盘走 utils::console 的异步队列——探针跑在渲染线程上，同步写文件会掉帧。
 			void DumpMultilineScrollState() const {
-				static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+				// 函数内静态对象持有流：不 new、不依赖已移除的 utils::async_log_file。
+				static std::ofstream stream = [] {
+					const wchar_t* path = _wgetenv(L"FUSION_UI_TEST_DUMP");
+					if (!path || !*path) {
+						return std::ofstream{};
+					}
+					return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+				}();
+				if (!stream.is_open()) {
+					return;
+				}
 				if (!stream) {
 					return;
 				}
@@ -117,7 +138,7 @@ namespace fusion::ui {
 					<< " lineH=" << caretLineHeight
 					<< " undo=" << undoStack_.size() << " redo=" << redoStack_.size() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " maxScrollY=" << visual.maxScrollY << "\n";
-				utils::console(*stream, "{}", line.str());
+				utils::console(stream, "{}", line.str());
 			}
 
 			// TSF 合成开始 / 结束：合成期间的写入不压栈，结束时合并成一条。

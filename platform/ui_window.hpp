@@ -39,6 +39,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -298,8 +299,17 @@ namespace fusion::platform {
 		// 临时的生命周期探针：和 demo 的 CaptionProbeStream 写同一个文件。
 		// 只用于确认 WM_CLOSE -> DestroyWindow -> WM_DESTROY -> join 卡在哪一步。
 		inline std::ostream* LifecycleProbeStream() {
-			static std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", true);
-			return stream;
+			static std::ofstream stream = [] {
+				// 函数内静态对象持有，不再 new、也不走 utils::async_log_file：
+				// 新版 console.hpp（MPMC）没有这个函数，堆上的流没人释放就是泄漏。
+				// 没设环境变量时保持未打开，调用方直接跳过，零开销。
+				const wchar_t* path = _wgetenv(L"FUSION_UI_TEST_DUMP");
+				if (!path || !*path) {
+					return std::ofstream{};
+				}
+				return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+			}();
+			return stream.is_open() ? &stream : nullptr;
 		}
 
 		inline float QueryDpiScale(HWND hwnd) {

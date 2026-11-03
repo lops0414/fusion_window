@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <ostream>
 #include <string>
 
@@ -1473,8 +1474,15 @@ namespace fusion::ui {
 		}
 
 		static std::ostream* TraceStream() {
-			static std::ostream* stream = utils::async_log_file(L"FUSION_DIRTY_TRACE", /*append=*/false);
-			return stream;
+			// 函数内静态对象：不 new、不依赖已从新版 console.hpp 移除的 async_log_file。
+			static std::ofstream stream = [] {
+				const wchar_t* path = _wgetenv(L"FUSION_DIRTY_TRACE");
+				if (!path || !*path) {
+					return std::ofstream{};
+				}
+				return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::trunc);
+			}();
+			return stream.is_open() ? &stream : nullptr;
 		}
 
 		static std::string RectToString(const D2D1_RECT_F& rect) {

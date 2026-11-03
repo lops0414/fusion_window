@@ -18,7 +18,8 @@
 #include <deque>
 #include <format>
 #include <functional>
-#include <ostream>
+#include <fstream>
+	#include <ostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -589,14 +590,21 @@ namespace fusion::platform::detail {
 	// ---------------- TextService 实现 ----------------
 
 	inline void TextService::Trace(std::string_view message) const {
-		// 流由 utils::console 的单例持有，这里只缓存指针，不拥有它。
-		static const std::ostream* const stream = utils::async_log_file(L"FUSION_TSF_LOG", /*append=*/true);
-		if (!stream) {
+		// 流是函数内静态对象：不 new，也不依赖 utils::async_log_file
+		// （新版 console.hpp 是 MPMC 队列版本，已经没有那个入口）。
+		static std::ofstream stream = [] {
+			const wchar_t* path = _wgetenv(L"FUSION_TSF_LOG");
+			if (!path || !*path) {
+				return std::ofstream{};
+			}
+			return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+		}();
+		if (!stream.is_open()) {
 			return;
 		}
 		// 异步写。这些回调都在输入链路上（GetTextExt / OnKeyDown），
 		// 同步 fopen+fwrite+fclose 的开销会直接变成输入延迟。
-		utils::console(const_cast<std::ostream&>(*stream), "{}\n", message);
+		utils::console(stream, "{}\n", message);
 	}
 
 	inline bool TextService::Init(HWND hwnd) {

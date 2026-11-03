@@ -1,4 +1,4 @@
-// 控件画廊入口：把组件库挂到可复用的窗口层上。
+﻿// 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动
 //   gallery/gallery_scene.hpp 场景（自绘侧栏 + 真实控件内容区，17 页）
@@ -22,6 +22,7 @@
 #include "gallery/gallery_scene.hpp"
 #include "platform/ui_window.hpp"
 #include "utils/console.hpp"
+#include "utils/diagnostics/aver.hpp"
 
 namespace {
 
@@ -144,6 +145,7 @@ int main() {
 		return std::make_unique<gallery::GalleryHost>(std::move(graphics), std::move(callbacks));
 	};
 	hooks.onCreated = [&log](HWND hwnd) {
+		aver::verify(hwnd != nullptr, "onCreated: hwnd 为空");
 		RECT client{};
 		GetClientRect(hwnd, &client);
 		if (g_selftest.enabled) {
@@ -162,6 +164,8 @@ int main() {
 			});
 			// 超预算的帧自己报现场：耗时、重录数、渲染数。没有它就只能瞎猜。
 			gallery->SetDrawBudgetViolationCallback([&log](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
+				aver::verify(ms > 0.0 && ms < 10000.0, "draw-over-budget: cpuMs 不在合理区间");
+				aver::verify(segments >= 0 && rendered >= 0 && rebuilds >= 0, "draw-over-budget: 计数为负");
 				const auto& phases = fusion::platform::detail::State().host->LastFramePhases();
 				log("gallery: draw over budget frame={} cpuMs={:.2f} rebuilds={} rendered={} segments={} segmentMs={:.2f} phases(anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f} endDraw={:.2f}) ids={}\n",
 					fusion::platform::detail::State().host->LastOverBudgetFrameIndex(),
@@ -354,6 +358,7 @@ int main() {
 		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, keyLParam);
 		SendMessageW(hwnd, WM_KEYUP, VK_TAB, keyLParam | 0xC0000000);
 		const bool tabHit = waitFor([&] { return gallery->FocusedComponent() != focusBeforeKey; }, 300);
+		
 		bool caretChecked = false;
 		bool caretHit = true;
 		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->FocusedComponent())) {

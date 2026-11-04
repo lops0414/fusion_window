@@ -1,4 +1,4 @@
-﻿#include <atomic>
+﻿﻿#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -1368,7 +1368,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 				resizeCommand.height = newHeight;
 				uiwin::UiWindowLoop::Instance().PostCommand(std::move(resizeCommand));
 				if (uiwin::UiWindowLoop::Instance().Running()) {
-					uiwin::UiWindowLoop::Instance().WaitResizeDone(resizeSignal, 16);
+					uiwin::UiWindowLoop::Instance().WaitResizeDone(resizeSignal, INFINITE);   // 对齐基线：等到渲染线程完成 Resize + Present
 				}
 			}
 
@@ -1666,8 +1666,14 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			int panelW = min(GetPanelWidth(), width);
 			SetWindowPos(g_hPanel, HWND_TOP, 0, 0, panelW, height, SWP_SHOWWINDOW);
 		}
-		// 层：交回层的 WM_SIZE（它会发 Resize 命令），不要在这里吃掉。
-		return false;
+		// 逐源码对齐基线（7a3c497^:demo/main.cpp）：基线的 WM_SIZE 只做
+		// ExtendFrameIntoClient + 面板尺寸，**不发 Resize**——resize 命令由
+		// WM_NCCALCSIZE 发一次、并在那里等渲染线程 Present 完成。
+		// 移植后曾让层在这里再发一条 Resize，等于一次缩放投两条命令：
+		// 第二条会在窗口仍在移动时再改一次表面，DWM 的扩展帧（caption 三键）
+		// 因此重算落空。这里按基线吃掉消息，只保留 NCCALCSIZE 那一条。
+		result = 0;
+		return true;
 	}
 	case WM_SETCURSOR: {
 		if (LOWORD(lParam) == HTCLIENT) {

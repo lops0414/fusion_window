@@ -270,6 +270,16 @@ void ExtendFrameIntoClient(HWND hwnd) {
 	//DwmExtendFrameIntoClientArea(hwnd, &margins);
 }
 
+// DWM 只在少数事件上重算扩展帧。从顶边拖拽缩放后，它会沿用旧的玻璃区域，
+// caption 三键随之整块消失，而且之后只移动窗口也不会恢复
+// （用户实测：全部消失、移窗不回来）。先把边距清零再重新设置一次，
+// 等于强制 DWM 按当前窗口几何重算扩展帧。
+void ResetAndExtendFrameIntoClient(HWND hwnd) {
+	MARGINS none{};
+	DwmExtendFrameIntoClientArea(hwnd, &none);
+	ExtendFrameIntoClient(hwnd);
+}
+
 inline auto compute_standard_caption_height_for_window(HWND window_handle) {
 	auto const accounting_for_borders = 2;
 	auto dpi = GetDpiForWindow(window_handle);
@@ -1661,7 +1671,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	}
 	case WM_SIZE: {
 		int width = max(LOWORD(lParam), 1); int height = max(HIWORD(lParam), 1);
-		ExtendFrameIntoClient(hwnd);
+		// 缩放（尤其拖顶边）后强制 DWM 重算扩展帧，否则 caption 三键整块消失。
+		ResetAndExtendFrameIntoClient(hwnd);
 		if (g_hPanel) {
 			int panelW = min(GetPanelWidth(), width);
 			SetWindowPos(g_hPanel, HWND_TOP, 0, 0, panelW, height, SWP_SHOWWINDOW);

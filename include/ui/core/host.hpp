@@ -1610,6 +1610,14 @@ namespace fusion::ui {
 			return rightCard_ ? rightCard_->ScrollOffset() : 0.0f;
 		}
 
+		// 切页时必须把主内容区的滚动位置归零：上一页停在半中间时，新页的内容
+		// 往往比视区矮，偏移量却还停在高处，于是整页被滚出可见区，看起来"空了"。
+		void ResetRightCardScroll() {
+			if (rightCard_ != nullptr) {
+				rightCard_->ApplyScrollOffset(0.0f);
+			}
+		}
+
 		// 预热：第一帧呈现之前，把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
 		// 窗口层循环调用：PrepareWarmupPass() 切到下一个单元并标脏，
 		// 由调用方用 BeginDraw/EndDraw 包住 Render()；返回 false 表示结束。

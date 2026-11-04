@@ -108,6 +108,9 @@ namespace gallery {
 				SetSceneComponentVisible(id, true);
 			}
 			pageIds_ = pageIdsByPage_[page];
+			// 切页要重置滚动进度：每页内容高度不同，沿用上一页的偏移会让新页
+			// 整块滚出视区（用户视角就是"切过去什么都没有"）。
+			ResetRightCardScroll();
 		}
 
 		// 预热：第一帧呈现之前，把每一页都真画一遍，让各页控件都留下命令列表缓存。

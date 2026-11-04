@@ -712,3 +712,38 @@ demo 又只在首帧把 caption 带刷黑（`s_isFirstPaint`）。于是 resize 
 **教训**：DWM 属性只证明"几何算出来了"，不证明"画出来了"。三键消失先查
 窗口类风格和 `WM_PAINT` 是否把 caption 带标脏又没重画，别一头扎进
 `DwmExtendFrameIntoClientArea` 的调用时序。
+---
+
+## 第十九条：画廊切页不重置滚动进度，切过去是"空白页"
+
+**症状**：画廊开屏在 Home 页用滚轮往下滚，再点左侧导航切到第二页
+（Design guidance），右侧内容区**从半中间开始**——标题、页头、头几行控件
+全都不见了，看起来像"这页是空的"。滚轮没滚过的话切页正常。
+
+**根因**：`GalleryScene::ShowPage()` 只切场景组件的显隐，**没有动主内容卡片的
+滚动偏移**。每页内容高度差别很大：上一页滚到 1500，新页总高只有 800，卡片
+仍按 1500 平移，整页就被滚出可见区。`ScrollArea::RefreshContentMetrics()` 里
+那句 `ApplyScrollOffset(scrollOffset_)` 只是把旧值重新夹到新的
+`MaxScrollOffset()`，它不负责"归零"。
+
+**改法**：
+
+- `UiHost` 增 `ResetRightCardScroll()`（主内容卡片 `ApplyScrollOffset(0.0f)`；
+  它会连带 `MarkCacheDirty()`，所以下一帧就是正确内容，不需要额外失效）。
+- `GalleryScene::ShowPage()` 在真正换页（`currentPage_ != index`）之后调用它；
+  同一页的重复 `ShowPage()` 提前返回，不重置，避免刷新当前页时把用户滚动位置弹回顶部。
+- 画廊自检加一条检查：滚完一轮后真切一次页，打印
+  `page-switch scroll reset before=… after=…`，`before > 1` 且 `after > 0.5`
+  就算 `FAIL reason=scroll-not-reset`。
+
+**证据**：
+
+- 修复前：`artifacts/pic/gallery_page2_before.png`——Home 滚 8 格后点第二页，
+  右侧第一行是 `Separator`，标题和页头被滚出视区。
+- 修复后：`artifacts/pic/gallery_page2_after.png`——同样操作，右侧从
+  `Design guidance` 标题开始。
+- 自检（`FUSION_GALLERY_SELFTEST=1`）：`page-switch scroll reset before=36.0 after=0.0`，
+  `failures=0`；Release `draw firstMs=0.53 peakMs=1.39 wallPeakMs=1.40 over=0`，
+  Debug `peakMs=2.53 over=0`，两配置都在 3ms 预算内。
+- 这两个截图是同一套脚本（移动光标到内容区滚 8 格 → 点导航第二项 → 截图），
+  唯一差别是打没打这个补丁，所以"内容消失"就是滚动偏移没归零造成的。

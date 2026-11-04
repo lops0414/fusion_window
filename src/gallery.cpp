@@ -131,6 +131,8 @@ namespace {
 		float scrollBefore = 0.0f;
 		float scrollMax = 0.0f;
 		bool scrollStarted = false;
+		// 切页后滚动必须归零——滚完一轮专门验一次，防止"切过去是空白"复发。
+		bool scrollResetChecked = false;
 	};
 
 	SelftestState g_selftest;
@@ -989,6 +991,22 @@ int main() {
 			// 记峰值：来回滚的终点可能又回到 0，只看首尾会误判成"没滚"。
 			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->RightCardScrollOffset());
 			++g_selftest.scrollStep;
+			return true;
+		}
+		if (index >= gallery->PageCount() && g_selftest.scrollStep >= kSelftestScrollSteps
+			&& !g_selftest.scrollResetChecked) {
+			// 切页必须把主内容区的滚动位置归零。上一页停在半中间时，新页内容
+			// 往往比视区矮，偏移量还留在高处，整页就被滚出可见区——用户看到
+			// 的是"切过去一片空白"。这里在滚完一轮之后专门验一次。
+			g_selftest.scrollResetChecked = true;
+			const float beforeSwitch = gallery->RightCardScrollOffset();
+			gallery->ShowPage(1);
+			const float afterSwitch = gallery->RightCardScrollOffset();
+			log("gallery: page-switch scroll reset before={:.1f} after={:.1f}\n", beforeSwitch, afterSwitch);
+			if (beforeSwitch > 1.0f && afterSwitch > 0.5f) {
+				++g_selftest.failures;
+				log("gallery: selftest FAIL reason=scroll-not-reset before={:.1f} after={:.1f}\n", beforeSwitch, afterSwitch);
+			}
 			return true;
 		}
 		if (index >= gallery->PageCount()) {

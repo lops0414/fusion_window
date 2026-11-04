@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // 默认演示场景（sample scene）。
 //
@@ -22,7 +22,7 @@ namespace fusion::ui {
 		}
 		void BuildDefaultScene() {
 			layout_ = std::make_unique<VerticalStackLayout>(24.0f, 8.0f);
-			components_.clear();
+			ClearSceneComponents();
 			leftLayoutOrder_.clear();
 			rightLayoutOrder_.clear();
 			focusOrder_.clear();

@@ -2092,15 +2092,22 @@ int main() {
 	uiwin::UiWindowLayer hostLayer;
 	hostLayer.surface = uiwin::UiWindowLayer::Surface::Composition;
 	hostLayer.role = uiwin::UiWindowLayer::Role::Host;
+	// 宿主层的裁剪框必须是整个 UI 视口，而不是卡片并集：
+	// 诊断浮层贴在右上角（视口顶部），用卡片并集裁剪会把浮层整块裁掉；
+	// gallery 的裁剪框和视口本来就是一个矩形，所以那边一直正常。
 	hostLayer.hostBounds = []() -> D2D1_RECT_F {
 		auto& state = uiwin::detail::State();
-		if (state.host) {
-			const D2D1_RECT_F bounds = state.host->VisibleUiBounds();
-			if (bounds.right > bounds.left && bounds.bottom > bounds.top) {
-				return bounds;
-			}
+		RECT client{};
+		GetClientRect(state.hwnd, &client);
+		const float scale = g_dpiScale > 0.0f ? g_dpiScale : (state.dpiScale > 0.0f ? state.dpiScale : 1.0f);
+		const float logicalWidth = static_cast<float>((std::max)(client.right, 1L)) / scale;
+		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
+		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
+		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
+		if (logicalWidth <= panelLogicalW || logicalHeight <= captionHeightLogical) {
+			return D2D1::RectF();
 		}
-		return D2D1::RectF();
+		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
 	};
 	config.layers.push_back(hostLayer);
 

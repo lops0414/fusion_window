@@ -1098,7 +1098,15 @@ namespace fusion::ui {
 
 	class UiHost {
 	public:
-		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
+	protected:
+		void ClearSceneComponents() {
+			const auto keep = static_cast<UIComponent*>(diagnosticsOverlay_);
+			std::erase_if(components_, [keep](const std::unique_ptr<UIComponent>& component) {
+				return component.get() != keep;
+			});
+		}
+
+	public:		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
 			: graphics_(std::move(graphics)), callbacks_(std::move(callbacks)) {
 			animationSystem_.Initialize();
 			InitializeResources();

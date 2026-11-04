@@ -82,6 +82,8 @@ namespace uiwin = fusion::platform;
 constexpr UINT WM_APP_SET_TEXTINPUT_IME = WM_APP + 0x4A;
 constexpr UINT WM_APP_SYNC_TEXTINPUT_CARET = WM_APP + 0x4B;
 constexpr UINT WM_APP_SYNC_TEXTSTORE_STATE = WM_APP + 0x4C;
+// 缩放后等新帧真正 Present 完成，再让 DWM 重算扩展帧。
+constexpr UINT WM_APP_REFRESH_CAPTION_FRAME = WM_APP + 0x7E;
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
 #include "ui/native_ui.hpp"
@@ -107,6 +109,8 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // =========================================================
 float g_dpiScale = 1.0f;
 std::atomic<int> g_CaptionHeight{ 32 };
+// 缩放发生、但新尺寸的首帧还没上屏时置真；Present 之后再刷新扩展帧。
+std::atomic<bool> g_captionFrameRefreshPending{ false };
 inline int S(int val) { return (int)(val * g_dpiScale + 0.5f); }
 
 enum class UiCursorState : int {
@@ -1669,10 +1673,19 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		}
 		result = 0; return true;
 	}
+	case WM_APP_REFRESH_CAPTION_FRAME: {
+		// 新尺寸的首帧已经上屏，这时清零 + 重设扩展帧，DWM 才会按新几何重算。
+		ResetAndExtendFrameIntoClient(hwnd);
+		result = 0;
+		return true;
+	}
 	case WM_SIZE: {
 		int width = max(LOWORD(lParam), 1); int height = max(HIWORD(lParam), 1);
-		// 缩放（尤其拖顶边）后强制 DWM 重算扩展帧，否则 caption 三键整块消失。
-		ResetAndExtendFrameIntoClient(hwnd);
+		ExtendFrameIntoClient(hwnd);
+		// 缩放（尤其拖顶边）后 DWM 会沿用旧玻璃区域，caption 三键整块消失。
+		// 在 WM_SIZE 里立刻改边距没用——此时新尺寸的首帧还没 Present。
+		// 挂起一次标志，等 onAfterPresent（新帧已上屏）再让 DWM 重算。
+		g_captionFrameRefreshPending.store(true, std::memory_order_relaxed);
 		if (g_hPanel) {
 			int panelW = min(GetPanelWidth(), width);
 			SetWindowPos(g_hPanel, HWND_TOP, 0, 0, panelW, height, SWP_SHOWWINDOW);
@@ -1946,6 +1959,9 @@ uiwin::UiWindowHooks BuildHooks() {
 	hooks.onCommand = [](const uiwin::FrameCommand& command) { HandleDemoCommand(command); };
 
 	hooks.onAfterPresent = [] {
+		if (g_captionFrameRefreshPending.exchange(false, std::memory_order_relaxed)) {
+			PostMessageW(uiwin::detail::State().hwnd, WM_APP_REFRESH_CAPTION_FRAME, 0, 0);
+		}
 		auto& state = uiwin::detail::State();
 		if (!state.host) {
 			return;

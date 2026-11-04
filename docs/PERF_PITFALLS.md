@@ -675,3 +675,40 @@ Debug `firstMs=1.07 peakMs=2.29 over=0 PASS`。
 **教训**：折叠态是"一行状态条"，不是"小面板"。高度、按钮、箭头、命中区是一组
 数，必须先按基线把高度定死（16px），再让按钮/图标/文字去适配；反过来让按钮撑
 高度，就会重演这次回归。
+
+---
+
+## 第十八条：窗口类带 `CS_HREDRAW/CS_VREDRAW`，resize 后 caption 三键整块消失
+
+**症状**：demo 一次改 `x/y/w/h`（等价于拖顶边：移动 + 缩放同时发生）之后，
+右上角最小化/最大化/关闭三键不再绘制；最小化再还原能恢复。最迷惑的是
+`DwmGetWindowAttribute(DWMWA_CAPTION_BUTTON_BOUNDS)` 仍返回正确矩形，
+`DWMWA_EXTENDED_FRAME_BOUNDS` / `DWMWA_CLOAKED` / `DWMWA_NCRENDERING_ENABLED`
+也全正常，看起来像"DWM 几何没刷新"，但 `DwmExtendFrameIntoClientArea` 重设、
+`SWP_FRAMECHANGED`、改 style、`WM_NCACTIVATE` 都救不回来。
+
+**根因**：`platform/ui_window.hpp` 注册窗口类时用了
+`wc.style = CS_HREDRAW | CS_VREDRAW`，而基线 demo 自己的 `WNDCLASSW` 是 0。
+这两个类风格让系统在每次宽高变化时把**整个客户区**标脏；平台的 `WM_PAINT`
+只 `ValidateRect` + `RequestRedraw`，不自己重绘（像素归 DComp/Present 管），
+demo 又只在首帧把 caption 带刷黑（`s_isFirstPaint`）。于是 resize 后 caption
+带的窗口表面被作废且没人补画，DWM 的透明三键失去合成底——表现为属性正常、
+整块不画。`DwmExtendFrameIntoClientArea` 只改几何，改不了这张表面，所以无效。
+
+**改法**：窗口类 `wc.style = 0`，与基线一致。平台的内容重绘本来就由
+`WM_SIZE → Resize 命令 → ResizeBuffers → Present` 驱动，不需要类级重绘。
+
+**证据**：
+- 同一单次 `SetWindowPos(200,100,1920,1200) → (200,300,1400,900)`（x/y/w/h
+  同变），修复前 3/3 `close=0`；修复后 8/8 `close=112`（右上角 60×46 深色
+  像素计数，健康值 112–264）。
+- 交叉实验：保留 `CS_*`、只把 demo 的 `WM_PAINT` 改成每次重刷 caption 黑底，
+  3/3 也恢复 `close=112` → 证明是"类级标脏 + 没人重绘"，不是 DWM 几何。
+- 恢复探针：三键消失后只有 `ShowWindow(SW_MINIMIZE)` + `SW_RESTORE` 能恢复
+  （系统重建 NC 表面），其余 7 种重算手段全部 `close=0`，与"表面没画"一致。
+- 真实鼠标拖顶边（窗口上移 100px、高度 +100）：修复后 5/5
+  `close=112~250`，截图 `artifacts/pic/dragok_*_topdrag200.png`。
+
+**教训**：DWM 属性只证明"几何算出来了"，不证明"画出来了"。三键消失先查
+窗口类风格和 `WM_PAINT` 是否把 caption 带标脏又没重画，别一头扎进
+`DwmExtendFrameIntoClientArea` 的调用时序。

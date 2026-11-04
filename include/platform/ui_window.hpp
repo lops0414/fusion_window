@@ -1365,7 +1365,12 @@ namespace fusion::platform {
 		const HINSTANCE instance = GetModuleHandleW(nullptr);
 		WNDCLASSEXW wc{};
 		wc.cbSize = sizeof(wc);
-		wc.style = CS_HREDRAW | CS_VREDRAW;
+		// 不能带 CS_HREDRAW/CS_VREDRAW（基线窗口类就是 0）：这两个标志让系统在
+		// 每次改宽高时把整个客户区标脏，平台又在 WM_PAINT 里只 ValidateRect 不重绘，
+		// 顶部 caption 带（demo 首帧刷的黑底，DWM 靠它合成透明三键）被作废。
+		// 结果就是拖顶边/改尺寸后 caption 三键整块消失，且 DWM 属性仍报正常。
+		// 平台的内容重绘由 WM_SIZE → Resize 命令 → Present 驱动，不需要类级重绘。
+		wc.style = 0;
 		wc.lpfnWndProc = detail::UiWindowProc;
 		wc.hInstance = instance;
 		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);

@@ -1,4 +1,4 @@
-﻿﻿#include <atomic>
+﻿#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>

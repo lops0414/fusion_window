@@ -37,6 +37,49 @@ namespace fusion::ui {
 				return openAnimation_.Value();
 			}
 
+			static constexpr float kCornerRadius = 12.0f;
+
+			// 箭头几何的唯一来源：Render 与几何探针共用。
+			//
+			// 等距规则：箭头路径包围盒（12×8）在垂直方向居中，右侧内边距等于
+			// 上下内边距（42 高时 = (42-8)/2 = 17），再各自扣掉一半描边后
+			// 三个方向的视觉间距完全相等（16.1 / 16.1 / 16.1）。
+			// 右侧内边距同时不得小于圆角半径 + 半描边（12.9），保证箭头
+			// 完全落在 bounds 内缩 radius 之后的矩形里，压不到圆角弧线。
+			struct IndicatorChevronGeometry {
+				D2D1_POINT_2F center{};
+				float halfWidth = 6.0f;
+				float halfHeight = 4.0f;
+				float upperY = 0.0f;
+				float lowerY = 0.0f;
+				float strokeWidth = 1.8f;
+				D2D1_RECT_F pathBounds{};
+				D2D1_RECT_F paintedBounds{};
+			};
+
+			IndicatorChevronGeometry ChevronGeometry() const {
+				IndicatorChevronGeometry geometry{};
+				const float height = bounds_.bottom - bounds_.top;
+				const float halfStroke = geometry.strokeWidth * 0.5f;
+				const float verticalGap = (std::max)(0.0f, (height - geometry.halfHeight * 2.0f) * 0.5f);
+				const float rightInset = (std::max)(verticalGap, kCornerRadius + halfStroke);
+				const float centerY = (bounds_.top + bounds_.bottom) * 0.5f;
+				geometry.center = D2D1::Point2F(bounds_.right - rightInset - geometry.halfWidth, centerY);
+				geometry.upperY = centerY - geometry.halfHeight;
+				geometry.lowerY = centerY + geometry.halfHeight;
+				geometry.pathBounds = D2D1::RectF(
+					geometry.center.x - geometry.halfWidth, geometry.upperY,
+					geometry.center.x + geometry.halfWidth, geometry.lowerY);
+				geometry.paintedBounds = D2D1::RectF(
+					geometry.pathBounds.left - halfStroke, geometry.pathBounds.top - halfStroke,
+					geometry.pathBounds.right + halfStroke, geometry.pathBounds.bottom + halfStroke);
+				return geometry;
+			}
+
+			D2D1_RECT_F IndicatorChevronBounds() const {
+				return ChevronGeometry().paintedBounds;
+			}
+
 			bool CapturePointerOutsidePopup() const override {
 				return true;
 			}
@@ -52,8 +95,8 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				const float openAmount = openAnimation_.Value();
 				UpdatePopupScrollBarAnimation(ShouldRevealPopupScrollBar());
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f + 0.5f * (std::max)(FocusProgress(), openAmount)), 1.0f + (std::max)(FocusProgress(), openAmount));
+				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, kCornerRadius, kCornerRadius), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, kCornerRadius, kCornerRadius), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f + 0.5f * (std::max)(FocusProgress(), openAmount)), 1.0f + (std::max)(FocusProgress(), openAmount));
 				if (!items_.empty()) {
 					const std::wstring& selected = items_[selectedIndex_];
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), selected, textStyleOverride_ ? &textStyle_.Get() : nullptr);
@@ -401,15 +444,16 @@ namespace fusion::ui {
 
 			void DrawIndicatorChevron(ID2D1DeviceContext* context, float openAmount) {
 				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.72f + 0.28f * openAmount);
-				const float centerX = bounds_.right - 12.0f;
-				const float leftX = centerX - 6.0f;
-				const float rightX = centerX + 6.0f;
-				const float upperY = bounds_.top + 14.0f;
-				const float lowerY = bounds_.top + 22.0f;
+				const IndicatorChevronGeometry geometry = ChevronGeometry();
+				const float centerX = geometry.center.x;
+				const float leftX = centerX - geometry.halfWidth;
+				const float rightX = centerX + geometry.halfWidth;
+				const float upperY = geometry.upperY;
+				const float lowerY = geometry.lowerY;
 				const float sideY = upperY + (lowerY - upperY) * openAmount;
 				const float tipY = lowerY - (lowerY - upperY) * openAmount;
-				context->DrawLine(D2D1::Point2F(leftX, sideY), D2D1::Point2F(centerX, tipY), outlineBrush, 1.8f);
-				context->DrawLine(D2D1::Point2F(centerX, tipY), D2D1::Point2F(rightX, sideY), outlineBrush, 1.8f);
+				context->DrawLine(D2D1::Point2F(leftX, sideY), D2D1::Point2F(centerX, tipY), outlineBrush, geometry.strokeWidth);
+				context->DrawLine(D2D1::Point2F(centerX, tipY), D2D1::Point2F(rightX, sideY), outlineBrush, geometry.strokeWidth);
 			}
 
 			std::optional<size_t> PopupRowFromPoint(D2D1_POINT_2F point) const {

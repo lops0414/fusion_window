@@ -1,4 +1,4 @@
-﻿# 性能踩坑清单（每一条都真踩过）
+# 性能踩坑清单（每一条都真踩过）
 
 这份文档只记一件事：**怎么让一帧画在 3ms 以内**，以及那些
 "读数很好看、其实每帧都在烧钱"的坑。
@@ -603,3 +603,44 @@ alpha，补间期间不再碰 `MarkCacheDirty()`。动态层的代价只是每�
 **教训**：逐帧补间的控件必须常驻动态层；静态层只放"内容与几何都不逐帧变"
 的控件。`WantsFrameTick()` 一真，静态段就要整段重录——不是多画一条，
 而是把整段重新录一遍。
+
+## 第十七条：可展开诊断浮层如果做成"普通缓存控件"，补间会每帧 #2 并重录静态段
+
+**症状**：想给右上角 `Dirty redraws` 浮层加"点箭头展开 detail="，最直觉的
+写法是把它做成一个普通 `UIComponent`，靠 `MarkCacheDirty()` + 高度补间来
+放大。结果展开/收起期间每帧诊断行都是 `diagnostics#2`，`segments=` 也从 0
+变成非 0：补间只改了浮层自己的高度，却把同段的静态控件一起拖去重录。
+浮层还常常挡不住点击：按钮和卡片的滚动条顶部重叠，点箭头变成拖滚动条。
+
+**根因**：
+- 缓存控件的 `NeedsCacheRefresh()` 只看 `cacheDirty_`/尺寸；补间每帧改
+  `bounds` 或 `MarkCacheDirty()`，于是每帧重录；若它在静态层，
+  `SegmentNeedsRebuild()` 里的 `WantsFrameTick()` 又会把整段拖下水。
+- 命中测试如果绕过宿主的 `Pick`/`CursorAt` 另写一套矩形判断，z 序、
+  owner-hidden、滚动条优先级都不在同一个决策里，必然出现"该点的没点到、
+  不该穿透的穿透了"。
+
+**改法**：
+- 新增 `detail::DiagnosticsOverlay final : public UIComponent`，作为
+  `SceneGraph::Lane::Floating` 组件挂进宿主；`IsDynamic()==true` 且
+  `SupportsCachedRendering()==false`，展开补间走 `AnimateSlot(L"expand",
+  0.14, 0.3, 0.3)`，补间帧是纯动态直绘。
+- bounds 固定为"完全展开"的最大矩形，命中索引不随补间每帧改；实际可点区域
+  由 `HitTest()` 收紧为"箭头按钮（收起态）/整块面板（展开态）"，摘要行不拦
+  页面控件的点击。
+- 箭头按钮与卡片滚动条顶部重叠时，`cardScrollTarget()` 先问浮层
+  `HitTest()`，命中就返回 null，把点击让给浮层。
+- 摘要与明细各用一条 `IDWriteTextLayout`，明细按展开高度裁剪并做透明度
+  渐显；字符串/布局仍只在计数变化/超预算/150ms 节流点重建。
+
+**证据**（`FUSION_DIAG_PROBE=1`，Release，200% DPI，日志
+`artifacts/log/diag_probe.txt`）：展开帧
+`expand=0.000/0.116/0.406/0.720/0.962 detail=diagnostics#5 segments=0`，
+收起帧 `expand=1.000/0.884/0.585/0.263/0.032 detail=diagnostics#5
+segments=0`；结算帧 `detail=` 为空、`segments=0`。全程没有 `#2`、没有静态段
+重建。同一轮自检 Release `firstMs=0.45 peakMs=1.49 over=0 PASS`，
+Debug `firstMs=1.07 peakMs=2.29 over=0 PASS`。
+
+**教训**：诊断浮层本身也是控件；只要它逐帧改几何或状态，就必须按
+"逐帧补间控件"对待——常驻动态层、不做缓存、命中测试必须走宿主同一套
+`Pick`/`HitTest`，否则它会把 R15 的预算和点击行为一起拖坏。

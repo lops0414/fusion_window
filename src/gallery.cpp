@@ -269,6 +269,200 @@ namespace {
 		return GetEnvironmentVariableW(L"FUSION_ANIM_LOG", path, MAX_PATH) != 0;
 	}
 
+	// 定义在下面（detail= 的宽字符折成 ASCII）；这里先声明，供诊断探针使用。
+	std::string NarrowDetail(std::wstring_view text);
+
+	// -----------------------------------------------------------------------
+	// FUSION_GEOM_PROBE：Knob / ComboBox 的几何量测（问题 2、3）
+	// -----------------------------------------------------------------------
+	// 只在设了 FUSION_GEOM_PROBE 时、且当前是 Date & time 页时每 30 帧打一行；
+	// 量的是控件自己导出的绘制几何（Knob::PaintBounds / ComboBox::ChevronGeometry），
+	// 与 Render 共用同一个来源，不是手抄的常量。
+	struct GeomProbeState {
+		bool enabled = false;
+		int frames = 0;
+		bool stop = false;
+	};
+	GeomProbeState g_geomProbe;
+
+	std::ostream* GeomProbeFile() {
+		static std::ofstream stream = [] {
+			wchar_t path[MAX_PATH]{};
+			if (GetEnvironmentVariableW(L"FUSION_GEOM_LOG", path, MAX_PATH) == 0) {
+				return std::ofstream{};
+			}
+			return std::ofstream{ path, std::ios::binary | std::ios::trunc };
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	template <class... Args>
+	void GeomProbeWrite(utils::log_format fmt, Args&&... args) {
+		utils::console(fmt, args...);
+		if (std::ostream* stream = GeomProbeFile()) {
+			utils::console(*stream, fmt, args...);
+		}
+	}
+
+	void GeomProbeAfterPresent() {
+		if (!g_geomProbe.enabled || g_geomProbe.stop) {
+			return;
+		}
+		auto* host = fusion::platform::detail::State().host.get();
+		auto* gallery = dynamic_cast<gallery::GalleryHost*>(host);
+		if (!gallery || gallery->CurrentPage() != 6) {
+			return;
+		}
+		++g_geomProbe.frames;
+		if (g_geomProbe.frames > 240) {
+			g_geomProbe.stop = true;
+			return;
+		}
+		if (g_geomProbe.frames % 30 != 0) {
+			return;
+		}
+		auto* knob = dynamic_cast<fusion::ui::detail::Knob*>(gallery->FindPageComponent(6, L"knob"));
+		auto* combo = dynamic_cast<fusion::ui::detail::ComboBox*>(gallery->FindPageComponent(6, L"combo"));
+		if (!knob || !combo) {
+			return;
+		}
+		const D2D1_RECT_F slot = knob->Bounds();
+		const D2D1_RECT_F paint = knob->PaintBounds();
+		const D2D1_RECT_F dial = knob->DialBounds();
+		const D2D1_RECT_F value = knob->ValueBounds();
+		const D2D1_RECT_F comboBounds = combo->Bounds();
+		const auto chevron = combo->ChevronGeometry();
+		const D2D1_RECT_F chevronBounds = chevron.paintedBounds;
+		const float radius = fusion::ui::detail::ComboBox::kCornerRadius;
+		const float verticalCenter = (comboBounds.top + comboBounds.bottom) * 0.5f;
+		const bool insetOk = chevronBounds.left >= comboBounds.left + radius
+			&& chevronBounds.top >= comboBounds.top + radius
+			&& chevronBounds.right <= comboBounds.right - radius
+			&& chevronBounds.bottom <= comboBounds.bottom - radius;
+		aver::verify(paint.top >= slot.top - 0.01f && paint.bottom <= slot.bottom + 0.01f,
+			"Knob 的绘制边界超出了自己的 slot（会压到相邻控件）");
+		aver::verify(insetOk,
+			"ComboBox 箭头的绘制边界没有完全落在 bounds 内缩 radius 之后的矩形里");
+		GeomProbeWrite(
+			"geom: n={} knob.slot=({:.2f},{:.2f},{:.2f},{:.2f}) h={:.2f}"
+			" knob.paint=({:.2f},{:.2f},{:.2f},{:.2f}) h={:.2f}"
+			" paintOverflow=({:.2f},{:.2f})"
+			" dial=({:.2f},{:.2f},{:.2f},{:.2f}) value=({:.2f},{:.2f},{:.2f},{:.2f})"
+			" knobToComboGap={:.2f}\n",
+			g_geomProbe.frames,
+			slot.left, slot.top, slot.right - slot.left, slot.bottom - slot.top, slot.bottom - slot.top,
+			paint.left, paint.top, paint.right - paint.left, paint.bottom - paint.top, paint.bottom - paint.top,
+			paint.right - slot.right, paint.bottom - slot.bottom,
+			dial.left, dial.top, dial.right, dial.bottom,
+			value.left, value.top, value.right, value.bottom,
+			comboBounds.top - paint.bottom);
+		GeomProbeWrite(
+			"geom: n={} combo.bounds=({:.2f},{:.2f},{:.2f},{:.2f}) h={:.2f} radius={:.2f}"
+			" chevron.center=({:.2f},{:.2f}) path=({:.2f},{:.2f},{:.2f},{:.2f})"
+			" painted=({:.2f},{:.2f},{:.2f},{:.2f})"
+			" gaps right={:.2f} top={:.2f} bottom={:.2f} centerDeltaY={:.2f} insetOk={}\n",
+			g_geomProbe.frames,
+			comboBounds.left, comboBounds.top, comboBounds.right - comboBounds.left, comboBounds.bottom - comboBounds.top,
+			comboBounds.bottom - comboBounds.top, radius,
+			chevron.center.x, chevron.center.y,
+			chevron.pathBounds.left, chevron.pathBounds.top, chevron.pathBounds.right, chevron.pathBounds.bottom,
+			chevronBounds.left, chevronBounds.top, chevronBounds.right, chevronBounds.bottom,
+			comboBounds.right - chevronBounds.right, chevronBounds.top - comboBounds.top,
+			comboBounds.bottom - chevronBounds.bottom, chevron.center.y - verticalCenter, insetOk);
+	}
+
+	bool GeomProbeWantsFrames() {
+		return g_geomProbe.enabled && !g_geomProbe.stop;
+	}
+
+	// -----------------------------------------------------------------------
+	// FUSION_DIAG_PROBE：诊断浮层展开/收起的逐帧原因码
+	// -----------------------------------------------------------------------
+	// 展开/收起各记 30 帧：每帧打印 expand 值、detail=（原因码）与
+	// 静态段重建数，用来证明补间期间只有 #5、segments 始终为 0。
+	struct DiagProbeState {
+		bool enabled = false;
+		int phase = 0; // 0=预热 1=展开 2=收起 3=结束
+		int frames = 0;
+		int samples = 0;
+		bool done = false;
+	};
+	DiagProbeState g_diagProbe;
+
+	std::ostream* DiagProbeFile() {
+		static std::ofstream stream = [] {
+			wchar_t path[MAX_PATH]{};
+			if (GetEnvironmentVariableW(L"FUSION_DIAG_LOG", path, MAX_PATH) == 0) {
+				return std::ofstream{};
+			}
+			return std::ofstream{ path, std::ios::binary | std::ios::trunc };
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	template <class... Args>
+	void DiagProbeWrite(utils::log_format fmt, Args&&... args) {
+		utils::console(fmt, args...);
+		if (std::ostream* stream = DiagProbeFile()) {
+			utils::console(*stream, fmt, args...);
+		}
+	}
+
+	void DiagProbeBeforeRender(fusion::ui::UiHost& host) {
+		if (!g_diagProbe.enabled || g_diagProbe.done) {
+			return;
+		}
+		if (g_diagProbe.phase == 0) {
+			if (g_diagProbe.frames < 30) {
+				return;
+			}
+			host.ToggleDiagnosticsDetail();
+			g_diagProbe.phase = 1;
+			g_diagProbe.samples = 0;
+			DiagProbeWrite("diag-probe: action=expand frame={}\n", g_diagProbe.frames);
+			return;
+		}
+		if (g_diagProbe.phase == 1 && g_diagProbe.samples >= 30) {
+			host.ToggleDiagnosticsDetail();
+			g_diagProbe.phase = 2;
+			g_diagProbe.samples = 0;
+			DiagProbeWrite("diag-probe: action=collapse frame={}\n", g_diagProbe.frames);
+			return;
+		}
+		if (g_diagProbe.phase == 2 && g_diagProbe.samples >= 30) {
+			g_diagProbe.phase = 3;
+			g_diagProbe.done = true;
+			DiagProbeWrite("diag-probe: done frames={}\n", g_diagProbe.frames);
+		}
+	}
+
+	void DiagProbeAfterPresent() {
+		if (!g_diagProbe.enabled || g_diagProbe.done) {
+			return;
+		}
+		auto* host = fusion::platform::detail::State().host.get();
+		if (!host) {
+			return;
+		}
+		++g_diagProbe.frames;
+		if (g_diagProbe.phase != 1 && g_diagProbe.phase != 2) {
+			return;
+		}
+		++g_diagProbe.samples;
+		DiagProbeWrite(
+			"diag-probe: frame={} action={} expand={:.3f} expanded={} detail={} segments={}\n",
+			g_diagProbe.frames,
+			g_diagProbe.phase == 1 ? "expand" : "collapse",
+			host->DiagnosticsDetailExpansion(),
+			host->DiagnosticsDetailExpanded(),
+			NarrowDetail(host->FrameRebuildDetail()),
+			host->LastFrameSegmentRebuilds());
+	}
+
+	bool DiagProbeWantsFrames() {
+		return g_diagProbe.enabled && !g_diagProbe.done;
+	}
+
 	// detail 里用的是控件的页内短 id（page 7 的 ToggleButton 叫 tg），
 	// 和探针日志里的控制名（toggle/table-in/table-out）不是一回事。
 	const std::wstring& ProbeDetailName(int index) {
@@ -658,6 +852,14 @@ int main() {
 		// 探针挂在自检流程末尾；没有自检就没有"末尾"可挂。
 		g_animProbe.enabled = false;
 	}
+	wchar_t geomFlag[8]{};
+	g_geomProbe.enabled = GetEnvironmentVariableW(L"FUSION_GEOM_PROBE", geomFlag, 8) != 0;
+	wchar_t diagFlag[8]{};
+	g_diagProbe.enabled = GetEnvironmentVariableW(L"FUSION_DIAG_PROBE", diagFlag, 8) != 0;
+	if (g_diagProbe.enabled && g_selftest.enabled) {
+		// 自检有自己的计时与页序；诊断探针只用于单独的取证运行。
+		g_diagProbe.enabled = false;
+	}
 
 	fusion::platform::UiWindowConfig config;
 	// 标题栏交给系统：三键由 DWM 绘制与处理，我们只负责内容区。
@@ -713,21 +915,29 @@ int main() {
 	// 逐帧动画探针的三个钩子（见上面 FUSION_ANIM_PROBE 段落）。
 	// 关闭时每次调用只做一次 bool 判断就返回。
 	hooks.onFrame = [](fusion::ui::UiHost& host) {
+		if (g_diagProbe.enabled) {
+			DiagProbeBeforeRender(host);
+		}
 		if (!g_animProbe.enabled) {
 			return;
 		}
 		AnimProbeBeginFrame(host);
 	};
 	hooks.onAfterPresent = [] {
-		if (!g_animProbe.enabled) {
-			return;
+		if (g_animProbe.enabled) {
+			AnimProbeAfterPresent();
 		}
-		AnimProbeAfterPresent();
+		if (g_geomProbe.enabled) {
+			GeomProbeAfterPresent();
+		}
+		if (g_diagProbe.enabled) {
+			DiagProbeAfterPresent();
+		}
 	};
 	hooks.wantsFrame = [] {
 		// 探针跑的时候持续要帧：既保证 16ms 的采样节奏，也保证
 		// 渲染线程不会在两次触发之间睡回 INFINITE。
-		return g_animProbe.enabled && AnimProbeActive();
+		return (g_animProbe.enabled && AnimProbeActive()) || GeomProbeWantsFrames() || DiagProbeWantsFrames();
 	};
 	hooks.onMessage = [&log](HWND hwnd, UINT msg, WPARAM wParam, LPARAM) -> bool {
 		if (msg == kWmGalleryPage) {

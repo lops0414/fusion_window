@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -135,6 +136,12 @@ namespace fusion::ui {
 			};
 
 			auto cardScrollTarget = [&](D2D1_POINT_2F point) -> detail::ScrollArea* {
+				// 浮层压在卡片上方时，先让浮层吃掉点击：否则右上角的小按钮
+				// 正好和卡片滚动条顶部重叠，点按钮会变成拖动滚动条。
+				if (host.diagnosticsOverlay_ && host.diagnosticsOverlay_->visible
+					&& host.diagnosticsOverlay_->HitTest(nullptr, point)) {
+					return nullptr;
+				}
 				if (host.rightCard_ && host.rightCard_->Visible() && host.rightCard_->HitScrollBar(point)) {
 					return host.rightCard_;
 				}
@@ -894,12 +901,204 @@ namespace fusion::ui {
 		size_t cacheGeneration_ = 1;
 	};
 
+	namespace detail {
+
+		// 右上角诊断浮层：默认只画一行摘要，右侧的小箭头按钮负责
+		// 展开/收起逐组件明细（detail=…）。
+		//
+		// 为什么做成组件而不是像以前那样在 Render() 末尾直接画：
+		//   * 命中测试必须接进宿主现有的 Pick/CursorAt 体系，不能凭空
+		//     在窗口过程里再写一套坐标判断；
+		//   * 展开/收起要复用 UIAnimation 的补间，并且补间期间走动态层
+		//     直绘（原因码 #5），不能被扫进静态段导致逐帧 #2。
+		// 因此它 IsDynamic()==true 且 SupportsCachedRendering()==false：
+		// 永远是动态层的一笔，展开只改自己的高度，不碰任何静态段。
+		class DiagnosticsOverlay final : public UIComponent {
+		public:
+			static constexpr float kPanelWidth = 470.0f;
+			static constexpr float kPanelMargin = 8.0f;
+			static constexpr float kPanelTop = 4.0f;
+			static constexpr float kCollapsedHeight = 32.0f;
+			static constexpr float kExpandedHeight = 100.0f;
+			static constexpr float kToggleSize = 20.0f;
+			static constexpr float kToggleRightPadding = 4.0f;
+			static constexpr float kToggleTopPadding = 6.0f;
+			static constexpr float kDetailTop = 34.0f;
+			// 明细区高度：展开后总高 100 - 明细顶 34 - 底部留白 4。
+			static constexpr float kDetailHeight = kExpandedHeight - kDetailTop - 4.0f;
+			static constexpr double kExpandDuration = 0.14;
+
+			DiagnosticsOverlay() {
+				zIndex = 1000;
+			}
+
+			bool IsDynamic() const override { return true; }
+			bool SupportsCachedRendering() const override { return false; }
+			bool IsFocusable() const override { return false; }
+
+			void OnAttachAnimations() override {
+				RegisterAnimationSlot(L"expand", 0.0f);
+			}
+
+			// 视口变化时重算右上角位置。bounds 取"完全展开"后的最大矩形，
+			// 这样命中索引不用跟着补间每帧改；实际可见/可点的范围由
+			// PanelRect()/HitTest() 收紧。
+			bool SyncViewport(const D2D1_RECT_F& viewport) {
+				if (viewport.right <= viewport.left || viewport.bottom <= viewport.top) {
+					return false;
+				}
+				const D2D1_RECT_F next = D2D1::RectF(
+					viewport.right - kPanelWidth - kPanelMargin,
+					viewport.top + kPanelTop,
+					viewport.right - kPanelMargin,
+					viewport.top + kPanelTop + kExpandedHeight);
+				const bool changed = std::fabs(bounds_.left - next.left) > 0.01f
+					|| std::fabs(bounds_.top - next.top) > 0.01f
+					|| std::fabs(bounds_.right - next.right) > 0.01f
+					|| std::fabs(bounds_.bottom - next.bottom) > 0.01f;
+				if (changed) {
+					bounds = next;
+				}
+				return changed;
+			}
+
+			bool Expanded() const { return expanded_; }
+
+			float Expansion() const {
+				return (std::clamp)(AnimationSlotValue(L"expand", expanded_ ? 1.0f : 0.0f), 0.0f, 1.0f);
+			}
+
+			D2D1_RECT_F PanelRect() const {
+				const float height = kCollapsedHeight + (kExpandedHeight - kCollapsedHeight) * Expansion();
+				return D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + height);
+			}
+
+			D2D1_RECT_F ToggleRect() const {
+				const D2D1_RECT_F panel = PanelRect();
+				return D2D1::RectF(
+					panel.right - kToggleRightPadding - kToggleSize,
+					panel.top + kToggleTopPadding,
+					panel.right - kToggleRightPadding,
+					panel.top + kToggleTopPadding + kToggleSize);
+			}
+
+			D2D1_RECT_F SummaryRect() const {
+				const D2D1_RECT_F panel = PanelRect();
+				const D2D1_RECT_F toggle = ToggleRect();
+				return D2D1::RectF(panel.left + 10.0f, panel.top + 2.0f, toggle.left - 4.0f, panel.top + kCollapsedHeight - 2.0f);
+			}
+
+			// 明细文本的完整排版区域（展开态）。渲染时再按当前高度裁剪。
+			D2D1_RECT_F DetailRect() const {
+				const D2D1_RECT_F panel = PanelRect();
+				return D2D1::RectF(panel.left + 10.0f, panel.top + kDetailTop, panel.right - 10.0f, panel.top + kDetailTop + kDetailHeight);
+			}
+
+			D2D1_RECT_F VisibleDetailRect() const {
+				const D2D1_RECT_F panel = PanelRect();
+				D2D1_RECT_F detail = DetailRect();
+				detail.bottom = (std::min)(detail.bottom, panel.bottom - 4.0f);
+				return detail;
+			}
+
+			void ToggleExpanded() {
+				SetExpanded(!expanded_);
+			}
+
+			void SetExpanded(bool expanded) {
+				if (expanded_ == expanded) {
+					return;
+				}
+				expanded_ = expanded;
+				AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, kExpandDuration, 0.3, 0.3);
+				MarkCacheDirty();
+			}
+
+			bool HitTest(ID2D1Factory1*, D2D1_POINT_2F point) const override {
+				if (!visible_ || !enabled_) {
+					return false;
+				}
+				// 收起时只有小按钮吃掉点击，摘要行不拦页面控件的点击；
+				// 展开时整块明细都算浮层，避免点到被它盖住的控件。
+				if (PointInRect(ToggleRect(), point)) {
+					return true;
+				}
+				return expanded_ && PointInRect(PanelRect(), point);
+			}
+
+			CursorKind CursorAt(D2D1_POINT_2F point) const override {
+				return PointInRect(ToggleRect(), point) ? CursorKind::Hand : CursorKind::Arrow;
+			}
+
+			void OnPointerDown(D2D1_POINT_2F point) override {
+				pressedToggle_ = PointInRect(ToggleRect(), point);
+				if (pressedToggle_) {
+					UIComponent::OnPointerDown(point);
+				}
+			}
+
+			void OnPointerUp(D2D1_POINT_2F point) override {
+				const bool toggle = pressedToggle_ && PointInRect(ToggleRect(), point);
+				pressedToggle_ = false;
+				UIComponent::OnPointerUp(point);
+				if (toggle) {
+					ToggleExpanded();
+				}
+			}
+
+			void Render(ID2D1DeviceContext* context) override {
+				const D2D1_RECT_F panel = PanelRect();
+				context->FillRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, MakeColor(1.0f, 1.0f, 1.0f, 0.82f)));
+				context->DrawRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, MakeColor(0.89f, 0.89f, 0.91f, 1.0f)), 1.0f);
+
+				const D2D1_RECT_F toggle = ToggleRect();
+				const float feedback = 0.06f + 0.10f * HoverProgress() + 0.06f * PressProgress();
+				if (feedback > 0.01f) {
+					context->FillRoundedRectangle(D2D1::RoundedRect(toggle, 5.0f, 5.0f),
+						PrepareSharedBrush(context, SharedBrushSlot::Secondary, MakeColor(0.106f, 0.165f, 0.325f, 1.0f), feedback));
+				}
+
+				// 小箭头：收起时指向右（▸），展开时平滑转 90° 指向下（▾）。
+				constexpr float kPiOverTwo = 1.5707963f;
+				const float angle = Expansion() * kPiOverTwo;
+				const float cosA = std::cos(angle);
+				const float sinA = std::sin(angle);
+				const float cx = (toggle.left + toggle.right) * 0.5f;
+				const float cy = (toggle.top + toggle.bottom) * 0.5f;
+				auto rotate = [&](float x, float y) {
+					return D2D1::Point2F(cx + x * cosA - y * sinA, cy + x * sinA + y * cosA);
+				};
+				const D2D1_POINT_2F p0 = rotate(-3.0f, -4.0f);
+				const D2D1_POINT_2F p1 = rotate(3.0f, 0.0f);
+				const D2D1_POINT_2F p2 = rotate(-3.0f, 4.0f);
+				auto* chevronBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, MakeColor(0.30f, 0.30f, 0.34f, 1.0f), 0.9f);
+				context->DrawLine(p0, p1, chevronBrush, 1.6f);
+				context->DrawLine(p1, p2, chevronBrush, 1.6f);
+			}
+
+		private:
+			bool expanded_ = false;
+			bool pressedToggle_ = false;
+		};
+
+	} // namespace detail
+
 	class UiHost {
 	public:
 		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
 			: graphics_(std::move(graphics)), callbacks_(std::move(callbacks)) {
 			animationSystem_.Initialize();
 			InitializeResources();
+			// 诊断浮层是场景里的一个浮动组件：命中测试走 HitIndex/Pick，
+			// 补间走 UIAnimation，展开只重画它自己（动态层），不碰静态段。
+			auto overlay = std::make_unique<detail::DiagnosticsOverlay>();
+			auto* rawOverlay = overlay.get();
+			if (AddSceneComponent("ui.diagnostics", std::move(overlay), SceneGraph::Lane::Floating, false)) {
+				diagnosticsOverlay_ = rawOverlay;
+				diagnosticsOverlay_->visible = showCacheDiagnostics_;
+			}
 		}
 
 		virtual ~UiHost() = default;
@@ -1056,6 +1255,30 @@ namespace fusion::ui {
 		// Debug 构建下右上角那块 "Dirty redraws" 浮层，自绘整窗的宿主需要关掉它。
 		void SetCacheDiagnostics(bool enabled) {
 			showCacheDiagnostics_ = enabled;
+			if (diagnosticsOverlay_) {
+				// 走场景可见性而不是直接写 visible：位置/命中/绘制顺序都要跟着更新，
+				// 否则关掉之后命中索引里还留着浮层。
+				SetSceneComponentVisible("ui.diagnostics", enabled);
+			}
+		}
+
+		// 浮层明细的展开状态/补间值：FUSION_DIAG_PROBE 逐帧取证用。
+		bool DiagnosticsDetailExpanded() const {
+			return diagnosticsOverlay_ && diagnosticsOverlay_->Expanded();
+		}
+
+		float DiagnosticsDetailExpansion() const {
+			return diagnosticsOverlay_ ? diagnosticsOverlay_->Expansion() : 0.0f;
+		}
+
+		void ToggleDiagnosticsDetail() {
+			if (diagnosticsOverlay_) {
+				diagnosticsOverlay_->ToggleExpanded();
+			}
+		}
+
+		int LastFrameSegmentRebuilds() const {
+			return lastFrameSegmentRebuilds_;
 		}
 
 		bool MoveSceneComponent(UIComponent* component, SceneGraph::Lane lane) {
@@ -1119,6 +1342,10 @@ namespace fusion::ui {
 				const D2D1_RECT_F previousViewport = viewport_;
 				viewport_ = viewport;
 				dpiScale_ = dpiScale;
+				// 右上角浮层跟着视口走；bounds 变了才需要重建命中索引。
+				if (diagnosticsOverlay_ && diagnosticsOverlay_->SyncViewport(viewport_)) {
+					hitIndexDirty_ = true;
+				}
 				MarkLayoutDirty(kLayoutDirtySize);
 				if (!hitIndex_.ContainsBounds(previousViewport) || !hitIndex_.ContainsBounds(viewport_)) {
 					hitIndexDirty_ = true;
@@ -1453,61 +1680,66 @@ namespace fusion::ui {
 		}
 
 		void RenderCacheDiagnostics(ID2D1DeviceContext* context) {
-			if (!context || !captionFormat_) {
+			if (!context || !captionFormat_ || !diagnosticsOverlay_) {
 				return;
 			}
-			const float panelWidth = 470.0f;
-			// 高度留两行：逐组件明细（detail=progress#5,spinner#5）在 470px 内会折行，
-			// 折出来的第二行也得落在浮层背景里，不能悬在内容上。
-			const D2D1_RECT_F panel = D2D1::RectF(viewport_.right - panelWidth - 8.0f, viewport_.top + 4.0f, viewport_.right - 8.0f, viewport_.top + 36.0f);
-			context->FillRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Primary, detail::MakeColor(1.0f, 1.0f, 1.0f, 0.82f)));
-			context->DrawRoundedRectangle(D2D1::RoundedRect(panel, 8.0f, 8.0f), detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Secondary, detail::MakeColor(0.89f, 0.89f, 0.91f, 1.0f)), 1.0f);
-			std::wstringstream ss;
-			// 这行每帧都要画，但它**不需要**每帧都重排：重排 + 建 DWrite 布局
-			// 在 Debug 下要 0.2ms 左右，白扔在诊断自身上。
-			// 规则：计数一变（用户要看的真相）或超预算（要立刻标红）就立刻刷新，
-			// 否则最多 150ms 刷一次，毫秒数看个趋势足够。
-			// 连字符串拼接也只在刷新时做——逐组件明细挂在同一行后面，
-			// 若每帧拼就是拿 R15 的 3ms 预算换诊断，绝对不行（R16 同理，这里不碰 IO）。
-			static std::wstring cachedText;
+			const D2D1_RECT_F summaryRect = diagnosticsOverlay_->SummaryRect();
+			const D2D1_RECT_F detailRect = diagnosticsOverlay_->DetailRect();
+			const float expansion = diagnosticsOverlay_->Expansion();
+
+			// 摘要行每帧都画，但没必要每帧重排：计数一变（用户要看的真相）
+			// 或超预算（要立刻标红）就立刻刷新，否则最多 150ms 刷一次。
+			// 字符串拼接与 DWrite 布局只在刷新时做——诊断不能吃 3ms 预算。
+			// 逐组件明细单独一条布局，收起时不画（默认状态）。
+			static std::wstring cachedSummary;
+			static std::wstring cachedDetail;
 			static int cachedRebuilds = -1;
 			static int cachedRendered = -1;
 			static std::chrono::steady_clock::time_point lastRefresh{};
 			const auto now = std::chrono::steady_clock::now();
-			// 超预算直接换红字：不用翻日志就知道这一帧慢了。
 			const bool overBudget = lastFrameCpuMs_ > kFrameDrawBudgetMs;
 			const bool countersChanged = lastFrameCacheRebuildCount_ != cachedRebuilds
 				|| lastFrameRenderedComponentCount_ != cachedRendered;
-			if (overBudget || countersChanged || cachedText.empty()
+			if (overBudget || countersChanged || cachedSummary.empty()
 				|| now - lastRefresh > std::chrono::milliseconds(150)) {
+				std::wstringstream ss;
 				ss << L"Dirty redraws " << lastFrameCacheRebuildCount_ << L" / " << lastFrameRenderedComponentCount_;
 				ss.setf(std::ios::fixed);
 				ss.precision(2);
 				// 墙钟与 CPU 时间并排：两者差得多就是被系统抢占了，别拿它当绘制成本。
 				ss << L"   draw " << lastFrameDrawMs_ << L"ms cpu " << lastFrameCpuMs_ << L"ms  max " << maxFrameDrawMs_ << L"ms";
-				// 逐组件明细：短名 + 原因码，例如 detail=progress#5,spinner#5。
-				// 只列前 8 个，超出的折成 +N，避免长列表把面板撑爆。
-				// 明细文本与 FUSION_ANIM_PROBE 共用 FrameRebuildDetail()。
+				cachedSummary = ss.str();
 				const std::wstring detail = FrameRebuildDetail();
-				if (!detail.empty()) {
-					ss << L"  detail=" << detail;
-				}
-				cachedText = ss.str();
+				cachedDetail = detail.empty() ? L"detail=(none)" : (L"detail=" + detail);
 				cachedRebuilds = lastFrameCacheRebuildCount_;
 				cachedRendered = lastFrameRenderedComponentCount_;
 				lastRefresh = now;
 				diagnosticsLayout_.Reset();
+				diagnosticsDetailLayout_.Reset();
 			}
 			if (!diagnosticsLayout_) {
 				diagnosticsLayout_ = detail::CreateStyledTextLayout(graphics_.dwriteFactory.Get(), captionFormat_.Get(),
-					cachedText, panel.right - panel.left - 20.0f, panel.bottom - panel.top - 2.0f, nullptr);
+					cachedSummary, summaryRect.right - summaryRect.left, summaryRect.bottom - summaryRect.top, nullptr);
+			}
+			if (!diagnosticsDetailLayout_ && detailRect.bottom > detailRect.top) {
+				diagnosticsDetailLayout_ = detail::CreateStyledTextLayout(graphics_.dwriteFactory.Get(), captionFormat_.Get(),
+					cachedDetail, detailRect.right - detailRect.left, detailRect.bottom - detailRect.top, nullptr);
 			}
 			const D2D1_COLOR_F textColor = overBudget
 				? detail::MakeColor(0.78f, 0.16f, 0.16f, 1.0f)
 				: detail::MakeColor(0.09f, 0.09f, 0.11f, 1.0f);
-			ID2D1Brush* textBrush = detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor);
+			ID2D1Brush* summaryBrush = detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Tertiary, textColor);
 			if (diagnosticsLayout_) {
-				context->DrawTextLayout(D2D1::Point2F(panel.left + 10.0f, panel.top + 1.0f), diagnosticsLayout_.Get(), textBrush);
+				context->DrawTextLayout(D2D1::Point2F(summaryRect.left, summaryRect.top), diagnosticsLayout_.Get(), summaryBrush);
+			}
+			if (expansion > 0.01f && diagnosticsDetailLayout_) {
+				const D2D1_RECT_F visible = diagnosticsOverlay_->VisibleDetailRect();
+				if (visible.bottom > visible.top && visible.right > visible.left) {
+					context->PushAxisAlignedClip(visible, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+					ID2D1Brush* detailBrush = detail::PrepareSharedBrush(context, detail::SharedBrushSlot::Primary, textColor, expansion);
+					context->DrawTextLayout(D2D1::Point2F(detailRect.left, detailRect.top), diagnosticsDetailLayout_.Get(), detailBrush);
+					context->PopAxisAlignedClip();
+				}
 			}
 		}
 
@@ -2093,6 +2325,7 @@ namespace fusion::ui {
 
 		CardSurface* leftCard_ = nullptr;
 		CardSurface* rightCard_ = nullptr;
+		detail::DiagnosticsOverlay* diagnosticsOverlay_ = nullptr;
 		ImageFrame* preview_ = nullptr;
 		ExpandableNote* statusText_ = nullptr;
 		ProgressBar* progressBar_ = nullptr;
@@ -2127,6 +2360,7 @@ namespace fusion::ui {
 		std::function<void(double, int, int, int, double, const std::string&)> drawBudgetViolation_;
 		// 诊断浮层的文本布局缓存：文字没变就不重建（见 RenderCacheDiagnostics）。
 		ComPtr<IDWriteTextLayout> diagnosticsLayout_;
+		ComPtr<IDWriteTextLayout> diagnosticsDetailLayout_;
 		// 本帧整段命令列表重录的次数与耗时：这部分开销不体现在"重录数"里，
 		// 但切页时它才是大头。
 		int lastFrameSegmentRebuilds_ = 0;

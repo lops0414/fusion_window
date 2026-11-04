@@ -918,22 +918,13 @@ namespace fusion::ui {
 			static constexpr float kPanelWidth = 470.0f;
 			static constexpr float kPanelMargin = 8.0f;
 			static constexpr float kPanelTop = 4.0f;
-			// 折叠态必须和基线（v0.3-selftest-consolidated）口径一致：
-			// top+4 .. top+20，只有 16px 高，一行摘要，不遮挡下面的内容。
-			static constexpr float kCollapsedHeight = 16.0f;
-			// 展开态才向下长高；展开不改变折叠态的位置与高度。
+			static constexpr float kCollapsedHeight = 32.0f;
 			static constexpr float kExpandedHeight = 100.0f;
-			// 12×12 的箭头按钮：2 + 12 + 2 = 16，完全落在折叠高度内，
-			// 不能因为按钮把折叠高度撑大。
-			static constexpr float kToggleSize = 12.0f;
+			static constexpr float kToggleSize = 20.0f;
 			static constexpr float kToggleRightPadding = 4.0f;
-			static constexpr float kToggleTopPadding = 2.0f;
-			// 摘要行按基线：top+1 起排，14px 高（与基线 panel.bottom - panel.top - 2 相同）。
-			static constexpr float kSummaryTop = 1.0f;
-			static constexpr float kSummaryHeight = 14.0f;
-			// 明细区从折叠高度下方 4px 开始（16 + 4 = 20），展开只向下长。
-			static constexpr float kDetailTop = kCollapsedHeight + 4.0f;
-			// 明细区高度：展开后总高 100 - 明细顶 20 - 底部留白 4。
+			static constexpr float kToggleTopPadding = 6.0f;
+			static constexpr float kDetailTop = 34.0f;
+			// 明细区高度：展开后总高 100 - 明细顶 34 - 底部留白 4。
 			static constexpr float kDetailHeight = kExpandedHeight - kDetailTop - 4.0f;
 			static constexpr double kExpandDuration = 0.14;
 
@@ -994,7 +985,7 @@ namespace fusion::ui {
 			D2D1_RECT_F SummaryRect() const {
 				const D2D1_RECT_F panel = PanelRect();
 				const D2D1_RECT_F toggle = ToggleRect();
-				return D2D1::RectF(panel.left + 10.0f, panel.top + kSummaryTop, toggle.left - 4.0f, panel.top + kSummaryTop + kSummaryHeight);
+				return D2D1::RectF(panel.left + 10.0f, panel.top + 2.0f, toggle.left - 4.0f, panel.top + kCollapsedHeight - 2.0f);
 			}
 
 			// 明细文本的完整排版区域（展开态）。渲染时再按当前高度裁剪。
@@ -1065,13 +1056,11 @@ namespace fusion::ui {
 				const D2D1_RECT_F toggle = ToggleRect();
 				const float feedback = 0.06f + 0.10f * HoverProgress() + 0.06f * PressProgress();
 				if (feedback > 0.01f) {
-					context->FillRoundedRectangle(D2D1::RoundedRect(toggle, 3.0f, 3.0f),
+					context->FillRoundedRectangle(D2D1::RoundedRect(toggle, 5.0f, 5.0f),
 						PrepareSharedBrush(context, SharedBrushSlot::Secondary, MakeColor(0.106f, 0.165f, 0.325f, 1.0f), feedback));
 				}
 
 				// 小箭头：收起时指向右（▸），展开时平滑转 90° 指向下（▾）。
-				// 12px 按钮里的图标按比例缩小（原 20px 按钮的 ±3/±4 等比到 ±2/±3），
-				// 线宽同步变细，否则小按钮里两根粗线会糊成一团。
 				constexpr float kPiOverTwo = 1.5707963f;
 				const float angle = Expansion() * kPiOverTwo;
 				const float cosA = std::cos(angle);
@@ -1081,12 +1070,12 @@ namespace fusion::ui {
 				auto rotate = [&](float x, float y) {
 					return D2D1::Point2F(cx + x * cosA - y * sinA, cy + x * sinA + y * cosA);
 				};
-				const D2D1_POINT_2F p0 = rotate(-2.0f, -3.0f);
-				const D2D1_POINT_2F p1 = rotate(2.0f, 0.0f);
-				const D2D1_POINT_2F p2 = rotate(-2.0f, 3.0f);
+				const D2D1_POINT_2F p0 = rotate(-3.0f, -4.0f);
+				const D2D1_POINT_2F p1 = rotate(3.0f, 0.0f);
+				const D2D1_POINT_2F p2 = rotate(-3.0f, 4.0f);
 				auto* chevronBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, MakeColor(0.30f, 0.30f, 0.34f, 1.0f), 0.9f);
-				context->DrawLine(p0, p1, chevronBrush, 1.0f);
-				context->DrawLine(p1, p2, chevronBrush, 1.0f);
+				context->DrawLine(p0, p1, chevronBrush, 1.6f);
+				context->DrawLine(p1, p2, chevronBrush, 1.6f);
 			}
 
 		private:

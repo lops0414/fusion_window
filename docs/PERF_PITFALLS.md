@@ -644,34 +644,3 @@ Debug `firstMs=1.07 peakMs=2.29 over=0 PASS`。
 **教训**：诊断浮层本身也是控件；只要它逐帧改几何或状态，就必须按
 "逐帧补间控件"对待——常驻动态层、不做缓存、命中测试必须走宿主同一套
 `Pick`/`HitTest`，否则它会把 R15 的预算和点击行为一起拖坏。
-
-### 补记（同日）：折叠态高度回归基线 16px
-
-**症状**：浮层折叠态仍是基线的一倍高（`kCollapsedHeight = 32`），右端压住下方
-卡片顶部；右侧箭头按钮 20×20，连 padding 一起把折叠高度撑得更高。
-
-**根因**：浮层改成组件后，高度按"够放两行文字"取了 32px，而不是基线口径
-`viewport_.top + 4 … + 20`（16px）；20px 按钮 + 上下 6px padding 本身就要求 32px。
-
-**改法**：
-- `kCollapsedHeight = 16`，展开高度仍 100，`kDetailTop = 16 + 4 = 20`；
-- 按钮 `kToggleSize = 12`、`kToggleTopPadding = 2`（2 + 12 + 2 = 16），
-  箭头点从 ±3/±4 缩到 ±2/±3、线宽 1.6 → 1.0；
-- 摘要矩形回到基线 `top + 1`、高 14（等价于基线 `panel.bottom - panel.top - 2`）；
-- 命中测试一行未改：收起态 `HitTest` 只认 `ToggleRect`，按钮缩小后点击范围同步缩小。
-
-**证据**（Release，200% DPI，客户端 2296×1390）：
-- 折叠态像素：上边框 y=7–8、下边框 y=39–40 → 几何 y=8…40 = 32 物理 px = 16 DIP；
-  基线截图 `artifacts/pic/budget_final_overlay.png` 同为 7…40。面板下沿 40 < 卡片
-  上沿 47，不遮挡；改前 32 DIP 时下沿到 y=72，压过卡片 25px。
-- 展开截图 `artifacts/pic/overlay_expanded_detail.png`：`detail=sep1#5,diagnostics#5`；
-  展开态几何 y=8…208（100 DIP），顶边与折叠态相同。
-- `FUSION_DIAG_PROBE` 逐帧（`artifacts/log/diag_probe_16px.txt`）：展开帧 31–35
-  与收起帧 62–65 全是 `detail=diagnostics#5 segments=0`；全文 `#2/#3/#4` 与
-  `segments>0` 各 0 次。
-- 自检（不置顶、直接 `Start-Process`）：Release 连跑 3 次 PASS，peak
-  1.30/1.33/1.39ms；Debug 连跑 2 次 PASS，peak 2.25/2.49ms；全部 over=0。
-
-**教训**：折叠态是"一行状态条"，不是"小面板"。高度、按钮、箭头、命中区是一组
-数，必须先按基线把高度定死（16px），再让按钮/图标/文字去适配；反过来让按钮撑
-高度，就会重演这次回归。

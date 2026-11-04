@@ -42,6 +42,9 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || selectionAnimation_.IsAnimating(); }
 
+			// 探针/诊断读取当前选中圆点补间值（0=未选中，1=选中）。
+			float SelectionAmount() const { return selectionAnimation_.Value(); }
+
 			void OnAttachAnimations() override {
 				if (animator_) {
 					animator_->Attach(selectionAnimation_, selected_ ? 1.0f : 0.0f);
@@ -84,7 +87,7 @@ namespace fusion::ui {
 				const bool isSelected = selectedValue_ && selectedValue_->Get() == ownValue_;
 				if (selected_ != isSelected) {
 					selected_ = isSelected;
-					Animate(selectionAnimation_, isSelected ? 1.0f : 0.0f, 0.14);
+					Animate(selectionAnimation_, isSelected ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
 					return;
 				}
 				MarkCacheDirty();

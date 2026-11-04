@@ -168,13 +168,29 @@ namespace {
 		kProbeChips,
 		kProbeTableIn,
 		kProbeTableOut,
+		// 本轮新增：其余"状态切换"的逐帧取证。
+		kProbeCheckbox,
+		kProbeRadio,
+		kProbeNote,
+		kProbeKnob,
+		kProbeSlider,
+		kProbeListHover,
+		kProbeListSelect,
 		kProbeControlCount,
 	};
 
-	constexpr const char* kProbeNames[] = { "tabs", "combo", "toggle", "chips", "table-in", "table-out" };
-	constexpr const wchar_t* kProbeIds[] = { L"tabs", L"combo", L"tg", L"chips", L"table", L"table" };
-	constexpr int kProbePages[] = { 12, 6, 7, 10, 5, 5 };
-	constexpr float kProbeTargets[] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f };
+	constexpr const char* kProbeNames[] = {
+		"tabs", "combo", "toggle", "chips", "table-in", "table-out",
+		"checkbox", "radio", "note", "knob", "slider", "list-hover", "list-select",
+	};
+	constexpr const wchar_t* kProbeIds[] = {
+		L"tabs", L"combo", L"tg", L"chips", L"table", L"table",
+		L"cb", L"r1", L"note", L"knob", L"sl", L"list", L"list",
+	};
+	constexpr int kProbePages[] = { 12, 6, 7, 10, 5, 5, 2, 2, 8, 6, 6, 5, 5 };
+	// 与 TriggerProbeControl 的终值一一对应：knob/slider 走公开属性写 0.9，
+	// 其它状态量都是 0 → 1。
+	constexpr float kProbeTargets[] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.9f, 0.9f, 1.0f, 1.0f };
 
 	struct AnimProbeState {
 		bool enabled = false;
@@ -191,6 +207,13 @@ namespace {
 		fusion::ui::detail::ToggleButton* toggle = nullptr;
 		fusion::ui::detail::ChipStrip* chips = nullptr;
 		fusion::ui::detail::Table* table = nullptr;
+		fusion::ui::detail::Checkbox* checkbox = nullptr;
+		fusion::ui::detail::RadioButton* radio = nullptr;
+		fusion::ui::detail::RadioButton* radioReset = nullptr;
+		fusion::ui::detail::ExpandableNote* note = nullptr;
+		fusion::ui::detail::Knob* knob = nullptr;
+		fusion::ui::detail::Slider* slider = nullptr;
+		fusion::ui::detail::ListBox* list = nullptr;
 	};
 
 	struct AnimProbeRuntime {
@@ -249,7 +272,10 @@ namespace {
 	// detail 里用的是控件的页内短 id（page 7 的 ToggleButton 叫 tg），
 	// 和探针日志里的控制名（toggle/table-in/table-out）不是一回事。
 	const std::wstring& ProbeDetailName(int index) {
-		static const std::wstring names[] = { L"tabs", L"combo", L"tg", L"chips", L"table", L"table" };
+		static const std::wstring names[] = {
+			L"tabs", L"combo", L"tg", L"chips", L"table", L"table",
+			L"cb", L"r1", L"note", L"knob", L"sl", L"list", L"list",
+		};
 		return names[index];
 	}
 
@@ -296,6 +322,27 @@ namespace {
 		case kProbeTableOut:
 			bindings.table = dynamic_cast<Table*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.table != nullptr;
+		case kProbeCheckbox:
+			bindings.checkbox = dynamic_cast<Checkbox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.checkbox != nullptr;
+		case kProbeRadio:
+			bindings.radio = dynamic_cast<RadioButton*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			// 复位要把共享选中值拨回同页的 r0；只点 r1 不会让它回到 0。
+			bindings.radioReset = dynamic_cast<RadioButton*>(host.FindPageComponent(2, L"r0"));
+			return bindings.radio != nullptr && bindings.radioReset != nullptr;
+		case kProbeNote:
+			bindings.note = dynamic_cast<ExpandableNote*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.note != nullptr;
+		case kProbeKnob:
+			bindings.knob = dynamic_cast<Knob*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.knob != nullptr;
+		case kProbeSlider:
+			bindings.slider = dynamic_cast<Slider*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.slider != nullptr;
+		case kProbeListHover:
+		case kProbeListSelect:
+			bindings.list = dynamic_cast<ListBox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			return bindings.list != nullptr;
 		default:
 			return false;
 		}
@@ -315,6 +362,20 @@ namespace {
 		case kProbeTableIn:
 		case kProbeTableOut:
 			return bindings.table ? bindings.table->AnimationSlotValue(Table::RowHoverKey(1)) : -1.0f;
+		case kProbeCheckbox:
+			return bindings.checkbox ? bindings.checkbox->CheckAmount() : -1.0f;
+		case kProbeRadio:
+			return bindings.radio ? bindings.radio->SelectionAmount() : -1.0f;
+		case kProbeNote:
+			return bindings.note ? bindings.note->ExpandAmount() : -1.0f;
+		case kProbeKnob:
+			return bindings.knob ? bindings.knob->ValueAmount() : -1.0f;
+		case kProbeSlider:
+			return bindings.slider ? bindings.slider->ValueAmount() : -1.0f;
+		case kProbeListHover:
+			return bindings.list ? bindings.list->AnimationSlotValue(ListBox::RowHoverKey(2)) : -1.0f;
+		case kProbeListSelect:
+			return bindings.list ? bindings.list->AnimationSlotValue(ListBox::RowSelectedKey(2)) : -1.0f;
 		default:
 			return -1.0f;
 		}
@@ -325,6 +386,12 @@ namespace {
 		const D2D1_POINT_2F point = D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f);
 		component.OnPointerDown(point);
 		component.OnPointerUp(point);
+	}
+
+	// ListBox 行命中：内容区 top + 10，行高 26，行中心再 +13。
+	D2D1_POINT_2F ListRowPoint(const fusion::ui::detail::ListBox& list, size_t row) {
+		const auto area = list.Bounds();
+		return D2D1::Point2F((area.left + area.right) * 0.5f, area.top + 10.0f + 26.0f * static_cast<float>(row) + 13.0f);
 	}
 
 	void TriggerProbeControl(int index, const AnimProbeBindings& bindings) {
@@ -363,6 +430,35 @@ namespace {
 		case kProbeTableOut:
 			bindings.table->OnHover(false);
 			break;
+		// 新增控件：起点由 ResetProbeControl 保证，终值见 kProbeTargets
+		// （状态量 0→1，knob/slider 0→0.9）。
+		case kProbeCheckbox:
+			ClickComponentCenter(*bindings.checkbox);
+			break;
+		case kProbeRadio:
+			ClickComponentCenter(*bindings.radio);
+			break;
+		case kProbeNote:
+			// 直接写公开属性：验证的正是"外部改 expanded 也走补间"。
+			bindings.note->expanded = true;
+			break;
+		case kProbeKnob:
+			// 直接写公开属性：拖拽之外的值变化同样要走补间。
+			bindings.knob->value = 0.9f;
+			break;
+		case kProbeSlider:
+			bindings.slider->value = 0.9f;
+			break;
+		case kProbeListHover:
+			bindings.list->OnHover(true);
+			bindings.list->HoverAt(ListRowPoint(*bindings.list, 2));
+			break;
+		case kProbeListSelect: {
+			const D2D1_POINT_2F point = ListRowPoint(*bindings.list, 2);
+			bindings.list->OnPointerDown(point);
+			bindings.list->OnPointerUp(point);
+			break;
+		}
 		default:
 			break;
 		}
@@ -393,6 +489,31 @@ namespace {
 		case kProbeTableOut:
 			bindings.table->OnHover(false);
 			break;
+		case kProbeCheckbox:
+			ClickComponentCenter(*bindings.checkbox);
+			break;
+		case kProbeRadio:
+			// 把共享选中值拨回 r0，r1 的选中权重才会回到 0。
+			ClickComponentCenter(*bindings.radioReset);
+			break;
+		case kProbeNote:
+			bindings.note->expanded = false;
+			break;
+		case kProbeKnob:
+			bindings.knob->value = 0.0f;
+			break;
+		case kProbeSlider:
+			bindings.slider->value = 0.0f;
+			break;
+		case kProbeListHover:
+			bindings.list->OnHover(false);
+			break;
+		case kProbeListSelect: {
+			const D2D1_POINT_2F point = ListRowPoint(*bindings.list, 0);
+			bindings.list->OnPointerDown(point);
+			bindings.list->OnPointerUp(point);
+			break;
+		}
 		default:
 			break;
 		}

@@ -21,7 +21,7 @@ namespace fusion::ui {
 				mutedColor_(MakeColorProperty(mutedColor, [this]() { MarkContentChanged(); })),
 				titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				bodyStyle_(MakeTextStyleProperty(CaptureTextStyle(bodyFormat_.Get(), mutedColor), [this]() { MarkContentChanged(); })),
-				expanded_(true, [this]() { MarkCacheDirty(); }),
+				expanded_(true, [this]() { SyncExpandAnimation(); }),
 				title(title_),
 				body(body_),
 				titleStyle(titleStyle_),
@@ -32,6 +32,9 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::Hand; }
+
+			// 探针/诊断读取展开补间值（0=收起，1=展开）。
+			float ExpandAmount() const { return AnimationSlotValue(L"expand", 0.0f); }
 
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"expand", expanded_ ? 1.0f : 0.0f);
@@ -71,15 +74,15 @@ namespace fusion::ui {
 				const bool shouldToggle = pressed_ && PointInRect(bounds_, point);
 				UIComponent::OnPointerUp(point);
 				if (shouldToggle) {
+					// 展开/收起的补间由 expanded_ 的属性回调统一启动，
+					// 外部直接写 expanded 也是同一段渐变。
 					expanded_ = !expanded_;
-					AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.18, 0.25, 0.25);
 				}
 			}
 
 			void OnKeyDown(WPARAM key, const KeyModifiers&) override {
 				if (key == VK_SPACE || key == VK_RETURN) {
 					expanded_ = !expanded_;
-					AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.18, 0.25, 0.25);
 				}
 			}
 
@@ -90,6 +93,11 @@ namespace fusion::ui {
 			Property<bool>& expanded;
 
 		private:
+			// 展开/收起唯一的补间入口：0.16s / 0.3 / 0.3，与其它控件统一。
+			void SyncExpandAnimation() {
+				AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
+			}
+
 			Property<std::wstring> title_;
 			Property<std::wstring> body_;
 			ComPtr<IDWriteFactory> dwriteFactory_;

@@ -24,7 +24,7 @@ namespace fusion::ui {
 				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
 				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  checked_(initialValue, [this]() { MarkCacheDirty(); }),
+				  checked_(initialValue, [this]() { SyncCheckAnimation(); }),
 				  onChanged_(std::move(onChanged)),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  text(text_),
@@ -35,6 +35,9 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || checkAnimation_.IsAnimating(); }
+
+			// 探针/诊断读取当前勾选补间值（0=未勾选，1=勾选）。
+			float CheckAmount() const { return checkAnimation_.Value(); }
 
 			void OnAttachAnimations() override {
 				if (animator_) {
@@ -58,8 +61,9 @@ namespace fusion::ui {
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
 				if (pressed_ && PointInRect(bounds_, point)) {
+					// 补间由 checked_ 的属性回调统一启动：点击、键盘、外部
+					// `checkbox.checked = ...` 三条路径都必须走同一段渐变。
 					checked_ = !checked_;
-					Animate(checkAnimation_, checked_ ? 1.0f : 0.0f, 0.14);
 					if (onChanged_) {
 						onChanged_(checked_);
 					}
@@ -69,7 +73,6 @@ namespace fusion::ui {
 			void OnKeyDown(WPARAM key, const KeyModifiers&) override {
 				if (key == VK_SPACE) {
 					checked_ = !checked_;
-					Animate(checkAnimation_, checked_ ? 1.0f : 0.0f, 0.14);
 					if (onChanged_) {
 						onChanged_(checked_);
 					}
@@ -81,6 +84,12 @@ namespace fusion::ui {
 			TextStyleProperty& textStyle;
 
 		private:
+			// 勾选态唯一的补间入口。0.16s / 0.3 / 0.3 与其它控件统一；
+			// 只在"值真的变了"时被 Property 回调调用，补间期间不再标脏。
+			void SyncCheckAnimation() {
+				Animate(checkAnimation_, checked_ ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
+			}
+
 			Property<std::wstring> text_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

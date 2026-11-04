@@ -27,7 +27,21 @@ namespace fusion::ui {
 				return IsAnimating() || ScrollRevealActive() || ScrollBarOpacity() > 0.01f || scrollBarHovered_ || draggingScroll_;
 			}
 
+			// 每行一个悬停权重 / 一个选中权重。槽只在行号变化那一次被 Animate：
+			// 补间期间不再标脏，靠 IsAnimating() 要帧，Render 直接读插值。
+			static std::wstring RowHoverKey(size_t index) {
+				return L"listRowHover" + std::to_wstring(index);
+			}
+
+			static std::wstring RowSelectedKey(size_t index) {
+				return L"listRowSelected" + std::to_wstring(index);
+			}
+
 			void OnAttachAnimations() override {
+				for (size_t index = 0; index < items_.size(); ++index) {
+					RegisterAnimationSlot(RowHoverKey(index), 0.0f);
+					RegisterAnimationSlot(RowSelectedKey(index), index == selectedIndex_ ? 1.0f : 0.0f);
+				}
 				RegisterAnimationSlot(L"scrollbarVisibility", 0.0f);
 				embeddedBar_.AttachAnimationSystem(animator_);
 			}
@@ -73,11 +87,21 @@ namespace fusion::ui {
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], textStyleOverride_ ? &textStyle_.Get() : nullptr);
 					const float textTop = rowRect.top + (std::max)(0.0f, std::floor(((rowRect.bottom - rowRect.top) - (std::max)(metrics.height, detail::kLineHeight)) * 0.5f));
 					const D2D1_RECT_F textRect = D2D1::RectF(rowRect.left + 12.0f, textTop, rowRect.right - 12.0f, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f);
-					if (index == selectedIndex_) {
-						context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, 0.16f + 0.12f * FocusProgress()));
+					// 选中/悬停都是逐行 0..1 权重：进入/退出各补间一次，
+					// 端点值与原来一致（选中 0.16 + 0.12*Focus；悬停 0.08 + 0.08*Hover）。
+					const float selected = (std::clamp)(AnimationSlotValue(RowSelectedKey(index),
+						index == selectedIndex_ ? 1.0f : 0.0f), 0.0f, 1.0f);
+					if (selected > 0.002f) {
+						context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f),
+							PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_,
+								(0.16f + 0.12f * FocusProgress()) * selected));
 					}
-					if (hoveredRow_ && *hoveredRow_ == index) {
-						context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_, 0.08f + 0.08f * HoverProgress()));
+					const float hover = (std::clamp)(AnimationSlotValue(RowHoverKey(index),
+						hoveredRow_ && *hoveredRow_ == index ? 1.0f : 0.0f), 0.0f, 1.0f);
+					if (hover > 0.002f) {
+						context->FillRoundedRectangle(D2D1::RoundedRect(rowRect, 8.0f, 8.0f),
+							PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_,
+								(0.08f + 0.08f * HoverProgress()) * hover));
 					}
 					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyleOverride_ ? textStyle_->color : textColor_), items_[index], textRect, textStyleOverride_ ? &textStyle_.Get() : nullptr);
 				}
@@ -139,13 +163,14 @@ namespace fusion::ui {
 					}
 					return;
 				}
-				AssignAndDirty(hoveredRow_, RowFromPoint(point));
+				UpdateHoverRow(RowFromPoint(point));
 			}
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
 				if (!hovered && !draggingScroll_) {
 					AssignAndDirty(scrollBarHovered_, false);
+					UpdateHoverRow(std::nullopt);
 				}
 			}
 
@@ -179,6 +204,12 @@ namespace fusion::ui {
 				if (key == VK_DOWN && selectedIndex_ + 1 < items_.size()) {
 					SelectIndex(selectedIndex_ + 1);
 				}
+			}
+
+			// 行悬停的公开入口：宿主鼠标移动走 CursorAt，探针/外部测试走这里。
+			// 只有行号真的变了才启动补间。
+			void HoverAt(D2D1_POINT_2F point) {
+				UpdateHoverRow(RowFromPoint(point));
 			}
 
 		private:
@@ -230,6 +261,9 @@ namespace fusion::ui {
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				AssignAndDirty(scrollBarHovered_, NeedsScrollBar() && MakeScrollState().HitTrack(point));
+				// 行悬停只能从指针位置来：宿主对鼠标移动的目标调用的是
+				// CursorAt(point)，OnPointerMove 只发给按下捕获的控件。
+				const_cast<ListBox*>(this)->UpdateHoverRow(RowFromPoint(point));
 				if (scrollBarHovered_) {
 					TouchScrollReveal();
 				}
@@ -258,6 +292,21 @@ namespace fusion::ui {
 				}
 			}
 
+			// 只有悬停行真的变了才启动补间并标脏；补间过程中不会再进这里。
+			void UpdateHoverRow(std::optional<size_t> row) {
+				if (row == hoveredRow_) {
+					return;
+				}
+				const std::optional<size_t> previous = hoveredRow_;
+				hoveredRow_ = row;
+				if (previous && *previous < items_.size()) {
+					AnimateSlot(RowHoverKey(*previous), 0.0f, 0.16, 0.3, 0.3);
+				}
+				if (row && *row < items_.size()) {
+					AnimateSlot(RowHoverKey(*row), 1.0f, 0.16, 0.3, 0.3);
+				}
+			}
+
 			void SelectIndex(size_t index) {
 				const size_t previousSelectedIndex = selectedIndex_;
 				const size_t previousTopIndex = topIndex_;
@@ -271,7 +320,15 @@ namespace fusion::ui {
 				if (onChanged_) {
 					onChanged_(items_[selectedIndex_]);
 				}
-				if (previousSelectedIndex != selectedIndex_ || previousTopIndex != topIndex_) {
+				if (previousSelectedIndex != selectedIndex_) {
+					// 旧行淡出、新行淡入，各一次 0.16s；不再整块 MarkCacheDirty。
+					if (previousSelectedIndex < items_.size()) {
+						AnimateSlot(RowSelectedKey(previousSelectedIndex), 0.0f, 0.16, 0.3, 0.3);
+					}
+					AnimateSlot(RowSelectedKey(selectedIndex_), 1.0f, 0.16, 0.3, 0.3);
+					return;
+				}
+				if (previousTopIndex != topIndex_) {
 					MarkCacheDirty();
 				}
 			}

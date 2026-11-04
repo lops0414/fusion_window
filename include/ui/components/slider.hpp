@@ -24,7 +24,7 @@ namespace fusion::ui {
 				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
 				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  value_(Clamp01(initialValue), [this]() { MarkCacheDirty(); }),
+				  value_(Clamp01(initialValue), [this]() { SyncValueAnimation(); }),
 				  onChanged_(std::move(onChanged)),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  label(label_),
@@ -35,6 +35,9 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || valueAnimation_.IsAnimating(); }
+
+			// 探针/诊断读取填充条当前补间值（0..1）。
+			float ValueAmount() const { return valueAnimation_.Value(); }
 
 			void OnAttachAnimations() override {
 				if (animator_) {
@@ -89,15 +92,24 @@ namespace fusion::ui {
 				ApplyValue((point.x - track.left) / width);
 			}
 			void ApplyValue(float value) {
+				// 补间由 value_ 的属性回调启动：拖拽、滚轮、键盘和外部
+				// `slider.value = ...` 都走同一段 0.16s 渐变。
 				value_ = Clamp01(value);
-				Animate(valueAnimation_, value_, 0.12);
 				if (onChanged_) onChanged_(value_);
 			}
 
+			// 值变化唯一的补间入口。0.16s / 0.3 / 0.3 与其它控件统一。
+			void SyncValueAnimation() {
+				Animate(valueAnimation_, value_, 0.16, 0.3, 0.3);
+			}
+
+			// 公开属性（与 Knob 一致）：值可以直接写，写进去会走上面的补间。
+			public:
 			Property<std::wstring>& label;
 			Property<float>& value;
 			TextStyleProperty& textStyle;
 
+			private:
 			Property<std::wstring> label_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

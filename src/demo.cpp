@@ -1745,7 +1745,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		// 故意的——这块底是静态的，上面的 DComp 内容在 caption 带是透明的。
 		// 但窗口类不能带 CS_HREDRAW/CS_VREDRAW，平台 WM_PAINT 也不能把这块
 		// 标脏后只 ValidateRect 不重绘，否则 resize 后三键会整块消失。
-		// 详见 docs/PERF_PITFALLS.md 第十八条。
+		// 详见 docs/PERF_PITFALLS.md 第十八条；移植视角的完整说明（三条腿为什么
+		// 缺一不可、基线对应哪几行）见 docs/PORTING.md 第 11 节。
 		static bool s_isFirstPaint = true;
 		if (s_isFirstPaint) {
 			PAINTSTRUCT ps;

@@ -229,4 +229,53 @@ gallery 的裁剪框与视口本来就是一个矩形，所以那边一直正常
   指针混叠时那等于在改卡片本身，会把整个布局带乱。
 - 场景重建接口凡是会 `components_.clear()` 的，都必须走宿主提供的保留式清空，
   否则任何“宿主自有组件”都会重蹈这个覆辙。
+---
 
+## 11. 经典子控件 + DWM 扩展帧三键：caption 带的「黑底 hack」
+
+demo 左边那排控件是**经典 Win32 子窗口**（`PanelClass` + 单选/下拉/按钮），
+所以顶层窗口**不能**设 `WS_EX_NOREDIRECTIONBITMAP`——一设，子控件整块不绘制
+（实测：面板区域变透明，露出后面的资源管理器窗口）。保留重定向表面的代价是：
+顶层同时又要用 DWM 扩展帧（caption 带里画标题/图标，三键交给 DWM），
+而 **DWM 的最小化/最大化/关闭是透明合成，caption 带下面必须有一层不透明底**。
+
+基线（`7a3c497^:demo/main.cpp`）是靠三件事一起成立的，缺一条就复发：
+
+1. **窗口类 `style = 0`**。基线 `WNDCLASSW wcMain = { 0 };`（第 1940 行），
+   没有 `CS_HREDRAW/CS_VREDRAW`。这两个类风格会让系统在每次改宽高时
+   把**整个客户区**标脏。
+2. **首帧把 caption 带刷成不透明黑**。基线第 1885–1898 行：
+   `static bool s_isFirstPaint` + `FillRect(rcCaption, BLACK_BRUSH)`。
+   这块底是静态的，所以只刷一次——不是“忘了删的优化”。
+3. **平台 `WM_PAINT` 只 `ValidateRect` + `RequestRedraw`，自己不重绘**
+   （像素归 DComp/Present 管）。所以刷黑之后没人再动这块表面。
+
+移植后这三条腿被拆了两条：平台的 `wc.style` 变成 `CS_HREDRAW | CS_VREDRAW`，
+`hbrBackground` 变成 `nullptr`（基线是 `BLACK_BRUSH`）。于是失效链成立：
+
+```
+改宽高 → CS_* 把整块客户区标脏 → 平台 WM_PAINT 只 ValidateRect 不重绘
+       → demo 的 s_isFirstPaint 已经翻过页，不再刷黑
+       → caption 带的窗口表面作废且没人补画 → DWM 透明三键失去合成底 → 整块不画
+```
+
+最迷惑的地方：`DwmGetWindowAttribute(DWMWA_CAPTION_BUTTON_BOUNDS)` 仍返回正确矩形，
+`DWMWA_EXTENDED_FRAME_BOUNDS` / `DWMWA_NCRENDERING_ENABLED` 也全正常，
+`DwmExtendFrameIntoClientArea` 重设、`SWP_FRAMECHANGED`、`WM_NCPAINT`、
+`RedrawWindow(RDW_FRAME)`、DWM cloak 全部救不回来——因为它们改的是**几何**，
+坏的是**表面**。只有 `ShowWindow(SW_MINIMIZE)` + `SW_RESTORE` 能恢复，
+因为那一下是系统重建 NC 表面。
+
+**移植自查**：
+
+- `wc.style` 必须是 `0`；谁把它加回 `CS_*`，三键就会在 resize 后消失。
+- `s_isFirstPaint` 的守卫不要动：改成“每帧刷黑”也能工作，但那是拿 GDI 往
+  每帧的红路里插一脚，没必要。
+- 平台 `WM_PAINT` 若哪天真改成自己重绘，必须连带把 caption 带重刷黑底，
+  否则一样失去合成底。
+- `hbrBackground` 基线是 `BLACK_BRUSH`（兜底：万一真走到 `DefWindowProc`
+  擦背景，也还是黑的）；移植后是 `nullptr`，这条兜底没了，所以第 1 条更重要。
+
+**证据**：修复后真实拖顶边 3/3 次右上角关闭键深色像素 `112`（健康区间
+112–264，坏的时候是 0）；截图见 `artifacts/pic/dragok_*_topdrag200.png`，
+细节与交叉实验见 `docs/PERF_PITFALLS.md` 第十八条。

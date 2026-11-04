@@ -1,4 +1,4 @@
-﻿#include <atomic>
+#include <atomic>
 #include <format>
 #include <iostream>
 #include <optional>
@@ -1739,6 +1739,13 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		return false;
 	}
 	case WM_PAINT: {
+		// 兼容性关键，不是随手刷黑：左侧是经典 Win32 子控件，必须保留重定向
+		// 表面；顶层又用 DWM 扩展帧自绘 caption。DWM 的最小化/最大化/关闭三键
+		// 是透明合成，caption 带下面必须有一层不透明黑底才可见。这里只刷首帧是
+		// 故意的——这块底是静态的，上面的 DComp 内容在 caption 带是透明的。
+		// 但窗口类不能带 CS_HREDRAW/CS_VREDRAW，平台 WM_PAINT 也不能把这块
+		// 标脏后只 ValidateRect 不重绘，否则 resize 后三键会整块消失。
+		// 详见 docs/PERF_PITFALLS.md 第十八条。
 		static bool s_isFirstPaint = true;
 		if (s_isFirstPaint) {
 			PAINTSTRUCT ps;

@@ -338,3 +338,80 @@ gallery: caret blink schedule focused=1 afterBlur=0 ok=true
 ```
 
 判据是 `toggles >= 3`（530ms 一翻，2s 至少 3 次）与调度表 `1 → 0`（失焦不残留）。
+
+## 11. 滚动视区不得搬动 caret（对齐 VS Code）
+
+**症状**：多行输入框里贴一段大文本（`artifacts/samples/候补圣女.txt` 前 6000 字就够），
+用滚轮往下滚，文字在滚，caret 也跟着动：每滚一格先横着跳一段，两格之后被钉在视口
+上沿，甚至叠在第一行文字的字头上（看起来像一根"贴着行首走"的假光标）。用户录像
+`artifacts/records/WinUI 3 Gallery Dev · Fusion UI 2026-11-05 23-45-39.mp4` 拍到的就是它。
+demo 的输入框有一模一样的现象——不是两处 bug，demo 和画廊用的是同一个
+`ui/components/text_input.hpp`。
+
+**根因**：`OnMouseWheel` 的多行分支在**没有选区**时，会按滚动锚点的位移把 caret
+"平移"同样的字符数：
+
+```cpp
+// 旧代码（640794c 引入，本次删除）
+const std::ptrdiff_t shift = static_cast<std::ptrdiff_t>(scrollAnchor_) - static_cast<std::ptrdiff_t>(before);
+const size_t nextCaret = static_cast<size_t>((std::clamp)(shifted, 0, total));
+caret_ = nextCaret;              // ← 光标被推着走
+selectionAnchor_ = nextCaret;
+```
+
+它想解决的问题是真的（光标被留在可视区外，打字时视图猛跳回去），但位移量取的是
+`scrollAnchor_` 的**字符差**，而 anchor 是 `AnchorForScrollOffset()` 按「字符 ↔ 像素」
+估算出来的：一次滚轮 120 单位 ≈ 3 行，估算出的字符增量与 caret 真实应该移动的字符数
+不是同源量，两个量一错位，caret 就被推着单向漂移，最后被 `LayoutCaret()` 夹到分片
+起点，钉在视口上沿。
+
+同一假设还有第二个出口：`ClampCaretToScrollAnchor()`——"点轨道 / 拖滚动条"时直接把
+caret 设成 anchor，保证"看得见的内容就是打字落点"。它同样把 caret 当成视图的从属量。
+
+第三个放大因素：`LayoutCaret()` 在 `caret_ < multilineLayoutOffset_` 时返回 0，
+越界的光标会被当成"分片第 0 个字符"画出来——那根假光标于是正好落在第一行字头上，
+而不是被裁掉。
+
+**改法**：
+
+1. `OnMouseWheel` 无选区时**只改** `scrollAnchor_`，`caret_` / `selectionAnchor_` 一个
+   字段都不碰；有选区时保持 VS Code 语义：锚点不动、活动端贴到滚动方向的视口边缘
+   （`ExtendSelectionToEdge`），选区只增不减。
+2. 删掉 `ClampCaretToScrollAnchor()` 及两处调用（点轨道、拖滚动条）——滚动条只挪视图。
+3. 新增 `CaretVisibleInLayout()`：caret 必须落在当前排版分片内，**并且**它的行框与
+   内容矩形有交叠，才算"看得见"。`Render` 里 `DrawCaret` 与
+   `CalculateAndPublishImeCaretImmediate` 都先过这一关；IME 那侧在不可见时发布空矩形，
+   免得候选窗被夹到框的上边缘。
+4. 打字仍然会把视图拉回光标（`MoveCaretInternal` → `ensureCaretVisible_` →
+   `SyncScrollOffsets`），这是 VS Code 的行为，不是要修的 bug。
+5. 单行输入框不动：它横向滚动本来就是靠 `MoveCaret(caret_ ± step)`，没有"视图与光标
+   各自独立"这回事；拖拽出框的自动滚动（`AdvanceDragAutoScroll`）也不动，它本来就该
+   延长选区。
+
+**证据**（`FUSION_UI_TEST_DUMP` 探针，6000 字文本，滚轮 2 格；`屏上y = content.top -
+scrollY + caretY`）：
+
+| 时刻 | 修复前 caret | 修复前 屏上y | 修复后 caret | 修复后 屏上y |
+|---|---|---|---|---|
+| 粘贴完 | 6011 | 312.64 | 6011 | 312.64 |
+| 滚 1 格 | **5886**（-125） | **260.00**（=content.top） | 6011（±0） | 326.04（+13.4） |
+| 滚 2 格 | **5797**（-89） | **260.00**（钉死） | 6011（±0） | 392.08 → 超出 content.bottom(348)，不画 |
+
+修好的那两行是关键：caret 的**字符偏移不动**、屏上位置**跟着文字一起平移**（Δ屏上y 与
+ΔscrollY 严格相等），滚出可视区后就不画。修前则是字符偏移在变、屏上 y 钉在视口上沿。
+
+- 帧对照图：`artifacts/frames_bug/ab/grid.png`（同一位移、同一时刻抽帧：上排坏版
+  在第一行行首有一根假光标，下排修好版没有）。
+- 录像：`artifacts/records/caret_scroll_buggy.mp4` 与 `caret_scroll_fixed.mp4`
+  （同一个 `artifacts/tmp/record_scroll.ps1` 跑两遍，18s，脚本会打印探针末行）。
+- 自检断言（Release 与 Debug 都过，失败会进 `failures` 让整轮非零退出）：
+
+  ```
+  gallery: wheel keeps caret before=1730 after=1730 paintedAfterScroll=false ok=true
+  ```
+
+  它造 60 行文本、聚焦、连滚 3 格，断言 `TextCaret()` 不变且
+  `CaretVisibleInViewport()` 为假。这条断言的判据是"偏移没变"，不是以前那种
+  "光标还在可视带里"——后者正是 bug 的产物。
+- `artifacts/selftest/tests/NativeUi.Tests.ps1` 里拖滚动条那项的判据已从
+  `caretInside` 改成 `caretStay=前->后`，否则它会把"光标跟着滚动条走"当成正确行为。

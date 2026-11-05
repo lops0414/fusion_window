@@ -49,22 +49,59 @@ namespace fusion::ui {
 				return caret_;
 			}
 
+			bool IsMultiline() const { return multiline_; }
+
+			// 光标这一帧会不会被画出来（见 CaretVisibleInLayout）。
+			// 自检用它断言"滚出可视区就不画"，避免再出现"假光标贴在视口顶部"。
+			bool CaretVisibleInViewport() const {
+				std::shared_lock lk(textMutex_);
+				if (!focused_ || !multiline_) {
+					return focused_;
+				}
+				const auto visual = ComputeVisualState();
+				return CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
+					visual.content.top, visual.content.bottom, scrollY_);
+			}
+
+			// 自检用：整段替换文本（光标落到末尾、下一帧把视图滚到光标处）。
+			void SetTextForTest(std::wstring_view value) {
+				std::unique_lock textLk(textMutex_);
+				ReplaceRange(0, text_.size(), value);
+				ensureCaretVisible_ = true;
+			}
+
 			std::pair<size_t, size_t> TextSelection() const {
 				std::shared_lock lk(textMutex_);
 				return { selectionAnchor_, caret_ };
 			}
-			// 把光标夹到视口顶部（拖动滚动条/点轨道后用），保证"看得见的内容就是打字落点"。
-			void ClampCaretToScrollAnchor() {
-				const size_t target = (std::min)(scrollAnchor_, text_.size());
-				if (caret_ == target && selectionAnchor_ == target) {
-					return;
+			// 光标这一帧到底该不该画。
+			//
+			// 滚动视区不再搬动光标（对齐 VS Code：无选区时滚轮/滚动条只挪视图），
+			// 于是光标可能停在可视带之外。这时必须不画：DrawCaret 用
+			// LayoutCaret() = caret_ - 分片起点，越界时光标会被夹到分片起点，
+			// 画出来就是一根贴在视口顶部的假光标——看起来像"光标没跟着滚"，
+			// 实际是指到了别的文字中间。
+			//
+			// 判据分两层：
+			//   1. 光标必须落在当前排版分片内（否则 caretLocal 被夹成 0）；
+			//   2. 光标行框必须和内容矩形有交叠（半行都露不出来就不画）。
+			bool CaretVisibleInLayout(IDWriteTextLayout* layout, size_t windowStart, size_t windowChars,
+				float contentTop, float contentBottom, float scrollY) const {
+				if (!layout) {
+					return false;
 				}
-				caret_ = target;
-				selectionAnchor_ = target;
-				desiredCaretX_.reset();
-				MarkSelectionMetricsDirty();
-				PublishSharedTextStoreSelectionOnly();
-				ResetCaretBlink();
+				if (caret_ < windowStart || caret_ - windowStart > windowChars) {
+					return false;
+				}
+				FLOAT caretX = 0.0f;
+				FLOAT caretY = 0.0f;
+				DWRITE_HIT_TEST_METRICS metrics{};
+				if (FAILED(layout->HitTestTextPosition(static_cast<UINT32>(caret_ - windowStart), FALSE, &caretX, &caretY, &metrics))) {
+					return false;
+				}
+				const float top = contentTop - scrollY + metrics.top;
+				const float bottom = top + (std::max)(metrics.height, 18.0f);
+				return bottom > contentTop + 0.5f && top < contentBottom - 0.5f;
 			}
 			// 测试用：仅在设置了 FUSION_UI_TEST_DUMP 时，按 120ms 节流把滚动几何写入文件。
 			void MaybeDumpScrollState() const {
@@ -602,7 +639,9 @@ namespace fusion::ui {
 				// DrawCaret 用的是分片内坐标加滚动原点，一旦光标所在行被滚出可视区，
 				// 它的 y 就会落到内容矩形之外。放在 PopAxisAlignedClip 之后画，
 				// 光标会被原样画到输入框外面，也就是肉眼看到的「光标出界」。
-				if (focused_ && caretOpacityAnimation_.Value() > 0.15f) {
+				if (focused_ && caretOpacityAnimation_.Value() > 0.15f
+					&& CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
+						visual.content.top, visual.content.bottom, scrollY_)) {
 					DrawCaret(context, visual.layout, origin,
 						styleOverride_ ? textStyle_->color : textColor_,
 						caretOpacityAnimation_.Value());
@@ -665,7 +704,6 @@ namespace fusion::ui {
 						if (nextAnchor != scrollAnchor_) {
 							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
-							ClampCaretToScrollAnchor();
 						}
 						originScrollY_ = scrollY_;
 					}
@@ -717,7 +755,6 @@ namespace fusion::ui {
 						if (nextAnchor != scrollAnchor_) {
 							scrollAnchor_ = nextAnchor;
 							MarkCacheDirty();
-							ClampCaretToScrollAnchor();
 						}
 						ensureCaretVisible_ = false;
 						return;
@@ -916,28 +953,21 @@ namespace fusion::ui {
 						MarkCacheDirty();
 					}
 					if (hadSelection) {
-						// 有选区时不收掉选区：锚点保持不动，活动端贴到滚动方向的视口边缘，
-						// 于是每滚一格选区就长一截——与拖拽自动滚动同一套语义。
+						// 有选区时对齐 VS Code：选区延长，活动端（caret）跟着滚到视口边缘。
+						// 锚点不动、活动端每滚一格换一行，选区只增不减，反向滚就缩回去。
 						caret_ = caretSnapshot;
 						selectionAnchor_ = anchorSnapshot;
 						ExtendSelectionToEdge((delta > 0) ? -1.0f : 1.0f, point.x);
 					}
-					else if (scrollAnchor_ != before) {
-						// 没有选区时保持老行为：光标跟着视图走，否则滚轮只挪视图，
-						// 光标被留在可视区外，打字时视图又猛跳回去。
-						const std::ptrdiff_t shift = static_cast<std::ptrdiff_t>(scrollAnchor_) - static_cast<std::ptrdiff_t>(before);
-						const std::ptrdiff_t limit = static_cast<std::ptrdiff_t>(total);
-						const std::ptrdiff_t shifted = static_cast<std::ptrdiff_t>(caret_) + shift;
-						const size_t nextCaret = static_cast<size_t>((std::clamp)(shifted, std::ptrdiff_t(0), limit));
-						if (nextCaret != caret_ || selectionAnchor_ != nextCaret) {
-							caret_ = nextCaret;
-							selectionAnchor_ = nextCaret;
-							desiredCaretX_.reset();
-							MarkSelectionMetricsDirty();
-							PublishSharedTextStoreSelectionOnly();
-							ResetCaretBlink();
-						}
-					}
+					// 没有选区时什么都不做：滚轮只挪视图，光标留在自己的文字偏移上。
+					// 这正是 VS Code 的行为——光标可以被滚出可视区（那时不画，
+					// 见 CaretVisibleInLayout），下一次打字时再把它滚回来
+					// （InsertText -> ensureCaretVisible_ -> SyncScrollOffsets）。
+					//
+					// 以前这里会把光标按锚点位移"平移"同样的字符数，本意是避免
+					// "光标被留在可视区外、打字时视图猛跳"，但那个位移用的是
+					// 「字符/像素」估算，每滚一格都会偏一点，实测滚两格光标就被顶到
+					// 视口上边缘并钉在那里——用户看到的就是"滚视区时 caret 跟着动"。
 					TouchVerticalScrollReveal();
 					// 输入框内可滚动时始终消费滚轮，即使已到边界。
 					// 否则事件会冒泡给外层滚动容器，把输入框整块滚出视口，
@@ -1123,6 +1153,14 @@ namespace fusion::ui {
 				FLOAT caretX = 0.0f;
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS caretMetrics{};
+				if (multiline_
+					&& !CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
+						visual.content.top, visual.content.bottom, scrollY_)) {
+					// 光标滚出可视带：不能拿被夹到分片起点的坐标去定位候选窗，
+					// 那会把 IME 候选框顶到输入框上边缘。直接发布"没有光标"。
+					if (imeCaretSink_) { imeCaretSink_(ImeCaretRect{}); }
+					return;
+				}
 				if (FAILED(visual.layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &caretX, &caretY, &caretMetrics))) {
 					caretMetrics.height = multiline_ ? 18.0f : detail::kLineHeight;
 					caretX = 1.0f;

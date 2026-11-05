@@ -135,6 +135,8 @@ namespace {
 		bool scrollResetChecked = false;
 		// caret 闪烁只验一次（每页都验会把自检拖长 1.3s × 17）。
 		bool blinkChecked = false;
+		// 只跑一次：滚动视区不得搬光标（回归断言）。
+		bool wheelCaretChecked = false;
 	};
 
 	SelftestState g_selftest;
@@ -1234,6 +1236,63 @@ int main() {
 				// 复原焦点：后面的按键相位依赖"有输入框可聚焦"的初始状态。
 				gallery->FocusComponentForTest(blinkInput);
 				(void)waitFor([&] { return gallery->ScheduledFrameCountForTest() == 1; }, 200);
+				// 滚动视区不得搬光标（对齐 VS Code：无选区时滚轮只挪视图）。
+				// 回归现场：OnMouseWheel 曾按锚点位移把 caret 平移同样的字符数，用的是
+				// 「字符/像素」估算，实测滚两格就把 caret 顶到视口上沿并钉住；更糟的是
+				// caret 越出排版分片后 LayoutCaret() 会把它夹到分片起点，那根假光标还会
+				// 叠在第一行文字上——用户看到的就是「滚视区时 caret 跟着动」。
+				if (!g_selftest.wheelCaretChecked) {
+						fusion::ui::detail::TextInput* multiInput = nullptr;
+						for (auto* candidate : gallery->FocusOrder()) {
+								if (!candidate || !candidate->Visible()) {
+										continue;
+								}
+								if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(candidate)) {
+										if (textInput->IsMultiline()) {
+												multiInput = textInput;
+												break;
+										}
+								}
+						}
+						if (multiInput) {
+								g_selftest.wheelCaretChecked = true;
+								gallery->FocusComponentForTest(multiInput);
+								(void)waitFor([&] { return gallery->FocusedComponent() == multiInput; }, 200);
+								// 造一段肯定超出一屏的文本，光标落到末尾。
+								std::wstring body;
+								for (int line = 0; line < 60; ++line) {
+										body += L"第";
+										body += std::to_wstring(line);
+										body += L"行：滚动视区不应该搬动光标，滚出可视区就不该再画。\n";
+								}
+								multiInput->SetTextForTest(body);
+								Sleep(400);
+								const size_t caretBefore = multiInput->TextCaret();
+								const auto bounds = multiInput->Bounds();
+								const D2D1_POINT_2F pointInside{
+										(bounds.left + bounds.right) * 0.5f,
+										(bounds.top + bounds.bottom) * 0.5f };
+								// 往上滚（anchor 减小）：光标留在末尾，会被滚到可视区下方。
+								for (int notch = 0; notch < 3; ++notch) {
+										(void)multiInput->OnMouseWheel(WHEEL_DELTA, pointInside);
+										Sleep(90);
+								}
+								Sleep(250);
+								const size_t caretAfter = multiInput->TextCaret();
+								const bool caretStayed = caretBefore == caretAfter && caretBefore + 1 >= body.size();
+								const bool painted = multiInput->CaretVisibleInViewport();
+								const bool ok = caretStayed && !painted;
+								log("gallery: wheel keeps caret before={} after={} paintedAfterScroll={} ok={}\n",
+										caretBefore, caretAfter, painted, ok);
+								if (!ok) {
+										++g_selftest.failures;
+										log("gallery: selftest FAIL reason=wheel-moved-caret before={} after={} painted={}\n",
+												caretBefore, caretAfter, painted);
+								}
+								// 复原：清空文本，免得后面的切页/滚动相位被这段长文本干扰。
+								multiInput->SetTextForTest(L"");
+						}
+				}
 				// 渲染循环每轮都要问一次"现在要不要画"（NeedsContinuousRedraw →
 				// HasPendingFrameTicks，遍历组件的虚调用扫描）。这里量一下它的代价，
 				// 免得文档里写"几十微秒"这种没测过的数。

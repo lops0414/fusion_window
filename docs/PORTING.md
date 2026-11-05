@@ -279,3 +279,77 @@ demo 左边那排控件是**经典 Win32 子窗口**（`PanelClass` + 单选/下
 **证据**：修复后真实拖顶边 3/3 次右上角关闭键深色像素 `112`（健康区间
 112–264，坏的时候是 0）；截图见 `artifacts/pic/dragok_*_topdrag200.png`，
 细节与交叉实验见 `docs/PERF_PITFALLS.md` 第十八条。
+
+## 12. 构建期版本戳与并行编译（2026-11）
+
+### 症状
+
+- 右键 `build\Release\fusion_window.exe` → 属性 → 详细信息，`FileDescription`
+  写着 `fusion_window  baseline-4e2f3b8-38-g3d15bc3  3d15bc+dirty`，
+  而 `git log` 的 HEAD 早就往前走了几十个提交；同一个 `build\` 里几个 exe
+  的戳还各不相同，分不清哪个是这次编的。
+- `build\*.vcxproj` 里搜不到 `/MP`：`AdditionalOptions` 只有 `%(AdditionalOptions) /utf-8`。
+
+### 根因
+
+两条独立的原因，都出在 CMakeLists：
+
+1. **版本资源只在 configure 时生成一次**。原来用
+   `execute_process(... -P cmake/gen_version.cmake)` 在 configure 阶段写
+   `build\version_<target>.rc`，然后把它当源文件参与链接。之后无论提交多少次，
+   只要不重新 configure，rc 就不会更新——它冻在 11-03 那次 configure 的哈希上。
+2. **`add_compile_options` 只对"之后创建"的 target 生效**。`/MP` 那行原本写在
+   文件末尾（`add_executable` 之后），于是两个工程一个都没吃到，
+   vcxproj 里 `/MP` 出现 0 次，等于一直单线程编。
+
+### 改法
+
+版本戳改成构建期规则，并让依赖盯住"提交时真的会变"的 git 文件：
+
+```cmake
+add_custom_command(
+    OUTPUT "${_version_rc}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=... -DOUT=${_version_rc}
+            -DTARGET_NAME=... -DEXE_NAME=...
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/.git/logs/HEAD"   # 每次提交/切分支都追加
+            "${CMAKE_CURRENT_SOURCE_DIR}/.git/index"       # git add 会重写
+            "${CMAKE_CURRENT_SOURCE_DIR}/.git/HEAD"        # 切分支
+            "${CMAKE_CURRENT_SOURCE_DIR}/.git/packed-refs"
+            "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags")  # tag 增删（目录 mtime）
+    COMMENT "刷新版本资源（tag + 6 位哈希）"
+    VERBATIM)
+```
+
+坑中坑：**别依赖 `.git/HEAD` 单独一项**。HEAD 里存的是
+`ref: refs/heads/wip-next`，`git commit` 只改 `refs/heads/wip-next`，
+HEAD 的内容和 mtime 都不动——第一版就是这么写的，实测提交后构建根本不跑，
+exe 里还是旧哈希。`logs/HEAD` 才是每次提交都会追加的那个文件。
+`gen_version.cmake` 里已有"内容相同就不写文件"的短路，所以 git 没动时
+它不写 rc、也就不会触发重新编译和重链接。
+
+`/MP` 挪到 `add_executable` 之前（目录属性在 target 创建时被复制，写晚了等于没写）：
+
+```cmake
+if(MSVC)
+    cmake_host_system_information(RESULT FUSION_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP${FUSION_LOGICAL_CORES}>")
+endif()
+```
+
+注意 `/MP` 只并行**同一个工程内的多个 .cpp**；本工程每个 exe 只有 1 个 .cpp
+（`src/demo.cpp`、`src/gallery.cpp`），所以今天它带来的加速是 0。
+想同时编两个 exe 要用工程级并行：`cmake --build build --config Debug --parallel`
+（转成 MSBuild `/m`）。/MP 仍然留着：以后一个工程拆出第二个 .cpp 时自动生效。
+
+### 证据
+
+- 生成的 vcxproj 里：`<MultiProcessorCompilation>true</MultiProcessorCompilation>`
+  + `<ProcessorNumber>22</ProcessorNumber>`，两个工程 × 各配置都有（22 = 逻辑核数）；
+- 提交 `110e0e9` 之后**不手动 configure**、直接 `cmake --build`，日志出现
+  `刷新版本资源 fusion_window（tag + 6 位哈希）`，exe 属性里立刻变成
+  `v0.4-caption-and-scroll-fixes-4-g110e0e9  110e0e`；再跑一次构建 exe 时间戳不变
+  （rc 内容没变 → 不重编 rc、不重链接）；
+- 内容没变时 rc 的 mtime 保持原值（实测停在 `21:06:32` 不动），确认没有引入无谓重链接；
+- 参考耗时：Debug 全清重编（两个 target、含 rc 与链接）41.8 s。

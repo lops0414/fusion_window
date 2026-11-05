@@ -747,3 +747,118 @@ demo 又只在首帧把 caption 带刷黑（`s_isFirstPaint`）。于是 resize 
   Debug `peakMs=2.53 over=0`，两配置都在 3ms 预算内。
 - 这两个截图是同一套脚本（移动光标到内容区滚 8 格 → 点导航第二项 → 截图），
   唯一差别是打没打这个补丁，所以"内容消失"就是滚动偏移没归零造成的。
+
+## 第二十条：caret 闪烁只在 demo 成立，画廊里必须晃鼠标才闪
+
+### 症状
+
+- demo 的输入框聚焦后 caret 稳定翻转（约 530ms 一次）；
+- 画廊里同样聚焦一个 `TextInput`，caret 亮着**不动**；在窗口里移动鼠标（哪怕不点击）
+  它才跟着翻一下，鼠标一停又定住。
+- 两个宿主用的是同一个 `TextInput`，代码完全一样，所以一开始没人往"宿主要不要帧"上想。
+
+### 根因
+
+caret 的翻转是"到点做动作"，但**"到点"之后谁叫下一帧？** 只有宿主。
+
+`TextInput::WantsFrameTick()` 原来写的是：
+
+```cpp
+const bool caretNeedsTick = focused_
+    && (caretOpacityAnimation_.IsAnimating() || now >= nextCaretBlinkToggle_);
+return caretNeedsTick || ...;
+```
+
+翻转完成后 `nextCaretBlinkToggle_` 被推到 530ms 之后，这个表达式立刻变 **false**；
+而 `ui_window` 的渲染线程正是拿它决定"要不要继续要帧"：
+
+```cpp
+const bool animating = host->NeedsContinuousRedraw();   // 内含 HasPendingFrameTicks()
+state.wake.HybridWait(signal, animating ? 500 : 1500, animating ? 16 : INFINITE);
+```
+
+于是翻完一帧就睡到 `INFINITE`，下一帧只能等外部输入（鼠标移动 → 脏区 → `Notify`）。
+demo 之所以正常：它有 Spinner / ProgressBar 这类恒定为动态的控件，一直在给
+`HasPendingFrameTicks()` 供 true，把 bug 完全掩盖了。
+
+注意 `IsDynamic()` 与 `WantsFrameTick()` 的分工：前者只决定"这一笔画进动态层还是
+静态段"，后者才决定"要不要下一帧"。两个都得说清"聚焦时要帧"，只改前者不够——
+第十三条（进度条闪空一帧）栽的是同一类坑。
+
+### 改法
+
+三块，缺一不可。
+
+**一、组件侧：状态变化时登记"下一次到点"**
+
+`UIComponent` 持有宿主注入的 `FrameScheduler*`（`AttachFrameScheduler`，随
+`AddSceneComponent` 注入），组件自己决定什么时候登记/撤销：
+
+```cpp
+void PublishCaretDeadline() {
+    if (!frameScheduler_) return;
+    if (focused_) frameScheduler_->ScheduleFrameAt(this, nextCaretBlinkToggle_);
+    else          frameScheduler_->CancelFrameAt(this);
+}
+```
+
+登记点只有两处：`ResetCaretBlink()`（聚焦 / 打字重置）与每次翻转之后；失焦时撤销。
+
+**二、宿主侧：有序表，O(log n) 登记、O(1) 取最早**
+
+```cpp
+std::multimap<std::chrono::steady_clock::time_point, const UIComponent*> schedule_;
+std::unordered_map<const UIComponent*, std::chrono::steady_clock::time_point> deadlineOf_;  // 反查
+mutable std::mutex scheduleMutex_;
+```
+
+- `ScheduleFrameAt`：反查表拿到旧 key → `equal_range` 定位并删掉（O(log n)）→ 插入（O(log n)）；
+  时刻没变就直接返回，不做无谓的删+插。
+- `CancelFrameAt`：同样的定位删除（O(log n)）。
+- `NextScheduledFrame`：`schedule_.begin()` 即最小 key（O(1)），顺手清掉"组件已删 / 隐藏 /
+  滚出视区"的陈旧条目。
+
+对照旧做法：每帧 `for (component : components_)` 调用一个**带 `shared_lock` 的虚函数**问一遍，
+是 O(n) 次虚调用 + n 次加锁。现在登记/撤销 O(log n)、读取 O(1)，
+**在"组件数量"这个维度上是零次扫描**。
+
+**三、窗口层：三档睡眠时长**
+
+```cpp
+if (needsFrames)               waitMs = 16;                            // 有补间/脏区：帧间隔
+else if (auto d = deadline)    waitMs = clamp(d - now, 1ms, 1000ms);   // 睡到下一次到点
+else                           waitMs = INFINITE;                      // 真没活
+state.wake.HybridWait(signal, spinUs, waitMs);
+```
+
+**线程与锁**
+
+- 登记来自渲染线程（渲染里翻转、事件分发改焦点）与 UI 线程（自检钩子）都可能，
+  统一由 `scheduleMutex_` 保护；`schedule_` / `deadlineOf_` 因此是 `mutable`（查询是 const）。
+- 锁序固定为 `textMutex_ → scheduleMutex_`（`OnFocus` / `ResetCaretBlink` 持文本锁时登记）。
+  `NextScheduledFrame` 持 `scheduleMutex_` 时**不回调组件逻辑**，只读 `Visible()` / `Bounds()`
+  这类无锁字段——否则会和"文本锁→调度锁"形成环。
+- 组件被删除时先 `CancelFrameAt` 摘表再释放（`RemoveSceneComponentById` 逐个摘，
+  `ClearSceneComponents` 整表清空），否则调度表里会留悬垂指针，下一次唤醒就是野指针解引用。
+
+自检里补了一条：聚焦时 `schedule focused=1`，失焦后 `afterBlur=0`。
+
+**一句必要的说明**：动画补间**没有**被改成"按时刻唤醒"——UIAnimation 的补间需要连续采样，
+"有补间在跑"仍然是 16ms 一帧。这次改的是"到点做一次动作"这类事件，两者在同一个调度器里并存：
+有补间 → 16ms；只有到点事件 → 睡到那一刻；都没有 → INFINITE。
+
+### 证据
+
+- caret 闪烁自检（新增）：聚焦 `TextInput` 后什么都不做睡 2s，数渲染帧与翻转次数。
+  - 坏版本（只在"翻转时刻已到"要帧）：`frames=12 toggles=0 (1.3s idle)` → `FAIL reason=caret-blink`
+  - 临时版（聚焦就逐帧要帧）：`frames=64 toggles=3 (2s idle)` —— 能闪，但整机 60fps 空转
+  - 现在（到点唤醒）：`frames=18–28 toggles=3–4 (2s idle)` —— 还是会闪，帧数只剩淡入淡出那几帧
+- 调度表：`caret blink schedule focused=1 afterBlur=0 ok=true`（Debug/Release 各两次都成立）
+- 其它动画没被拖慢：`FUSION_ANIM_PROBE=1` 五个补间逐帧平滑到目标
+  （tabs `0 → 0.089 → 0.334 → 0.613 → 0.876 → 0.998 → 1.000`），
+  日志 `artifacts/log/anim_probe_deadline.txt`
+- 两配置全绿：Release `draw firstMs=0.53–0.55 peakMs=1.44–1.57 wallPeakMs=1.67–1.78 over=0`；
+  Debug `peakMs=2.06–2.30 over=0`；`pages=17 navItems=17 failures=0`
+- 观测接口：`TextInput::CaretBlinkToggleCountForTest()`、`UiHost::RenderedFrameCount()`、
+  `UiHost::ScheduledFrameCountForTest()`；测试侧 `UiHost::FocusComponentForTest()` 走真实聚焦链路
+  （含 IME sink 注入），刻意不伪造鼠标事件——伪造输入会自己造脏区，正好把"靠输入喂帧"这个 bug 掩盖掉。

@@ -758,6 +758,20 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		return StyledRangesProperty(std::move(initialValue), std::forward<Callback>(onDirty), StyledRangesEqualComparator{});
 	}
 
+	class UIComponent;
+
+	// 帧调度接口：组件把"下一次需要帧的绝对时刻"登记到这里，宿主用一张有序表
+	// （std::multimap）取最早时刻，O(log n) 插入、O(1) 取最小——不必每帧遍历
+	// 全部组件（组件数几十上百，而"到点事件"通常只有 0~2 个）。
+	// 线程：登记/撤销可能来自渲染线程（渲染、事件分发）或 UI 线程（自检钩子），
+	// 实现方必须自己加锁，并且**不要在持锁时回调组件**（避免与组件内部锁形成环）。
+	class FrameScheduler {
+	public:
+		virtual ~FrameScheduler() = default;
+		virtual void ScheduleFrameAt(const UIComponent* component, std::chrono::steady_clock::time_point deadline) = 0;
+		virtual void CancelFrameAt(const UIComponent* component) = 0;
+	};
+
 	class UIComponent {
 	public:
 		UIComponent()
@@ -786,6 +800,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		virtual ~UIComponent() = default;
+
+		void AttachFrameScheduler(FrameScheduler* scheduler) {
+			frameScheduler_ = scheduler;
+		}
+
+		FrameScheduler* Scheduler() const {
+			return frameScheduler_;
+		}
 
 		void AttachAnimationSystem(UIAnimationSystem* animator) {
 			animator_ = animator;
@@ -904,6 +926,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		virtual bool WantsFrameTick() const {
 			return IsAnimating();
 		}
+
 
 		bool CanFocus() const {
 			return visible_ && enabled_ && IsFocusable();
@@ -1347,6 +1370,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<bool> pressed_;
 		Property<bool> focused_;
 		UIAnimationSystem* animator_ = nullptr;
+		// 帧调度挂钩（宿主注入）。只有"有到点事件"的组件才需要它。
+		FrameScheduler* frameScheduler_ = nullptr;
 		UIAnimation hoverAnimation_{};
 		UIAnimation pressAnimation_{};
 		UIAnimation focusAnimation_{};

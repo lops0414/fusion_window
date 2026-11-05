@@ -133,6 +133,8 @@ namespace {
 		bool scrollStarted = false;
 		// 切页后滚动必须归零——滚完一轮专门验一次，防止"切过去是空白"复发。
 		bool scrollResetChecked = false;
+		// caret 闪烁只验一次（每页都验会把自检拖长 1.3s × 17）。
+		bool blinkChecked = false;
 	};
 
 	SelftestState g_selftest;
@@ -1169,6 +1171,65 @@ int main() {
 				SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0);
 				waitFor([&] { return textInput->TextCaret() + 2 == caretTyped; }, 300);
 				caretHit = textInput->TextCaret() + 2 == caretTyped;
+			}
+		}
+		// caret 闪烁：聚焦输入框后"什么都不做"，1.3s 内渲染线程必须继续出帧、
+		// 并且 caret 至少翻转 2 次。这条以前只有 demo 成立：demo 里 Spinner /
+		// ProgressBar 一直在要帧，把"闪完一次就再没人要帧"掩盖了；画廊里表现为
+		// caret 亮着不动，只有移动鼠标（产生脏区）才跟着翻一下。
+		if (!g_selftest.blinkChecked) {
+			fusion::ui::detail::TextInput* blinkInput = nullptr;
+			for (auto* candidate : gallery->FocusOrder()) {
+				if (!candidate || !candidate->Visible()) {
+					continue;
+				}
+				if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(candidate)) {
+					blinkInput = textInput;
+					break;
+				}
+			}
+			if (blinkInput) {
+				g_selftest.blinkChecked = true;
+				gallery->FocusComponentForTest(blinkInput);
+				waitFor([&] { return gallery->FocusedComponent() == blinkInput; }, 200);
+				const size_t framesBefore = gallery->RenderedFrameCount();
+				const unsigned togglesBefore = blinkInput->CaretBlinkToggleCountForTest();
+				// UI 线程睡 2s：渲染线程是独立线程，睡眠不影响它出帧。这里刻意
+				// 不伪造输入——伪造输入会产生脏区，正好把"靠输入喂帧"的 bug 掩盖掉。
+				// 阈值留足余量：待机 2s 只出 18 帧左右（~9 帧/秒），修好之后 ~30 帧/秒；
+				// 带电池/降频时会掉一半。真正的判据是 caret 翻转次数，帧数只是旁证。
+				Sleep(2000);
+				const size_t frames = gallery->RenderedFrameCount() - framesBefore;
+				const unsigned toggles = blinkInput->CaretBlinkToggleCountForTest() - togglesBefore;
+				// 现在的实现是"睡到下一次翻转"，帧数不再是判据（只在淡入淡出那 120ms
+				// 里有帧）。判据是翻转次数；帧数只要求"确实画过"，并把数值打出来，
+				// 用来证明没有退化成 60fps 空转。
+				const bool framesOk = frames >= 8;
+				const bool togglesOk = toggles >= 3;  // 530ms 一翻，2s 至少 3 次
+				log("gallery: caret blink frames={} toggles={} framesOk={} togglesOk={} (2s idle)\n",
+					frames, toggles, framesOk, togglesOk);
+				// 调度表：聚焦时应当恰好 1 条；失焦后必须回到 0（不残留、不悬垂）。
+				const size_t scheduled = gallery->ScheduledFrameCountForTest();
+				gallery->FocusComponentForTest(nullptr);
+				const bool scheduledCleared = waitFor([&] {
+					return gallery->ScheduledFrameCountForTest() == 0;
+				}, 200);
+				const size_t afterBlur = gallery->ScheduledFrameCountForTest();
+				const bool scheduleOk = scheduled == 1 && scheduledCleared;
+				log("gallery: caret blink schedule focused={} afterBlur={} ok={}\n",
+					scheduled, afterBlur, scheduleOk);
+				if (!scheduleOk) {
+					++g_selftest.failures;
+					log("gallery: selftest FAIL reason=caret-blink-schedule focused={} afterBlur={}\n",
+						scheduled, afterBlur);
+				}
+				// 复原焦点：后面的按键相位依赖"有输入框可聚焦"的初始状态。
+				gallery->FocusComponentForTest(blinkInput);
+				(void)waitFor([&] { return gallery->ScheduledFrameCountForTest() == 1; }, 200);
+				if (!framesOk || !togglesOk) {
+					++g_selftest.failures;
+					log("gallery: selftest FAIL reason=caret-blink frames={} toggles={}\n", frames, toggles);
+				}
 			}
 		}
 		const bool keyboardOk = tabHit && (!caretChecked || caretHit);

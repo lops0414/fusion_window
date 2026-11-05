@@ -949,9 +949,31 @@ namespace fusion::platform {
 					}
 					break;
 				}
-				const bool waitAnimating = (state.host && state.host->NeedsContinuousRedraw())
+				// 睡多久统一在这里算，三档：
+				//   1. 有人要"现在就画"（脏区 / 补间在跑 / 自报要帧）→ 按 16ms 帧间隔；
+				//   2. 否则睡到最近的"到点事件"（caret 下一次翻转、延时动作）；
+				//   3. 都没有才真睡死（INFINITE）。
+				// 这里等的是 WaitOnAddress：输入与场景改动带来的 Notify 都会立刻唤醒，
+				// 所以睡多久与输入响应性无关，只影响"没人叫醒时多久兜底醒来一次"。
+				const bool needsFrames = (state.host && state.host->NeedsContinuousRedraw())
 					|| (state.hooks.wantsFrame && state.hooks.wantsFrame());
-				state.wake.HybridWait(signal, waitAnimating ? 500 : 1500, waitAnimating ? 16 : INFINITE);
+				int waitSpinUs = 1500;
+				DWORD waitTimeoutMs = INFINITE;
+				if (needsFrames) {
+					waitSpinUs = 500;
+					waitTimeoutMs = 16;
+				}
+				else if (state.host) {
+					if (const auto deadline = state.host->NextScheduledFrame()) {
+						const auto now = std::chrono::steady_clock::now();
+						const auto delta = deadline > now ? *deadline - now : std::chrono::steady_clock::duration::zero();
+						const auto deltaUs = std::chrono::duration_cast<std::chrono::microseconds>(delta).count();
+						// 1ms 起步（已经过点就立刻醒），1000ms 封顶（算错也不至于睡死）。
+						waitSpinUs = 200;
+						waitTimeoutMs = static_cast<DWORD>((std::clamp)(deltaUs / 1000, 1LL, 1000LL));
+					}
+				}
+				state.wake.HybridWait(signal, waitSpinUs, waitTimeoutMs);
 			}
 
 			if (std::ostream* stream = LifecycleProbeStream()) {

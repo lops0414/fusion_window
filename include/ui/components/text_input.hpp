@@ -227,6 +227,11 @@ namespace fusion::ui {
 				return undoStack_.size();
 			}
 
+			// 自检用：caret 闪烁翻转了多少次（闪烁是否真的在跑，只能靠它观测）。
+			unsigned CaretBlinkToggleCountForTest() const {
+				return caretBlinkToggleCount_.load(std::memory_order_relaxed);
+			}
+
 			// 测试专用：核对合成状态机的三个场景（正常上屏 / Esc 取消 / 两框隔离）。
 			// 没有输入法的机器上，这是唯一能覆盖"下划线区间随合成更新"的入口；
 			// 断言走 aver::verify，状态错了立刻停，不留"日志里翻不到"的余地。
@@ -406,6 +411,22 @@ namespace fusion::ui {
 					|| HorizontalScrollRevealActive()
 					|| VerticalScrollRevealActive()
 					|| dragAutoScrollDir_ != 0;
+			}
+
+			// caret 闪烁不属于"正在跑的补间"（两次翻转之间要停 530ms），
+			// 所以它登记的不是"现在要帧"，而是"下一次翻转的时刻"：
+			// 宿主睡到那一刻再叫我们，既不空转也不会漏翻。
+			// 登记点只有两处：ResetCaretBlink（聚焦/打字重置）与翻转之后。
+			void PublishCaretDeadline() {
+				if (!frameScheduler_) {
+					return;
+				}
+				if (focused_) {
+					frameScheduler_->ScheduleFrameAt(this, nextCaretBlinkToggle_);
+				}
+				else {
+					frameScheduler_->CancelFrameAt(this);
+				}
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
@@ -1136,9 +1157,12 @@ namespace fusion::ui {
 				if (!focused) {
 					draggingSelection_ = false;
 					scrollDragMode_ = ScrollDragMode::None;
-				if (imeCaretSink_) { imeCaretSink_(ImeCaretRect{}); }
+					if (imeCaretSink_) { imeCaretSink_(ImeCaretRect{}); }
 					AnimateLinear(caretOpacityAnimation_, 0.0f, 0.08);
 					caretTargetVisible_ = false;
+					if (frameScheduler_) {
+						frameScheduler_->CancelFrameAt(this);   // 失焦后不再有到点事件
+					}
 					return;
 				}
 				PublishSharedTextStoreText();
@@ -2121,9 +2145,11 @@ namespace fusion::ui {
 				if (!focused_) return;
 				const auto now = std::chrono::steady_clock::now();
 				if (now >= nextCaretBlinkToggle_) {
+					caretBlinkToggleCount_.fetch_add(1, std::memory_order_relaxed);
 					caretTargetVisible_ = !caretTargetVisible_;
 					AnimateLinear(caretOpacityAnimation_, caretTargetVisible_ ? 1.0f : 0.0f, 0.12);
 					nextCaretBlinkToggle_ = now + std::chrono::milliseconds(530);
+					PublishCaretDeadline();   // 下一次翻转的时刻登记给宿主
 				}
 			}
 
@@ -2131,6 +2157,7 @@ namespace fusion::ui {
 				caretTargetVisible_ = true;
 				AnimateLinear(caretOpacityAnimation_, 1.0f, 0.06);
 				nextCaretBlinkToggle_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+				PublishCaretDeadline();   // 唤醒点前移/后移都要同步给宿主
 			}
 
 			size_t HitTestText(D2D1_POINT_2F point) const {
@@ -2512,6 +2539,8 @@ namespace fusion::ui {
 			bool ensureCaretVisible_ = true;
 			bool imeActive_ = false;
 			bool caretTargetVisible_ = true;
+			// 自检用：caret 翻转次数。无锁读的是「观测值」，不参与任何逻辑分支。
+			std::atomic<unsigned> caretBlinkToggleCount_{ 0 };
 			UIAnimation caretOpacityAnimation_{};
 			UIAnimation horizontalScrollVisibilityAnimation_{};
 			UIAnimation verticalScrollVisibilityAnimation_{};

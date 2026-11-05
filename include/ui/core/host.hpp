@@ -12,7 +12,10 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <ostream>
+#include <unordered_map>
 #include <string>
 
 namespace fusion::ui {
@@ -81,6 +84,7 @@ namespace fusion::ui {
 		}
 
 	private:
+
 		bool zOrderDirty_ = true;
 		bool dynamicDirty_ = true;
 		std::vector<UIComponent*> sortedComponents_;
@@ -483,6 +487,7 @@ namespace fusion::ui {
 		}
 
 	private:
+
 		using CardSurface = detail::ScrollArea;
 
 		struct RenderEntry {
@@ -1090,13 +1095,14 @@ namespace fusion::ui {
 			}
 
 		private:
+
 			bool expanded_ = false;
 			bool pressedToggle_ = false;
 		};
 
 	} // namespace detail
 
-	class UiHost {
+	class UiHost : public FrameScheduler {
 	public:
 	protected:
 		void ClearSceneComponents() {
@@ -1104,6 +1110,10 @@ namespace fusion::ui {
 			std::erase_if(components_, [keep](const std::unique_ptr<UIComponent>& component) {
 				return component.get() != keep;
 			});
+			// 调度表里可能还有指向已删组件的条目：整表清掉，防止悬垂指针。
+			std::scoped_lock lk(scheduleMutex_);
+			schedule_.clear();
+			deadlineOf_.clear();
 		}
 
 	public:		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
@@ -1146,6 +1156,7 @@ namespace fusion::ui {
 			UIComponent* raw = component.get();
 			raw->SetDebugId(id);
 			raw->AttachAnimationSystem(&animationSystem_);
+			raw->AttachFrameScheduler(this);
 			components_.push_back(std::move(component));
 			sceneGraph_.AddNode(std::move(id), raw, raw->Parent(), lane, focusable);
 			SyncOrdersFromSceneGraph();
@@ -1233,6 +1244,13 @@ namespace fusion::ui {
 			}
 			return results;
 		}
+
+		// 自检用：走真实聚焦链路把焦点切到指定组件。
+		// 不让测试直接摸 UpdateFocused（私有实现），改实现时不牵动测试。
+		void FocusComponentForTest(UIComponent* component) {
+			UpdateFocused(component);
+		}
+
 		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
 		void SetCardLayout(float leftWidth) {
 			fixedLeftWidth_ = leftWidth;
@@ -1322,6 +1340,10 @@ namespace fusion::ui {
 			if (it == components_.end()) {
 				return false;
 			}
+			// 先把要删的组件从调度表里摘掉，再释放：调度表只存裸指针。
+			for (auto removed = it; removed != components_.end(); ++removed) {
+				CancelFrameAt(removed->get());
+			}
 			components_.erase(it, components_.end());
 			sceneGraph_.RemoveById(id);
 			SyncOrdersFromSceneGraph();
@@ -1350,6 +1372,75 @@ namespace fusion::ui {
 
 		bool NeedsContinuousRedraw() const {
 			return NeedsRedraw() || animationSystem_.HasRunningAnimations() || HasPendingFrameTicks();
+		}
+
+		// ---- 帧调度表：O(log n) 登记、O(1) 取最早 ----
+		// 不再是"每帧遍历所有组件问一遍"：组件在状态变化时主动把下一次到点的
+		// 绝对时刻登记进来（caret 每次翻转后重登记），宿主只读 multimap 的第一项。
+		// 为什么不直接用 std::map<time_point, UIComponent*>：同一时刻可能有多个
+		// 组件（例如两个输入框同时聚焦是不可能的，但延时动作可以撞在一起），
+		// multimap 天然允许重复 key，且 begin() 就是最小值。
+		// deadlineOf_ 是反查表：撤销/重登记时用它 O(1) 找到旧 key，避免线性扫描。
+		void ScheduleFrameAt(const UIComponent* component, std::chrono::steady_clock::time_point deadline) override {
+			if (!component) {
+				return;
+			}
+			std::scoped_lock lk(scheduleMutex_);
+			if (const auto found = deadlineOf_.find(component); found != deadlineOf_.end()) {
+				if (found->second == deadline) {
+					return;   // 没变化：省掉一次 erase + insert
+				}
+				EraseScheduleEntryLocked(found->second, component);
+			}
+			schedule_.emplace(deadline, component);
+			deadlineOf_[component] = deadline;
+		}
+
+		void CancelFrameAt(const UIComponent* component) override {
+			if (!component) {
+				return;
+			}
+			std::scoped_lock lk(scheduleMutex_);
+			const auto found = deadlineOf_.find(component);
+			if (found == deadlineOf_.end()) {
+				return;
+			}
+			EraseScheduleEntryLocked(found->second, component);
+			deadlineOf_.erase(found);
+		}
+
+		// 最早一个"到点事件"。陈旧条目（组件被删/隐藏/滚出视区）在这里顺手清掉。
+		// 注意：过滤用的 Visible()/Bounds() 都是无锁的纯内存读，持锁调用安全。
+		// 调用方必须已持有 scheduleMutex_。
+		void EraseScheduleEntryLocked(std::chrono::steady_clock::time_point deadline, const UIComponent* component) const {
+			const auto [first, last] = schedule_.equal_range(deadline);
+			for (auto it = first; it != last; ++it) {
+				if (it->second == component) {
+					schedule_.erase(it);
+					return;
+				}
+			}
+		}
+
+		std::optional<std::chrono::steady_clock::time_point> NextScheduledFrame() const {
+			// 持锁遍历只做两件事：读第一项、按需删陈旧项。不在锁内回调组件逻辑
+			// （只有 Visible()/Bounds() 这类无锁读取），避免与组件内部锁形成环。
+			std::scoped_lock lk(scheduleMutex_);
+			while (!schedule_.empty()) {
+				const auto it = schedule_.begin();
+				const UIComponent* component = it->second;
+				if (component && component->Visible() && ComponentPaintsInViewport(*component)) {
+					return it->first;
+				}
+				EraseScheduleEntryLocked(it->first, component);
+				deadlineOf_.erase(component);
+			}
+			return std::nullopt;
+		}
+
+		// 有没有正在跑的补间（Windows UIAnimation 的统一时钟）。有就按帧间隔排队。
+		bool HasRunningAnimations() const {
+			return animationSystem_.HasRunningAnimations();
 		}
 
 		D2D1_RECT_F VisibleUiBounds() const {
@@ -1561,6 +1652,18 @@ namespace fusion::ui {
 			return lastFrameCpuMs_;
 		}
 
+		// 自检用：累计渲染帧数。"聚焦后什么都不做，还在出帧吗"只能靠它观测。
+		size_t RenderedFrameCount() const {
+			return reportedFrameCount_;
+		}
+
+		// 调度表里当前登记了几条"到点事件"。自检用它证明：聚焦时 1 条，
+		// 失焦/切页之后必须回到 0（不残留 = 不会拿悬垂指针唤醒，也不会白醒）。
+		size_t ScheduledFrameCountForTest() const {
+			std::scoped_lock lk(scheduleMutex_);
+			return schedule_.size();
+		}
+
 		// 启动以来的 CPU 峰值：自检用它判断"有没有超过预算"。
 		double MaxFrameDrawMs() const {
 			return maxFrameDrawMs_;
@@ -1633,6 +1736,7 @@ namespace fusion::ui {
 		}
 
 	private:
+
 		using TextBlock = detail::TextBlock;
 		using ExpandableNote = detail::ExpandableNote;
 		using ScrollArea = detail::ScrollArea;
@@ -2068,6 +2172,7 @@ namespace fusion::ui {
 		}
 
 	private:
+
 		void Arrange() {
 			if (!leftCard_ || !rightCard_) {
 				return;
@@ -2322,7 +2427,12 @@ namespace fusion::ui {
 		ComPtr<IDWriteTextFormat> captionFormat_;
 
 		std::vector<std::unique_ptr<UIComponent>> components_;
-		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
+		// 帧调度表：组件登记"下一次到点"，宿主只取 multimap::begin()（最小 key）。
+		// scheduleMutex_ 保护 schedule_ 与 deadlineOf_：登记来自渲染线程（渲染、
+		// 事件分发）与 UI 线程（自检钩子）都可能，查询在渲染线程的循环里。
+		mutable std::mutex scheduleMutex_;
+		mutable std::multimap<std::chrono::steady_clock::time_point, const UIComponent*> schedule_;
+		mutable std::unordered_map<const UIComponent*, std::chrono::steady_clock::time_point> deadlineOf_;		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
 		SceneGraph sceneGraph_{};
 		std::vector<UIComponent*>& leftLayoutOrder_ = dirtyManager_.LeftLayoutOrderRef();
 		std::vector<UIComponent*>& rightLayoutOrder_ = dirtyManager_.RightLayoutOrderRef();

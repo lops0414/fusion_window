@@ -76,6 +76,16 @@ if(WIN32)
     foreach(_version_target fusion_window ui_gallery)
         if(TARGET ${_version_target})
             set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
+            # 依赖项要挑"提交时真的会变"的文件：.git/HEAD 里存的是
+            # "ref: refs/heads/<branch>"，提交时内容不变、mtime 也不变（只有切分支才变），
+            # 单靠它盯不住 commit。真正会变的是 .git/logs/HEAD（每次提交/切分支都追加）
+            # 和 .git/index（git add 会重写）；tag 增删靠 refs/tags 目录的 mtime。
+            set(_version_deps "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake")
+            foreach(_git_dep .git/logs/HEAD .git/index .git/HEAD .git/packed-refs .git/refs/tags)
+                if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
+                    list(APPEND _version_deps "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
+                endif()
+            endforeach()
             add_custom_command(
                 OUTPUT "${_version_rc}"
                 COMMAND ${CMAKE_COMMAND}
@@ -84,8 +94,7 @@ if(WIN32)
                         "-DTARGET_NAME=${_version_target}"
                         "-DEXE_NAME=${_version_target}.exe"
                         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
-                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
-                        "$<$<BOOL:${CMAKE_CURRENT_SOURCE_DIR}>:${CMAKE_CURRENT_SOURCE_DIR}/.git/HEAD>"
+                DEPENDS ${_version_deps}
                 COMMENT "刷新版本资源 ${_version_target}（tag + 6 位哈希）"
                 VERBATIM)
             if(EXISTS "${_version_rc}")

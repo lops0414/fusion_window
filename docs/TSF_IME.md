@@ -211,6 +211,11 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
   返回 DIP 或漏乘缩放比会让候选窗贴错位置。
 - `GetSelection` / `GetText` / `SetText` / `InsertTextAtSelection` 都要实现，
   输入法在不同阶段会分别调用它们。
+- **宿主自己改的文本必须补 `OnTextChange`**。输入法只在 TSF 自己写文本时"自动知道"，
+  宿主走 `TextInput::ReplaceRange` / 退格 / 撤销改的它一概不知，影子副本会漂移，
+  合成会被挂起（见第 10 节）。补通知只能在**锁之外**做：文档写明
+  `ITextStoreACPSink::OnTextChange` 不能在别的 `ITextStoreACP` 方法里调用，
+  否则返回 `TS_E_NOLOCK`；塞进 `RequestLock` 里回推会让 TSF 直接 fail-fast。
 
 ---
 
@@ -246,7 +251,7 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 | 输入法写进去但输入框不显示 | 漏转发 `WM_APP + 0x4C` | 加 case 转发 |
 | 打不了中文且 `imeFocus=false` | 日志用文本流 + `fputs` 触发 CRT 断言，进程已死 | 改成函数内静态 `std::ofstream`（`binary | app`）+ `utils::console` 异步投递（R16 禁止 `fwrite`） |
 | 切页后崩溃 / 自检大面积失败 | 解绑时访问了已析构的旧 `TextInput*` | 只清指针，不碰旧对象 |
-| 自动化测不出中文 | `keybd_event` 注入带 `LLKHF_INJECTED`，微软拼音按设计不处理注入事件 | 只能真机手打验证 |
+| 自动化测不出中文 | 注入键带 `LLKHF_INJECTED`，**部分**输入法/版本会直接忽略；`SendInput` 带扫描码在本机连字符都进不去 | 本机实测 `keybd_event(vk, scan, …)` 能触发微软拼音合成，可用来复现/录屏；换机器不保证，真机手打仍是最终判据 |
 
 ---
 
@@ -255,10 +260,11 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 **自动化能覆盖的**：字母输入、光标位置、`GetTextExt` 坐标、自检断言
 （`FUSION_GALLERY_SELFTEST=1`，17 页 `failures=0`）。
 
-**自动化覆盖不了的**：中文组合与候选框。注入按键不被输入法接受，
-必须人工在真实键盘上打一次「nihao」并空格选字，确认输入框出现「你好」。
-截图要用**全屏**（`CopyFromScreen`）；候选框是独立的系统窗口，
-`PrintWindow` 只截应用客户区，截不到它。
+**中文组合与候选框**：本机（Win11 22621 + 微软拼音）实测 `keybd_event` 注入
+可以被输入法接受，因此「回车后连打 nihao」能自动跑通并录屏；
+但这条不可移植（有的输入法按设计丢弃注入事件），最终仍要真机手打一次。
+截图要用**全屏**（`ImageGrab(all_screens=True)` / `CopyFromScreen`）；
+候选框是独立的系统窗口，`PrintWindow` 只截应用客户区，截不到它。
 
 ## 9. 已知限制：多窗口接入（与本次修掉的「状态串台」是两件事）
 
@@ -325,3 +331,88 @@ Windows 键盘焦点全局唯一，同一时刻只有一个窗口收键盘输入
   （「多窗口接入的已知限制 …… 见 docs/TSF_IME.md §9」），不再重复正文——
   代码注释写「为什么」，架构性结论归文档，避免两处各写一半、以后只改一处。
 - 合成状态实例化的改法与证据：`docs/TEXT_INPUT.md` §9。
+
+---
+
+## 10. 踩坑：回车换行之后头一两键没有合成串（宿主侧编辑必须补通知）
+
+### 症状
+
+多行输入框里 `End` → 回车换行 → 敲拼音：头一两键**候选窗照弹，但合成串一个字都不出现**；
+再敲一两键又恢复正常。英文直通不受影响，单行输入框也很难碰到（没有"宿主插换行"这个动作）。
+demo 与画廊表现一致（同一个 `TextInput`）。
+
+录屏对照：`artifacts/frames_ime/demo_ab.mp4`、`artifacts/frames_ime/gallery_ab.mp4`
+（左半 = 修复前，右半 = 修复后，同一台机器、同一种注入键）；抽帧：
+`demo_before.png` / `demo_after.png` / `gallery_before.png` / `gallery_after.png`（同目录）。
+
+- demo：修复前第四行什么都不出现；修复后是 `ni'hao` + 候选窗「1 你好 2 你号 …」。
+- 画廊：修复前只剩 `hao`（前面两键丢了），候选也是按 `hao` 出的；修复后是 `ni'hao`。
+
+### 根因
+
+回车换行是**宿主自己**插的（`host.hpp` 的 `WM_CHAR` → `TextInput::OnChar` →
+`InsertText(L"\n")` → `ReplaceRange`），整条路不经过 TSF。而 TSF 文本存储原先只在
+`SetText` / `InsertTextAtSelection`（都是输入法自己写）之后 `NotifyTextChange`，
+宿主侧二十多个改文本的地方一个通知都没发。
+
+输入法（微软拼音）自己维护一份文档影子副本：它按旧副本认为"光标在 76"，
+开合成时发现存储里已经是 77，就**先把这次合成挂起等通知**；通知永远不来，
+这一键就白按了。下一键它先把上一个合成 `OnEndComposition` 掉再重来，
+于是看起来像"头一两键丢、之后又正常"。
+
+轨迹证据（`artifacts/frames_ime/tsf_trace_before.txt`）：`OnStartComposition acp=77 len=77`
+之后只有 `GetTextExt` 和一串空的 `RequestLock 0x6` / `OnLockGranted`，
+最后 `OnEndComposition len=77`——**一次 `SetText` 都没有**。
+
+同一个"不通知"还会带来两个副作用，一并记在这里：
+
+- `ITextStoreACPSink::OnTextChange` 的文档明确要求"调用时应用必须能够授予文档锁"，
+  并且**不能在另一个 `ITextStoreACP` 方法里**调用（那样返回 `TS_E_NOLOCK`）。
+  所以补通知只能在锁外做。把补通知塞进 `RequestLock` 里回推 sink，本机实测
+  会让 `textinputframework.dll` 直接 fail-fast：异常码 `0x675`，
+  转储在 `%LOCALAPPDATA%\CrashDumps\fusion_window.exe.<pid>.dmp`（本次踩到过一次）。
+- 通知区间如果按"多次宿主编辑合并后的范围"报，端点可能比 TSF 记的长度还大；
+  整篇长度制永远合法，代价只是输入法多读一遍文本（实测它随后就 `GetText 0..-1`）。
+
+### 改法
+
+1. `TextInput` 记录宿主侧改动：`MarkHostTextEdit(start, oldEnd, newEnd)`，覆盖
+   `ReplaceRange`、退格、Delete、删选区、`Undo` / `Redo`、`TsfSetState`（整体赋值）；
+   `ConsumeTextStoreEdit()` 取走并清空。TSF 自己的写入（`TsfReplaceRange`）**不记**，
+   否则等于把输入法的编辑原样回声给它自己，合成会反复重启。
+2. 平台层在**每条消息派发之后**补通知：`ui_window.hpp` 的 `DispatchCommand` 末尾 →
+   `SimpleTextStore::SyncHostEditsToSink()`。放这里的三个理由：此刻没有任何锁
+   （既不在 TSF 会话里，也没握文本锁）；比下一次按键早，这才是"头一两键"能救回来的关键；
+   所有宿主编辑都从这条派发路过。
+3. 通知一律报整篇：`OnTextChange{0, 上次已知长度, 当前长度}`，并把"已同步长度"
+   在 `SetText` / `InsertTextAtSelection`（输入法自己写）之后同步更新，避免回声。
+4. 输入法自己 `SetSelection` 之后把"已同步选区"记下来，否则下一次派发会把
+   它的选区原样回声回去（输入法可能当成"外部改了选区"而重启合成）。
+
+### 证据
+
+- 修复后轨迹（`artifacts/frames_ime/tsf_trace_after.txt`）：
+  `host-edit OnTextChange 0-76-77` → `OnTextChange delivered (locked=0)` →
+  `GetSelection 77/77` → `OnStartComposition acp=77` → `SetText start=77 end=77 len=1`
+  → `OnUpdateComposition len=78`。
+- 连打回归（`End → Enter → n i h a o`，3 轮 × 每次 5 键）：
+  `N=1 I=1 H=1 A=1 O=1`，文本 77 → 83，逐键都真的写进了合成串。
+- 压力：6 次冷启动 × 10 轮（每轮回车 + 5 键合成 + `Esc` + 退格 + `Ctrl+Z`），
+  无崩溃、`Application` 日志无新的 APPCRASH。
+- 画廊自检新增断言（功能项走 `failures` 计数）：
+  `gallery: host edit notify start=0 oldEnd=60 newEnd=2 onceOnly=true ok=true`。
+  `TextInput::SelftestTsfCompositionState()` 里也补了同样两条不变量
+  （宿主编辑必须留下记录、TSF 自己的写入不许留下记录，走 `aver::verify`）。
+- 帧预算未被这条改动影响（同一轮自检，预算 3.00ms）：
+  Release `firstMs=0.46 peakMs=1.16 wallPeakMs=1.45 over=0`，
+  Debug `firstMs=1.19 peakMs=1.87 wallPeakMs=2.08 over=0`；
+  两套 17 页 `failures=0`。
+
+### 是回归还是老 bug
+
+**老 bug。** `git log --all -S 'NotifyTextChange'` 只在 TSF 文本存储落地的几次提交里出现，
+调用点从 `f3c8c8d`（2026-10-31 抽出 `platform/text_service.hpp`）到今天一直只有
+`SetText` / `InsertTextAtSelection` 两处；宿主侧补通知的代码在历史上**从未存在过**
+（`git log --all -S 'SyncHostEditsToSink'`、`-S 'MarkHostTextEdit'` 均 0 条）。
+换句话说：只要用单行输入框、不打回车，就一直碰不到它；多行输入框一按回车就必踩。

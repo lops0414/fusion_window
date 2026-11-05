@@ -49,6 +49,27 @@ namespace fusion::ui {
 				return caret_;
 			}
 
+			// 宿主自己改过的一段文本。TSF 只知道自己发起的那几次编辑，宿主侧
+			// （回车、退格、删除、撤销、整体赋值）改完必须由平台层补发
+			// ITextStoreACPSink::OnTextChange，否则输入法维护的文档影子副本会
+			// 漂移——微软拼音会因此把合成挂起：候选窗照弹，合成串一个字不写。
+			struct TextStoreEdit {
+				bool hasText = false;
+				size_t start = 0;
+				size_t oldEnd = 0;
+				size_t newEnd = 0;
+			};
+
+			bool ConsumeTextStoreEdit(TextStoreEdit& out) {
+				std::unique_lock lk(textMutex_);
+				if (!pendingStoreEdit_.hasText) {
+					return false;
+				}
+				out = pendingStoreEdit_;
+				pendingStoreEdit_ = TextStoreEdit{};
+				return true;
+			}
+
 			bool IsMultiline() const { return multiline_; }
 
 			// 光标这一帧会不会被画出来（见 CaretVisibleInLayout）。
@@ -341,6 +362,31 @@ namespace fusion::ui {
 				aver::verify(otherState.composing && otherState.end == 2,
 					"另一个输入框自己的合成终点要正常推进，不受本框状态影响");
 				other.TsfCompositionEnded();
+
+				// 场景 4：宿主侧改文本必须留下待补的通知区间。
+				// TSF 只知道自己发起的那几次编辑；回车换行、退格、删除、撤销都是宿主
+				// 自己改的。这些改动不通知输入法，它维护的文档影子副本就会漂移，
+				// 微软拼音会把合成挂起——候选窗照弹、合成框里一个字都没有。
+				TextStoreEdit edit{};
+				aver::verify(!ConsumeTextStoreEdit(edit),
+					"自检开始前不该有挂起的宿主编辑记录");
+				InsertText(L"x");
+				aver::verify(ConsumeTextStoreEdit(edit) && edit.hasText,
+					"宿主插入一个字符后必须留下一条待补的 OnTextChange 记录");
+				aver::verify(edit.oldEnd + 1 == edit.newEnd,
+					"宿主插入的记录里 newEnd 必须比 oldEnd 大 1，否则报给输入法的区间是错的");
+				aver::verify(!ConsumeTextStoreEdit(edit),
+					"记录只能被消费一次，重复补通知会让输入法把同一次改动处理两遍");
+				// TSF 自己写的文本不能再记成宿主编辑：那是回声，会让输入法
+				// 把刚写进去的拼音当成外部改动，合成反复重启。
+				TsfCompositionStarted(caret0);
+				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0), L"ni");
+				TsfCompositionEnded();
+				aver::verify(!ConsumeTextStoreEdit(edit),
+					"TSF 自己的写入不许被记成宿主编辑，否则输入法会收到自己编辑的回声");
+				Undo();
+				aver::verify(TextLength() == textBefore,
+					"自检收尾：文本必须回到自检前的长度");
 			}
 
 			SharedTextStoreChange TsfReplaceRange(LONG start, LONG end, std::wstring_view repl) {
@@ -397,7 +443,9 @@ namespace fusion::ui {
 
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
 				std::unique_lock lk(textMutex_);
+				const size_t previousLength = text_.size();
 				text_.assign(text.begin(), text.end());
+				MarkHostTextEdit(0, previousLength, text_.size());
 				undoStack_.clear();
 				redoStack_.clear();
 				compositionUndo_ = CompositionUndoState{};
@@ -1063,6 +1111,7 @@ namespace fusion::ui {
 					if (caret_ > 0) {
 						RecordEdit(caret_ - 1, std::wstring_view(text_).substr(caret_ - 1, 1), {}, caret_);
 						text_.erase(caret_ - 1, 1);
+						MarkHostTextEdit(caret_ - 1, caret_, caret_ - 1);
 						lastEditAt_ = std::chrono::steady_clock::now();
 						--caret_;
 						selectionAnchor_ = caret_;
@@ -1079,6 +1128,7 @@ namespace fusion::ui {
 					if (caret_ < text_.size()) {
 						RecordEdit(caret_, std::wstring_view(text_).substr(caret_, 1), {}, caret_);
 						text_.erase(caret_, 1);
+						MarkHostTextEdit(caret_, caret_ + 1, caret_);
 						lastEditAt_ = std::chrono::steady_clock::now();
 						++textVersion_;
 						desiredCaretX_.reset();
@@ -2287,7 +2337,9 @@ namespace fusion::ui {
 				const size_t start = SelectionStart();
 				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
 				RecordEdit(start, std::wstring_view(text_).substr(start, SelectionLength()), {}, caret_);
+				const size_t removedEnd = start + SelectionLength();
 				text_.erase(start, SelectionLength());
+				MarkHostTextEdit(start, removedEnd, start);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
 				selectionAnchor_ = start;
@@ -2338,6 +2390,8 @@ namespace fusion::ui {
 				EditRecord record = std::move(undoStack_.back());
 				undoStack_.pop_back();
 				text_.replace(record.start, record.inserted.size(), record.removed);
+				MarkHostTextEdit(record.start, record.start + record.inserted.size(),
+					record.start + record.removed.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.caretBefore, text_.size());
 				selectionAnchor_ = caret_;
@@ -2362,6 +2416,8 @@ namespace fusion::ui {
 				EditRecord record = std::move(redoStack_.back());
 				redoStack_.pop_back();
 				text_.replace(record.start, record.removed.size(), record.inserted);
+				MarkHostTextEdit(record.start, record.start + record.removed.size(),
+					record.start + record.inserted.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.start + record.inserted.size(), text_.size());
 				selectionAnchor_ = caret_;
@@ -2391,6 +2447,7 @@ namespace fusion::ui {
 					ShiftStyledRanges(start, static_cast<ptrdiff_t>(replacement.size()));
 				}
 				text_.replace(start, length, replacement.data(), replacement.size());
+				MarkHostTextEdit(start, start + length, start + replacement.size());
 				RecordEdit(undoStart, undoRemoved, replacement, undoCaret);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start + replacement.size();
@@ -2568,6 +2625,20 @@ namespace fusion::ui {
 				std::wstring removed;
 			};
 			CompositionUndoState compositionUndo_;
+			TextStoreEdit pendingStoreEdit_;
+
+			// 调用点都已经持有 textMutex_。这里记的区间只用于自检和诊断：
+			// 真正补通知时平台层按"整篇长度"报（合并出来的端点可能和 TSF 记的长度对不上，
+			// TSF 校验不过会 fail-fast），所以合并规则只要单调覆盖即可。
+			void MarkHostTextEdit(size_t start, size_t oldEnd, size_t newEnd) {
+				if (!pendingStoreEdit_.hasText) {
+					pendingStoreEdit_ = TextStoreEdit{ true, start, oldEnd, newEnd };
+					return;
+				}
+				pendingStoreEdit_.start = (std::min)(pendingStoreEdit_.start, start);
+				pendingStoreEdit_.oldEnd = (std::max)(pendingStoreEdit_.oldEnd, oldEnd);
+				pendingStoreEdit_.newEnd = (std::max)(pendingStoreEdit_.newEnd, newEnd);
+			}
 
 			// 内容层缓存：只在内容本身变化时重建
 			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()

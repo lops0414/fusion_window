@@ -808,6 +808,13 @@ namespace fusion::platform {
 					}
 					state.host->HandleWin32Message(command.hwnd, command.msg, command.wParam, command.lParam);
 				}
+				// 宿主侧改完文本（回车换行、退格、删除、撤销）在这里补通知 TSF。
+				// 不能在编辑现场通知：那里还握着文本锁，而通知会同步回调进
+				// GetText/GetSelection；也不能等到输入法下一次抢锁——那时它已经
+				// 按旧文档模型把合成挂起了，第一键必丢。
+				if (auto* store = TextService::Instance().Store()) {
+					store->SyncHostEditsToSink();
+				}
 				break;
 			case FrameCommand::Kind::Resize:
 				state.resizeWidth.store(command.width, std::memory_order_relaxed);

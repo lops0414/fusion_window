@@ -38,6 +38,9 @@ namespace fusion::platform::detail {
 	namespace ui_detail = fusion::ui::detail;
 	using fusion::ui::kWmAppSyncTextStoreState;
 
+	// 内部诊断日志转发：类在 TextService 之前定义，这里先声明，后置定义。
+	void TraceImeLine(std::string_view message);
+
 	// TSF: ITextStoreACP 最小完整实现
 	// 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标，
 	// 对应标准 EDIT 控件内部的 ITextStoreACP 实现。
@@ -91,18 +94,22 @@ namespace fusion::platform::detail {
 		void MarkSyncConsumed() { syncPosted_.store(false, std::memory_order_release); }
 
 		void NotifySelectionChange() {
+			TraceImeLine(std::format("OnSelectionChange delivered (locked={})", locked_ ? 1 : 0));
 			if (sink_ && (sinkMask_ & TS_AS_SEL_CHANGE)) {
 				sink_->OnSelectionChange();
 			}
 		}
 
 		void NotifyLayoutChange() {
+			TraceImeLine(std::format("OnLayoutChange delivered (locked={})", locked_ ? 1 : 0));
 			if (sink_ && (sinkMask_ & TS_AS_LAYOUT_CHANGE)) {
 				sink_->OnLayoutChange(TS_LC_CHANGE, 0);
 			}
 		}
 
 		void NotifyTextChange(const fusion::ui::SharedTextStoreChange& change) {
+			TraceImeLine(std::format("OnTextChange delivered {}-{}-{} (locked={})",
+				change.start, change.oldEnd, change.newEnd, locked_ ? 1 : 0));
 			if (sink_ && (sinkMask_ & TS_AS_TEXT_CHANGE)) {
 				TS_TEXTCHANGE textChange{};
 				textChange.acpStart = change.start;
@@ -223,8 +230,17 @@ namespace fusion::platform::detail {
 		HRESULT STDMETHODCALLTYPE OnUpdateComposition(ITfCompositionView*, ITfRange*) override;
 		HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView*) override;
 
+		// 把宿主侧（非 TSF）改过的文本/选区/布局补通知给输入法。
+		// 每条消息派发完之后调用一次（ui_window.hpp 的 DispatchCommand）。
+		// 只能在锁外调用：ITextStoreACPSink 的通知不许出现在别的 ITextStoreACP 方法里。
+		void SyncHostEditsToSink();
+
 	private:
 		void PostTextStoreSync() const;
+		size_t lastSyncedLength_ = 0;
+		size_t lastSyncedAnchor_ = 0;
+		size_t lastSyncedCaret_ = 0;
+		bool syncingHostEdits_ = false;
 
 		HWND hwnd_ = nullptr;
 		std::atomic<ULONG> ref_{ 1 };
@@ -314,6 +330,10 @@ namespace fusion::platform::detail {
 
 	// ---------------- SimpleTextStore 实现 ----------------
 
+	inline void TraceImeLine(std::string_view message) {
+		TextService::Instance().Trace(message);
+	}
+
 	inline void SimpleTextStore::PostTextStoreSync() const {
 		if (!hwnd_) {
 			return;
@@ -348,6 +368,53 @@ namespace fusion::platform::detail {
 			}
 		}
 	}
+	// 宿主侧编辑（回车换行 / 退格 / 删除 / 撤销 / 整体赋值）不经过 TSF，输入法收不到
+	// 任何通知，它维护的那份文档影子副本就会漂移：微软拼音开合成时发现存储里的文本跟
+	// 副本对不上，就把这次合成挂起——候选窗照弹、合成串一个字都不写，下一键再把上一个
+	// 合成结束掉重来。表现就是多行框里一回车，头一两键没有合成串。
+	// 所以每条消息派发完之后（ui_window.hpp 的 DispatchCommand），在锁外把宿主改过的
+	// 文本/选区/布局补通知一次。只补宿主侧改动：TSF 自己的写入在 SetText /
+	// InsertTextAtSelection 里已经通知过，这里再补一次等于把输入法的编辑原样回声给它自己，
+	// 反而让合成重启。
+inline void SimpleTextStore::SyncHostEditsToSink() {
+		if (!textInput_ || !sink_ || locked_ || syncingHostEdits_) {
+			return;
+		}
+		fusion::ui::detail::TextInput::TextStoreEdit edit{};
+		const bool hasEdit = textInput_->ConsumeTextStoreEdit(edit);
+		size_t length = 0;
+		size_t anchor = 0;
+		size_t caret = 0;
+		{
+			auto r = textInput_->LockRead();
+			length = r.Length();
+			anchor = r.Anchor();
+			caret = r.Caret();
+		}
+		const bool textChanged = hasEdit || length != lastSyncedLength_;
+		const bool selectionChanged = anchor != lastSyncedAnchor_ || caret != lastSyncedCaret_;
+		lastSyncedAnchor_ = anchor;
+		lastSyncedCaret_ = caret;
+		if (!textChanged && !selectionChanged) {
+			return;
+		}
+		syncingHostEdits_ = true;
+		if (textChanged) {
+			// 区间一律报整篇：多次宿主编辑合并出来的区间可能和 TSF 手里那份模型对不上
+			// （旧区间端点比它记的长度还大），TSF 校验不过会直接 fail-fast。
+			// 整篇长度一定合法，输入法按通知重读一遍文本即可。
+			TraceImeLine(std::format("host-edit OnTextChange 0-{}-{}", lastSyncedLength_, length));
+			NotifyTextChange(fusion::ui::SharedTextStoreChange{ 0,
+				static_cast<LONG>(lastSyncedLength_), static_cast<LONG>(length) });
+		}
+		lastSyncedLength_ = length;
+		if (selectionChanged) {
+			TraceImeLine(std::format("host-edit OnSelectionChange {}/{}", anchor, caret));
+			NotifySelectionChange();
+		}
+		NotifyLayoutChange();
+		syncingHostEdits_ = false;
+	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::RequestLock(DWORD dwLockFlags, HRESULT* phrSession) {
 		if (!phrSession) return E_INVALIDARG;
@@ -369,7 +436,9 @@ namespace fusion::platform::detail {
 		do {
 			locked_ = true;
 			pendingLockFlags_ = 0;
-			*phrSession = sink_->OnLockGranted(lockFlags);
+			const HRESULT sessionHr = sink_->OnLockGranted(lockFlags);
+			*phrSession = sessionHr;
+			TextService::Instance().Trace(std::format("OnLockGranted hr=0x{:08X}", static_cast<unsigned>(sessionHr)));
 			locked_ = false;
 			lockFlags = pendingLockFlags_;
 		} while (lockFlags != 0);
@@ -401,6 +470,8 @@ namespace fusion::platform::detail {
 		auto r = textInput_->LockRead();
 		const LONG anchor = static_cast<LONG>(r.Anchor());
 		const LONG caret = static_cast<LONG>(r.Caret());
+		TextService::Instance().Trace(std::format("GetSelection -> anchor={} caret={} len={}",
+			anchor, caret, static_cast<LONG>(r.Length())));
 		pSel[0].acpStart = (std::min)(anchor, caret);
 		pSel[0].acpEnd = (std::max)(anchor, caret);
 		pSel[0].style.ase = caret < anchor ? TS_AE_START : TS_AE_END;
@@ -410,6 +481,8 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::SetSelection(ULONG count, const TS_SELECTION_ACP* selection) {
+		TextService::Instance().Trace(std::format("SetSelection count={} locked={} acpStart={} acpEnd={}",
+			count, locked_ ? 1 : 0, selection ? selection[0].acpStart : -1, selection ? selection[0].acpEnd : -1));
 		if (!locked_) return TS_E_NOLOCK;
 		if (count == 0 || !selection) return E_INVALIDARG;
 		const LONG anchor = selection[0].style.ase == TS_AE_START ? selection[0].acpEnd : selection[0].acpStart;
@@ -417,6 +490,10 @@ namespace fusion::platform::detail {
 		if (textInput_) {
 			textInput_->TsfSetSelection(anchor, caret);
 		}
+		// 这次选区是输入法自己设的，它已经知道；记成"已同步"，否则下一次消息派发
+		// 会把它原样回声回去，输入法可能把回声当成"外部改了选区"而重启合成。
+		lastSyncedAnchor_ = static_cast<size_t>((std::max)(anchor, 0L));
+		lastSyncedCaret_ = static_cast<size_t>((std::max)(caret, 0L));
 		PostTextStoreSync();
 		NotifySelectionChange();
 		NotifyLayoutChange();
@@ -473,6 +550,7 @@ namespace fusion::platform::detail {
 		}
 		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
 		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
+		lastSyncedLength_ = textInput_ ? textInput_->TextLength() : 0;
 		PostTextStoreSync();
 		NotifyTextChange(change);
 		NotifySelectionChange();
@@ -513,6 +591,7 @@ namespace fusion::platform::detail {
 		}
 		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
 		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
+		lastSyncedLength_ = textInput_ ? textInput_->TextLength() : 0;
 		PostTextStoreSync();
 		NotifyTextChange(change);
 		NotifySelectionChange();
@@ -577,17 +656,23 @@ namespace fusion::platform::detail {
 		}
 		// 通知输入框：合成开始 + 起点。合成期间的 TSF 写入不进撤销栈，
 		// 合成状态只存在那个 TextInput 里（进程级全局会让多窗口串台）。
+		TextService::Instance().Trace(std::format("OnStartComposition acp={} len={}",
+			caret, textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		if (textInput_) textInput_->TsfCompositionStarted(static_cast<size_t>(caret));
 		PostTextStoreSync();
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnUpdateComposition(ITfCompositionView*, ITfRange*) {
+		TextService::Instance().Trace(std::format("OnUpdateComposition len={}",
+			textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		PostTextStoreSync();
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnEndComposition(ITfCompositionView*) {
+		TextService::Instance().Trace(std::format("OnEndComposition len={}",
+			textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。
 		if (textInput_) textInput_->TsfCompositionEnded();
 		PostTextStoreSync();

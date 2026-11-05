@@ -33,6 +33,17 @@ target_include_directories(fusion_ui INTERFACE ${FUSION_INCLUDE_DIR} ${FUSION_DE
 target_compile_features(fusion_ui INTERFACE cxx_std_20)
 target_compile_options(fusion_ui INTERFACE "/utf-8")
 
+# ==================== 并行编译 ====================
+# /MP 必须写在 add_executable 之前：add_compile_options 只对"之后创建"的 target 生效，
+# 之前放在文件末尾的写法一个工程都没吃到（vcxproj 里查不到 /MP）。
+# 注意 /MP 只并行"同一个工程内的多个 .cpp"；本工程每个 exe 只有 1 个 .cpp，
+# 想同时编两个 exe 要用 MSBuild 的工程级并行：cmake --build build --config Debug --parallel
+# 仍把 /MP 打开：以后拆出第二个 .cpp 时自动生效，不需要再想起来改这里。
+if(MSVC)
+    cmake_host_system_information(RESULT FUSION_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP${FUSION_LOGICAL_CORES}>")
+endif()
+
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
 add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" ${FUSION_HEADERS})
 target_link_libraries(fusion_window PRIVATE fusion_ui)
@@ -47,8 +58,6 @@ set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CU
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)
     ADD_DEFINITIONS(-D_UNICODE)
-    cmake_host_system_information(RESULT CPU_NUMBER_OF_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
-    add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/MP${CPU_NUMBER_OF_LOGICAL_CORES}>)
 endif()
 
 target_compile_options(fusion_window PUBLIC "/utf-8")
@@ -57,17 +66,28 @@ target_link_options(fusion_window PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTSt
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT fusion_window)
 
 # ==================== 版本资源：属性框里直接看 tag + 6 位哈希 ====================
+# 版本戳必须跟着 git 走，不能只在 configure 时生成一次：以前 execute_process 只在
+# configure 跑，提交之后照旧编出来的 exe 还带着几天前的旧哈希（属性里显示
+# "3d15bc+dirty"，而 HEAD 已经往前走了几十个提交）。
+# 现在改成构建期规则，DEPENDS 盯住 .git/HEAD（提交 / 切分支）、索引、tag 目录；
+# gen_version.cmake 里已经做了"内容相同就不写文件"，所以 git 没变时它不写，
+# 也就不会触发重新编译和重链接。
 if(WIN32)
     foreach(_version_target fusion_window ui_gallery)
         if(TARGET ${_version_target})
             set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
-            execute_process(
+            add_custom_command(
+                OUTPUT "${_version_rc}"
                 COMMAND ${CMAKE_COMMAND}
                         "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}"
                         "-DOUT=${_version_rc}"
                         "-DTARGET_NAME=${_version_target}"
                         "-DEXE_NAME=${_version_target}.exe"
-                        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake")
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
+                DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake"
+                        "$<$<BOOL:${CMAKE_CURRENT_SOURCE_DIR}>:${CMAKE_CURRENT_SOURCE_DIR}/.git/HEAD>"
+                COMMENT "刷新版本资源 ${_version_target}（tag + 6 位哈希）"
+                VERBATIM)
             if(EXISTS "${_version_rc}")
                 target_sources(${_version_target} PRIVATE "${_version_rc}")
             else()

@@ -10,6 +10,9 @@
 //     拷贝会直接导致重复 Release / 悬垂，因此拷贝构造与拷贝赋值一律 delete；
 //   * `fusion::platform` 里的自由函数只是对外门面，一行转发到单例，不含状态。
 
+// 多窗口接入的已知限制（单例收缩 / 两级改造 / 状态串台与接入缺失的区别）：
+// 见 docs/TSF_IME.md §9。
+
 #include <windows.h>
 #include <msctf.h>
 #include <imm.h>

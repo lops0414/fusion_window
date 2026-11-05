@@ -240,3 +240,69 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 必须人工在真实键盘上打一次「nihao」并空格选字，确认输入框出现「你好」。
 截图要用**全屏**（`CopyFromScreen`）；候选框是独立的系统窗口，
 `PrintWindow` 只截应用客户区，截不到它。
+
+## 9. 已知限制：多窗口接入（与本次修掉的「状态串台」是两件事）
+
+两个问题容易被混为一谈，性质完全不同。先说清楚各自的载体：
+
+- **合成状态**：`TextInput::compositionUndo_`（`tsfComposing` / `start` / `end`），一个输入框一份；
+  原先那组进程级原子 `g_TextStoreComposition{Active,Start,End}` 已删除，
+  `grep g_TextStoreComposition` 在 `include/`、`src/` 里 **0 命中**；
+- **TSF 通道**：`TextService` 单例 + 一份 `textStore_` + 一个 `associatedHwnd_`，仍是进程级。
+
+| 问题 | 性质 | 现状 |
+|---|---|---|
+| 窗口 A 的合成状态覆盖窗口 B | 状态污染：隐蔽、难查 | **已修**：合成状态是 `TextInput::compositionUndo_`，一个输入框一份 |
+| 第二个窗口收不到 TSF 消息（打不了中文） | 功能缺失：明确、可观测 | 仍存在：`TextService::Init` 早退，只接入第一个 HWND |
+
+### 9.1 当前实现为什么是「一个进程一套」
+
+三处叠加，都在 `include/platform/text_service.hpp`：
+
+1. `TextService::Instance()` 是函数内静态单例——不管多少窗口只有一份；
+2. `Init(hwnd)` 开头 `if (threadMgr_) return true;`——第二个窗口直接早退，
+   不会建自己的 `docMgr` / `context_` / `textStore_`；
+3. `associatedHwnd_` 是单个 `HWND`，`AssociateFocus` 只对第一个窗口调用，
+   `Shutdown()` 也只解绑这一个。
+
+所以第二个窗口的表现是「输入法没反应」，而不是「把第一个窗口的状态改坏」。
+
+### 9.2 这是实现收缩，不是 TSF 的架构约束
+
+TSF 原生模型是**线程级**的：
+
+```
+ITfThreadMgr        每线程一个（CoCreateInstance(CLSID_TF_ThreadMgr) + Activate 绑当前线程）
+  └─ ITfDocumentMgr   一个线程可以有多个
+       └─ ITfContext    一个 docMgr 可以 push 多个
+            └─ ITextStoreACP   每个 context 一个
+```
+
+`AssociateFocus(hwnd, docMgr)` 是 **HWND ↔ DocumentMgr** 的关联。因此平台支持：
+
+- 同线程多窗口：一个 `ITfThreadMgr` + 多个 `ITfDocumentMgr`，各自 `AssociateFocus`；
+- 多线程多窗口：每个 UI 线程各一个 `ITfThreadMgr`。
+
+跨线程复用同一个 `ITfThreadMgr` 是未定义行为——这是唯一绕不开的硬约束。
+
+### 9.3 真要支持多窗口，是两级改造
+
+1. `Instance()` 从进程单例改成 `thread_local`（`ITfThreadMgr` 绑线程）；
+2. `TextService` 内部从单槽改成 `std::unordered_map<HWND, WindowSlot>`，
+   `Init` / `Shutdown` 按 HWND 管理，`AssociateFocus` 每窗口各调一次。
+
+量级差别不在代码行数，在失败模式变多：窗口销毁时 TSF 回调还在路上、
+`Deactivate` 的顺序、map 的锁竞争、`Shutdown` 与 `AssociateFocus` 的交叉。
+
+### 9.4 「两个窗口同时用输入法」本身是伪需求
+
+Windows 键盘焦点全局唯一，同一时刻只有一个窗口收键盘输入。真实需求是
+「两个窗口都能用，切换时状态正确（不串台、不丢字、候选窗位置对）」：
+状态这一半本次已经解决，剩下的是「第二个窗口还没接入 TSF」。
+
+### 9.5 这段结论放在哪
+
+- 本文档是这段判断的**唯一出处**。`include/platform/text_service.hpp` 文件头只留两行指针
+  （「多窗口接入的已知限制 …… 见 docs/TSF_IME.md §9」），不再重复正文——
+  代码注释写「为什么」，架构性结论归文档，避免两处各写一半、以后只改一处。
+- 合成状态实例化的改法与证据：`docs/TEXT_INPUT.md` §9。

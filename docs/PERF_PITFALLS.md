@@ -847,10 +847,14 @@ mutable std::mutex scheduleMutex_;
 **取最早截止时刻不再扫组件**。
 
 要诚实：`NeedsContinuousRedraw()` 里那次 `HasPendingFrameTicks()`（遍历全部组件问
-`WantsFrameTick()`）**还在**，每轮循环一次；156 个组件实测 Release 约 0.18µs
-（60fps 下约 11µs/秒）。它回答"现在要不要画"，与"下一次何时醒"是两件事；
-要彻底去掉得让每个控件自己维护计数，那是另一笔改动，本轮没做。
-细节见 [FRAME_SCHEDULING.md](FRAME_SCHEDULING.md) §3。
+`WantsFrameTick()`）**还在**。但它是短路的最后一环——只有"没脏区、也没补间在跑"时
+才会真的扫，156 个组件实测 Release 约 0.18µs（按每秒 60 次算 ≈ 11µs/秒，单核 0.002%）。
+它回答"现在要不要画"，与"下一次何时醒"是两件事；而且它发生在 `BeginDraw()` 之前，
+**不在这 3ms 预算里**——所以要么单独量（画廊自检的 `frame-tick scan` 行），
+要么就会永远看不见。
+
+真要把它也变成 O(log n)，两条路（事件化 / 从动画侧推导）的代价与风险见
+[FRAME_SCHEDULING.md](FRAME_SCHEDULING.md) §3.5；当前判断是不划算，理由在同一节。
 
 **三、窗口层：三档睡眠时长**
 

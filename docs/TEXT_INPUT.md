@@ -475,6 +475,8 @@ state.maxScrollY = needsScroll ? 1.0f : 0.0f;   // 只是个标志位，不是�
 - 截图对照：`artifacts/frames_scrollbar/ab_typed_scrollbar.png`（上：修复前，同样 14 行、
   右侧空无一物；下：修复后，滚动条出现，视图停在 caret 所在行）。
   单帧原图 `buggy2_A2_typed_14_lines.png` / `fixed4_A2_typed_14_lines.png`。
+- demo 同样验证过（同一个 `TextInput`）：`artifacts/frames_scrollbar/demo_multiline_scrollbar.png`
+  （上：初始 3 行不需要条；下：逐行输入 14 行后出现条并滚到 caret）。
 - 自检断言（Release 与 Debug 都过）：
 
   ```

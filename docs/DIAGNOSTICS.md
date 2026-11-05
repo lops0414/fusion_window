@@ -5,7 +5,7 @@
 
 ## 1. 它是什么
 
-`deps/utils/aver.hpp`（`deps/` 是搜索根，包含写法仍是 `#include "utils/aver.hpp"`），来自 LockFreeAtomicSharedPtr 项目测试套件的断言助手，
+`deps/utils/aver.hpp`（`deps/` 是搜索根，包含写法仍是 `#include "utils/aver.hpp"`），来自 ThreadTimer 项目测试套件的断言助手，
 原样引入（只去掉了对 `stackdump.hpp` 的依赖）。核心就一个函数：
 
 ```cpp
@@ -70,6 +70,6 @@ aver::verify(p != nullptr, "assert");     // 不许
 |---|---|
 | `src/gallery.cpp` `onCreated` | `hwnd != nullptr` |
 | `src/gallery.cpp` 超预算回调 | `cpuMs ∈ (0, 10000)`、`rebuilds/rendered/segments >= 0` |
-| `src/gallery.cpp` 每页自检 | `gallery != nullptr` |
+| `src/gallery.cpp` 自检 | 五处：Knob 绘制边界不越 slot、ComboBox 箭头落在内缩矩形内、`onCreated` 的 `hwnd` 非空、超预算回调里 `cpuMs` 在物理可能区间、三个计数非负 |
 
 新增不变量时就近加，不要攒。

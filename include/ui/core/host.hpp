@@ -1664,6 +1664,11 @@ namespace fusion::ui {
 			return schedule_.size();
 		}
 
+		// 场景里（含诊断浮层、含隐藏页）的组件总数。自检报"扫描代价"时要用它当分母。
+		size_t ComponentCountForTest() const {
+			return components_.size();
+		}
+
 		// 启动以来的 CPU 峰值：自检用它判断"有没有超过预算"。
 		double MaxFrameDrawMs() const {
 			return maxFrameDrawMs_;

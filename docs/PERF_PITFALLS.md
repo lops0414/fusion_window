@@ -139,7 +139,13 @@ static const double cyclesPerMs = [] {
 **根因**：D2D 是延迟执行的。`Render()` 里只是把命令排进批次，
 真正的光栅化大多发生在 `EndDraw()`。所以"阶段耗时"必须包含 `EndDraw`。
 
-**改法**：`EndDraw` 前后各取一次线程 CPU 时间，作为 `phases.endDraw` 单列。
+**改法**：每一层 `context->EndDraw()`（以及 DComp surface 的 `EndDraw()`）前后各取一次
+线程 CPU 时间，累加后作为第三实参传给 `ReportFrameDrawTime(wall, cpu, endDrawCpu)`，
+落到 `phases.endDraw` 单列。本机 Release 实测 **0.21ms**（`gallery: phases … endDraw=0.21`）。
+
+> 曾经的坑：窗口层只传了两个实参，第三参吃默认值 0，于是 `endDraw` 永远是 `0.00`。
+> 这比"没有这个字段"更坏——读表的人会得出"EndDraw 不花时间"的结论，
+> 正好和本条根因相反。加字段的同时必须验证它真的有数。
 
 **怎么读这些数**：
 
@@ -198,11 +204,14 @@ static const double cyclesPerMs = [] {
 
 | 码 | 含义 | 通常意味着 |
 |---|---|---|
+| `#1` | 不可缓存控件的内容变了 | 该控件每帧自绘（见第 8 条），属设计内；成片出现才查 |
 | `#2` | 缓存脏（悬停/按下/动画） | 正常，交互导致 |
 | `#3` | 压根没有缓存 | 预热没覆盖到，或控件不支持缓存渲染 |
 | `#4` | 尺寸变了 | 缓存按尺寸录的，布局在反复改宽度（顺带查布局是否幂等） |
+| `#5` | 动画 frame-tick 直绘 | **正常**：正在逐帧改动画的控件本来就该每帧重画（见第 8 条） |
 
-看到 `#3`/`#4` 成片出现，基本就是"预热白做"或"布局不幂等"。
+看到 `#3`/`#4` 成片出现，基本就是"预热白做"或"布局不幂等"；
+`#5` 成片出现只在"动画控件太多"时才值得查。
 
 ---
 
@@ -219,13 +228,24 @@ static const double cyclesPerMs = [] {
 写文件先拿流再入队：
 
 ```cpp
-// 没设环境变量就返回 nullptr：调用方直接返回，零开销、不碰文件系统
-std::ostream* stream = utils::async_log_file(L"FUSION_UI_TEST_DUMP", /*append=*/true);
+// 函数内静态流：没设环境变量就是未打开的 one-time 构造，零开销、不碰文件系统
+static std::ostream* stream = []() -> std::ostream* {
+    static std::ofstream file = [] {
+        const wchar_t* path = _wgetenv(L"FUSION_UI_TEST_DUMP");
+        if (!path || !*path) {
+            return std::ofstream{};
+        }
+        return std::ofstream(path, std::ios::binary | std::ios::app);
+    }();
+    return file.is_open() ? &file : nullptr;
+}();
 if (!stream) {
     return;
 }
-utils::console(*stream, "{}", line);
+utils::console(*stream, "{}", line);   // 只入队，落盘在后台写线程
 ```
+
+新版 `console.hpp` 是 MPMC 队列实现，**没有** `async_log_file` 了——别再引用它。
 
 **注意**：异步写线程会丢尾巴——进程被硬杀（`Stop-Process -Force`）时，
 队列里没写出去的几条就没了。看日志前先让它**优雅退出**（`CloseMainWindow()`）。
@@ -267,7 +287,7 @@ phases(anim=0.10 layout=0.00 engine=1.16 diag=0.24 endDraw=2.04)
 ## 定位流程（照这个顺序走，别乱试）
 
 1. 跑自检，看有没有 `draw over budget` 行；没有就看 `peakMs=` 离 3.00 还有多少。
-2. 有超预算帧，先读 `phases` 四个数和 `endDraw`：
+2. 有超预算帧，先读 `phases` 五个数（`anim` / `layout` / `engine` / `diag` / `endDraw`）：
    - `endDraw` 大 → 第 3 条（命令列表当图像）或单纯画得太多；
    - `engine` 大 → 第 1/2/6 条（重录）；看 `ids=` 的原因码；
    - `layout` 大 → 布局在反复跑，查第 8 条与"布局幂等"；
@@ -551,8 +571,10 @@ const bool tabHit = waitFor([&]{ return gallery->FocusedComponent() != before; }
 - 浮层追加 `detail=progress#5,spinner#5`（短名+原因码，最多 8 个，超出折成 `+N`）；
   字符串只在计数变化/超预算/150ms 节流点重建，动画/热路径不碰 I/O（R16）。
 - 停帧后渲染线程会在 `HybridWait(INFINITE)` 上睡死：UI 线程直接改场景
-  （自检的 `ShowPage`、`kWmGalleryPage`）必须显式 `RequestRedraw()`，
-  否则命中索引还停在上一页——自检会报一堆 `focusFails`，这是暴露出来的
+  （自检的 `ShowPage`、`kWmGalleryPage`）当年必须显式 `RequestRedraw()`，
+  否则命中索引还停在上一页——自检会报一堆 `focusFails`。现在这条缺口已从根上补了：
+  `SetSceneComponentVisible → RequestFrame()` 会自动叫醒渲染线程
+  （`RequestRedraw()` 是窗口层的 API，不在 `UiHost` 上，别写错层级）。
   旧唤醒缺口，不是剔除逻辑本身的问题。
 
 **证据（本机 200% DPI，Release）**
@@ -761,7 +783,7 @@ demo 又只在首帧把 caption 带刷黑（`s_isFirstPaint`）。于是 resize 
 
 caret 的翻转是"到点做动作"，但**"到点"之后谁叫下一帧？** 只有宿主。
 
-`TextInput::WantsFrameTick()` 原来写的是：
+`TextInput::WantsFrameTick()` 现在（修复前也是）这么写：
 
 ```cpp
 const bool caretNeedsTick = focused_
@@ -769,7 +791,9 @@ const bool caretNeedsTick = focused_
 return caretNeedsTick || ...;
 ```
 
-翻转完成后 `nextCaretBlinkToggle_` 被推到 530ms 之后，这个表达式立刻变 **false**；
+注意：**这个函数本身没错，修复时一行也没改。** 它的语义是对的——"翻转时刻到了我就要帧"。
+错的是没人负责把下一帧叫醒。翻转完成后 `nextCaretBlinkToggle_` 被推到 530ms 之后，
+这个表达式立刻变 **false**；
 而 `ui_window` 的渲染线程正是拿它决定"要不要继续要帧"：
 
 ```cpp
@@ -820,7 +844,13 @@ mutable std::mutex scheduleMutex_;
 
 对照旧做法：每帧 `for (component : components_)` 调用一个**带 `shared_lock` 的虚函数**问一遍，
 是 O(n) 次虚调用 + n 次加锁。现在登记/撤销 O(log n)、读取 O(1)，
-**在"组件数量"这个维度上是零次扫描**。
+**取最早截止时刻不再扫组件**。
+
+要诚实：`NeedsContinuousRedraw()` 里那次 `HasPendingFrameTicks()`（遍历全部组件问
+`WantsFrameTick()`）**还在**，每轮循环一次；156 个组件实测 Release 约 0.18µs
+（60fps 下约 11µs/秒）。它回答"现在要不要画"，与"下一次何时醒"是两件事；
+要彻底去掉得让每个控件自己维护计数，那是另一笔改动，本轮没做。
+细节见 [FRAME_SCHEDULING.md](FRAME_SCHEDULING.md) §3。
 
 **三、窗口层：三档睡眠时长**
 
@@ -842,6 +872,9 @@ state.wake.HybridWait(signal, spinUs, waitMs);
   `ClearSceneComponents` 整表清空），否则调度表里会留悬垂指针，下一次唤醒就是野指针解引用。
 
 自检里补了一条：聚焦时 `schedule focused=1`，失焦后 `afterBlur=0`。
+
+**整条循环的分工见 [FRAME_SCHEDULING.md](FRAME_SCHEDULING.md)**（要不要画 / 何时醒 / 画多久），
+那里还有 `HasPendingFrameTicks()` 的实测代价（Release 约 0.18µs/次，156 个组件）。
 
 **一句必要的说明**：动画补间**没有**被改成"按时刻唤醒"——UIAnimation 的补间需要连续采样，
 "有补间在跑"仍然是 16ms 一帧。这次改的是"到点做一次动作"这类事件，两者在同一个调度器里并存：

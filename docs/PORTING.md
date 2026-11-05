@@ -30,11 +30,11 @@ ui/components/            common.hpp + 一个控件一个文件
 ```
 
 `ui/native_ui.hpp` 只聚合同库本体（组件 + 宿主），**不包含
-`default_host.hpp`**。那 260 行是 demo 的具体控件组合，放进聚合头会让每个
+`default_host.hpp`**。那约 300 行是 demo 的具体控件组合，放进聚合头会让每个
 消费者都被迫编译它（`ui_gallery` 一度就是这样）。想去掉自己的场景、只留空壳时
 不必删代码，只要不 include 它。
 
-需要那套演示场景就显式 `#include "ui/core/default_host.hpp"`（`main.cpp` 就是这么做的）。
+需要那套演示场景就显式 `#include "ui/core/default_host.hpp"`（`src/demo.cpp` 就是这么做的）。
 
 新控件放 `ui/components/`，然后在 `ui/native_ui.hpp` 按依赖顺序追加一行。
 
@@ -75,7 +75,7 @@ host->Render(d2dContext);
 | 消息 | 用途 |
 |---|---|
 | `WM_SIZE` / `WM_DPICHANGED` | 重建后备缓冲 + 更新视口 |
-| `WM_PAINT` / `WM_TIMER` | 渲染（`NeedsContinuousRedraw()` 为真才需要定时器） |
+| `WM_PAINT` / `WM_TIMER` | 转给宿主后由渲染线程决定画不画：`NeedsContinuousRedraw()` 为真按 16ms 一帧，否则睡到 `NextScheduledFrame()`（caret 翻转就靠它）；**没有渲染定时器** |
 | `WM_CHAR` / `WM_KEYDOWN` / `WM_IME_*` | 文本输入、TSF 组合串 |
 | `fusion::ui::kWmAppSyncTextStoreState`（= `WM_APP + 0x4C`） | 让当前 TextInput 同步 TextStore 状态 |
 
@@ -122,12 +122,12 @@ for (const auto& check : host->RunFocusContractCheck()) {
 }
 ```
 
-`artifacts/selftest_native_ui.ps1` 与 `ui_gallery` 的自检（`FUSION_GALLERY_SELFTEST=1`）都在用这套断言。
+`artifacts/selftest/tests/NativeUi.Tests.ps1`（入口 `artifacts/selftest/entrypoint/verify.ps1`）与 `ui_gallery` 的自检（`FUSION_GALLERY_SELFTEST=1`）都在用这套断言。
 
 ## 7. 已知限制
 
 - `ui/core/default_host.hpp` 里的 `DefaultUiHost` 是**演示场景**，正式项目不要继承它，继承 `UiHost` 即可。它不在 `ui/native_ui.hpp` 里，不 include 就不会被编译。
-- `UiHost` 这个名字带 "Demo"，但它是**通用宿主**（场景装配 + 布局 + 事件 + 渲染循环）；场景内容靠重写 `BuildScene()` 提供，库里不含任何默认场景。
+- `UiHost` 本身是**通用宿主**（名字里没有 Demo；带 Demo 的是 `DefaultUiHost`）（场景装配 + 布局 + 事件 + 渲染循环）；场景内容靠重写 `BuildScene()` 提供，库里不含任何默认场景。
 - 静态渲染缓存按组件粒度；`SupportsCachedRendering()` 返回 `true` 的控件在内容变化时必须 `MarkCacheDirty()`。
 - 弹层（ComboBox 下拉）靠 `HasOpenPopup()` 浮到最上层，自定义弹层控件必须重写它并正确实现 `PopupHitTest`。
 
@@ -173,8 +173,9 @@ for (const auto& check : host->RunFocusContractCheck()) {
 ## 10. 诊断浮层（`ui.diagnostics`）为什么在 demo 里会“跑位”或“看不见”
 
 右上角那块 `Dirty redraws N / M  draw … cpu … max …` 是库自带的诊断浮层，
-**只在 Debug 构建里绘制**（Release 下调 `showCacheDiagnostics_` 也看不到东西，
-拿 Release 截图判断“面板没了”是无效证据）。
+**默认开启，Debug 和 Release 都会绘制**（`host.hpp:1125-1130` 无条件装配，
+`Render` 里没有 `#ifndef NDEBUG`）。要关掉用公开 API `UiHost::SetCacheDiagnostics(false)`；
+`showCacheDiagnostics_` 是私有成员，外部改不到。所以"Release 截图里没有面板"先怀疑被关掉了。
 
 它只有一份实现（`ui/core/host.hpp` 的 `detail::DiagnosticsOverlay`），gallery 与
 demo 共用。但两边宿主装配方式不同，踩过两个坑：
@@ -188,7 +189,7 @@ demo 共用。但两边宿主装配方式不同，踩过两个坑：
 
 **坑一：浮层被场景重建销毁，指针与卡片复用同一地址。**
 
-`default_host.hpp` 的 `BuildDefaultScene()` 第一步是 `components_.clear()`，
+`default_host.hpp` 的 `BuildDefaultScene()` 当年第一步是 `components_.clear()`（现在改成 `ClearSceneComponents()`，保留 `ui.diagnostics`），
 而诊断浮层的 `unique_ptr` 就在 `components_` 里——一起被销毁，
 `diagnosticsOverlay_` 变悬空。随后新建的左卡片分配在同一地址，于是
 `ApplyArrangedBounds(leftCard_, leftCardBounds)` 实际写的是浮层对象的 `bounds`。
@@ -250,7 +251,7 @@ demo 左边那排控件是**经典 Win32 子窗口**（`PanelClass` + 单选/下
 3. **平台 `WM_PAINT` 只 `ValidateRect` + `RequestRedraw`，自己不重绘**
    （像素归 DComp/Present 管）。所以刷黑之后没人再动这块表面。
 
-移植后这三条腿被拆了两条：平台的 `wc.style` 变成 `CS_HREDRAW | CS_VREDRAW`，
+移植后这三条腿被拆了两条：平台的 `wc.style` 一度变成 `CS_HREDRAW | CS_VREDRAW`（现在已改回 `0`），
 `hbrBackground` 变成 `nullptr`（基线是 `BLACK_BRUSH`）。于是失效链成立：
 
 ```

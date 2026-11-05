@@ -5,16 +5,22 @@
 
 | 文档 | 内容 |
 |---|---|
+| [FRAME_SCHEDULING.md](FRAME_SCHEDULING.md) | **渲染循环**：要不要画 / 何时醒 / 画多久三个问题，`HasPendingFrameTicks` 到底在干什么、代价多少，以及到点事件的 `std::multimap` 调度 |
 | [PORTING.md](PORTING.md) | 把 `ui/` 抽出去复用时要知道的边界：什么属于库、什么属于宿主、窗口层要提供什么 |
-| [PERF_PITFALLS.md](PERF_PITFALLS.md) | **性能踩坑清单**：每帧 ≤3ms 相关的十一条坑，含症状/根因/改法/实测数字，以及"3ms 花在哪"的定位流程 |
+| [PERF_PITFALLS.md](PERF_PITFALLS.md) | **性能踩坑清单**：每帧 ≤3ms 相关的二十条坑，含症状/根因/改法/实测数字，以及"3ms 花在哪"的定位流程 |
 | [RENDER_CACHE.md](RENDER_CACHE.md) | 渲染缓存与脏区：两条绘制路径、局部坐标缓存、滚动整段平移重放、预热、每帧 3ms 绘制预算 |
-| [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接 |
+| [WINDOW_LAYER.md](WINDOW_LAYER.md) | 窗口层：合成顺序（交换链在最底、标题栏层在宿主层之下）、三个必需的配置位 |
+| [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |
 | [TSF_IME.md](TSF_IME.md) | IME 链路：`ITextStoreACP` 最小实现、候选窗定位、`GetTextExt` 与插入符对齐 |
+| [CONSOLE.md](CONSOLE.md) | 附加控制台的静默最小化 |
+| [DIAGNOSTICS.md](DIAGNOSTICS.md) | 断言与运行期诊断（`aver::verify`）的使用规范 |
 
 ## 先看哪份
 
 - 只想知道"为什么这帧 3ms" → [PERF_PITFALLS.md](PERF_PITFALLS.md)。
+- 想知道"为什么没动画也不停帧 / 该动的不动" → [FRAME_SCHEDULING.md](FRAME_SCHEDULING.md)。
 - 想知道缓存/脏区是怎么设计的 → [RENDER_CACHE.md](RENDER_CACHE.md)。
+- 想改窗口合成（标题栏、子窗口、DComp） → [WINDOW_LAYER.md](WINDOW_LAYER.md)。
 - 想把库搬走复用 → [PORTING.md](PORTING.md)。
 
 ## 相关的硬性约定

@@ -31,7 +31,7 @@
 CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
 // 2) 创建窗口、ShowWindow / UpdateWindow 之后
-platform::InitTextService(hwnd);   // 内部：InitTsf(hwnd)
+platform::InitTextService(hwnd);   // 内部：detail::TextService::Instance().Init(hwnd)
 platform::AttachTextServiceHost(/* host 提供 ImeCaret() 的读取口 */);
 
 // 3) 退出前配对释放
@@ -39,25 +39,38 @@ platform::ShutDownTextService();
 CoUninitialize();
 ```
 
-`InitTsf(hwnd)` 内部要做完这四件事，顺序固定：
+第 2 步在 `manageTextService=true` 时由窗口层替你做（`ui_window.hpp:1121`）；
+第 1 步它**不做**——宿主线程没初始化 COM 时 `Init` 会失败并打出
+`ime ready=false err=0x800401F0`（`CO_E_NOTINITIALIZED`），这条诊断就是为抓它。
+
+`TextService::Init(hwnd)`（`text_service.hpp:617`）内部要做完这几步，顺序固定：
 
 ```cpp
-CoCreateInstance(CLSID_TF_ThreadMgr, ..., IID_ITfThreadMgr, &g_TfThreadMgr);
-g_TfThreadMgr->Activate(&g_TfClientId);
-g_TfThreadMgr->CreateDocumentMgr(&g_TfDocMgr);
-g_TfDocMgr->CreateContext(g_TfClientId, 0, g_TextStore, &g_TfCtx, &g_TfCompositionCookie);
+CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&threadMgr_));
+threadMgr_->Activate(&clientId_);
+threadMgr_->CreateDocumentMgr(&docMgr_);
+textStore_.Attach(new SimpleTextStore(hwnd));   // 传 ITextStoreACP 作为 punk
+docMgr_->CreateContext(clientId_, 0, static_cast<ITextStoreACP*>(textStore_.Get()),
+                       &context_, &editCookie_);   // ← 出参是编辑 cookie
+docMgr_->Push(context_.Get());   // 少这一句：GetText/GetSelection/GetTextExt 不会被调
 // 订阅组合 sink —— 不订阅时 OnStartComposition 永远不会被调用
-if (SUCCEEDED(g_TfCtx->QueryInterface(IID_PPV_ARGS(&source)))) {
+if (SUCCEEDED(context_->QueryInterface(IID_PPV_ARGS(&source)))) {
     source->AdviseSink(IID_ITfContextOwnerCompositionSink,
-                       static_cast<ITfContextOwnerCompositionSink*>(g_TextStore),
-                       &g_TfCompositionCookie);
+                       static_cast<ITfContextOwnerCompositionSink*>(textStore_.Get()),
+                       &compositionCookie_);   // ← 这是组合 cookie，两个 cookie 别混用
 }
-g_TfThreadMgr->AssociateFocus(hwnd, g_TfDocMgr, &prevFocus);
+threadMgr_->AssociateFocus(hwnd, docMgr_.Get(), &prev);
 ```
 
-**所有 TSF 全局量必须写成 `inline` 变量。** 头文件库若用普通 `static`，
-每个翻译单元各有一份，`InitTsf` 设的那份和 `BindTextInput` 读的那份不是同一个对象，
-症状是 `ime ready=false`、`BindTextInput` 收到 `ti=0x0`。
+**状态收进单例，不要文件作用域全局量。** 现在所有 TSF 状态都是
+`detail::TextService` 的成员（`threadMgr_` / `clientId_` / `docMgr_` / `context_` /
+`editCookie_` / `compositionCookie_` / `textStore_`，见 `text_service.hpp:296-313`），
+单例是函数内 `static TextService service;`（`:249-252`）。
+
+历史坑：头文件库若用普通 `static` 全局量，每个翻译单元各有一份，
+`Init` 设的那份和 `BindTextInput` 读的那份不是同一个对象，症状是
+`ime ready=false`、`BindTextInput` 收到 `ti=0x0`。收进单例后这类"每 TU 一份"
+的问题从结构上消失了——`inline` 变量是当年的修法，现在是更好的修法。
 
 ---
 
@@ -71,8 +84,9 @@ g_TfThreadMgr->AssociateFocus(hwnd, g_TfDocMgr, &prevFocus);
 ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
 
 // 2) 建立 TSF 文档焦点。GetText / GetSelection / GetTextExt 都挂在文档焦点上。
-if (g_TfThreadMgr && g_TfDocMgr) {
-    g_TfThreadMgr->SetFocus(g_TfDocMgr);
+// 实际是 TextService::RequestFocus()（text_service.hpp:700 附近），内部：
+if (threadMgr_ && docMgr_) {
+    threadMgr_->SetFocus(docMgr_.Get());   // 文档焦点：GetText/GetSelection/GetTextExt 都挂在它上面
 }
 
 // 3) 告诉输入法「选区与光标布局已就绪」，它据此决定候选窗位置。
@@ -104,7 +118,9 @@ case WM_IME_STARTCOMPOSITION:
 case WM_IME_COMPOSITION:
 case WM_IME_ENDCOMPOSITION:
 case WM_IME_NOTIFY:
-    ForwardToUi(wParam, lParam, msg);
+    if (ShouldForwardToHost(msg)) {   // ui_window.hpp 的白名单
+        PushCommand(FrameCommand{FrameCommand::Kind::Win32Message, hwnd, msg, wParam, lParam});
+    }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 ```
 
@@ -132,7 +148,7 @@ case WM_IME_SETCONTEXT:
 ## 4. 光标与候选窗：系统插入符 + 事件驱动定位
 
 自绘光标不会产生系统插入符，而 IMM32 定位候选窗**正是以系统插入符为基准**。
-所以每帧（或 caret 变化时）：
+所以只在 caret 矩形**变化**时（`PublishCaret` 比对 `lastCaretX_/lastCaretY_/lastCaretHeight_`，变了才 `PostMessage(kSyncCaretMessage)`；不是每帧都发）：
 
 ```cpp
 // 建一次即可，高度变化时重建
@@ -188,8 +204,11 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
   `OnEndComposition` 里把整段合成为一条撤销记录。
 - 所有读写方法都要以 `locked_` 为准（文档锁只在
   `RequestLock → sink_->OnLockGranted` 期间持有），未持锁时返回 `TS_E_NOLOCK`。
-- `GetTextExt` 返回光标的**屏幕**坐标：先按 `dpiScale` 把逻辑坐标换成物理像素，
-  再 `ClientToScreen`。返回 DIP 或漏乘缩放比会让候选窗贴错位置。
+- `GetTextExt` 返回光标的**屏幕**坐标。注意分工：换算不在 `GetTextExt` 里做——
+  它只把 `caretProvider_` 已经算好的 `screenX/screenY` 原样返回（`text_service.hpp:535-555`）；
+  "逻辑坐标 × `dpiScale` + `ClientToScreen`"发生在发布侧
+  `TextInput::CalculateAndPublishImeCaretImmediate()`（`text_input.hpp:1140-1146`）。
+  返回 DIP 或漏乘缩放比会让候选窗贴错位置。
 - `GetSelection` / `GetText` / `SetText` / `InsertTextAtSelection` 都要实现，
   输入法在不同阶段会分别调用它们。
 
@@ -201,11 +220,11 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 
 | 记录点 | 期望 | 说明 |
 |---|---|---|
-| `InitTsf` 各步骤 HRESULT | 全 `S_OK` | 任一步失败后面全废 |
+| `ime ready=` / `initError_` | `true` / `0x0` | `Init` 自己不写日志，别在 TSF 日志里找"步骤 HRESULT"；只有失败才有 `ime ready=false err=…` |
 | `BindTextInput ti=<非 0>` | 拿到指针 | `ti=0x0` 说明绑定链路断了 |
 | 聚焦后 `ImmGetOpenStatus` | `1` | `0` 表示输入法在本窗口是关的 |
 | 聚焦后 `ImmGetConversionStatus` | 含 `IME_CMODE_NATIVE` | 纯 `ALPHANUMERIC` 是英文模式 |
-| `WM_IME_SETCONTEXT wParam` | `1` | `0` 表示没拿到 IME 焦点 |
+| `WM_IME_SETCONTEXT wParam` | `1` | `0` 表示没拿到 IME 焦点；**这一条只有 demo 的 IME trace（`AppendImeTrace`）能看，`FUSION_TSF_LOG` 不记 IME 消息** |
 | 首次按键后 `WM_IME_STARTCOMPOSITION` | 出现 | 不出现 = 输入法没开始组合 |
 | `RequestLock` flags | 出现含写位的值（如 `0x6`） | 只有 `0x2` 说明输入法没打算编辑 |
 | `GetText` | 被调用 | 从不调用通常意味着组合没起来 |
@@ -225,7 +244,7 @@ class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompos
 | 字母直通、没候选框 | 缺 `ImmAssociateContextEx` | 在文本控件聚焦回调里补，位置见第 2 节 |
 | 有组合、候选框不出现 | 每帧 `ImmSetCandidateWindow` 反复重置 | 按 caret 去重 |
 | 输入法写进去但输入框不显示 | 漏转发 `WM_APP + 0x4C` | 加 case 转发 |
-| 打不了中文且 `imeFocus=false` | 日志用文本流 + `fputs` 触发 CRT 断言，进程已死 | 改二进制写（`"ab"` + `fwrite`） |
+| 打不了中文且 `imeFocus=false` | 日志用文本流 + `fputs` 触发 CRT 断言，进程已死 | 改成函数内静态 `std::ofstream`（`binary | app`）+ `utils::console` 异步投递（R16 禁止 `fwrite`） |
 | 切页后崩溃 / 自检大面积失败 | 解绑时访问了已析构的旧 `TextInput*` | 只清指针，不碰旧对象 |
 | 自动化测不出中文 | `keybd_event` 注入带 `LLKHF_INJECTED`，微软拼音按设计不处理注入事件 | 只能真机手打验证 |
 

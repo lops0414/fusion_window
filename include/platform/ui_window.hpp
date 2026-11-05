@@ -7,7 +7,7 @@
 //   把 WM_* 搬成命令 · resize 握手 · 每帧 Present · 帧计时 · DPI · 光标 · IME 插入符。
 // 它不关心场景里摆了什么——场景由调用方通过 UiWindowHooks::buildHost 注入。
 //
-// 线程模型（与 demo 完全一致，见 docs/DESIGN.md §1）：
+// 线程模型（与 demo 完全一致，见 docs/FRAME_SCHEDULING.md §1）：
 //   UI 线程    ：纯消息泵。只做两件同步的事——WM_NCHITTEST/WM_NCCALCSIZE 这类
 //                系统要求立即回答的消息，以及窗口线程专属的系统调用（插入符）。
 //   渲染线程   ：拥有 UiHost 与全部 GPU 资源。排空命令队列（含把 CmdWin32Message
@@ -17,7 +17,7 @@
 // 它的 peakMs/over 根本不能用于 R15 验收，输入延迟也被 Present 绑架。
 //
 // 硬约束：自绘标题栏与菜单条是同一层（titleVisual），且必须位于 UiHost 层之下。
-// 见 docs/WINDOW_LAYER.md §2：这条被破坏即验收不合格。
+// 见 docs/WINDOW_LAYER.md §3：这条被破坏即验收不合格。
 
 #include "text_service.hpp"
 #include "ui/core/concurrency.hpp"
@@ -215,6 +215,10 @@ namespace fusion::platform {
 			ComPtr<IDWriteFactory> dwriteFactory;
 			ComPtr<ID2D1Bitmap1> swapChainTarget;
 			std::vector<LayerState> layers;
+			// 本帧花在 EndDraw（D2D 执行批次 + 表面提交）上的线程 CPU 时间。
+			// 之前 ReportFrameDrawTime 只传了两个参数，phases.endDraw 恒为 0——
+			// 于是"超预算帧的 endDraw 很大"这种判读永远读不到东西。
+			double lastEndDrawCpuMs = 0.0;
 
 			std::unique_ptr<ui::UiHost> host;
 			std::atomic<ui::UiHost*> publicHost{ nullptr };
@@ -644,11 +648,13 @@ namespace fusion::platform {
 			else if (layer.spec.draw) {
 				layer.spec.draw(context, layer.bounds);
 			}
+			const double endDrawStartedMs = ThreadCpuMs();
 			const HRESULT hr = context->EndDraw();
 			context->SetTarget(nullptr);
 			if (!swapChainLayer) {
 				(void)layer.surface->EndDraw();
 			}
+			state.lastEndDrawCpuMs += ThreadCpuMs() - endDrawStartedMs;
 			if (hr == D2DERR_RECREATE_TARGET) {
 				return false;
 			}
@@ -712,6 +718,7 @@ namespace fusion::platform {
 			}
 
 			const auto drawStartedAt = std::chrono::steady_clock::now();
+			state.lastEndDrawCpuMs = 0.0;
 			const double cpuStartedMs = ThreadCpuMs();
 			bool recreate = false;
 			for (auto& layer : state.layers) {
@@ -720,11 +727,11 @@ namespace fusion::platform {
 					break;
 				}
 			}
-			const double endDrawCpuMs = ThreadCpuMs() - cpuStartedMs;
+			const double frameCpuMs = ThreadCpuMs() - cpuStartedMs;
 			const auto drawFinishedAt = std::chrono::steady_clock::now();
 			const double wallMs = std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count();
-			(void)endDrawCpuMs;
-			state.host->ReportFrameDrawTime(wallMs, endDrawCpuMs);
+			// 第三参是 EndDraw 那一段的子耗时，供 phases.endDraw 用（R15 判读要看它）。
+			state.host->ReportFrameDrawTime(wallMs, frameCpuMs, state.lastEndDrawCpuMs);
 			if (recreate) {
 				DiscardTargets(state);
 				return;
@@ -955,8 +962,9 @@ namespace fusion::platform {
 				//   3. 都没有才真睡死（INFINITE）。
 				// 这里等的是 WaitOnAddress：输入与场景改动带来的 Notify 都会立刻唤醒，
 				// 所以睡多久与输入响应性无关，只影响"没人叫醒时多久兜底醒来一次"。
-				const bool needsFrames = (state.host && state.host->NeedsContinuousRedraw())
-					|| (state.hooks.wantsFrame && state.hooks.wantsFrame());
+				// animating 在画之前已经算过一次，这里直接复用：NeedsContinuousRedraw()
+				// 是 O(组件数) 的虚调用扫描，每轮循环只该做一次（原来这里是两次）。
+				const bool needsFrames = animating;
 				int waitSpinUs = 1500;
 				DWORD waitTimeoutMs = INFINITE;
 				if (needsFrames) {

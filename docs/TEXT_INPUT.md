@@ -10,8 +10,9 @@ caret、选区、placeholder、正文四者必须落在**同一个行框**上，
 
 ## 1. 一句话契约
 
-**调用者传任何 `IDWriteTextFormat` 都可以，控件内部会复制一份并强制
-`DWRITE_PARAGRAPH_ALIGNMENT_NEAR`。** 不需要为输入框专门准备格式。
+**调用者传任何 `IDWriteTextFormat` 都可以：控件**不复制**这份格式，而是在建 layout 时
+统一把段落对齐设成 `DWRITE_PARAGRAPH_ALIGNMENT_NEAR`。** 不需要为输入框专门准备格式
+（为什么不复制见 §3.1：BYTE/FLOW 取向不对时文字会"半截在框外"）。
 
 ```cpp
 // 两者都正确，效果一致：
@@ -142,8 +143,9 @@ top = content.top + floor((contentHeight - textHeight) * 0.5f);
 ## 5. 为什么 demo 曾经「看起来没问题」
 
 demo 给输入框单独建了 `fieldFormat_` 并显式设了 `NEAR`
-（`ui/core/host.hpp:1214`），所以四道防线一道都没被触发。
-`ui_gallery` 把通用的 `bodyFormat_`（`CENTER`）直接传进去，问题立刻暴露。
+（创建在 `ui/core/host.hpp:2166`、设 `NEAR` 在 `:2171`），所以四道防线一道都没被触发。
+历史情况：`ui_gallery` 当时把通用的 `bodyFormat_`（`CENTER`）直接传进去，问题立刻暴露；
+现在 gallery 传的是自己的 `fieldFormat_`（`gallery_scene.hpp:324-326` 里设成 `NEAR`）。
 
 **这正是要把它收进控件的原因**：正确性不能依赖调用者恰好传对了格式。
 
@@ -171,7 +173,7 @@ content.bottom -= (std::clamp)(available - lineHeight, 0.0f, kSingleLineScrollGu
 **顺带**：`ui_gallery` 的搜索框高度从 56 调到 64（label 18 + 一行字 + 滚动条带子），
 和 demo 的单行输入框取同一个比例。控件侧有兜底，但别指望它把 40px 的框变好看。
 
-## 7. 第 10 个颜色参数是「强调色」，不是柔和底色
+## 7. 第 5 个颜色参数（全参第 10 个）是「强调色」，不是柔和底色
 
 `TextInput(surface, outline, text, muted, accent, multiline, onChanged)` 里
 第 5 个颜色同时用于**选区高亮**和**滚动条滑块**（滚动条内部拿它当 accent）。
@@ -188,26 +190,33 @@ demo 里一切正常。
 **根因**：`WM_CHAR` 和 `WM_KEYDOWN` 走的是两条不同的路。
 前者在宿主里直接进 `focused_->OnChar()`；后者要靠**窗口层**把
 `WM_KEYDOWN` 翻译成 `KeyModifiers` 再调 `UiHost::HandleKeyDown()`。
-`platform/ui_window.hpp`（画廊用的窗口壳）当初只做了 `ForwardToUi`，
-而宿主的消息分发里没有 `WM_KEYDOWN` 分支——按键到宿主就断了。
-demo 有自己的窗口过程、自己调 `HandleKeyDown`，所以没暴露。
+`platform/ui_window.hpp`（画廊用的窗口壳）当初只把 `WM_KEYDOWN` 原样入队
+（白名单 `ShouldForwardToHost`），而宿主的消息分发里没有 `WM_KEYDOWN` 分支——
+按键到宿主就断了。demo 有自己的窗口过程、自己调 `HandleKeyDown`，所以没暴露。
 
-**改法**：窗口壳的 `WM_KEYDOWN` 分支里补齐：
+**改法**：不是"在窗口过程里直接调 `HandleKeyDown`"。窗口过程在 **UI 线程**，
+`UiHost` 只能在**渲染线程**碰，所以分两步：
 
 ```cpp
-if (msg == WM_KEYDOWN && State().host) {
-    const fusion::ui::KeyModifiers modifiers{
-        (GetKeyState(VK_CONTROL) & 0x8000) != 0,
-        (GetKeyState(VK_SHIFT)   & 0x8000) != 0,
-        (GetKeyState(VK_MENU)    & 0x8000) != 0 };
-    State().host->HandleKeyDown(wParam, modifiers);
+// 1) UI 线程：取修饰键快照并打包成命令入队（GetKeyState 只能在这里取）
+if (msg == WM_KEYDOWN) {
+    auto& state = State();
+    state.ctrlDown  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    state.shiftDown = (GetKeyState(VK_SHIFT)   & 0x8000) != 0;
+    state.altDown   = (GetKeyState(VK_MENU)    & 0x8000) != 0;
+    PushCommand(FrameCommand::Win32Message(...));   // 见 ui_window.hpp 的 WM_KEYDOWN 分支
 }
+// 2) 渲染线程：DispatchCommand 里用快照组 KeyModifiers，再调 host->HandleKeyDown(...)
 ```
+
+修饰键必须在 UI 线程取：渲染线程里 `GetKeyState` 恒为 0（线程输入队列不同），
+这也是当初"TAB 能走、Ctrl+A 不生效"的第二层原因。
 
 注意别顺手 `return 0`：IME/TSF 还要靠 `DefWindowProcW` 做默认处理（见第 9 条）。
 
-**防回归**：画廊自检现在每页都用 `SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 0)`
-走真实窗口过程，断言焦点确实换了；焦点落在输入框上时还会再打三个字符、
+**防回归**：画廊自检在**所有页面跑完之后**（不是每页）用一次
+`SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, 1 | (扫描码 << 16))` 走真实窗口过程，
+并配发 `WM_KEYUP`，断言焦点确实换了；焦点落在输入框上时还会再打三个字符、
 按两次 `VK_LEFT`，断言 `TextCaret()` 正好减 2。失败会报
 `reason=keys-not-dispatched`。
 
@@ -248,7 +257,7 @@ A 框正在拼 `nihao`，B 框的字符下面也冒出虚线下划线；A 框结
 
 下划线出现/消失的重绘没有额外加 `MarkContentChanged()`：`OnStartComposition` /
 `OnEndComposition` 都调 `PostTextStoreSync()`，宿主收到 `kWmAppSyncTextStoreState`
-后进 `SyncFromSharedTextStore`，那里本来就有 `MarkContentChanged()` + `MarkDirty()`。
+后进 `SyncFromSharedTextStore`，那里本来就有 `MarkContentChanged()`（它自己置 `dirty_`；`MarkDirty()` 是宿主在 `host.hpp` 里另外补的，不在这个函数里）。
 
 ### 顺手记下的两个坑
 
@@ -269,7 +278,7 @@ A 框正在拼 `nihao`，B 框的字符下面也冒出虚线下划线；A 框结
   Esc 取消（`removed == inserted`，撤销栈深度不变）、两个 `TextInput` 同时合成互不影响。
 - 反证：把 `TsfReplaceRange` 里 `compositionUndo_.end = ...` 那句注释掉，同一条自检立刻
   `[ASSERTION FAILED] 写入一段拼音后，合成终点必须等于写入后的 newEnd，否则下划线画不全
-  at [text_input.hpp:246 ...]`——测试不是摆设。
+  at [text_input.hpp:250 ...]`——测试不是摆设。
 - 回归：画廊自检 Debug `firstMs=1.27 peakMs=1.78 wallPeakMs=1.81 over=0`、
   Release `firstMs=1.11 peakMs=1.26 wallPeakMs=1.49 over=0`，两档都是
   `pages=17 navItems=17 failures=0`；`page-switch scroll reset before=36.0 after=0.0`。
@@ -283,3 +292,49 @@ A 框正在拼 `nihao`，B 框的字符下面也冒出虚线下划线；A 框结
 `PublishSharedTextStoreSelectionOnly()` 的调用点、`PostTextStoreSync()`、
 IMM32 路径（`OnImeStart` / `OnImeComposition` / `OnImeEnd`）、
 `compositionUndo_` 的撤销合并算法——一行没改。空实现的清理是后续任务。
+
+## 10. caret 闪烁：靠"到点唤醒"，不靠每帧要帧
+
+**症状**（修之前）：demo 的输入框聚焦后 caret 稳定翻转；画廊里同样聚焦一个
+`TextInput`，caret 亮着不动，移动鼠标（产生脏区）才翻一下，鼠标一停又定住。
+
+**根因**：闪烁是"到点做一次动作"，两次翻转之间 530ms 什么都不用画。旧实现只在
+"翻转时刻已到"时让 `WantsFrameTick()` 为真，翻完立刻变假；渲染线程据此睡到
+`HybridWait(INFINITE)`，下一帧只能等鼠标移动产生的脏区。demo 里被 Spinner /
+ProgressBar 的持续要帧掩盖了。
+
+**现在的时间参数**（`text_input.hpp`）：
+
+| 事件 | 时长 | 说明 |
+|---|---|---|
+| 聚焦 / 每次打字重置 | 700ms | `ResetCaretBlink()`，caret 立即显示并重新计时 |
+| 正常翻转间隔 | 530ms | `UpdateCaretBlink()` 里 `nextCaretBlinkToggle_ = now + 530ms` |
+| 淡入 / 淡出 | 120ms（重置时 60ms） | `AnimateLinear(caretOpacityAnimation_, …)`，唯一走 UIAnimation 的部分 |
+
+**驱动方式**：状态变化时把"下一次翻转的绝对时刻"登记给宿主，而不是让自己恒真：
+
+```cpp
+void PublishCaretDeadline() {
+    if (!frameScheduler_) return;
+    if (focused_) frameScheduler_->ScheduleFrameAt(this, nextCaretBlinkToggle_);
+    else          frameScheduler_->CancelFrameAt(this);
+}
+```
+
+调用点只有三处：`ResetCaretBlink()`（聚焦/打字）、`UpdateCaretBlink()` 翻转之后、
+`OnFocus(false)` 失焦撤销。宿主侧是一张 `std::multimap<time_point, 组件*>`
+（O(log n) 登记、O(1) 取最早），详见 `docs/FRAME_SCHEDULING.md` §4。
+
+**为什么不能写成"聚焦就逐帧要帧"**：那样能闪，但整机在聚焦期间 60fps 空转
+（实测 2s 空转 64 帧 vs 现在 18–28 帧），而且和别的动画挤在同一个帧预算里。
+闪烁本质是"周期事件"，不是"连续动画"。
+
+**自检**（`FUSION_GALLERY_SELFTEST=1`）：聚焦后什么都**不做**睡 2s，数渲染帧与翻转次数——
+刻意不伪造输入，伪造输入会自己造脏区，正好把这个 bug 掩盖掉。
+
+```
+gallery: caret blink frames=27 toggles=3 framesOk=true togglesOk=true (2s idle)
+gallery: caret blink schedule focused=1 afterBlur=0 ok=true
+```
+
+判据是 `toggles >= 3`（530ms 一翻，2s 至少 3 次）与调度表 `1 → 0`（失焦不残留）。

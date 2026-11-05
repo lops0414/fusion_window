@@ -2,7 +2,7 @@
 
 // 跨线程原语：PMR 双向回收无锁队列 + 混合自旋 futex。
 //
-// 这两样是 UI 线程与渲染线程之间的**唯一**通路（见 docs/DESIGN.md §2/§3）：
+// 这两样是 UI 线程与渲染线程之间的**唯一**通路（见 docs/FRAME_SCHEDULING.md §1/§4）：
 //   - PmrRecyclingSPSCQueue<Cmd>  UI 线程 push，渲染线程 pop；节点在两边循环复用。
 //   - FutexEvent                  双向唤醒，避免空转也避免调度延迟。
 //

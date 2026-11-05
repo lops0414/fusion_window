@@ -5,14 +5,14 @@
 ```
 Dirty redraws 3 / 37   draw 0.80ms cpu 0.63ms  max 1.79ms
             ↑   ↑
-            │   └─ 本帧一共画了多少个控件（静态段里的一整段按控件个数计）
-            └───── 本帧真正重录了缓存的控件个数
+            │   └─ 本帧**可能被看到**的组件数（视区外的条目不算，静态段按可见条目数计）
+            └───── 本帧**重新生成过绘制内容**的组件数（缓存重录 + `#5` 动画直绘）
 ```
 
 > ⚠️ **它只统计"控件缓存重录"。** 命令列表重录、命令重放、D2D 光栅化
 > 都不在这个数里。所以 `0 / 37` 完全可能是 3.5ms 的一帧。
 > 遇到"读数很干净但帧很慢"，直接看
-> [PERF_PITFALLS.md](PERF_PITFALLS.md)，那里按症状列了十一条坑和定位流程。
+> [PERF_PITFALLS.md](PERF_PITFALLS.md)，那里按症状列了二十条坑和定位流程；
 
 浮层 Release 也显示（要贴每帧耗时的证据），每个数字的含义见第八节之二。
 `FUSION_DIRTY_TRACE` 那份逐帧日志才是 Debug 专用的，见第八节。
@@ -23,7 +23,7 @@ Dirty redraws 3 / 37   draw 0.80ms cpu 0.63ms  max 1.79ms
 
 | 路径 | 判定 | 每帧做什么 | 代价 |
 |---|---|---|---|
-| 静态段 | `IsDynamic() == false` | 整段一次性录进 `ID2D1CommandList`，之后 `DrawImage` 重放 | 一次重放 |
+| 静态段 | `IsDrawTimeDynamic() == false`（= 非动态 **且** 自报支持缓存渲染） | 整段一次性录进 `ID2D1CommandList`，之后 `DrawImage` 重放 | 一次重放 |
 | 动态控件 | `IsDynamic() == true` | 单独一次 `RenderCached` | 一次 `DrawImage`（缓存有效时）|
 
 静态段把**连续的**非动态控件合并成一张命令列表。段里任何一个控件需要刷新，
@@ -31,6 +31,13 @@ Dirty redraws 3 / 37   draw 0.80ms cpu 0.63ms  max 1.79ms
 
 `IsDynamic()` 为 true 不等于每帧重录：缓存有效时只是把缓存的图再画一次，
 不涨 `Dirty redraws`。只有 `cacheDirty_` 被置起来才会真重录。
+
+两个例外要记住：
+
+- **自报不可缓存**的控件（`SupportsCachedRendering() == false`）即使 `IsDynamic()` 为
+  false 也走动态层——`IsDrawTimeDynamic()` 就是这两个条件的或。
+- `WantsFrameTick()` 为真、正在逐帧改动画的控件，每帧**直接画**一遍，原因码记 `#5`，
+  **会计入分子**，但不动缓存图（缓存里那份还是旧的，有效时照用）。
 
 ## 二、缓存是**局部坐标**的
 
@@ -59,15 +66,21 @@ Dirty redraws 3 / 37   draw 0.80ms cpu 0.63ms  max 1.79ms
 
 ```cpp
 offset.y = std::round(segment.recordedScroll - clipOwner->ScrollOffset());
-context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+// 平移用变换矩阵；不要给 DrawImage 传偏移量（见 §八之四的实测对比）
+D2D1_MATRIX_3X2_F previous{};
+context->GetTransform(&previous);
+context->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, offset.y) * previous);
+context->DrawImage(segment.commandList);
+context->SetTransform(previous);
 ```
 
 两个细节都是实测踩出来的：
 
-- **偏移必须取整**。分数偏移会让 D2D 重采样整段，滚动反而更慢（3.18ms → 3.85ms），
-  而且文字发虚。
-- **插值模式要 NEAREST_NEIGHBOR**。配合整数偏移走的是贴图路径，不是重新栅格化。
-  这两个一起之后滚动帧从 3.18ms 降到 2.2ms 左右，且 `Dirty redraws` 是 0。
+- **偏移必须取整**。分数偏移会让文字发虚，还会让 D2D 走重采样路径。
+- **不许给 `DrawImage` 传偏移**，哪怕配 `NEAREST_NEIGHBOR`。传偏移时 D2D 把命令列表
+  当**图像**处理（中间表面 + 采样合成），实测 1.42ms 对变换矩阵的 0.86ms。
+  当年用"整数偏移 + NEAREST"把 3.18ms 压到 2.2ms，后来换成变换矩阵才进 1ms 级；
+  现在滚动帧是 0.86–1.42ms（见 §八之二），`Dirty redraws` 是 0。
 
 只有「整段恰好按滚动量平移」才允许重放。判定在 `SegmentNeedsRebuild()`：
 逐个核对控件当前位置 == 录制位置 − 滚动差值，横向必须完全一致；
@@ -188,14 +201,15 @@ set FUSION_DIRTY_TRACE=D:\tmp\dirty.txt
 5/37 gallery.nav.search~1 gallery.page.16.progress~2
 ```
 
-写盘**走 `utils::console` 的异步队列**（`utils::async_log_file`），
+写盘**走 `utils::console` 的异步队列**（调用点持有函数内静态 `std::ofstream`，
+`utils::console(stream, ...)` 只入队；新版 `console.hpp` 没有 `async_log_file` 了），
 不在渲染线程里同步 `fopen`/`fwrite`——那样本身就会把 3ms 预算吃光，
 测出来的数字也就不可信了。代价是强杀进程可能丢掉队尾几行，
 取证时正常关窗（或等 1 秒再杀）即可。
 
 前面是「重建数/渲染数」，后面是本帧真正重录了缓存的控件 id
 （来自 `AddSceneComponent` 时写进 `UIComponent::SetDebugId` 的场景 id），
-`~` 后面是重录原因：`1`=无缓存控件重画，`2`=内容脏，`3`=还没有缓存图。
+`~` 后面是重录原因（共五个，定义在 `ui_component.hpp:902-904`）：`1`=不可缓存控件内容变了，`2`=缓存脏（悬停/按下/动画），`3`=还没有缓存图，`4`=尺寸变了，`5`=动画 frame-tick 直绘。
 
 再加一个 `FUSION_DIRTY_TRACE_ALL=1` 就**每帧都写**，用来回答
 「这个控件是不是每帧都在重绘」——只看折叠后的输出是看不出来的。
@@ -226,9 +240,13 @@ Dirty redraws 0 / 37   draw 1.13ms cpu 0.92ms  max 2.38ms
   也会涨；画廊自检把它当失败条件，超一帧就 `FAIL reason=draw-over-budget`。
 - **首帧单独算**（`FirstFrameCpuMs()`）：那是进程里第一次真正执行 D2D 绘制、
   建管线编译着色器，属于启动开销而不是循环开销。不计入预算，但也不隐瞒。
-- 超预算的帧会通过 `SetDrawBudgetViolationCallback` 自报现场：
-  重录数、渲染数、段重录数、段耗时、四个阶段耗时、以及重录了哪些控件。
-  没有这个就只能对着"重建数 0"瞎猜。
+- 超预算的帧会通过 `SetDrawBudgetViolationCallback` 自报现场：耗时、重录数、渲染数、
+  段重录数、段耗时、以及重录了哪些控件（带原因码）。
+  阶段耗时**不在这个回调里**，另外从 `LastFramePhases()` 取，五个字段：
+  `anim` / `layout` / `engine` / `diagnostics` / `endDraw`——`endDraw` 是
+  每层 `context->EndDraw()`（含 surface 提交）前后取线程 CPU 时间累加得来的，
+  窗口层把它作为第三实参传给 `ReportFrameDrawTime()`（本机 Release 实测 0.21ms）。
+  没有这套就只能对着"重建数 0"瞎猜。
 
 > `GetThreadTimes` 别用：它的精度只有一个时钟刻度（这台机器实测 ~15.6ms），
 > 测 1ms 级的帧只会得到 0 或者 15.62。

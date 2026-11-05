@@ -32,8 +32,9 @@
 - 画廊自检把"超一帧"当失败条件：`FAIL reason=draw-over-budget frames=N`，
   并打印 `gallery: draw firstMs=… peakMs=… wallPeakMs=… budgetMs=3.00 over=…`。
   超预算的那一帧还会自报现场：`rebuilds= rendered= segments= segmentMs= phases(anim/layout/engine/diag/endDraw) ids=`。
-  其中 `ids` 带重录原因码：`#2` 缓存脏（悬停/按下/动画）、`#3` 压根没缓存、
-  `#4` 尺寸变了——别小看这三个码，`#3`/`#4` 往往意味着预热白做了。
+  其中 `ids` 带重录原因码（共五个）：`#1` 不可缓存控件内容变了、`#2` 缓存脏（悬停/按下/动画）、
+  `#3` 压根没缓存、`#4` 尺寸变了、`#5` 动画 frame-tick 直绘（正常）。
+  别小看这几个码，`#3`/`#4` 往往意味着预热白做了。
 - 结论用 Release 数字，Debug 数字一并列；两边都要在预算内。
 - 取证物：诊断浮层截图 `Dirty redraws N / M   draw X.XXms cpu Y.YYms  max Z.ZZms`
   （`cpu` 超预算时文字变红），或自检日志行。
@@ -79,10 +80,13 @@
 
 ## 踩坑文档
 
-所有踩坑与设计文档都在 `docs/`：`PERF_PITFALLS.md`（**性能踩坑清单**，
-每帧 3ms 相关的十一条坑 + 定位流程）、`PORTING.md`（移植须知）、
-`RENDER_CACHE.md`（缓存/脏区/绘制预算）、`TEXT_INPUT.md`（输入控件）、
-`TSF_IME.md`（IME 链路）、`CONSOLE.md`（附加控制台的静默最小化）。新增文档也放这里，别散落在 `include/` 下。`docs/DIAGNOSTICS.md` 是断言/诊断的使用说明。
+所有踩坑与设计文档都在 `docs/`（索引见 `docs/README.md`）：`PERF_PITFALLS.md`（**性能踩坑清单**，
+每帧 3ms 相关的二十条坑 + 定位流程）、`RENDER_CACHE.md`（缓存/脏区/绘制预算）、
+`FRAME_SCHEDULING.md`（渲染循环：要不要画 / 何时醒 / 画多久，含 `HasPendingFrameTicks` 的代价）、
+`PORTING.md`（移植须知）、`WINDOW_LAYER.md`（窗口层合成顺序与三个配置位）、
+`TEXT_INPUT.md`（输入控件，含 caret 闪烁的到点唤醒）、`TSF_IME.md`（IME 链路）、
+`CONSOLE.md`（附加控制台的静默最小化）。新增文档也放这里，别散落在 `include/` 下。
+`docs/DIAGNOSTICS.md` 是断言/诊断的使用说明。
 
 **遇到"读数很干净但帧很慢"，先翻 `docs/PERF_PITFALLS.md`**；
 解决完一个新坑，**必须**按那里的格式补一条（症状 → 根因 → 改法 → 证据），

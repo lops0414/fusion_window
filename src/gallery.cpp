@@ -1045,6 +1045,14 @@ int main() {
 			}
 			log("gallery: draw firstMs={:.2f} peakMs={:.2f} wallPeakMs={:.2f} budgetMs={:.2f} over={}\n",
 				gallery->FirstFrameCpuMs(), peakMs, gallery->MaxFrameWallMs(), fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
+
+		// 一帧的阶段拆分（最后一帧）：确认 phases.endDraw 真的有数。以前第三参没传,
+		// 这个字段恒为 0，看超预算现场时会误判成 "EndDraw 不花时间"。
+		{
+			const auto& lastPhases = gallery->LastFramePhases();
+			log("gallery: phases anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f} endDraw={:.2f}\n",
+				lastPhases.animate, lastPhases.layout, lastPhases.engine, lastPhases.diagnostics, lastPhases.endDraw);
+		}
 			if (overBudget > 0) {
 				++g_selftest.failures;
 				log("gallery: selftest FAIL reason=draw-over-budget frames={}\n", overBudget);
@@ -1226,6 +1234,23 @@ int main() {
 				// 复原焦点：后面的按键相位依赖"有输入框可聚焦"的初始状态。
 				gallery->FocusComponentForTest(blinkInput);
 				(void)waitFor([&] { return gallery->ScheduledFrameCountForTest() == 1; }, 200);
+				// 渲染循环每轮都要问一次"现在要不要画"（NeedsContinuousRedraw →
+				// HasPendingFrameTicks，遍历组件的虚调用扫描）。这里量一下它的代价，
+				// 免得文档里写"几十微秒"这种没测过的数。
+				{
+					constexpr int kOps = 20000;
+					const auto started = std::chrono::steady_clock::now();
+					volatile bool sink = false;
+					for (int i = 0; i < kOps; ++i) {
+						sink = gallery->NeedsContinuousRedraw() || sink;
+					}
+					(void)sink;
+					const auto elapsed = std::chrono::steady_clock::now() - started;
+					const double nsPerCall = static_cast<double>(
+						std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()) / kOps;
+					log("gallery: frame-tick scan components={} nsPerCall={:.1f} ops={}\n",
+						gallery->ComponentCountForTest(), nsPerCall, kOps);
+				}
 				if (!framesOk || !togglesOk) {
 					++g_selftest.failures;
 					log("gallery: selftest FAIL reason=caret-blink frames={} toggles={}\n", frames, toggles);

@@ -3,6 +3,7 @@
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
 #include "ui/components/progress_bar.hpp"
+#include "utils/aver.hpp"
 #include "utils/console.hpp"
 
 #include <fstream>
@@ -142,16 +143,24 @@ namespace fusion::ui {
 			}
 
 			// TSF 合成开始 / 结束：合成期间的写入不压栈，结束时合并成一条。
-			void TsfCompositionStarted() {
+			void TsfCompositionStarted(size_t start) {
 				std::unique_lock lk(textMutex_);
 				compositionUndo_.tsfComposing = true;
 				compositionUndo_.active = false;
 				compositionUndo_.removed.clear();
+				// 合成还没写入任何字符时 start == end，DrawImeUnderline 自然不画。
+				// 这个起点必须与 TsfReplaceRange 首次写入时记下的 start 同源（都来自选区起点），
+				// 否则下划线范围和真正被替换的范围会错位。
+				compositionUndo_.start = (std::min)(start, text_.size());
+				compositionUndo_.end = compositionUndo_.start;
 			}
 
 			void TsfCompositionEnded() {
 				std::unique_lock lk(textMutex_);
 				compositionUndo_.tsfComposing = false;
+				// 防御性归零：Esc 取消时 text_ 可能一个字符都没变，终点若留着旧值，
+				// 下一次合成开始前那段旧范围会被误当成"正在合成"。
+				compositionUndo_.end = compositionUndo_.start;
 				if (!compositionUndo_.active) {
 					return;
 				}
@@ -189,7 +198,7 @@ namespace fusion::ui {
 					std::unique_lock lk(textMutex_);
 					start = (std::min)(caret_, text_.size());
 				}
-				TsfCompositionStarted();
+				TsfCompositionStarted(start);
 				const LONG begin = static_cast<LONG>(start);
 				LONG currentLen = 0;
 				for (size_t i = 1; i <= pinyin.size(); ++i) {
@@ -198,6 +207,85 @@ namespace fusion::ui {
 				}
 				TsfReplaceRange(begin, begin + currentLen, committed);
 				TsfCompositionEnded();
+			}
+
+			// 测试专用：合成状态的只读快照。合成状态已经不再有全局副本，
+			// 断言必须从实例内部取，才验证得了"两个输入框互不影响"。
+			struct TsfCompSnapshot {
+				bool composing = false;
+				size_t start = 0;
+				size_t end = 0;
+			};
+
+			TsfCompSnapshot CompositionSnapshotForTest() const {
+				std::shared_lock lk(textMutex_);
+				return TsfCompSnapshot{ compositionUndo_.tsfComposing, compositionUndo_.start, compositionUndo_.end };
+			}
+
+			size_t UndoDepthForTest() const {
+				std::shared_lock lk(textMutex_);
+				return undoStack_.size();
+			}
+
+			// 测试专用：核对合成状态机的三个场景（正常上屏 / Esc 取消 / 两框隔离）。
+			// 没有输入法的机器上，这是唯一能覆盖"下划线区间随合成更新"的入口；
+			// 断言走 aver::verify，状态错了立刻停，不留"日志里翻不到"的余地。
+			void SelftestTsfCompositionState() {
+				const size_t caret0 = TextCaret();
+				const size_t textBefore = TextLength();
+				const size_t undoBefore = UndoDepthForTest();
+
+				// 场景 1：正常上屏。终点必须跟着每次改写推进，否则下划线只盖住第一段拼音。
+				TsfCompositionStarted(caret0);
+				auto state = CompositionSnapshotForTest();
+				aver::verify(state.composing && state.start == caret0 && state.end == caret0,
+					"合成开始时应处于合成态，且起点=终点=光标（还没写字符，先不画下划线）");
+				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0), L"nihao");
+				state = CompositionSnapshotForTest();
+				aver::verify(state.end == caret0 + 5,
+					"写入一段拼音后，合成终点必须等于写入后的 newEnd，否则下划线画不全");
+				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0) + 5, L"你好");
+				state = CompositionSnapshotForTest();
+				aver::verify(state.end == caret0 + 2,
+					"上屏把拼音替换成两个字后，合成终点必须收缩到新的 newEnd，否则下划线比文字长");
+				aver::verify(state.start == caret0,
+					"合成期间起点必须固定为第一次写入的位置，不能跟着每次改写漂移");
+				TsfCompositionEnded();
+				state = CompositionSnapshotForTest();
+				aver::verify(!state.composing, "合成结束后必须退出合成态，否则下划线永远不消失");
+				aver::verify(TextLength() == textBefore + 2,
+					"上屏两个字后文本只应增加 2（合成是替换不是叠加）");
+				aver::verify(UndoDepthForTest() == undoBefore + 1,
+					"整段合成（多段拼音 + 上屏）在撤销栈里只能占一条记录");
+				Undo();
+				aver::verify(TextLength() == textBefore,
+					"撤销一次就该回到合成前的文本，说明合并记录的起点和长度都对");
+
+				// 场景 2：Esc 取消。TSF 把刚写进去的拼音又删回原文，
+				// removed 与 inserted 相同，压栈只会让第一次撤销空转。
+				const size_t undoAfterTyping = UndoDepthForTest();
+				TsfCompositionStarted(caret0);
+				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0), L"nihao");
+				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0) + 5, L"");
+				TsfCompositionEnded();
+				aver::verify(TextLength() == textBefore, "取消合成后文本必须回到合成前");
+				aver::verify(UndoDepthForTest() == undoAfterTyping,
+					"取消合成时 removed 与 inserted 相同，撤销栈深度不许变（否则第一次撤销空转）");
+
+				// 场景 3：两个输入框各自合成互不影响。以前状态在进程级原子里，
+				// 后开始合成的那一个会把前一个的下划线范围覆盖掉——多窗口串台就是这么来的。
+				TextInput other{ L"", L"", L"", dwriteFactory_, format_,
+					surfaceColor_, outlineColor_, textColor_, mutedColor_, selectionColor_,
+					false, nullptr };
+				other.TsfCompositionStarted(0);
+				other.TsfReplaceRange(0, 0, L"ni");
+				const auto otherState = other.CompositionSnapshotForTest();
+				state = CompositionSnapshotForTest();
+				aver::verify(!state.composing && state.start == state.end,
+					"另一个输入框正在合成时，本框的合成状态必须保持干净（合成状态不能是进程级的）");
+				aver::verify(otherState.composing && otherState.end == 2,
+					"另一个输入框自己的合成终点要正常推进，不受本框状态影响");
+				other.TsfCompositionEnded();
 			}
 
 			SharedTextStoreChange TsfReplaceRange(LONG start, LONG end, std::wstring_view repl) {
@@ -225,6 +313,9 @@ namespace fusion::ui {
 				const LONG newCaret = s + static_cast<LONG>(repl.size());
 				selectionAnchor_ = static_cast<size_t>(newCaret);
 				caret_ = static_cast<size_t>(newCaret);
+				if (compositionUndo_.tsfComposing) {
+					compositionUndo_.end = static_cast<size_t>(newCaret);
+				}
 				desiredCaretX_.reset();
 				// 走 TSF 写入时同样要让内容层失效，否则粘贴/输入法上屏后画面还是旧文本，
 				// 而滚动量程已经按新文本算，看起来就是"滚动条不动、内容不跟手"。
@@ -333,12 +424,9 @@ namespace fusion::ui {
 
 			void SyncFromSharedTextStore() {
 				std::unique_lock textLk(textMutex_);
-				tsfCompActive_ = g_TextStoreCompositionActive.load(std::memory_order_relaxed);
-				tsfCompStart_ = static_cast<size_t>(g_TextStoreCompositionStart.load(std::memory_order_relaxed));
-				tsfCompEnd_ = static_cast<size_t>(g_TextStoreCompositionEnd.load(std::memory_order_relaxed));
-				lastTsfCompActive_ = tsfCompActive_;
-				lastTsfCompStart_ = tsfCompStart_;
-				lastTsfCompEnd_ = tsfCompEnd_;
+				// 合成状态已不再从这里同步：起点/终点由 TsfCompositionStarted、TsfReplaceRange、
+				// TsfCompositionEnded 直接写在 compositionUndo_ 上（进程级全局会多窗口串台）。
+				// 这个方法现在只负责清掉 IMM32 的临时状态并让布局/内容缓存失效。
 				imeActive_ = false;
 				imeComposition_.clear();
 				compositionReplaceLength_ = 0;
@@ -1818,14 +1906,18 @@ namespace fusion::ui {
 			}
 
 			void DrawImeUnderline(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, ID2D1SolidColorBrush* outlineBrush) {
-				if (!layout || !tsfCompActive_ || tsfCompEnd_ <= tsfCompStart_) return;
+				// 合成范围只认 CompositionUndoState。以前这里读的是进程级全局原子，
+				// 另一个窗口的合成会把这段下划线的起止带走（多窗口串台）。
+				if (!layout || !compositionUndo_.tsfComposing || compositionUndo_.end <= compositionUndo_.start) return;
+				const size_t compStart = compositionUndo_.start;
+				const size_t compEnd = compositionUndo_.end;
 				const size_t offset = LayoutOffset();
 				const size_t windowSize = offset > 0
 					? (multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit())
 					: text_.size();
 				const size_t windowEnd = (std::min)(offset + (std::min)(windowSize, text_.size()), text_.size());
-				size_t absStart = (std::max)((std::min)(tsfCompStart_, text_.size()), offset);
-				size_t absEnd = (std::min)(tsfCompEnd_, windowEnd);
+				size_t absStart = (std::max)((std::min)(compStart, text_.size()), offset);
+				size_t absEnd = (std::min)(compEnd, windowEnd);
 				if (absEnd <= absStart) return;
 				const UINT32 start = static_cast<UINT32>(absStart - offset);
 				const UINT32 length = static_cast<UINT32>(absEnd - absStart);
@@ -2364,6 +2456,9 @@ namespace fusion::ui {
 				bool tsfComposing = false;
 				bool active = false;
 				size_t start = 0;
+				// 合成串终点，只给 DrawImeUnderline 画下划线用。TSF 每次都整段重写，
+				// 所以规则就是"最后一次写入的 newEnd"。
+				size_t end = 0;
 				size_t lengthBefore = 0;
 				size_t caretBefore = 0;
 				std::wstring removed;
@@ -2464,12 +2559,6 @@ namespace fusion::ui {
 			mutable TextLayoutCache contentLayoutCache_;
 
 			LONG cachedImeX_ = -1, cachedImeY_ = -1, cachedImeH_ = -1;
-			bool tsfCompActive_ = false;
-			size_t tsfCompStart_ = 0;
-			size_t tsfCompEnd_ = 0;
-			bool lastTsfCompActive_ = false;
-			size_t lastTsfCompStart_ = 0;
-			size_t lastTsfCompEnd_ = 0;
 		};
 
 

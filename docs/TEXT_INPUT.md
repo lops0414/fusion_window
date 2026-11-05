@@ -211,3 +211,75 @@ if (msg == WM_KEYDOWN && State().host) {
 按两次 `VK_LEFT`，断言 `TextCaret()` 正好减 2。失败会报
 `reason=keys-not-dispatched`。
 
+## 9. TSF 合成状态：从「进程级原子」搬进 TextInput
+
+### 症状
+
+两个输入框（或两个窗口）各自用中文输入法打字时，下划线会跑到另一个框里：
+A 框正在拼 `nihao`，B 框的字符下面也冒出虚线下划线；A 框结束合成，B 框的
+下划线才消失。单框单窗口复现不出来，所以这个残留挂了两轮都没人认领。
+
+### 根因
+
+合成状态被拆成了两半：
+
+- 文本、选区早就是 pull 模型：`SimpleTextStore` 用 `textInput_->LockRead()` 拿快照；
+- 合成状态却还是 push 模型：`SimpleTextStore` 在 `OnStartComposition` /
+  `OnEndComposition` / `SetText` / `InsertTextAtSelection` 里写
+  `fusion::ui::g_TextStoreComposition*` 三个**进程级** `std::atomic`，
+  `TextInput::SyncFromSharedTextStore` 再把它们抄进 `tsfCompActive_/tsfCompStart_/
+  tsfCompEnd_`，最后 `DrawImeUnderline` 读这三个成员画线。
+
+进程级只有一个副本，后开始合成的窗口直接覆盖前一个窗口的区间——这就是串台。
+
+### 改法
+
+1. `CompositionUndoState` 加 `end`；`start` 由 `TsfCompositionStarted(start)` 写入，
+   起点来自 `SimpleTextStore` 在 `LockRead()` 里取的**选区起点**，与
+   `TsfReplaceRange` 首次写入记下的起点同源；
+2. `TsfReplaceRange` 在合成中把 `end` 更新成 `newCaret`（TSF 每次都整段重写，
+   所以「最后一次写入的 newEnd」就是合成终点）；`TsfCompositionEnded` 归零；
+3. `DrawImeUnderline` 只认 `compositionUndo_`，不再看任何全局或同步字段；
+4. `SimpleTextStore` 四处 `g_TextStoreComposition*` 写入全删（方法调用保留），
+   `SyncFromSharedTextStore` 不再读全局，语义退化为「清 IMM32 状态 + 缓存失效」；
+5. 删掉 `tsfCompActive_/tsfCompStart_/tsfCompEnd_/lastTsfComp*` 六个成员，
+   三个全局原子先标 `[[deprecated]]`（让漏改的引用在编译期冒出来），确认 0 引用后
+   连定义一起删除——现在 `grep g_TextStoreComposition` 在 `include/`、`src/` 里 0 命中。
+
+下划线出现/消失的重绘没有额外加 `MarkContentChanged()`：`OnStartComposition` /
+`OnEndComposition` 都调 `PostTextStoreSync()`，宿主收到 `kWmAppSyncTextStoreState`
+后进 `SyncFromSharedTextStore`，那里本来就有 `MarkContentChanged()` + `MarkDirty()`。
+
+### 顺手记下的两个坑
+
+- `TsfCompositionStarted` 的起点必须取**选区起点**（`SelectionStart()`）而不是
+  `Caret()`：合成一开始就会替换整个选区，用 caret 会让下划线从选区中间开始画。
+- `TsfCompositionStarted` 故意不给参数默认值：给了默认值，漏改的调用点会静默编过，
+  验收就变成看运气。
+
+### 证据
+
+- 自检入口：`FUSION_TSF_SELFTEST_LOG=<文件>`，`DefaultUiHost` 构建完场景立刻跑
+  `TextInput::SelftestTsfCompositionState()`（没有 TSF 输入法的机器上
+  `TextService::Store()` 是空的，`WM_APP+0x51/0x55` 那批探针消息进不到输入框）：
+  ```
+  tsf-selftest: composition lifecycle ok (start/end tracked, cancel keeps undo stack clean, two inputs isolated)
+  ```
+  三个场景：正常上屏（终点 0→5→2 随写入推进，结束时撤销栈只 +1，撤销一次回原文）、
+  Esc 取消（`removed == inserted`，撤销栈深度不变）、两个 `TextInput` 同时合成互不影响。
+- 反证：把 `TsfReplaceRange` 里 `compositionUndo_.end = ...` 那句注释掉，同一条自检立刻
+  `[ASSERTION FAILED] 写入一段拼音后，合成终点必须等于写入后的 newEnd，否则下划线画不全
+  at [text_input.hpp:246 ...]`——测试不是摆设。
+- 回归：画廊自检 Debug `firstMs=1.27 peakMs=1.78 wallPeakMs=1.81 over=0`、
+  Release `firstMs=1.11 peakMs=1.26 wallPeakMs=1.49 over=0`，两档都是
+  `pages=17 navItems=17 failures=0`；`page-switch scroll reset before=36.0 after=0.0`。
+- 作用域证据：`grep g_TextStoreComposition` 在 `include/`、`src/` 里 **0 命中**（连定义都删了），
+  合成状态只剩 `TextInput::compositionUndo_` 这一个实例成员；删符号后 Debug/Release 双配置
+  都能编过，等于反证没有任何漏网引用。
+
+### 没有跟着动的
+
+`textVersion_` 的九处递增点、`PublishSharedTextStoreText()` /
+`PublishSharedTextStoreSelectionOnly()` 的调用点、`PostTextStoreSync()`、
+IMM32 路径（`OnImeStart` / `OnImeComposition` / `OnImeEnd`）、
+`compositionUndo_` 的撤销合并算法——一行没改。空实现的清理是后续任务。

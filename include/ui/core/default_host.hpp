@@ -6,6 +6,11 @@
 // 需要这套具体场景。消费方（例如 ui_gallery）不应该被迫编译这些控件组合。
 
 #include "ui/core/host.hpp"
+#include "utils/console.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 
 namespace fusion::ui {
 
@@ -226,6 +231,15 @@ namespace fusion::ui {
 			focusOrder_.push_back(multiInput_);
 			rightLayoutOrder_.push_back(multiInput_);
 			components_.push_back(std::move(multiInput));
+
+			// 测试专用：FUSION_TSF_SELFTEST_LOG 指向文件时，场景构建完立刻跑一遍 TSF 合成
+			// 状态机自检（正常上屏 / Esc 取消 / 两个输入框隔离）。没有 TSF 输入法的机器上
+			// TextService::Store() 是空的，探针消息进不到输入框，只有这里能覆盖同一段产品代码。
+			if (const wchar_t* tsfSelftestLog = _wgetenv(L"FUSION_TSF_SELFTEST_LOG"); tsfSelftestLog && *tsfSelftestLog) {
+				static std::ofstream stream{ std::filesystem::path(tsfSelftestLog) };
+				multiInput_->SelftestTsfCompositionState();
+				utils::console(stream, "tsf-selftest: composition lifecycle ok (start/end tracked, cancel keeps undo stack clean, two inputs isolated)\n");
+			}
 
 			auto listBox = std::make_unique<ListBox>(std::vector<std::wstring>{ L"Aster", L"Beryl", L"Cinder", L"Delta", L"Ember", L"Flint", L"Grove", L"Halo", L"Iris", L"Juniper", L"Kite", L"Lumen" }, graphics_.dwriteFactory, bodyFormat_, surfaceColor, accentColor, outlineColor, textColor, [this](std::wstring_view value) {
 				std::wstring status = L"List box selected: ";

@@ -82,6 +82,8 @@ namespace uiwin = fusion::platform;
 constexpr UINT WM_APP_SET_TEXTINPUT_IME = WM_APP + 0x4A;
 constexpr UINT WM_APP_SYNC_TEXTINPUT_CARET = WM_APP + 0x4B;
 constexpr UINT WM_APP_SYNC_TEXTSTORE_STATE = WM_APP + 0x4C;
+// 测试专用：核对 TSF 合成状态机（正常上屏 / Esc 取消 / 两框隔离）。
+constexpr UINT WM_APP_SELFTEST_TSF_COMPOSITION = WM_APP + 0x55;
 // 缩放后等新帧真正 Present 完成，再让 DWM 重算扩展帧。
 constexpr UINT WM_APP_REFRESH_CAPTION_FRAME = WM_APP + 0x7E;
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
@@ -1631,6 +1633,17 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		}
 		if (tsf::TextService::Instance().Store()) {
 			tsf::TextService::Instance().Store()->SimulateComposition();
+		}
+		result = 0; return true;
+	}
+	case WM_APP_SELFTEST_TSF_COMPOSITION: {
+		// 测试专用：核对合成状态机。和 0x51 一样，只有设置了探针环境变量才可用。
+		wchar_t probePath[MAX_PATH] = {};
+		if (GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", probePath, MAX_PATH) == 0) {
+			result = 0; return true;
+		}
+		if (tsf::TextService::Instance().Store()) {
+			tsf::TextService::Instance().Store()->SelftestCompositionState();
 		}
 		result = 0; return true;
 	}

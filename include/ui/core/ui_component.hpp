@@ -187,10 +187,6 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		LONG newEnd = 0;
 	};
 
-	inline std::atomic<bool> g_TextStoreCompositionActive{ false };
-	inline std::atomic<LONG> g_TextStoreCompositionStart{ 0 };
-	inline std::atomic<LONG> g_TextStoreCompositionEnd{ 0 };
-
 	struct KeyModifiers {
 		bool ctrl = false;
 		bool shift = false;

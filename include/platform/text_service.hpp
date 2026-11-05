@@ -122,6 +122,13 @@ namespace fusion::platform::detail {
 			}
 		}
 
+		// 测试专用：核对合成状态机（正常上屏 / Esc 取消 / 两个输入框互不影响）。
+		void SelftestCompositionState() {
+			if (textInput_) {
+				textInput_->SelftestTsfCompositionState();
+			}
+		}
+
 		// IUnknown
 		ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
 		ULONG STDMETHODCALLTYPE Release() override {
@@ -461,9 +468,8 @@ namespace fusion::platform::detail {
 			p->acpOldEnd = change.oldEnd;
 			p->acpNewEnd = change.newEnd;
 		}
-		if (fusion::ui::g_TextStoreCompositionActive.load(std::memory_order_relaxed)) {
-			fusion::ui::g_TextStoreCompositionEnd.store(change.newEnd, std::memory_order_relaxed);
-		}
+		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
+		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
 		PostTextStoreSync();
 		NotifyTextChange(change);
 		NotifySelectionChange();
@@ -502,9 +508,8 @@ namespace fusion::platform::detail {
 			p->acpOldEnd = change.oldEnd;
 			p->acpNewEnd = change.newEnd;
 		}
-		if (fusion::ui::g_TextStoreCompositionActive.load(std::memory_order_relaxed)) {
-			fusion::ui::g_TextStoreCompositionEnd.store(change.newEnd, std::memory_order_relaxed);
-		}
+		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
+		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
 		PostTextStoreSync();
 		NotifyTextChange(change);
 		NotifySelectionChange();
@@ -563,13 +568,13 @@ namespace fusion::platform::detail {
 		LONG caret = 0;
 		if (textInput_) {
 			auto r = textInput_->LockRead();
-			caret = static_cast<LONG>(r.Caret());
+			// 取选区起点而不是光标：合成一开始就会替换整个选区，
+			// 这个值要和 TsfReplaceRange 首次写入的 start 同源，下划线才对得上。
+			caret = static_cast<LONG>(r.SelectionStart());
 		}
-		fusion::ui::g_TextStoreCompositionActive.store(true, std::memory_order_relaxed);
-		fusion::ui::g_TextStoreCompositionStart.store(caret, std::memory_order_relaxed);
-		fusion::ui::g_TextStoreCompositionEnd.store(caret, std::memory_order_relaxed);
-		// 通知输入框：合成开始。合成期间的 TSF 写入不进撤销栈。
-		if (textInput_) textInput_->TsfCompositionStarted();
+		// 通知输入框：合成开始 + 起点。合成期间的 TSF 写入不进撤销栈，
+		// 合成状态只存在那个 TextInput 里（进程级全局会让多窗口串台）。
+		if (textInput_) textInput_->TsfCompositionStarted(static_cast<size_t>(caret));
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -580,7 +585,6 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnEndComposition(ITfCompositionView*) {
-		fusion::ui::g_TextStoreCompositionActive.store(false, std::memory_order_relaxed);
 		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。
 		if (textInput_) textInput_->TsfCompositionEnded();
 		PostTextStoreSync();

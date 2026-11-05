@@ -53,6 +53,17 @@ namespace fusion::ui {
 
 			// 光标这一帧会不会被画出来（见 CaretVisibleInLayout）。
 			// 自检用它断言"滚出可视区就不画"，避免再出现"假光标贴在视口顶部"。
+			// 自检用：多行纵向滚动条此刻是否显示、可滚距离（像素）。
+			// 「逐行输入把内容顶出视口」必须出现滚动条——老实现按字符数估算，
+			// 十几行短文本字符数很少就被判成"放得下"，既没滚动条、滚轮也直接失效。
+			bool VerticalScrollVisibleForTest() const {
+				std::shared_lock lk(textMutex_);
+				return hasVerticalScroll_;
+			}
+			float VerticalScrollMaxOffsetForTest() const {
+				std::shared_lock lk(textMutex_);
+				return ComputeVisualState().maxScrollY;
+			}
 			bool CaretVisibleInViewport() const {
 				std::shared_lock lk(textMutex_);
 				if (!focused_ || !multiline_) {
@@ -170,6 +181,8 @@ namespace fusion::ui {
 					<< " track=" << track.left << "," << track.top << "," << track.right << "," << track.bottom
 					<< " thumb=" << thumb.left << "," << thumb.top << "," << thumb.right << "," << thumb.bottom
 					<< " layoutH=" << visual.metrics.height
+					<< " lines=" << visual.metrics.lineCount
+					<< " winChars=" << visual.renderText.size()
 					<< " viewH=" << (visual.content.bottom - visual.content.top)
 					<< " caretLocal=" << caretLocal
 					<< " caretY=" << caretY
@@ -825,13 +838,17 @@ namespace fusion::ui {
 				}
 				auto visual = ComputeVisualState();
 				const float viewportPx = (std::max)(1.0f, visual.box.bottom - visual.box.top);
-				const float visibleChars = (std::max)(1.0f, VisibleCharsFor(viewportPx));
 				const float lineHeight = (std::max)(1.0f, EstimateLineHeight());
 				const size_t total = text_.size();
-				// 与滚动条拖动同一套模型：锚点最多到「总字数 - 一屏字数」，再往后视图不动。
+				// 与滚动条拖动/量程同一套量纲：像素 <-> 字符用实测密度换算。
+				const float charsPerPx = (measuredPxPerChar_ > 0.0001f)
+					? (1.0f / measuredPxPerChar_)
+					: (VisibleCharsFor(viewportPx) / viewportPx);
+				const float visibleChars = (std::max)(1.0f, viewportPx * charsPerPx);
+				// 锚点最多到「总字数 - 一屏字数」，再往后视图不动。
 				const size_t visibleCount = static_cast<size_t>(visibleChars);
 				const size_t maxAnchor = (total > visibleCount) ? (total - visibleCount) : 0;
-				const float charsPerLine = (std::max)(1.0f, visibleChars * lineHeight / viewportPx);
+				const float charsPerLine = (std::max)(1.0f, lineHeight * charsPerPx);
 				const float current = static_cast<float>(scrollAnchor_);
 				const float target = (std::clamp)(current + charsPerLine * lines, 0.0f,
 					static_cast<float>(maxAnchor));
@@ -1507,25 +1524,48 @@ namespace fusion::ui {
 
 				if (multiline_) {
 					const float viewH = state.content.bottom - state.content.top;
-					// 滚动条是否存在只看「全文比视口长多少」，不看当前分片是否溢出：
-					// 分片大小随滚动锚点变化，用分片判断会让滚动条、滚轮、拖拽在
-					// 文档某些位置突然失效（表现为滚动卡住、拖不动）。
-					const bool needsScroll = static_cast<float>(text_.size()) > VisibleCharsFor(viewH) + 1.0f;
-					state.maxScrollY = needsScroll ? 1.0f : 0.0f;
-
-					if (needsScroll != hasVerticalScroll_) {
+					// 滚动条存不存在、量程多大，按**实测像素高度**判断，不按字符数。
+					//
+					// 老实现是 text_.size() > VisibleCharsFor(viewH)，而 VisibleCharsFor
+					// 假设「每行固定 EstimateCharsPerLine() 个字符」。逐行敲 Enter 时
+					// 字符数只有几十、行数已经十几行（实测 layoutH 280 > viewH 88），
+					// 估算却认为"一屏放得下 200 字"，于是滚动条不出现，而
+					// OnMouseWheel 开头就是 if (!showVerticalScroll) return false——
+					// 滚轮也被一起拒掉。粘贴大段文本时字符数远超估算值，所以能出现。
+					//
+					// 现在用当前分片**实测**的「像素/字符」密度外推全文高度：
+					// 分片覆盖全文时它就是精确高度；被切片时是同一密度下的线性外推，
+					// 仍随锚点连续变化，不会在文档某处把滚动条判没（老注释的担心）。
+					float contentHeight = state.metrics.height;
+					float density = 0.0f;
+					bool needsScroll = false;
+					for (int pass = 0; pass < 2; ++pass) {
+						const float sliceChars = static_cast<float>((std::max)(size_t(1), state.renderText.size()));
+						density = (state.metrics.height > 0.0f) ? (state.metrics.height / sliceChars) : 0.0f;
+						contentHeight = (density > 0.0f)
+							? (density * static_cast<float>(text_.size()))
+							: state.metrics.height;
+						needsScroll = contentHeight > viewH + 0.5f;
+						if (needsScroll == hasVerticalScroll_) {
+							break;
+						}
+						// 滚动条出现/消失会改变内容宽度（让出 gutter），行数随之变化，
+						// 所以要按新宽度重排一次再定高度（与单行分支同一套路）。
 						hasVerticalScroll_ = needsScroll;
 						state.content = InflateRect(state.box, 12.0f);
 						if (hasVerticalScroll_) state.content.right -= kScrollGutter;
 						state.layout = CreateLayout(state.renderText, state.content);
 						state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
 					}
+					measuredPxPerChar_ = density;
+					state.maxScrollY = needsScroll ? (std::max)(0.0f, contentHeight - viewH) : 0.0f;
 
 					state.showVerticalScroll = hasVerticalScroll_;
 					UpdateVerticalOverflowCue(state.showVerticalScroll, state.maxScrollY);
 					state.renderVerticalScroll = state.showVerticalScroll || VerticalOverflowHintActive() || state.verticalOpacity > 0.01f;
 					if (state.renderVerticalScroll) {
-						state.verticalScroll = MakeVerticalScrollState(state.box, (std::max)(1.0f, state.maxScrollY), state.content.bottom - state.content.top);
+						state.verticalScroll = MakeVerticalScrollState(state.box, state.maxScrollY,
+							static_cast<float>(scrollAnchor_) * measuredPxPerChar_);
 						lastVerticalScrollTrack_ = state.verticalScroll.TrackBounds();
 					}
 				}
@@ -2150,28 +2190,27 @@ namespace fusion::ui {
 			size_t AnchorForScrollOffset(float offsetPx, float viewportPx) const {
 				const size_t total = text_.size();
 				if (total == 0) return 0;
+				// 与 MakeVerticalScrollState 同一量纲：锚点偏移 = 锚点之前文字的像素高度。
+				if (measuredPxPerChar_ > 0.0001f) {
+					const float anchor = offsetPx / measuredPxPerChar_;
+					const float clamped = (std::clamp)(anchor, 0.0f, static_cast<float>(total - 1));
+					return static_cast<size_t>(clamped);
+				}
+				// 还没排过版（首帧/不可见）：退回旧的字符估算，避免除零。
 				const float visibleChars = VisibleCharsFor(viewportPx);
 				const float anchor = offsetPx * visibleChars / (std::max)(1.0f, viewportPx);
 				const float clamped = (std::clamp)(anchor, 0.0f, static_cast<float>(total - 1));
 				return static_cast<size_t>(clamped);
 			}
 
-			ScrollbarState MakeVerticalScrollState(const D2D1_RECT_F& box, float maxScrollY, float) const {
+			// 多行与单行统一用「像素」量纲：contentExtent = 视口高 + 可滚距离。
+			// 多行的 maxScrollY 现在也是真实像素（全文高度 - 视口高度），offsetPx 是
+			// 锚点之前的文字高度，两者同源，滑块长度/位置才和滚轮、拖拽对得上。
+			ScrollbarState MakeVerticalScrollState(const D2D1_RECT_F& box, float maxScrollY, float offsetPx) const {
 				ScrollbarState state{ ScrollOrientation::Vertical };
 				state.viewport = box;
-				if (multiline_) {
-					const float viewportPx = (std::max)(1.0f, box.bottom - box.top);
-					const float visibleChars = VisibleCharsFor(viewportPx);
-					const float totalChars = static_cast<float>((std::max)(text_.size(), size_t(1)));
-					state.contentExtent = viewportPx * (totalChars / visibleChars);
-					const float maxOffset = (std::max)(0.0f, state.contentExtent - viewportPx);
-					const float anchorOffset = viewportPx * (static_cast<float>(scrollAnchor_) / visibleChars);
-					state.offset = (std::max)(0.0f, (std::min)(maxOffset, anchorOffset));
-				}
-				else {
-					state.contentExtent = (box.bottom - box.top) + (std::max)(0.0f, maxScrollY);
-					state.offset = scrollY_;
-				}
+				state.contentExtent = (box.bottom - box.top) + (std::max)(0.0f, maxScrollY);
+				state.offset = offsetPx;
 				state.inset = 12.0f;
 				state.edgePadding = 2.0f;
 				state.hovered = verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical;
@@ -2572,6 +2611,9 @@ namespace fusion::ui {
 			mutable float verticalHintMaxScroll_ = 0.0f;
 			mutable bool hasVerticalScroll_ = false;
 			mutable bool hasHorizontalScroll_ = false;
+			// 当前分片实测的「像素/字符」密度（ComputeVisualState 每帧写入）：
+			// 多行滚动条的显隐、量程、拖拽/逐行滚动换算都靠它，不再假设每行固定字数。
+			mutable float measuredPxPerChar_ = 0.0f;
 			mutable D2D1_RECT_F lastVerticalScrollTrack_{ D2D1::RectF() };
 			mutable D2D1_RECT_F lastHorizontalScrollTrack_{ D2D1::RectF() };
 			bool ensureCaretVisible_ = true;

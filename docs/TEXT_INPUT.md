@@ -415,3 +415,84 @@ scrollY + caretY`）：
   "光标还在可视带里"——后者正是 bug 的产物。
 - `artifacts/selftest/tests/NativeUi.Tests.ps1` 里拖滚动条那项的判据已从
   `caretInside` 改成 `caretStay=前->后`，否则它会把"光标跟着滚动条走"当成正确行为。
+
+## 12. 逐行输入顶出视口却没有滚动条：显隐/量程不能按字符数估算
+
+**症状**：多行输入框里一行一行敲（或一行一行粘）出新行，内容早就溢出——实测
+`layoutH=280.67px` 对 `viewH=88px`——右侧却不出现滚动条；滚轮同样没反应。反过来，
+一次性粘贴 6000 字却能看到滚动条。用户报的就是这个"打字不给条、粘贴给条"。
+
+**根因**：滚动条**存不存在、量程多大**用的是字符数模型：
+
+```cpp
+const bool needsScroll = static_cast<float>(text_.size()) > VisibleCharsFor(viewH) + 1.0f;
+state.maxScrollY = needsScroll ? 1.0f : 0.0f;   // 只是个标志位，不是像素距离
+```
+
+`VisibleCharsFor(viewH)` = `viewH / EstimateLineHeight() * EstimateCharsPerLine()`，即
+**假设每行固定 `EstimateCharsPerLine()` 个字符**。逐行输入的空行文本字符数极少
+（14 行只有 127 字），估算却认为"一屏放得下 ≈200 字"，于是 `needsScroll=false`。
+雪上加霜的是 `OnMouseWheel` 的第一句就是 `if (!visual.showVerticalScroll) return false;`，
+滚动条没了，滚轮跟着一起失效——用户看到的是"既没有条、也滚不动"。
+
+同一个字符数模型还决定滑块的**长度与位置**（`contentExtent = 视口 × 总字数/一屏字数`、
+`offset = 视口 × 锚点/一屏字数`）和拖拽映射（`AnchorForScrollOffset` 是它的反函数）。
+所以只把 `needsScroll` 改对，滑块会变准吗？不会——滑块会把 127 字的文档算成"一屏多一点点"，
+拇指几乎占满整条轨道，拖到底还差一大截。必须四处一起换量纲。
+
+**改法**（`include/ui/components/text_input.hpp`）：
+
+1. `ComputeVisualState` 多行分支改用**当前分片实测的像素密度**外推全文高度：
+
+   ```cpp
+   const float sliceChars = static_cast<float>((std::max)(size_t(1), state.renderText.size()));
+   density = (state.metrics.height > 0.0f) ? (state.metrics.height / sliceChars) : 0.0f;
+   contentHeight = density * static_cast<float>(text_.size());
+   needsScroll = contentHeight > viewH + 0.5f;
+   measuredPxPerChar_ = density;                       // 后面三处复用
+   state.maxScrollY = needsScroll ? (std::max)(0.0f, contentHeight - viewH) : 0.0f;
+   ```
+
+   分片覆盖全文时它就是精确高度；被切片时是同一密度下的线性外推，仍随锚点连续变化，
+   所以第 11 节之前的担心（"分片判断会让滚动条、滚轮在文档某些位置突然失效"）不会回来。
+   滚动条出现/消失会缩窄内容宽度、改变行数，因此仍保留"发现状态翻转就按新宽度重排一次"的两遍循环。
+
+2. `MakeVerticalScrollState(box, maxScrollY, offsetPx)` 与单行统一成像素量纲：
+   `contentExtent = 视口高 + maxScrollY`、`offset = 锚点字符数 × measuredPxPerChar_`。
+3. `AnchorForScrollOffset` 反解：`anchor = offsetPx / measuredPxPerChar_`（密度为 0 时退回旧估算，避免除零）。
+4. `ScrollByLines` 换成 `charsPerPx = 1 / measuredPxPerChar_`，一屏字数与每行字数都从像素推。
+
+**证据**（`FUSION_UI_TEST_DUMP` 探针；逐行输入用真实 Ctrl+V 一次一行，14 行）：
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| 14 行输入后 `layoutH / viewH` | 280.67 / 88 | 280.67 / 88 |
+| `showV` / `maxScrollY` | **0 / 0** | **1 / 192.67** |
+| 滚动条 track / thumb | `-10,10,-2,-10`（隐藏） | `1074,260,1082,348` / `1074,292.6,1082,324.9` |
+| 滚轮往上 2 格后 `anchor` | 118（不动，被 `return false` 拒掉） | 102 → 51（`scrollY` 115.57） |
+| 粘贴 6011 字 `showV` / `maxScrollY` | 1 / 1（只是个标志位） | 1 / 5649.49（真像素） |
+
+- 截图对照：`artifacts/frames_scrollbar/ab_typed_scrollbar.png`（上：修复前，同样 14 行、
+  右侧空无一物；下：修复后，滚动条出现，视图停在 caret 所在行）。
+  单帧原图 `buggy2_A2_typed_14_lines.png` / `fixed4_A2_typed_14_lines.png`。
+- 自检断言（Release 与 Debug 都过）：
+
+  ```
+  gallery: typed overflow scrollbar chars=60 visible=true maxOffset=423.8 ok=true
+  ```
+
+  它造 30 行、每行一个汉字的文本（**字符数只有 60**，老的"每行固定字数"估算必然判放得下），
+  断言 `VerticalScrollVisibleForTest()` 为真且 `VerticalScrollMaxOffsetForTest() > 0`。
+  失败进 `failures` → `FAIL reason=typed-overflow-no-scrollbar`。
+- R15 数字（同一轮自检）：Release `peakMs=1.86 wallPeakMs=2.06 over=0`，
+  Debug `peakMs=2.20 wallPeakMs=2.16 over=0`，`failures=0`。
+
+**取证时的两个坑（写脚本的同学别再踩）**：
+
+1. `PrintWindow(hwnd, hdc, 2)` 抓 DComp 换链窗口会拿到**重定向表面**，实测比当前帧晚十几帧，
+   截出来的图会"穿越"到几秒前；改用屏幕抓取（`ImageGrab.grab(bbox=窗口矩形)`，
+   进程先 `SetProcessDpiAwareness(2)`）。
+2. 用 `PostMessage(WM_CHAR)` 洪泛模拟打字时，窗口画面会落后十几帧不再更新（消息灌满了输入队列），
+   截图看起来像"只打到第 4 行"。模拟"逐行输入"要么走真实消息队列（`keybd_event` + `Ctrl+V`），
+   要么就别用截图做判据。另外 `keybd_event` 敲字母后用 `Enter` 会被输入法当合成提交吃掉，
+   新行根本进不去——别拿它证明"输入无响应"。

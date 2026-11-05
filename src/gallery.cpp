@@ -1289,6 +1289,25 @@ int main() {
 										log("gallery: selftest FAIL reason=wheel-moved-caret before={} after={} painted={}\n",
 												caretBefore, caretAfter, painted);
 								}
+								// 逐行输入顶出视口必须有滚动条（回归现场：字符数少、行数多的文本
+								// 被 VisibleCharsFor 的「每行固定字数」估算判成放得下，滚动条不出现，
+								// OnMouseWheel 开头 if (!showVerticalScroll) return false 连滚轮一起拒掉）。
+								std::wstring sparse;
+								for (int line = 0; line < 30; ++line) {
+										sparse += L"行\n";
+								}
+								multiInput->SetTextForTest(sparse);
+								Sleep(400);
+								const bool barShown = multiInput->VerticalScrollVisibleForTest();
+								const float barRange = multiInput->VerticalScrollMaxOffsetForTest();
+								const bool barOk = barShown && barRange > 0.0f;
+								log("gallery: typed overflow scrollbar chars={} visible={} maxOffset={:.1f} ok={}\n",
+										sparse.size(), barShown, barRange, barOk);
+								if (!barOk) {
+										++g_selftest.failures;
+										log("gallery: selftest FAIL reason=typed-overflow-no-scrollbar chars={} visible={} maxOffset={:.1f}\n",
+												sparse.size(), barShown, barRange);
+								}
 								// 复原：清空文本，免得后面的切页/滚动相位被这段长文本干扰。
 								multiInput->SetTextForTest(L"");
 						}

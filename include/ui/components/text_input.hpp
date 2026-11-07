@@ -2549,6 +2549,7 @@ namespace fusion::ui {
 
 			// 差分撤销：只记 (起点, 被删内容, 插入内容)，不存全文快照。
 			// 117 万字符的文档里，全文快照每按一个键就是 2MB 以上。
+		public:
 			struct EditRecord {
 				size_t start = 0;
 				std::wstring removed;

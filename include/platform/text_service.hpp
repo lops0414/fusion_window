@@ -55,6 +55,56 @@ namespace fusion::platform::detail {
 		bool composing = false;
 	};
 
+	// 3b：撤销栈搬进 store（TSF 线程独占）。记录类型沿用 TextInput::EditRecord，
+	// 语义不动（起点 / 被删 / 插入 / 光标），只把"谁持有"从控件换成 store。
+	class TextUndoStack final {
+	public:
+		using Record = fusion::ui::detail::TextInput::EditRecord;
+
+		void PushUndo(Record record) {
+			undo_.push_back(std::move(record));
+			Trim(undo_);
+			redo_.clear();
+		}
+		void PushRedo(Record record) {
+			redo_.push_back(std::move(record));
+			Trim(redo_);
+		}
+		[[nodiscard]] bool TakeUndo(Record& out) {
+			if (undo_.empty()) {
+				return false;
+			}
+			out = std::move(undo_.back());
+			undo_.pop_back();
+			return true;
+		}
+		[[nodiscard]] bool TakeRedo(Record& out) {
+			if (redo_.empty()) {
+				return false;
+			}
+			out = std::move(redo_.back());
+			redo_.pop_back();
+			return true;
+		}
+		void Clear() {
+			undo_.clear();
+			redo_.clear();
+		}
+		void ClearRedo() { redo_.clear(); }
+		[[nodiscard]] size_t UndoDepth() const { return undo_.size(); }
+		[[nodiscard]] size_t RedoDepth() const { return redo_.size(); }
+
+	private:
+		static constexpr size_t kLimit = 200;
+		static void Trim(std::vector<Record>& stack) {
+			if (stack.size() > kLimit) {
+				stack.erase(stack.begin(), stack.begin() + static_cast<std::ptrdiff_t>(stack.size() - kLimit));
+			}
+		}
+		std::vector<Record> undo_;
+		std::vector<Record> redo_;
+	};
+
 	class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
 	public:
 		// COM 对象：引用计数 + 指向输入框的裸指针 + sink 所有权。
@@ -289,6 +339,7 @@ namespace fusion::platform::detail {
 		size_t storeAnchor_ = 0;
 		size_t storeCaret_ = 0;
 		uint64_t storeRevision_ = 0;
+		TextUndoStack undoStack_;
 		// 最近一次发布的不可变快照（TSF 线程写，渲染线程读）。
 		std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
 		uint64_t publishedRevision_ = 0;

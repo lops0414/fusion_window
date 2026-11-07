@@ -305,6 +305,9 @@ namespace fusion::ui {
 				if (row && *row < items_.size()) {
 					AnimateSlot(RowHoverKey(*row), 1.0f, 0.16, 0.3, 0.3);
 				}
+				// 槽动画只改插值、不标脏；若本控件被录进静态段，旧行的悬停底色会
+				// 一直留在段里（滑过几行就留下几块残影）。补一次标脏，让包含它的段重录。
+				MarkCacheDirty();
 			}
 
 			void SelectIndex(size_t index) {
@@ -326,6 +329,8 @@ namespace fusion::ui {
 						AnimateSlot(RowSelectedKey(previousSelectedIndex), 0.0f, 0.16, 0.3, 0.3);
 					}
 					AnimateSlot(RowSelectedKey(selectedIndex_), 1.0f, 0.16, 0.3, 0.3);
+					// 槽动画不标脏 → 旧行选中底色会留在静态段里（切几次页叠出好几块）。
+					MarkCacheDirty();
 					return;
 				}
 				if (previousTopIndex != topIndex_) {

@@ -67,6 +67,53 @@ namespace fusion::ui {
 			// 不用"投递消息再解绑"——那一定晚于析构，TSF 线程会悬垂访问（切页必踩）。
 			using DetachSink = std::function<void()>;
 
+			// 第 2 步：平台层把"最新文档快照"拉给控件（TSF 线程发布、渲染线程消费）。
+			struct SnapshotView {
+				std::wstring text;
+				size_t anchor = 0;
+				size_t caret = 0;
+				uint64_t revision = 0;
+				bool composing = false;
+			};
+			using SnapshotPullSink = std::function<bool(SnapshotView&)>;
+
+			void SetSnapshotPullSink(SnapshotPullSink sink) { snapshotPullSink_ = std::move(sink); }
+
+			// 用快照覆盖显示副本。三条护栏缺一不可：
+			//   1) revision 必须更新（单调，防旧快照回滚）；
+			//   2) 队列里还有没上报的宿主编辑时不动（否则会把用户刚敲的字冲掉）；
+			//   3) 合成期间不动（文本归输入法）。
+			void ApplyDocumentSnapshot() {
+				if (!snapshotPullSink_) {
+					return;
+				}
+				SnapshotView view{};
+				if (!snapshotPullSink_(view)) {
+					return;
+				}
+				std::unique_lock lk(textMutex_);
+				if (view.revision <= appliedSnapshotRevision_) {
+					return;
+				}
+				if (!pendingHostEdits_.empty() || view.composing || compositionUndo_.tsfComposing) {
+					return;
+				}
+				appliedSnapshotRevision_ = view.revision;
+				if (view.text == text_) {
+					selectionAnchor_ = view.anchor;
+					caret_ = view.caret;
+					return;
+				}
+				text_.assign(view.text.begin(), view.text.end());
+				selectionAnchor_ = view.anchor;
+				caret_ = view.caret;
+				++textVersion_;
+				MarkSelectionMetricsDirty();
+				InvalidateTextLayoutState();
+				MarkContentChanged();
+				ensureCaretVisible_ = true;
+			}
+
 			TextInput() = default;
 			~TextInput() {
 				if (detachSink_) {
@@ -2777,6 +2824,8 @@ namespace fusion::ui {
 			uint64_t keyDownCount_ = 0;
 			HostEditSink hostEditSink_;
 			DetachSink detachSink_;
+			SnapshotPullSink snapshotPullSink_;
+			uint64_t appliedSnapshotRevision_ = 0;
 			fusion::ui::SharedTextStoreChange pendingHostChange_{};
 			int pendingHostChangeCount_ = 0;
 

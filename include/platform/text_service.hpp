@@ -421,6 +421,19 @@ namespace fusion::platform::detail {
 			ti->SetTsfTextStoreActive(true);
 			ti->SetHostEditSink([this] { RequestHostEditSession(); });
 			ti->SetDetachSink([this, ti] { DetachInput(ti); });
+			// 第 2 步消费端：控件从已发布快照拉数据（渲染线程调用，只读原子 shared_ptr）。
+			ti->SetSnapshotPullSink([this](ui_detail::TextInput::SnapshotView& out) {
+				auto snapshot = published_.load(std::memory_order_acquire);
+				if (!snapshot) {
+					return false;
+				}
+				out.text = snapshot->text;
+				out.anchor = snapshot->anchor;
+				out.caret = snapshot->caret;
+				out.revision = snapshot->revision;
+				out.composing = snapshot->composing;
+				return true;
+			});
 			// 注意：不能把 lastSyncedLength_ 归零。TSF 的文档是**每个 context 一份**，
 			// 它记着旧框的长度；归零后报 0..0..newLen 等于告诉它"文档原本是空的"，
 			// 它会以为旧内容还在，之后所有 acpOldEnd 都对不上。保留旧长度，

@@ -67,18 +67,6 @@ namespace fusion::ui {
 			// 不用"投递消息再解绑"——那一定晚于析构，TSF 线程会悬垂访问（切页必踩）。
 			using DetachSink = std::function<void()>;
 
-			// 第 2 步：平台层把"最新文档快照"拉给控件（TSF 线程发布、渲染线程消费）。
-			struct SnapshotView {
-				std::wstring text;
-				size_t anchor = 0;
-				size_t caret = 0;
-				uint64_t revision = 0;
-				bool composing = false;
-			};
-			using SnapshotPullSink = std::function<bool(SnapshotView&)>;
-
-			void SetSnapshotPullSink(SnapshotPullSink sink) { snapshotPullSink_ = std::move(sink); }
-
 			// 3a：撤销栈只允许 TSF 线程改。ui 层不依赖 platform，所以由平台在绑定时注入
 			// "当前线程是不是 TSF 线程"的谓词；未注入时跳过（纯本地控件没有 TSF）。
 			using ThreadGuard = std::function<bool()>;
@@ -182,41 +170,6 @@ namespace fusion::ui {
 						"渲染线程直接改会让撤销记录与文档错位（where 见调用点）");
 				}
 				(void)where;
-			}
-
-			// 用快照覆盖显示副本。三条护栏缺一不可：
-			//   1) revision 必须更新（单调，防旧快照回滚）；
-			//   2) 队列里还有没上报的宿主编辑时不动（否则会把用户刚敲的字冲掉）；
-			//   3) 合成期间不动（文本归输入法）。
-			void ApplyDocumentSnapshot() {
-				if (!snapshotPullSink_) {
-					return;
-				}
-				SnapshotView view{};
-				if (!snapshotPullSink_(view)) {
-					return;
-				}
-				std::unique_lock lk(textMutex_);
-				if (view.revision <= appliedSnapshotRevision_) {
-					return;
-				}
-				if (!pendingHostEdits_.empty() || view.composing || compState().tsfComposing) {
-					return;
-				}
-				appliedSnapshotRevision_ = view.revision;
-				if (view.text == text_) {
-					selectionAnchor_ = view.anchor;
-					caret_ = view.caret;
-					return;
-				}
-				text_.assign(view.text.begin(), view.text.end());
-				selectionAnchor_ = view.anchor;
-				caret_ = view.caret;
-				++textVersion_;
-				MarkSelectionMetricsDirty();
-				InvalidateTextLayoutState();
-				MarkContentChanged();
-				ensureCaretVisible_ = true;
 			}
 
 			TextInput() = default;
@@ -781,9 +734,6 @@ namespace fusion::ui {
 				InvalidateTextLayoutState();
 				MarkContentChanged();
 				ResetCaretBlink();
-				// 放开文本锁之后消费最新快照（ApplyDocumentSnapshot 自己要拿 unique_lock）。
-				textLk.unlock();
-				ApplyDocumentSnapshot();
 			}
 
 			// 宿主注入插入符接收方：注入后不再写进程级全局，避免多窗口互相覆盖。
@@ -2920,7 +2870,6 @@ namespace fusion::ui {
 			uint64_t keyDownCount_ = 0;
 			HostEditSink hostEditSink_;
 			DetachSink detachSink_;
-			SnapshotPullSink snapshotPullSink_;
 			ThreadGuard undoThreadGuard_;
 			// 3c：合成合并记录的唯一实例由 store 持有（TSF 线程），控件只是借用；
 			// 没有 TSF 的纯本地控件回落到本地实例。
@@ -2937,7 +2886,6 @@ namespace fusion::ui {
 			ClearSink clearRedoSink_;
 			DepthSink undoDepthSink_;
 			DepthSink redoDepthSink_;
-			uint64_t appliedSnapshotRevision_ = 0;
 			fusion::ui::SharedTextStoreChange pendingHostChange_{};
 			int pendingHostChangeCount_ = 0;
 

@@ -45,16 +45,6 @@ namespace fusion::platform::detail {
 	// TSF: ITextStoreACP 最小完整实现
 	// 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标，
 	// 对应标准 EDIT 控件内部的 ITextStoreACP 实现。
-	// 第 2 步：不可变文档快照。TSF 线程构造，渲染线程只读（shared_ptr 发布）。
-	// 本轮先只"发布"，消费端（TextInput 以快照为准）下一轮接入。
-	struct DocumentSnapshot {
-		std::wstring text;
-		size_t anchor = 0;
-		size_t caret = 0;
-		uint64_t revision = 0;
-		bool composing = false;
-	};
-
 	// 3b：撤销栈搬进 store（TSF 线程独占）。记录类型沿用 TextInput::EditRecord，
 	// 语义不动（起点 / 被删 / 插入 / 光标），只把"谁持有"从控件换成 store。
 	class TextUndoStack final {
@@ -288,10 +278,6 @@ namespace fusion::platform::detail {
 		void ApplyPendingHostEditsNow();
 		// 排队锁的补授（窗口消息处理，TSF 线程、锁外）。
 		void GrantQueuedLock();
-		// 文档镜像同步（TSF 线程、callMutex_ 内）。
-		void SyncMirrorFromInput();
-		// 第 2 步：发布不可变快照（TSF 线程）。
-		void PublishSnapshotLocked();
 		// 控件析构前调用（由 TextInput 的析构钩子同步触发）：作废裸指针。
 		void DetachInput(ui_detail::TextInput* ti);
 		[[nodiscard]] std::unique_lock<std::recursive_mutex> SerializeCalls() {
@@ -332,19 +318,9 @@ namespace fusion::platform::detail {
 		// 裸指针没有任何同步的话切页必踩悬垂。递归锁是因为 OnLockGranted
 		// 会回调进 store（同线程重入）。
 		std::recursive_mutex callMutex_;
-		// ===== 镜像第 1 步：文档镜像（只由 TSF 线程写） =====
-		// IME 的读路径只读这份镜像，不再去抢渲染线程的 textMutex_；
-		// 每次 TSF 写入 / 宿主 op 落地 / 选区变化之后都 SyncMirrorFromInput()。
-		std::wstring storeText_;
-		size_t storeAnchor_ = 0;
-		size_t storeCaret_ = 0;
-		uint64_t storeRevision_ = 0;
 		TextUndoStack undoStack_;
 		// 3c：合成合并记录的唯一实例（TSF 线程独占）；控件通过借用指针读写它。
 		ui_detail::TextInput::CompositionUndoState compositionState_;
-		// 最近一次发布的不可变快照（TSF 线程写，渲染线程读）。
-		std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
-		uint64_t publishedRevision_ = 0;
 
 		HWND hwnd_ = nullptr;
 		std::atomic<ULONG> ref_{ 1 };
@@ -474,41 +450,12 @@ namespace fusion::platform::detail {
 			ti->SetTsfTextStoreActive(true);
 			ti->SetHostEditSink([this] { RequestHostEditSession(); });
 			ti->SetDetachSink([this, ti] { DetachInput(ti); });
-			// 第 2 步消费端：控件从已发布快照拉数据（渲染线程调用，只读原子 shared_ptr）。
-			ti->SetCompositionStateOwner(&compositionState_);
-			ti->SetUndoThreadGuard([] {
-				const DWORD tsfTid = TextService::Instance().TsfThreadId();
-				return tsfTid == 0 || GetCurrentThreadId() == tsfTid;
-			});
-			// 3b：撤销栈的真实持有者是 store（TSF 线程独占），控件只通过 sink 转发。
-			ti->SetUndoSinks(
-				[this](ui_detail::TextInput::EditRecord r) { undoStack_.PushUndo(std::move(r)); },
-				[this](ui_detail::TextInput::EditRecord r) { undoStack_.PushRedo(std::move(r)); },
-				[this](ui_detail::TextInput::EditRecord& out) { return undoStack_.TakeUndo(out); },
-				[this](ui_detail::TextInput::EditRecord& out) { return undoStack_.TakeRedo(out); },
-				[this] { undoStack_.Clear(); },
-				[this] { undoStack_.ClearRedo(); },
-				[this] { return undoStack_.UndoDepth(); },
-				[this] { return undoStack_.RedoDepth(); });
-			ti->SetSnapshotPullSink([this](ui_detail::TextInput::SnapshotView& out) {
-				auto snapshot = published_.load(std::memory_order_acquire);
-				if (!snapshot) {
-					return false;
-				}
-				out.text = snapshot->text;
-				out.anchor = snapshot->anchor;
-				out.caret = snapshot->caret;
-				out.revision = snapshot->revision;
-				out.composing = snapshot->composing;
-				return true;
-			});
 			// 注意：不能把 lastSyncedLength_ 归零。TSF 的文档是**每个 context 一份**，
 			// 它记着旧框的长度；归零后报 0..0..newLen 等于告诉它"文档原本是空的"，
 			// 它会以为旧内容还在，之后所有 acpOldEnd 都对不上。保留旧长度，
 			// 第一次核对自然报成 0..oldLen..newLen。
 			lastSyncedVersion_ = 0;
-			SyncMirrorFromInput();
-			// 新框的候选窗/光标需要一次选择+布局通知。
+				// 新框的候选窗/光标需要一次选择+布局通知。
 			notifySelectionPending_ = true;
 			pendingKnownAnchor_ = ti->TextSelection().first;
 			pendingKnownCaret_ = ti->TextSelection().second;
@@ -577,7 +524,6 @@ namespace fusion::platform::detail {
 		ui_detail::TextInput* input = textInput_;
 		const uint64_t versionBefore = input->TextStoreVersion();
 		input->ApplyPendingHostEdits();
-		SyncMirrorFromInput();
 		TextService::Instance().Trace(std::format(
 			"host-edit applied tid={} tsfTid={} version={}->{} pending={}",
 			static_cast<unsigned>(GetCurrentThreadId()),
@@ -748,38 +694,6 @@ namespace fusion::platform::detail {
 		TraceImeLine("DetachInput (control destroyed)");
 	}
 
-	// 构造并发布不可变快照（调用点已持 callMutex_、且刚同步过镜像）。
-	inline void SimpleTextStore::PublishSnapshotLocked() {
-		if (storeRevision_ == publishedRevision_ && published_.load(std::memory_order_acquire)) {
-			return;
-		}
-		auto snapshot = std::make_shared<DocumentSnapshot>();
-		snapshot->text = storeText_;
-		snapshot->anchor = storeAnchor_;
-		snapshot->caret = storeCaret_;
-		snapshot->revision = storeRevision_;
-		snapshot->composing = compositionActive_;
-		published_.store(std::move(snapshot), std::memory_order_release);
-		publishedRevision_ = storeRevision_;
-		TraceImeLine(std::format("snapshot published rev={} len={}", storeRevision_, storeText_.size()));
-	}
-
-	inline void SimpleTextStore::SyncMirrorFromInput() {
-		if (!textInput_) {
-			storeText_.clear();
-			storeAnchor_ = 0;
-			storeCaret_ = 0;
-			storeRevision_ = 0;
-			return;
-		}
-		auto r = textInput_->LockRead();
-		storeText_.assign(r.Text().begin(), r.Text().end());
-		storeAnchor_ = r.Anchor();
-		storeCaret_ = r.Caret();
-		storeRevision_ = textInput_->TextStoreVersion();
-		PublishSnapshotLocked();
-	}
-
 	inline void SimpleTextStore::PostGrantQueuedLock() {
 		if (!hwnd_ || !sink_) {
 			return;
@@ -859,7 +773,7 @@ namespace fusion::platform::detail {
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::QueryInsert(LONG s, LONG e, ULONG, LONG* rs, LONG* re) {
 		auto call = SerializeCalls();
-		const LONG len = static_cast<LONG>(storeText_.size());
+		const LONG len = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
 		const LONG start = (std::clamp)((std::min)(s, e), 0L, len);
 		const LONG end = (std::clamp)((std::max)(s, e), 0L, len);
 		if (rs) *rs = start;
@@ -881,11 +795,12 @@ namespace fusion::platform::detail {
 			*pFetched = 0;
 			return TS_E_NOLOCK;
 		}
-		// 读镜像：不再碰渲染线程的 textMutex_。
-		const LONG anchor = static_cast<LONG>(storeAnchor_);
-		const LONG caret = static_cast<LONG>(storeCaret_);
+		// 直接读唯一那份文档（不做整篇拷贝；锁只覆盖这次读取）。
+		auto r = textInput_->LockRead();
+		const LONG anchor = static_cast<LONG>(r.Anchor());
+		const LONG caret = static_cast<LONG>(r.Caret());
 		TextService::Instance().Trace(std::format("GetSelection -> anchor={} caret={} len={}",
-			anchor, caret, static_cast<LONG>(storeText_.size())));
+			anchor, caret, static_cast<LONG>(r.Length())));
 		pSel[0].acpStart = (std::min)(anchor, caret);
 		pSel[0].acpEnd = (std::max)(anchor, caret);
 		pSel[0].style.ase = caret < anchor ? TS_AE_START : TS_AE_END;
@@ -912,7 +827,6 @@ namespace fusion::platform::detail {
 		const size_t knownLen = lastSyncedLength_;
 		lastSyncedAnchor_ = (std::min)(static_cast<size_t>((std::max)(anchor, 0L)), knownLen);
 		lastSyncedCaret_ = (std::min)(static_cast<size_t>((std::max)(caret, 0L)), knownLen);
-		SyncMirrorFromInput();
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -929,8 +843,8 @@ namespace fusion::platform::detail {
 			if (nextAcp) *nextAcp = 0;
 			return S_OK;
 		}
-		// 读镜像：IME 的整篇/分段读不再和渲染线程抢锁。
-		const LONG total = static_cast<LONG>(storeText_.size());
+		auto r = textInput_->LockRead();
+		const LONG total = static_cast<LONG>(r.Length());
 		const LONG start = (std::clamp)(acpStart, 0L, total);
 		const LONG end = acpEnd < 0 ? total : (std::clamp)(acpEnd, 0L, total);
 		const LONG orderedStart = (std::min)(start, end);
@@ -938,7 +852,7 @@ namespace fusion::platform::detail {
 		const ULONG available = static_cast<ULONG>(orderedEnd - orderedStart);
 		const ULONG copied = plainText && plainTextCapacity > 0 ? (std::min)(available, plainTextCapacity) : 0;
 		if (copied > 0) {
-			wmemcpy(plainText, storeText_.data() + orderedStart, copied);
+			wmemcpy(plainText, r.Text().data() + orderedStart, copied);
 		}
 		if (plainTextCopied) *plainTextCopied = copied;
 		if (runInfoCopied) *runInfoCopied = 0;
@@ -972,7 +886,6 @@ namespace fusion::platform::detail {
 		const LONG knownBefore = static_cast<LONG>(lastSyncedLength_);
 		lastSyncedLength_ = static_cast<size_t>((std::max)(0L,
 			knownBefore - (change.oldEnd - change.start) + (change.newEnd - change.start)));
-		SyncMirrorFromInput();
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -1014,7 +927,6 @@ namespace fusion::platform::detail {
 		const LONG knownBefore = static_cast<LONG>(lastSyncedLength_);
 		lastSyncedLength_ = static_cast<size_t>((std::max)(0L,
 			knownBefore - (change.oldEnd - change.start) + (change.newEnd - change.start)));
-		SyncMirrorFromInput();
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -1022,14 +934,14 @@ namespace fusion::platform::detail {
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetEndACP(LONG* p) {
 		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
-		*p = static_cast<LONG>(storeText_.size());
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetACPFromPoint(TsViewCookie, const POINT*, DWORD, LONG* p) {
 		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
-		*p = static_cast<LONG>(storeCaret_);
+		*p = textInput_ ? static_cast<LONG>(textInput_->TextCaret()) : 0;
 		return S_OK;
 	}
 

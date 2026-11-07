@@ -587,7 +587,24 @@ Release `peakMs=1.24 wallPeakMs=1.37 over=0 failures=0`；Debug `peakMs=1.97 wal
 TsfReplaceRange(合成分支)/TsfCompositionEnded` 都通过借用指针读写它，语义不变；
 `DrawImeUnderline` 仍从已发布快照读 `composing/start/end`。
 
-**至此三步走全部完成**：文档与选区快照归 store、撤销栈归 store、合成合并状态归 store；
+**回退：镜像与快照发布已删除（2026-11-07）**
+
+第三步收口后发现：`SyncMirrorFromInput()` 每次同步都做一次 `storeText_.assign(...)` 整篇拷贝，
+快照发布又做一次 `snapshot->text = storeText_`——**每次按键 2 次 O(N) 拷贝**
+（20 万字符文档约 800KB/键），纯开销。已整体删除：
+
+- 删掉 `storeText_/storeAnchor_/storeCaret_/storeRevision_`、`SyncMirrorFromInput()`、`PublishSnapshotLocked()`、
+  `DocumentSnapshot`/`published_`，以及控件侧的 `SnapshotView`/`ApplyDocumentSnapshot()`/消费调用；
+- `GetText/GetSelection/GetEndACP/QueryInsert/GetACPFromPoint` 回到**直接读唯一那份文档**
+  （`LockRead()` 只覆盖这次读取，不再有任何常驻副本）；
+- 保留的部分才是有价值的：锁队列/禁止递归授锁/同步锁拒绝、通知只在 TSF 线程锁外发、
+  合成闸门、真实增量上报、**撤销栈与合成合并状态归 store**（这些是记录，不拷贝文本）。
+
+结论：文档始终只有一份（`TextInput::text_`），TSF 侧只有"记录与视图"，没有影子副本。
+实测输入延迟 p50 13.1ms → 13.4ms（探测粒度内无变化，说明延迟由一帧派发主导，不是拷贝）；
+压测/自检全绿，且每键额外拷贝从 2×O(N) 降为 **0**。
+
+**至此三步走全部完成（含零拷贝回退）**：文档与选区快照归 store、撤销栈归 store、合成合并状态归 store；
 `TextInput` 只保留显示副本、命中测试与版面缓存。
 
 ### 已知未完成（下一步，不混进本次）

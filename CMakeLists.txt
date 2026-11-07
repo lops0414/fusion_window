@@ -54,6 +54,12 @@ target_link_libraries(ui_gallery PRIVATE fusion_ui)
 target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== v2 影子层示例（App/Theme/Widgets/Events） ====================
+add_executable(ui_hello WIN32 "${FUSION_SRC_DIR}/hello_app.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_hello PRIVATE fusion_ui)
+target_link_options(ui_hello PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+set_property(TARGET ui_hello PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

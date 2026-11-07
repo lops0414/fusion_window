@@ -1,0 +1,38 @@
+﻿#include "ui/app.hpp"
+#include "ui/widgets.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <format>
+#include <string>
+#include <thread>
+
+// v2 第 1 步的验收示例：docs/API_DESIGN.md §1 的骨架。
+// 这里额外加了一个「退出」按钮，用来验证 App::Quit() 的关闭路径；
+// 后台线程只写 5 次属性（任意线程写、下一帧生效），保证关窗时不会拖长退出时间。
+int main() {
+	ui::App app({ .title = L"Hello", .size = { 520, 360 } });
+
+	auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
+	form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+
+	ui::TextInput& name = form.Add<ui::TextInput>({ .placeholder = L"名字…" });
+	auto& ok = form.Add<ui::Button>({ .text = L"确定", .primary = true });
+	auto& quit = form.Add<ui::Button>({ .text = L"退出" });
+
+	ok.OnClick([&] { app.SetTitle(std::format(L"你好，{}", name.Text())); });
+	quit.OnClick([&] { app.Quit(); });
+
+	std::atomic<bool> stop{ false };
+	std::thread worker([&] {
+		for (int i = 0; i < 5 && !stop.load(std::memory_order_acquire); ++i) {
+			name.text = std::format(L"名字 {}", i);  // 任意线程直接写属性
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+	});
+
+	app.Run();  // 阻塞到窗口关闭 / Quit() 返回
+	stop.store(true, std::memory_order_release);
+	worker.join();
+	return 0;
+}

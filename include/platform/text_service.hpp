@@ -227,6 +227,11 @@ namespace fusion::platform::detail {
 		void ApplyPendingHostEditsNow();
 		// 排队锁的补授（窗口消息处理，TSF 线程、锁外）。
 		void GrantQueuedLock();
+		// 控件析构前调用（由 TextInput 的析构钩子同步触发）：作废裸指针。
+		void DetachInput(ui_detail::TextInput* ti);
+		[[nodiscard]] std::unique_lock<std::recursive_mutex> SerializeCalls() {
+			return std::unique_lock<std::recursive_mutex>(callMutex_);
+		}
 		void PostGrantQueuedLock();
 
 	private:
@@ -257,6 +262,11 @@ namespace fusion::platform::detail {
 		bool cancellingComposition_ = false;
 		std::atomic<bool> hostEditPosted_{ false };
 		std::atomic<bool> grantPosted_{ false };
+		// TSF 线程的每一次 store 调用与"解绑 / 控件析构"互斥：
+		// 控件在渲染线程析构，而 TSF 线程可能正在 GetText/SetText 里用它，
+		// 裸指针没有任何同步的话切页必踩悬垂。递归锁是因为 OnLockGranted
+		// 会回调进 store（同线程重入）。
+		std::recursive_mutex callMutex_;
 
 		HWND hwnd_ = nullptr;
 		std::atomic<ULONG> ref_{ 1 };
@@ -385,6 +395,7 @@ namespace fusion::platform::detail {
 		if (ti) {
 			ti->SetTsfTextStoreActive(true);
 			ti->SetHostEditSink([this] { RequestHostEditSession(); });
+			ti->SetDetachSink([this, ti] { DetachInput(ti); });
 			// 注意：不能把 lastSyncedLength_ 归零。TSF 的文档是**每个 context 一份**，
 			// 它记着旧框的长度；归零后报 0..0..newLen 等于告诉它"文档原本是空的"，
 			// 它会以为旧内容还在，之后所有 acpOldEnd 都对不上。保留旧长度，
@@ -452,6 +463,7 @@ namespace fusion::platform::detail {
 	// TSF 线程、且当前不在任何文档锁会话里时，把排队的宿主编辑落地。
 	// 两个调用点：请求消息的处理（RunHostEditSession）与每次会话结束（RequestLock 尾部）。
 	inline void SimpleTextStore::ApplyPendingHostEditsNow() {
+		auto call = SerializeCalls();
 		if (!textInput_ || locked_ || compositionActive_ || cancellingComposition_) {
 			return;
 		}
@@ -468,6 +480,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline void SimpleTextStore::RunHostEditSession() {
+		auto call = SerializeCalls();
 		hostEditPosted_.store(false, std::memory_order_release);
 		if (!sink_ || !textInput_) {
 			return;
@@ -498,6 +511,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline void SimpleTextStore::ReportHostEdits() {
+		auto call = SerializeCalls();
 		hostEditPosted_.store(false, std::memory_order_release);
 		if (!sink_ || !textInput_) {
 			return;
@@ -515,11 +529,24 @@ namespace fusion::platform::detail {
 		const bool textChanged = version != lastSyncedVersion_ || length != lastSyncedLength_;
 		const bool selectionChanged = anchor != lastSyncedAnchor_ || caret != lastSyncedCaret_;
 		if (textChanged) {
-			// 区间一律报整篇：多次编辑合并出来的端点可能和 TSF 记的长度对不上
-			// （旧端点比它记的长度还大），TSF 校验不过会直接 fail-fast。
-			// 整篇长度一定合法，输入法按通知重读一遍文本即可。
-			pendingTextChange_ = fusion::ui::SharedTextStoreChange{ 0,
-				static_cast<LONG>(lastSyncedLength_), static_cast<LONG>(length) };
+			// 优先报**真实增量**（一次编辑一次区间）：整篇上报是 O(N)，而且输入法要整篇回读。
+			// 只有"合并了多次编辑"或"区间与 TSF 记的长度对不上"时才退回整篇——
+			// 越界区间会让 TSF 直接 fail-fast（§10 的 0x675 就是这么来的）。
+			fusion::ui::SharedTextStoreChange exact{};
+			const bool single = textInput_->ConsumeHostTextChange(exact);
+			const bool valid = single
+				&& exact.start >= 0
+				&& exact.start <= exact.oldEnd
+				&& static_cast<size_t>(exact.oldEnd) <= lastSyncedLength_
+				&& static_cast<size_t>(exact.newEnd) <= length;
+			if (valid) {
+				pendingTextChange_ = exact;
+				TraceImeLine(std::format("host-edit exact {}-{}-{}", exact.start, exact.oldEnd, exact.newEnd));
+			}
+			else {
+				pendingTextChange_ = fusion::ui::SharedTextStoreChange{ 0,
+					static_cast<LONG>(lastSyncedLength_), static_cast<LONG>(length) };
+			}
 			notifyTextPending_ = true;
 			pendingKnownLength_ = length;
 			pendingKnownVersion_ = version;
@@ -596,6 +623,20 @@ namespace fusion::platform::detail {
 		}
 	}
 
+	// 控件析构时同步作废裸指针：拿到 callMutex_ 说明所有在飞的 store 调用都已返回，
+	// 之后再进来的调用看到 textInput_ == nullptr 就直接走"未绑定"分支。
+	inline void SimpleTextStore::DetachInput(ui_detail::TextInput* ti) {
+		auto call = SerializeCalls();
+		if (textInput_ != ti) {
+			return;
+		}
+		textInput_ = nullptr;
+		lockQueue_.clear();
+		compositionActive_ = false;
+		cancellingComposition_ = false;
+		TraceImeLine("DetachInput (control destroyed)");
+	}
+
 	inline void SimpleTextStore::PostGrantQueuedLock() {
 		if (!hwnd_ || !sink_) {
 			return;
@@ -609,6 +650,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline void SimpleTextStore::GrantQueuedLock() {
+		auto call = SerializeCalls();
 		grantPosted_.store(false, std::memory_order_release);
 		if (!sink_ || locked_) {
 			return;
@@ -673,6 +715,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::QueryInsert(LONG s, LONG e, ULONG, LONG* rs, LONG* re) {
+		auto call = SerializeCalls();
 		const LONG len = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
 		const LONG start = (std::clamp)((std::min)(s, e), 0L, len);
 		const LONG end = (std::clamp)((std::max)(s, e), 0L, len);
@@ -682,6 +725,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetSelection(ULONG, ULONG cnt, TS_SELECTION_ACP* pSel, ULONG* pFetched) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("GetSelection cnt={} locked={} bound={}",
 			cnt, locked_ ? 1 : 0, textInput_ ? 1 : 0));
 		if (!pSel || !pFetched) return E_INVALIDARG;
@@ -708,6 +752,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::SetSelection(ULONG count, const TS_SELECTION_ACP* selection) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("SetSelection count={} locked={} acpStart={} acpEnd={}",
 			count, locked_ ? 1 : 0, selection ? selection[0].acpStart : -1, selection ? selection[0].acpEnd : -1));
 		if (!locked_) return TS_E_NOLOCK;
@@ -730,6 +775,7 @@ namespace fusion::platform::detail {
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetText(LONG acpStart, LONG acpEnd, WCHAR* plainText, ULONG plainTextCapacity, ULONG* plainTextCopied,
 		TS_RUNINFO* runInfo, ULONG runInfoCapacity, ULONG* runInfoCopied, LONG* nextAcp) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("GetText start={} end={} locked={} bound={}",
 			acpStart, acpEnd, locked_ ? 1 : 0, textInput_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
@@ -765,6 +811,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::SetText(DWORD, LONG start, LONG end, const WCHAR* text, ULONG length, TS_TEXTCHANGE* p) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("SetText start={} end={} len={} locked={}",
 			start, end, length, locked_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
@@ -786,6 +833,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::InsertTextAtSelection(DWORD flags, const WCHAR* text, ULONG length, LONG* ps, LONG* pe, TS_TEXTCHANGE* p) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("InsertTextAtSelection flags=0x{:X} len={} bound={}",
 			flags, length, textInput_ ? 1 : 0));
 		if (!locked_) return TS_E_NOLOCK;
@@ -826,18 +874,21 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetEndACP(LONG* p) {
+		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
 		*p = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetACPFromPoint(TsViewCookie, const POINT*, DWORD, LONG* p) {
+		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
 		*p = textInput_ ? static_cast<LONG>(textInput_->TextCaret()) : 0;
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetTextExt(TsViewCookie, LONG, LONG, RECT* prc, BOOL* pfClipped) {
+		auto call = SerializeCalls();
 		if (!prc || !pfClipped) return E_INVALIDARG;
 		if (!locked_) return TS_E_NOLOCK;
 		*pfClipped = FALSE;
@@ -872,6 +923,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnStartComposition(ITfCompositionView*, BOOL* pfOk) {
+		auto call = SerializeCalls();
 		if (pfOk) *pfOk = TRUE;
 		LONG caret = 0;
 		if (textInput_) {
@@ -892,6 +944,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnUpdateComposition(ITfCompositionView*, ITfRange*) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("OnUpdateComposition len={}",
 			textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		PostTextStoreSync();
@@ -899,6 +952,7 @@ namespace fusion::platform::detail {
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::OnEndComposition(ITfCompositionView*) {
+		auto call = SerializeCalls();
 		TextService::Instance().Trace(std::format("OnEndComposition len={}",
 			textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。

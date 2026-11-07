@@ -62,8 +62,47 @@ namespace fusion::ui {
 
 			using HostEditSink = std::function<void()>;
 
+			// 析构钩子：平台层在绑定时注入，用来把 store 里的裸指针同步作废。
+			// 不用"投递消息再解绑"——那一定晚于析构，TSF 线程会悬垂访问（切页必踩）。
+			using DetachSink = std::function<void()>;
+
+			TextInput() = default;
+			~TextInput() {
+				if (detachSink_) {
+					detachSink_();
+				}
+			}
+
+			TextInput(const TextInput&) = delete;
+			TextInput& operator=(const TextInput&) = delete;
+
 			// 平台层绑定输入框时注入：请求一次写锁会话（实现里只投递窗口消息）。
 			void SetHostEditSink(HostEditSink sink) { hostEditSink_ = std::move(sink); }
+			void SetDetachSink(DetachSink sink) { detachSink_ = std::move(sink); }
+
+			// 宿主侧真实改动区间：只记"自上次上报以来恰好一次编辑"的情形，
+			// 多次编辑合并后区间语义会变得不合法（TSF 校验不过会 fail-fast），
+			// 这时调用方回退成"整篇上报"。
+			void RecordHostTextChange(size_t start, size_t oldEnd, size_t newEnd) {
+				if (pendingHostChangeCount_ == 0) {
+					pendingHostChange_ = fusion::ui::SharedTextStoreChange{
+						static_cast<LONG>(start), static_cast<LONG>(oldEnd), static_cast<LONG>(newEnd) };
+				}
+				if (pendingHostChangeCount_ < 2) {
+					++pendingHostChangeCount_;
+				}
+			}
+
+			[[nodiscard]] bool ConsumeHostTextChange(fusion::ui::SharedTextStoreChange& out) {
+				std::unique_lock lk(textMutex_);
+				const bool single = pendingHostChangeCount_ == 1;
+				pendingHostChangeCount_ = 0;
+				if (!single) {
+					return false;
+				}
+				out = pendingHostChange_;
+				return true;
+			}
 
 			[[nodiscard]] bool HasPendingHostEdits() const {
 				std::shared_lock lk(textMutex_);
@@ -2345,7 +2384,9 @@ namespace fusion::ui {
 				const size_t start = SelectionStart();
 				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
 				RecordEdit(start, std::wstring_view(text_).substr(start, SelectionLength()), {}, caret_);
+				const size_t removedEndForNotify = start + SelectionLength();
 				text_.erase(start, SelectionLength());
+				RecordHostTextChange(start, removedEndForNotify, start);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
 				selectionAnchor_ = start;
@@ -2396,6 +2437,8 @@ namespace fusion::ui {
 				EditRecord record = std::move(undoStack_.back());
 				undoStack_.pop_back();
 				text_.replace(record.start, record.inserted.size(), record.removed);
+				RecordHostTextChange(record.start, record.start + record.inserted.size(),
+					record.start + record.removed.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.caretBefore, text_.size());
 				selectionAnchor_ = caret_;
@@ -2420,6 +2463,8 @@ namespace fusion::ui {
 				EditRecord record = std::move(redoStack_.back());
 				redoStack_.pop_back();
 				text_.replace(record.start, record.removed.size(), record.inserted);
+				RecordHostTextChange(record.start, record.start + record.removed.size(),
+					record.start + record.inserted.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.start + record.inserted.size(), text_.size());
 				selectionAnchor_ = caret_;
@@ -2449,6 +2494,7 @@ namespace fusion::ui {
 					ShiftStyledRanges(start, static_cast<ptrdiff_t>(replacement.size()));
 				}
 				text_.replace(start, length, replacement.data(), replacement.size());
+				RecordHostTextChange(start, start + length, start + replacement.size());
 				RecordEdit(undoStart, undoRemoved, replacement, undoCaret);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start + replacement.size();
@@ -2644,6 +2690,9 @@ namespace fusion::ui {
 			uint64_t hostEditsDropped_ = 0;
 			uint64_t keyDownCount_ = 0;
 			HostEditSink hostEditSink_;
+			DetachSink detachSink_;
+			fusion::ui::SharedTextStoreChange pendingHostChange_{};
+			int pendingHostChangeCount_ = 0;
 
 			// 调用点持有 textMutex_。接了 TSF 就入队并请求一次写锁会话，
 			// 否则就地执行（纯本地控件不需要 TSF 参与）。
@@ -2701,6 +2750,7 @@ namespace fusion::ui {
 				}
 				RecordEdit(caret_ - 1, std::wstring_view(text_).substr(caret_ - 1, 1), {}, caret_);
 				text_.erase(caret_ - 1, 1);
+				RecordHostTextChange(caret_ - 1, caret_, caret_ - 1);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				--caret_;
 				selectionAnchor_ = caret_;
@@ -2719,6 +2769,7 @@ namespace fusion::ui {
 				}
 				RecordEdit(caret_, std::wstring_view(text_).substr(caret_, 1), {}, caret_);
 				text_.erase(caret_, 1);
+				RecordHostTextChange(caret_, caret_ + 1, caret_);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				++textVersion_;
 				desiredCaretX_.reset();

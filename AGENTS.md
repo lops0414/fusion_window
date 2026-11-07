@@ -187,3 +187,22 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
      进程要在 2 秒内结束。测试脚本一律先 `WM_CLOSE` 再按需兜底 kill，
      不许直接 kill 了事——那会把关闭路径的挂起掩盖掉。
 - 依据与读数：`docs/TEXT_INPUT.md`「多行输入的竖直滚动偏移」、提交 `b5cf87a` 的实测数字。
+
+## R26 — 测试脚本**禁止**改被测窗口的大小 / 位置 / 最大化状态
+
+- 自检、压测、探针、截图脚本一律**不许**调用 `SetWindowPos` 带 `cx/cy`、`MoveWindow`、
+  `ShowWindow(SW_MAXIMIZE / SW_RESTORE)`。窗口就按它自己启动时的大小跑。
+- 为什么这条会踩：PowerShell 默认**不感知 DPI**，脚本里 `SetWindowPos(h, 0, 40, 40, 1500, 940, ...)`
+  在 200% 缩放的开销显示器上会变成 **3000×1880 物理像素**——用户看到的就是"每次测试都把窗口放大"。
+  修法不是"改成小一点的数"，而是**根本不传尺寸**：
+  `SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER)`。
+- 允许的窗口操作只有两类：
+  1. `SetForegroundWindow`（截图 / 前台门禁需要）——且必须先验证
+     `GetForegroundWindow() == hwnd`，否则**放弃截图**，不许去抓用户桌面上别的窗口；
+  2. `PostMessage(WM_CLOSE)` 优雅关闭。
+- 截图只截**窗口矩形**（`GetWindowRect` + `CopyFromScreen` 该矩形），
+  不许整屏抓图（会抓到用户正在用的其它程序）。
+- 确实需要特定客户区尺寸来验证布局时：在**应用侧**用环境变量在创建时指定，
+  或者在报告里明确说明"这一项需要 X×Y"，不许脚本在运行中改窗口尺寸。
+- 自查（`artifacts/` 下 pip 到 `SetWindowPos` 的行必须全是上面那个带 `SWP_NOSIZE|SWP_NOMOVE` 的形式）：
+  `Get-ChildItem artifacts -Recurse -Include *.ps1 | Select-String -Pattern 'SetWindowPos|MoveWindow|SW_MAXIMIZE'`

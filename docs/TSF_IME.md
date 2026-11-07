@@ -541,6 +541,25 @@ p50 ≈ **13.1ms**，max ≈ **26.5ms**。一帧（60Hz）本身就是 16.7ms，
 - 「全折腾输入框」压测 2 launches × 11 相位全过（合成/退格/撤销/粘贴/切页/失焦都照常）。
 - 画廊 17 页自检 `failures=0`（换绑/析构路径仍走 `DetachInput`）。
 
+### 第五阶段：caret 在巨量文本下"莫名消失"（回归）+ 压测判据
+
+**症状**：滚动/巨量文本下光标不再绘制（用户录屏 19:17 里可见）。小文本一切正常，所以早先的压测全绿。
+
+**根因**：`Render()` 短锁快照时，`CaretVisibleInLayout` 的第二个参数原本收**绝对** `caret_`，
+我误传了快照里的 `layoutCaret`（相对当前排版分片），函数内部再做 `caret - windowStart`
+（windowStart 也是绝对偏移 `multilineLayoutOffset_`）→ 双重相减。文档大到必须分片（offset>0）时
+判断恒为 false → 光标不画。offset==0 时相对==绝对，问题被掩盖。
+
+**改法**：快照同时保留 `absoluteCaret` 与 `layoutCaret`，Render 传绝对值；dump 增加 `caretVis`
+（本帧到底画不画光标）作为压测判据。
+
+**证据**：
+- 巨量文本专项（粘贴 3000 行 ≈ 20 万字符 → 连打 → 回车 → End）：`caretVis` 恒为 1。
+- 压测新增 **L:巨量文本caret** 相位，三个判点（连打后/回车后/End 后）`caretVis` 必须为 1，
+  为 0 直接 FAIL 并以非零退出码结束；2 launches 全绿。
+- 录屏 `artifacts/frames_ime/torture_gallery.mp4`（40s）末段就是巨量文本段，
+  抽帧 `torture_gallery_huge_t36.png` 可见第 3000 行之后的空行上有光标。
+
 ### 已知未完成（下一步，不混进本次）
 
 - 单所有者镜像（TSF 线程独占 `storeText_`，渲染线程只发 op、收快照）：两个评审子代理都推荐，

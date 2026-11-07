@@ -1,0 +1,122 @@
+# API 设计（终审版）
+
+> 前提：AGENTS.md R27 / `docs/THREADING.md`。多线程跨线程操作 GUI 是基底；
+> 属性路径无锁；**不用** `atomic<shared_ptr>`；同步原语按重量选。
+> 本文件是 A 稿（`docs/api/A_draft.md`）与 B 稿批评（`docs/api/B_critique.md`）的合并裁定。
+
+## 1. 用户看到的样子
+
+```cpp
+#include "ui/app.hpp"
+#include "ui/widgets.hpp"
+
+int main() {
+    ui::App app({ .title = L"Hello", .size = { 520, 360 } });
+
+    auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
+    form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+
+    ui::TextInput& name = form.Add<ui::TextInput>({ .placeholder = L"名字…" });
+    auto& ok = form.Add<ui::Button>({ .text = L"确定", .primary = true });
+
+    ok.OnClick([&] { app.SetTitle(std::format(L"你好，{}", name.Text())); });
+
+    std::thread worker([&] {                 // 任意线程直接写属性，无需 Post
+        for (int i = 0; i < 100; ++i) {
+            name.text = std::format(L"名字 {}", i);
+            std::this_thread::sleep_for(50ms);
+        }
+    });
+
+    app.Run();                               // 返回即退出
+    worker.join();
+}
+```
+
+用户不需要知道：D2D/DComp、渲染线程、脏区、静态段缓存、布局 pass、TSF 绑定。
+
+## 2. 类型
+
+| 类型 | 职责 |
+| --- | --- |
+| `ui::App` | 唯一门面：建窗、跑消息循环、`Root()` 拿根容器、`SetTitle/Quit`，持有平台层与场景层 |
+| `ui::Container`（`Column`/`Row`/`ScrollView`/`Spacer`） | 布局容器，`Add<T>` 返回控件句柄 |
+| `ui::Button` 等 24 个控件 | 现有 `detail::Xxx` 的**包装**（组合，不改控件内部），暴露属性与事件 |
+| `ui::WidgetHandle` | 轻量句柄（`shared_ptr<WidgetCore>` + 原子 state/generation），任意线程可拷/查 |
+| `ui::Connection` | RAII 订阅，任意线程 `Disconnect()`/析构 |
+| `ui::Post<E>` | 显式跨线程投递（默认投到帧线程），不逼用户 `PostMessage` |
+
+`host.hpp` / `ui_window.hpp` / `gallery_scene.hpp` 全部缩进 `detail::`；`demo`/`gallery` 改为
+**使用方**（第一个客户端 + 17 页回归集）。
+
+## 3. 线程模型（终审：两层，不是"属性整体 seqlock 化"）
+
+B 稿指出的硬伤：`Property<T>::Get()` 返回 `const T&`、`ValueRef()` 返回 `T&`，
+全仓 150+ 处绑引用，直接把它 seqlock 化**改不动**。因此采用两层：
+
+```
+任意线程                     场景线程（帧首）                  渲染线程（帧内）
+w.text = L"x"  ──►  WidgetCell<T>  ──commit──►  Property<T>  ──►  读引用（零原子）
+(无锁，seqlock/atomic）          (每帧一次，O(脏数))            (与今天完全一样)
+```
+
+- **`WidgetCell<T>`（跨线程 inbox，无锁）**
+  - ≤8 字节 POD：`std::atomic<T>`。
+  - >8 字节或非平凡：seqlock 双槽（预分配），写 `seq` 奇数→写槽→偶数；读 `s1`→槽→`s2`。
+  - **多写者**：写前用 `seq` 的 CAS 竞争"写者令牌"（`compare_exchange` 从偶数 id 到奇数 id），
+    抢不到就重试；**禁止**两个写者同时进奇数区（B 稿指出的混合值 + `s1==s2` 假通过）。
+  - **读者有界重试**：最多 3 次；仍失败则返回**上一次成功快照**（绝不无界自旋 —— 写者被抢占时
+    自旋会计入 R15 帧预算，这是 B 稿点出的顶穿点）。
+  - 写后 `dirty.store(true, release)`，并 `RequestRedraw()`。
+- **帧首 commit**：场景线程每帧把脏 cell 写入现有 `Property<T>`（一次赋值），
+  然后清脏。渲染线程读的还是普通引用 —— **每帧零原子读**，3ms 不受影响。
+- **可见性语义**：写后**下一帧**生效；同线程连续写最后一次生效；两线程竞争写 =
+  最后完成发布的生效。文档写死。
+- 文本 `TextInput::text_` 仍走 `textMutex_`（R23 单副本，渲染线程等待 ≤ 一次读写替换量级）。
+
+同步原语顺序：`std::atomic` → seqlock/双缓冲 → `binary/counting_semaphore`（必须真挂起时才用）
+→ `mutex/shared_mutex/condvar`（仅 `textMutex_` 与 TSF `callMutex_`，注释必须写理由）。
+
+## 4. 结构变更
+
+- `SceneInbox` 用 **MPSC**（现有 `concurrency.hpp` 的 SPSC 不能复用），`Add` 返回 `Pending` 句柄。
+- 帧首 drain：Live 帧最多 64 op（预算 0.25ms），**warmup 帧必须 drain-all 且不被截断**
+  （B 稿核实：17 页在首帧前的 warmup 里全量构建）。
+- `Push` 必须 `RequestRedraw()`，否则自检首帧少控件。
+- 切页的滚动归零必须**同步可见**（B 稿指出唯一会红的是 `gallery.cpp:1010-1016` 的
+  `scroll-not-reset`，允许只改这一处）。
+- **删除** A 稿里的 `FlushSceneForTest` / Pending-aware 自检：窗口线程等场景线程，违反 R27。
+
+## 5. 事件
+
+- 默认在**触发线程**执行回调（`Click` 在输入线程、`TextChanged` 在 TSF 线程）；不持任何锁。
+- 订阅表无锁（原子链表 + 世代号，`Connection` 原子取消、节点延迟回收）。
+- 跨线程派发显式：`ui::Post<E>(handle, args...)`，默认投帧线程，和用户手动 `PostMessage` 说再见。
+- `TextInput::NotifyChanged` 必须改成**锁外派发**（R27 点名）。
+
+## 6. 迁移 6 步（每步独立编译 + 自检）
+
+1. 影子层：`ui/app.hpp`、`theme.hpp`、`widgets.hpp`、`events.hpp` + `src/hello_app.cpp`（target `ui_hello`），
+   复用 `RunUiWindow`，最小 `SceneHost`；
+2. 抽 `gallery:catalog`（17 页数据 + 控件工厂），gallery 行为不变；
+3. 接 `App`：gallery 与 demo 各改一处入口，全部 17 页 + demo 自检绿；
+4. `WidgetCell` 落地 + 帧首 commit（先只覆盖 `text` / `accentColor` 两个属性）；
+5. 全量 24 控件的属性/事件 facade；
+6. 删旧入口（`GalleryHost`/`UiWindowHooks` 收进 `detail`），文档收尾。
+
+每步验收：`cmake --build` 绿；`FUSION_GALLERY_SELFTEST=1` → `pages=17 failures=0`、
+`peakMs` Release ≤1.93 / Debug ≤2.58、`over=0`；demo `verify.ps1 -Mode Native` 绿。
+
+## 7. 终审判定（决定性结论）
+
+- **A 稿：不过。** ① 仍用 `atomic<shared_ptr>`（MSVC 为锁）且把 16B `D2D1_COLOR_F` 归到 ≤8B 档；
+  ② seqlock 无多写者串行化、`wstring` 槽在 `s2` 校验前可 UAF；③ 缺 8 项测量；④ 写者被抢占时读者自旋计入帧预算。
+- **改法即本文件 §3**（两层 + 写者令牌 + 读者有界重试 + 帧首 commit），A 稿其余骨架保留。
+- **B 稿：通过，带三条框架义务**：`Push` 必须唤醒重绘；warmup 必须 drain-all 且布局在 `DrawLayer` 前；
+  切页滚动归零同步可见。做到这三条，**不动自检，17 页全绿**（B 已按真实代码核实 200ms/拍 > 一帧）。
+- **必须实测（进实现后第一件事）**：
+  1. `WidgetCell` 写 p50/p99（单线程 / 4 线程争抢同一属性）；
+  2. 帧首 commit 每帧耗时（脏数 1/10/100）与 `peakMs` 涨幅（判据 ≤0.15ms）；
+  3. seqlock 读者重试 p50/p99/max（判据 p99 ≤4，超了分批/降频）；
+  4. 静态段重录码分布（`ids` 里不许出现成片 `#3`/`#4`）；
+  5. 多线程压测：8 worker 60Hz 写属性 + 结构变更 + TSF 输入，`aver::verify` 不触发、`over=0`。

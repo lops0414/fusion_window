@@ -83,6 +83,23 @@ std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
 3b. **存储迁移**：`undoStack_/redoStack_/RecordEdit` 从 `TextInput` 搬进 store（`TextUndoStack`），
     `TextInput` 不再持有；`EditRecord` 结构保持（起点/删除/插入/光标），避免动语义。
 
+    已锁定的施工点（`text_input.hpp` 当前行号，改动前重新 grep 一次核对）：
+
+    | 行 | 现状 | 迁移后 |
+    |---|---|---|
+    | 2823/2824 | `std::vector<EditRecord> undoStack_/redoStack_` | 删除，改由 store 持有 |
+    | 393-395 | `RecordEdit` 内 push+trim undo | `PushUndo(record)` sink |
+    | 2571-2574 | 同上（第二处 RecordEdit） | 同上 |
+    | 2596-2598 | Undo 里 push+trim redo | `PushRedo(record)` sink |
+    | 2623-2625 | Redo 里 push+trim undo | `PushUndo(record)` sink |
+    | 2585/2588-2589 | Undo 判空 + pop | `TakeUndo(record)` sink（返回是否拿到） |
+    | 2612/2615-2616 | Redo 判空 + pop | `TakeRedo(record)` sink |
+    | 392 / 585-586 | `clear()`（新编辑清 redo、整体赋值清空） | `ClearHistory()` / `ClearRedo()` sink |
+    | 434 / 341 | `undoStack_.size()`（自检与 dump） | `UndoDepth()` sink |
+    | 2822 | `kUndoLimit = 200` | 搬进 store 的 `TextUndoStack` |
+
+    对应 store 侧新增 `TextUndoStack`（`Push/Pop/Take/Clear/Size` + 上限裁剪）与 5 个注入 sink。
+
 3c. **合成合并迁移**：`CompositionUndoState` 与 `TsfCompositionEnded` 的合并逻辑搬到 store；
     `TextInput::IsComposing()` 改读快照的 `composing`。
 

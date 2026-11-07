@@ -1933,9 +1933,12 @@ namespace fusion::ui {
 				}
 				FillSurface(context, box, frame,
 					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				// centerStroke=true：与解耦前 `DrawRoundedRectangle(box, 12, 12, brush, focused?1.8:1.0)`
+				// 完全一致（描边居中、半径不缩），否则边框会被整体塞进白底里显粗。
 				DrawSurfaceBorder(context, box,
 					frame.Scaled(focused_ ? 1.8f : 1.0f, 0.58f + FocusProgress() * 0.42f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f),
+					true);
 			}
 
 			// 视口层：每帧画。placeholder 只在无文本时出现。

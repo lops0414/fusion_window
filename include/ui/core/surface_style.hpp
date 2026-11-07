@@ -168,8 +168,13 @@ namespace fusion::ui {
 	//   1) 四边一致 → 一条圆角矩形描边（与旧外观逐像素一致、也最省）；
 	//   2) 四边不一致 → 逐边画线（圆角处留空），每条边用自己的宽度与颜色。
 	// brush 由调用方提供（控件级复用），函数内部逐边改色。
+	// centerStroke = true 时描边**居中**在 bounds 上（与解耦前的
+	// `DrawRoundedRectangle(RoundedRect(bounds, r, r), brush, width)` 逐像素一致）；
+	// false 时向内缩半个线宽（描边整体落在框内）。
+	// 输入框这类"聚焦加粗"的控件必须用居中：内缩会把整条边框塞进白底里，
+	// 视觉上比原来粗一圈。
 	inline void DrawSurfaceBorder(ID2D1DeviceContext* context, const D2D1_RECT_F& bounds,
-		const SurfaceStyle& style, ID2D1SolidColorBrush* brush) {
+		const SurfaceStyle& style, ID2D1SolidColorBrush* brush, bool centerStroke = false) {
 		if (!context || !brush) {
 			return;
 		}
@@ -181,8 +186,7 @@ namespace fusion::ui {
 			const float radius = (std::max)(0.0f, style.radius.topLeft);
 			brush->SetColor(edge.color);
 			if (radius > 0.0f) {
-				// 描边以内侧对齐：圆角矩形的外框按半宽内缩，视觉上与逐边线一致。
-				const float half = edge.width * 0.5f;
+				const float half = centerStroke ? 0.0f : edge.width * 0.5f;
 				const D2D1_RECT_F stroke = D2D1::RectF(
 					bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half);
 				context->DrawRoundedRectangle(
@@ -218,10 +222,13 @@ namespace fusion::ui {
 		const BorderEdge& rightEdge = style.edges[kBorderRight];
 		const BorderEdge& bottomEdge = style.edges[kBorderBottom];
 		const BorderEdge& leftEdge = style.edges[kBorderLeft];
-		drawHorizontal(kBorderTop, bounds.top + (topEdge.Draws() ? topEdge.width * 0.5f : 0.0f));
-		drawHorizontal(kBorderBottom, bounds.bottom - (bottomEdge.Draws() ? bottomEdge.width * 0.5f : 0.0f));
-		drawVertical(kBorderLeft, bounds.left + (leftEdge.Draws() ? leftEdge.width * 0.5f : 0.0f));
-		drawVertical(kBorderRight, bounds.right - (rightEdge.Draws() ? rightEdge.width * 0.5f : 0.0f));
+		const auto halfOf = [centerStroke](const BorderEdge& e) {
+			return (centerStroke || !e.Draws()) ? 0.0f : e.width * 0.5f;
+		};
+		drawHorizontal(kBorderTop, bounds.top + halfOf(topEdge));
+		drawHorizontal(kBorderBottom, bounds.bottom - halfOf(bottomEdge));
+		drawVertical(kBorderLeft, bounds.left + halfOf(leftEdge));
+		drawVertical(kBorderRight, bounds.right - halfOf(rightEdge));
 	}
 
 } // namespace fusion::ui

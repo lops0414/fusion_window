@@ -521,8 +521,28 @@ p50 ≈ **13.1ms**，max ≈ **26.5ms**。一帧（60Hz）本身就是 16.7ms，
 在这台机器上最多再加一帧的等待，**不是当前的瓶颈**；把它当结构性优化排到后面（要拆 2400 行的绘制主函数，
 风险大于收益）。
 
+### 第四阶段（本轮）：`Render()` 短锁快照 + 选区颜色
+
+**改法**
+1. `Render()` 拆成"短锁快照 + 锁外绘制"：锁内只做 `UpdateCaretBlink / ComputeVisualState /
+   SyncScrollOffsets / 发布 IME caret 矩形 / 生成 `RenderSnapshot`（选区、合成区间、光标、版本号）」，
+   随后立刻释放；命令列表录制与所有 D2D 调用都在锁外。IME 的 `SetText/GetText` 因此不用等一整帧。
+2. 绘制辅助函数改成只吃快照：`DrawSelection(…, snap)`、`DrawImeUnderline(…, snap)`、
+   `DrawCaret(…, layoutCaret)`、`CaretVisibleInLayout(layout, caret, …)`；绘制阶段不再读
+   `text_/caret_/selectionAnchor_/compositionUndo_`。代价是"最多一帧的视觉滞后"，可接受。
+3. 选区颜色变淡：填充色改成 `accent` 往白混 55%，再乘原有的 `0.18 + FocusProgress*0.18` 不透明度；
+   同时修掉一个隐蔽 bug：共享画刷被 `SetOpacity` 改过之后没有还原，会污染同一帧后续绘制。
+   实测（由用户截图反推）：原来 fill ≈ `#ADB2C1`（accent≈#1B2953 @36%），现在 ≈ `#DADCE3`。
+   对比图：`artifacts/frames_ime/selection_color_ab.png`。
+
+**证据**
+- 帧预算（R15）Release 三次：`peakMs=1.66/1.56/2.02，wallPeak=1.82/1.93/2.13，over=0`；
+  Debug 两次：`2.69/2.79`、`2.47/3.01`（wall 3.01 是墙钟尖峰，CPU 口径仍在预算内），`over=0`。
+- 「全折腾输入框」压测 2 launches × 11 相位全过（合成/退格/撤销/粘贴/切页/失焦都照常）。
+- 画廊 17 页自检 `failures=0`（换绑/析构路径仍走 `DetachInput`）。
+
 ### 已知未完成（下一步，不混进本次）
 
-- `TextInput` 与 store 之间仍是裸指针绑定（切页/析构存在极窄的 UAF 窗口）：应改成代际句柄 + 延迟销毁。
-- `Render()` 整帧持 `textMutex_` 共享锁：应改成"短锁取快照 → 锁外绘制"，否则 IME 写入要等一整帧。
-- 整篇上报仍是 O(N)：应在控件侧记真实区间，报 `start..oldEnd..newEnd` 的非空 delta。
+- 单所有者镜像（TSF 线程独占 `storeText_`，渲染线程只发 op、收快照）：两个评审子代理都推荐，
+  但需要改 `TextInput` 的撤销栈与版面缓存，属模型改造；当前"单写者 + 锁外差量通知 + 调用序列化"
+  已满足全部压测。

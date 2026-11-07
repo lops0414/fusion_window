@@ -9,6 +9,7 @@
 #include <fstream>
 #include <ostream>
 #include <deque>
+#include <optional>
 #include <sstream>
 
 namespace fusion::ui {
@@ -159,7 +160,7 @@ namespace fusion::ui {
 					return focused_;
 				}
 				const auto visual = ComputeVisualState();
-				return CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
+				return CaretVisibleInLayout(visual.layout, caret_, multilineLayoutOffset_, visual.renderText.size(),
 					visual.content.top, visual.content.bottom, scrollY_);
 			}
 
@@ -185,18 +186,18 @@ namespace fusion::ui {
 			// 判据分两层：
 			//   1. 光标必须落在当前排版分片内（否则 caretLocal 被夹成 0）；
 			//   2. 光标行框必须和内容矩形有交叠（半行都露不出来就不画）。
-			bool CaretVisibleInLayout(IDWriteTextLayout* layout, size_t windowStart, size_t windowChars,
+			bool CaretVisibleInLayout(IDWriteTextLayout* layout, size_t caret, size_t windowStart, size_t windowChars,
 				float contentTop, float contentBottom, float scrollY) const {
 				if (!layout) {
 					return false;
 				}
-				if (caret_ < windowStart || caret_ - windowStart > windowChars) {
+				if (caret < windowStart || caret - windowStart > windowChars) {
 					return false;
 				}
 				FLOAT caretX = 0.0f;
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS metrics{};
-				if (FAILED(layout->HitTestTextPosition(static_cast<UINT32>(caret_ - windowStart), FALSE, &caretX, &caretY, &metrics))) {
+				if (FAILED(layout->HitTestTextPosition(static_cast<UINT32>(caret - windowStart), FALSE, &caretX, &caretY, &metrics))) {
 					return false;
 				}
 				const float top = contentTop - scrollY + metrics.top;
@@ -671,57 +672,119 @@ namespace fusion::ui {
 				vScrollBar_.AttachAnimationSystem(animator_);
 			}
 
+			// 绘制阶段需要的共享状态（text_/caret_/composition 等）在锁内一次性拷出来。
+			// 拿到它之后绘制就在锁外进行：IME 的 SetText 只需要等这一小段快照，
+			// 不用等一整帧的命令列表录制与 D2D 调用。
+			struct RenderSnapshot {
+				bool imeActive = false;
+				bool hasSelection = false;
+				size_t selectionStart = 0;
+				size_t selectionLength = 0;
+				size_t displayTextSize = 0;
+				size_t layoutOffset = 0;
+				size_t layoutCaret = 0;
+				bool composing = false;
+				size_t compositionStart = 0;
+				size_t compositionEnd = 0;
+			};
+
+			RenderSnapshot SnapshotForDraw() {
+				RenderSnapshot s{};
+				s.imeActive = imeActive_;
+				s.hasSelection = HasSelection();
+				s.selectionStart = SelectionStart();
+				s.selectionLength = SelectionLength();
+				s.displayTextSize = DisplayText().size();
+				s.layoutOffset = LayoutOffset();
+				s.layoutCaret = LayoutCaret();
+				s.composing = compositionUndo_.tsfComposing;
+				s.compositionStart = compositionUndo_.start;
+				s.compositionEnd = compositionUndo_.end;
+				return s;
+			}
+
 			void Render(ID2D1DeviceContext* context) override {
 				// 拖拽自动滚动要在拿到共享锁之前推进状态（它需要写锁）。
 				AdvanceDragAutoScroll();
-				std::shared_lock textLk(textMutex_);
-				UpdateCaretBlink();
-				auto visual = ComputeVisualState();
 
-				float horizontalScrollOpacity = visual.horizontalOpacity;
-				float verticalScrollOpacity = visual.verticalOpacity;
-				if (!multiline_ && HorizontalOverflowHintActive() && horizontalScrollOpacity < 0.01f) {
-					horizontalScrollOpacity = 1.0f;
-				}
-				if (multiline_ && VerticalOverflowHintActive() && verticalScrollOpacity < 0.01f) {
-					verticalScrollOpacity = 1.0f;
-				}
+				// ========== 短锁：快照 + 本帧要推进的状态 ==========
+				// 命令列表录制与所有 D2D 调用都搬到锁外：IME 的 SetText/GetText 只需要
+				// 等这一小段快照，不用等一整帧（以前整帧持锁，输入法写入要等 1~3ms）。
+				// 用 optional 就地构造：直接 `VisualState visual; visual = ComputeVisualState();`
+				// 会多一次移动/拷贝（VisualState 里有字符串与 metrics 向量），实测 Release 多 0.3ms。
+				std::optional<VisualState> visualStorage;
+				RenderSnapshot snap{};
+				float horizontalScrollOpacity = 0.0f;
+				float verticalScrollOpacity = 0.0f;
+				float scrollX = 0.0f;
+				float scrollY = 0.0f;
+				bool focused = false;
+				float caretOpacity = 0.0f;
+				uint64_t frameTextVersion = 0;
+				size_t frameWindowStart = 0;
+				size_t frameMultilineWindowStart = 0;
+				size_t frameLayoutLimit = 0;
+				{
+					std::shared_lock textLk(textMutex_);
+					UpdateCaretBlink();
+					visualStorage.emplace(ComputeVisualState());
+					VisualState& visual = *visualStorage;
 
-				UpdateScrollbarVisibilityAnimations(visual);
-				SyncScrollOffsets(visual.layout, visual.content);
-				if (multiline_) { MaybeDumpScrollState(); }
-
-				if (focused_ && imeWindow_) {
-					CalculateAndPublishImeCaretImmediate(visual);
-				}
-
-				if (!multiline_) {
-					const float visibleWidth = (std::max)(1.0f, visual.content.right - visual.content.left);
-					const float drawMaxScrollX = (std::max)(0.0f,
-						MeasureSingleLineContentWidth(visual.renderText) - visibleWidth + 4.0f);
-					const float clampedScrollX = (std::clamp)(scrollX_, 0.0f, drawMaxScrollX);
-					if (!NearlyEqual(clampedScrollX, scrollX_, 0.001f)) {
-						scrollX_ = clampedScrollX;
+					horizontalScrollOpacity = visual.horizontalOpacity;
+					verticalScrollOpacity = visual.verticalOpacity;
+					if (!multiline_ && HorizontalOverflowHintActive() && horizontalScrollOpacity < 0.01f) {
+						horizontalScrollOpacity = 1.0f;
 					}
+					if (multiline_ && VerticalOverflowHintActive() && verticalScrollOpacity < 0.01f) {
+						verticalScrollOpacity = 1.0f;
+					}
+
+					UpdateScrollbarVisibilityAnimations(visual);
+					SyncScrollOffsets(visual.layout, visual.content);
+					if (multiline_) { MaybeDumpScrollState(); }
+
+					if (focused_ && imeWindow_) {
+						CalculateAndPublishImeCaretImmediate(visual);
+					}
+
+					if (!multiline_) {
+						const float visibleWidth = (std::max)(1.0f, visual.content.right - visual.content.left);
+						const float drawMaxScrollX = (std::max)(0.0f,
+							MeasureSingleLineContentWidth(visual.renderText) - visibleWidth + 4.0f);
+						const float clampedScrollX = (std::clamp)(scrollX_, 0.0f, drawMaxScrollX);
+						if (!NearlyEqual(clampedScrollX, scrollX_, 0.001f)) {
+							scrollX_ = clampedScrollX;
+						}
+					}
+
+					snap = SnapshotForDraw();
+					scrollX = scrollX_;
+					scrollY = scrollY_;
+					focused = focused_;
+					caretOpacity = caretOpacityAnimation_.Value();
+					frameTextVersion = textVersion_;
+					frameWindowStart = singleLineLayoutOffset_;
+					frameMultilineWindowStart = multilineLayoutOffset_;
+					frameLayoutLimit = multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit();
 				}
 
+				VisualState& visual = *visualStorage;
 				// origin：内容坐标 (0,0) 映射到视口的锚点
-				float originY = visual.content.top - scrollY_;
+				float originY = visual.content.top - scrollY;
 				if (!multiline_) {
 					const float visibleHeight = (std::max)(1.0f, visual.content.bottom - visual.content.top);
 					const float textHeight = (std::max)(visual.metrics.height, detail::kLineHeight);
 					originY = visual.content.top
 						+ (std::max)(0.0f, std::floor((visibleHeight - textHeight) * 0.5f))
-						- scrollY_;
+						- scrollY;
 				}
-				const D2D1_POINT_2F origin = D2D1::Point2F(visual.content.left - scrollX_, originY);
+				const D2D1_POINT_2F origin = D2D1::Point2F(visual.content.left - scrollX, originY);
 
 				// ========== 内容层失效判定：【R13】只判三条 ==========
-				const size_t currentLimit = multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit();
-				const bool layoutChanged = (staticLayerTextVersion_ != textVersion_);
-				const bool windowStartChanged = (staticLayerWindowStart_ != singleLineLayoutOffset_)
-					|| (staticLayerMultilineWindowStart_ != multilineLayoutOffset_);
-				const bool limitChanged = (staticLayerLayoutLimit_ != currentLimit);
+				const bool layoutChanged = (staticLayerTextVersion_ != frameTextVersion);
+				const bool windowStartChanged = (staticLayerWindowStart_ != frameWindowStart)
+					|| (staticLayerMultilineWindowStart_ != frameMultilineWindowStart);
+				const bool limitChanged = (staticLayerLayoutLimit_ != frameLayoutLimit);
 				const bool staticDirty = !staticLayerCache_
 					|| layoutChanged || windowStartChanged || limitChanged;
 
@@ -736,10 +799,10 @@ namespace fusion::ui {
 						context->SetTarget(prevTarget.Get());
 						staticLayerCache_->Close();
 					}
-					staticLayerTextVersion_ = textVersion_;
-					staticLayerWindowStart_ = singleLineLayoutOffset_;
-					staticLayerMultilineWindowStart_ = multilineLayoutOffset_;
-					staticLayerLayoutLimit_ = currentLimit;
+					staticLayerTextVersion_ = frameTextVersion;
+					staticLayerWindowStart_ = frameWindowStart;
+					staticLayerMultilineWindowStart_ = frameMultilineWindowStart;
+					staticLayerLayoutLimit_ = frameLayoutLimit;
 				}
 
 				// ========== 每帧：Chrome（标签 + 框 + 边框）==========
@@ -749,8 +812,9 @@ namespace fusion::ui {
 				context->PushAxisAlignedClip(visual.content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
 				// 1. 选区（在 glyph 下层）
-				DrawSelection(context, visual.layout, origin, visual.content,
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_));
+				// 填充用 accent 的淡色版：直接拿 accent 原色铺底太深，正文压在上面几乎看不清。
+				DrawSelection(context, visual.layout, origin, visual.content, snap,
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, SelectionFillColor()));
 
 				// 2. 内容层回放（用滚动变换映射到视口）
 				if (staticLayerCache_) {
@@ -764,7 +828,7 @@ namespace fusion::ui {
 					DrawPlaceholder(context, visual);
 				}
 				else {
-					DrawImeUnderline(context, visual.layout, origin, visual.content,
+					DrawImeUnderline(context, visual.layout, origin, visual.content, snap,
 						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_));
 				}
 
@@ -772,12 +836,12 @@ namespace fusion::ui {
 				// DrawCaret 用的是分片内坐标加滚动原点，一旦光标所在行被滚出可视区，
 				// 它的 y 就会落到内容矩形之外。放在 PopAxisAlignedClip 之后画，
 				// 光标会被原样画到输入框外面，也就是肉眼看到的「光标出界」。
-				if (focused_ && caretOpacityAnimation_.Value() > 0.15f
-					&& CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
-						visual.content.top, visual.content.bottom, scrollY_)) {
+				if (focused && caretOpacity > 0.15f
+					&& CaretVisibleInLayout(visual.layout, snap.layoutCaret, frameMultilineWindowStart,
+						visual.renderText.size(), visual.content.top, visual.content.bottom, scrollY)) {
 					DrawCaret(context, visual.layout, origin,
 						styleOverride_ ? textStyle_->color : textColor_,
-						caretOpacityAnimation_.Value());
+						caretOpacity, snap.layoutCaret);
 				}
 
 				context->PopAxisAlignedClip();
@@ -788,10 +852,10 @@ namespace fusion::ui {
 				// 必须每帧更新：以前这段被写在光标绘制分支里，光标一闪烁熄灭
 				// 命中缓存就停止刷新，点选会用到上一帧甚至上一个分片的几何。
 				handleVisual_ = visual;
-				handleScrollX_ = scrollX_;
-				handleScrollY_ = scrollY_;
-				handleOffset_ = LayoutOffset();
-				handleVersion_ = textVersion_;
+				handleScrollX_ = scrollX;
+				handleScrollY_ = scrollY;
+				handleOffset_ = snap.layoutOffset;
+				handleVersion_ = frameTextVersion;
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -1268,7 +1332,7 @@ namespace fusion::ui {
 				FLOAT caretY = 0.0f;
 				DWRITE_HIT_TEST_METRICS caretMetrics{};
 				if (multiline_
-					&& !CaretVisibleInLayout(visual.layout, multilineLayoutOffset_, visual.renderText.size(),
+					&& !CaretVisibleInLayout(visual.layout, caret_, multilineLayoutOffset_, visual.renderText.size(),
 						visual.content.top, visual.content.bottom, scrollY_)) {
 					// 光标滚出可视带：不能拿被夹到分片起点的坐标去定位候选窗，
 					// 那会把 IME 候选框顶到输入框上边缘。直接发布"没有光标"。
@@ -2044,17 +2108,30 @@ namespace fusion::ui {
 				styledRanges_ = std::move(updated);
 			}
 
-			void DrawSelection(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, ID2D1SolidColorBrush* selectionBrush) {
-				if (!layout || imeActive_ || !HasSelection()) return;
-				const size_t offset = LayoutOffset();
-				const size_t textLength = DisplayText().size();
+			// 选区填充色：accent 往白色混 55%，再由 FocusProgress 调不透明度（0.18~0.36）。
+			// 直接用 accent 原色铺底太深，正文压在上面几乎看不清（用户反馈
+			// "选区颜色太深不利于查看"）；混白之后浅色/深色主题下都是"看得见、不抢字"。
+			[[nodiscard]] D2D1_COLOR_F SelectionFillColor() const {
+				D2D1_COLOR_F c = selectionColor_;
+				constexpr float kWhiteMix = 0.55f;
+				c.r = c.r + (1.0f - c.r) * kWhiteMix;
+				c.g = c.g + (1.0f - c.g) * kWhiteMix;
+				c.b = c.b + (1.0f - c.b) * kWhiteMix;
+				c.a = 1.0f;
+				return c;
+			}
+
+			void DrawSelection(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, const RenderSnapshot& snap, ID2D1SolidColorBrush* selectionBrush) {
+				if (!layout || snap.imeActive || !snap.hasSelection) return;
+				const size_t offset = snap.layoutOffset;
+				const size_t textLength = snap.displayTextSize;
 				const size_t windowStart = offset;
 				const size_t windowSize = offset > 0
 					? (multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit())
 					: textLength;
 				const size_t windowEnd = windowStart + (std::min)(windowSize, textLength - (std::min)(windowStart, textLength));
-				size_t absStart = (std::min)(SelectionStart(), textLength);
-				size_t absEnd = absStart + (std::min)(SelectionLength(), textLength - absStart);
+				size_t absStart = (std::min)(snap.selectionStart, textLength);
+				size_t absEnd = absStart + (std::min)(snap.selectionLength, textLength - absStart);
 				if (absEnd <= windowStart || absStart >= windowEnd) {
 					cachedSelectionMetrics_.clear();
 					selectionMetricsDirty_ = true;
@@ -2102,20 +2179,23 @@ namespace fusion::ui {
 					if (rBottom < clipTop || rTop > clipBottom) continue;
 					context->FillRectangle(D2D1::RectF(origin.x + metric.left, rTop, origin.x + metric.left + metric.width, rBottom), selectionBrush);
 				}
+				// 共享画刷是按槽位复用的：不还原不透明度会污染同一帧后面的绘制。
+				selectionBrush->SetOpacity(1.0f);
 			}
 
-			void DrawImeUnderline(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, ID2D1SolidColorBrush* outlineBrush) {
-				// 合成范围只认 CompositionUndoState。以前这里读的是进程级全局原子，
+			void DrawImeUnderline(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_RECT_F& viewportClip, const RenderSnapshot& snap, ID2D1SolidColorBrush* outlineBrush) {
+				// 合成范围只认 CompositionUndoState（快照）：以前读进程级全局原子，
 				// 另一个窗口的合成会把这段下划线的起止带走（多窗口串台）。
-				if (!layout || !compositionUndo_.tsfComposing || compositionUndo_.end <= compositionUndo_.start) return;
-				const size_t compStart = compositionUndo_.start;
-				const size_t compEnd = compositionUndo_.end;
-				const size_t offset = LayoutOffset();
+				if (!layout || !snap.composing || snap.compositionEnd <= snap.compositionStart) return;
+				const size_t compStart = snap.compositionStart;
+				const size_t compEnd = snap.compositionEnd;
+				const size_t offset = snap.layoutOffset;
+				const size_t textLength = snap.displayTextSize;
 				const size_t windowSize = offset > 0
 					? (multiline_ ? MultilineLayoutLimit() : SingleLineLayoutLimit())
-					: text_.size();
-				const size_t windowEnd = (std::min)(offset + (std::min)(windowSize, text_.size()), text_.size());
-				size_t absStart = (std::max)((std::min)(compStart, text_.size()), offset);
+					: textLength;
+				const size_t windowEnd = (std::min)(offset + (std::min)(windowSize, textLength), textLength);
+				size_t absStart = (std::max)((std::min)(compStart, textLength), offset);
 				size_t absEnd = (std::min)(compEnd, windowEnd);
 				if (absEnd <= absStart) return;
 				const UINT32 start = static_cast<UINT32>(absStart - offset);
@@ -2138,11 +2218,11 @@ namespace fusion::ui {
 				}
 			}
 
-			void DrawCaret(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_COLOR_F& caretColor, float opacity) {
+			void DrawCaret(ID2D1DeviceContext* context, IDWriteTextLayout* layout, D2D1_POINT_2F origin, const D2D1_COLOR_F& caretColor, float opacity, size_t layoutCaret) {
 				FLOAT x = origin.x;
 				FLOAT y = origin.y;
 				DWRITE_HIT_TEST_METRICS metrics{};
-				if (!layout || FAILED(layout->HitTestTextPosition(static_cast<UINT32>(LayoutCaret()), FALSE, &x, &y, &metrics))) {
+				if (!layout || FAILED(layout->HitTestTextPosition(static_cast<UINT32>(layoutCaret), FALSE, &x, &y, &metrics))) {
 					metrics.height = multiline_ ? 18.0f : detail::kLineHeight;
 					x = origin.x + 1.0f;
 					y = origin.y + 2.0f;

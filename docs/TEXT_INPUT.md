@@ -509,6 +509,11 @@ state.maxScrollY = needsScroll ? 1.0f : 0.0f;   // 只是个标志位，不是�
   视区顶端。两者叠加：既滚得过界（dump 里 `scrollY > maxScrollY`），底部还空一行。
 - **改法**：`maxScrollY = max(0, textMetrics.height - visibleHeight)`。
   滚动上限就是"最后一行刚好贴住视区下沿"。
+- **排版方向（R24）**：多行文本一律**自顶向下**——第一行行顶 = 内容视区 top。
+  中途曾试过"内容贴底"（`content.top = content.bottom - 文本高度`），
+  结果是文字上方堆出整块空白（截图实测顶端留白 56 DIP），已被否决并删除。
+  那次"改完没效果"的真正原因是**二进制没重编**（只改了源码没重建），
+  教训：改完先确认 `ui_gallery.exe` 的时间戳晚于头文件，再截图。
 - **证据**：`artifacts/frames_ime/memo_gap_ab.png`（上=改前 下=改后）、
   `memo_gap_before.png` / `memo_gap_c1.png`。dump 读数：
   改前 `scrollY=244.545 > maxScrollY=225.695`、底部 gap=18.85px；

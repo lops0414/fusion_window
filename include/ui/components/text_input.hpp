@@ -1853,13 +1853,6 @@ namespace fusion::ui {
 						lastVerticalScrollTrack_ = state.verticalScroll.TrackBounds();
 					}
 
-					// 内容贴底：不滚动时把内容视区压到文本实际高度，于是"内容底边到边框"
-					// 恰好是一份 padding.bottom，不会在文字下方堆出空白带。
-					// 槽位（TextBounds）不变，所以同一排控件不会因此重新布局。
-					if (!hasVerticalScroll_ && state.metrics.height > 0.0f) {
-						state.content.top = (std::max)(state.content.top,
-							state.content.bottom - state.metrics.height);
-					}
 				}
 				else {
 					float contentWidth = MeasureSingleLineContentWidth(state.renderText);

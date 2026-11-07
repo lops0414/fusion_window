@@ -13,6 +13,14 @@
 - 通知：`ReportHostEdits()` 做 diff，`NotifyNow()` 在 TSF 线程、锁外发三条 sink 通知。
 - `Render()` 已改成"短锁快照 + 锁外绘制"。
 
+## 进度
+
+| 步骤 | 状态 | 提交 | 证据 |
+|---|---|---|---|
+| 1 镜像 | **已完成** | `2baeda7`、`e733347` | TSF 读路径全部读 `storeText_`；压测 3 launches、自检 over=0 |
+| 2 快照发布 | **已完成**（发布 + 消费接线） | `775218e`、`1e72b44`、`1493af2` | 压测 2 launches（含 L）、Release/两种配置 over=0 |
+| 3 撤销栈收编 | **未开始** | — | — |
+
 ## 第 1 步：镜像（`storeText_` + op 信箱）
 
 **数据**
@@ -65,6 +73,21 @@ std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
    （乐观更新与快照冲突时，快照赢）。
 
 **验收**：同上 + `mirrorOk` 恒 1 + 帧预算不回退（Release peakMs ≤ 2.0）。
+
+## 第 3 步：撤销栈收编（待开工，拆成三个可独立验证的小步）
+
+3a. **执行权确认**：`Ctrl+Z/Y` 已经是 `HostEdit::Kind::Undo/Redo` op，由 TSF 线程在
+    `ApplyPendingHostEdits()` 里执行——本小步只补断言与轨迹（undo/redo 入口断言
+    "当前线程 == TSF 线程"，非 TSF 线程调用直接停），把"只有 TSF 线程改撤销栈"变成不变量。
+
+3b. **存储迁移**：`undoStack_/redoStack_/RecordEdit` 从 `TextInput` 搬进 store（`TextUndoStack`），
+    `TextInput` 不再持有；`EditRecord` 结构保持（起点/删除/插入/光标），避免动语义。
+
+3c. **合成合并迁移**：`CompositionUndoState` 与 `TsfCompositionEnded` 的合并逻辑搬到 store；
+    `TextInput::IsComposing()` 改读快照的 `composing`。
+
+验收（每小步）：压测（含 L，caretVis=0 即 FAIL）+ Release/Debug 自检 `over=0 failures=0` +
+**自检与压测分开跑、确认窗口在前台**（否则 `scroll-not-swept` 会假失败，见 `1493af2` 提交信息）。
 
 ## 第 3 步：撤销栈收编
 

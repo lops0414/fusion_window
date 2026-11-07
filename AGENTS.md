@@ -240,11 +240,19 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   `ApplyPendingHostEditsNow()`、`text_service.hpp` 的 `callMutex_` 与锁队列、
   `ui_window.hpp` 的 `UiWindowLoop::wake`、`host.hpp` 属性 setter 里的
   `MarkContentChanged()`。详见 `docs/THREADING.md`。
-- **属性路径必须无锁**：`Property<T>` 的读写用**原子变量**（POD 用 `std::atomic<T>`，
-  `std::wstring` 这类非平凡值用 `std::atomic<std::shared_ptr<const T>>`），
-  写 = 一次原子 store + 原子置脏位；用户任意线程 `widget.text = L"..."` /
+- **属性路径必须无锁，且不许用 `atomic<shared_ptr>`**：≤8 字节的 POD 用 `std::atomic<T>`；
+  >8 字节或非平凡值（`D2D1_RECT_F`、`std::wstring`、结构）用 **seqlock + 预分配双槽**
+  （`std::atomic<uint64_t> seq_` + 两个槽，写奇数→赋值→写偶数，读 `s1`→读槽→`s2` 相等才成功）。
+  理由：MSVC 的 `atomic<shared_ptr>` 是**锁实现**（`is_lock_free()==false`），
+  16B 的 `atomic<T>` 也不保证 lock-free —— 换上去只是把锁藏起来。
+  写 = 原子 store / seq 发布 + 原子置脏位；用户任意线程 `widget.text = L"..."` /
   `widget.accentColor = c` 就是正确用法，**不许**要求"先 Post 到 UI 线程"，
-  也**不许**用 mutex 保护属性。`Mutate()` 这类读-改-写用 CAS 循环，不上锁。
+  也**不许**用 mutex 保护属性。`Mutate()` 读-改-写用 CAS 或 seqlock 重试，不上锁。
+- **同步原语按重量选**，越往后越要写理由：
+  `std::atomic` → seqlock/双缓冲 → `std::binary_semaphore`/`counting_semaphore`
+  （只用于必须真的挂起等待的场景，底层 `WaitOnAddress`，比 mutex+条件变量轻得多）→
+  `std::mutex`/`shared_mutex`/`condition_variable`（**最后手段**，只允许 `textMutex_`(R23) 与
+  TSF `callMutex_`，且注释里必须写明为什么不能用前三档）。
   现状 `Property<T>` 里是裸 `T value_`（`ui_component.hpp:567`），跨线程赋值是数据竞争
   —— 这是**要修的技术债**，不是"禁止跨线程写"的理由。
 - 只有两类允许顺序化，且都不在属性路径上：① 结构变更（`Add`/`Remove`）投递到帧边界合并

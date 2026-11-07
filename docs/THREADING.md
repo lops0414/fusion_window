@@ -20,29 +20,44 @@
 **但当前实现不是线程安全的**：`Property<T>` 里就是裸 `T value_`
 （`ui_component.hpp:567`），跨线程赋值是数据竞争。**这是要修的，不是要禁止的**。
 
-## 2. 属性：改成无锁原子槽
+## 2. 属性：无锁原子槽（**不用 `atomic<shared_ptr>`**）
 
 目标语义（用户视角）：任意线程 `p = v`，无锁、无阻塞、无"只能在某线程"的限定。
 
-实现分三档，按 `T` 选，不许多引入锁：
+### 2.1 存储分档（按字节数与平凡性选，不许多引入锁）
 
-| T 类型 | 存储 | 写 | 读 |
+| T | 存储 | 写 | 读 |
 | --- | --- | --- | --- |
-| trivially copyable（`bool`/`int`/`float`/枚举/`D2D1_COLOR_F` 这类 POD） | `std::atomic<T>` | `store(release)` + 置脏 | `load(acquire)` |
-| 大对象但可拷贝（`D2D1_RECT_F`、小结构） | `std::atomic<T>`（MSVC 上 16B 走 cmpxchg16b/锁前缀实现，仍无锁） | 同上 | 同上 |
-| 非平凡（`std::wstring` 等） | `std::atomic<std::shared_ptr<const T>>`（C++20 原子 shared_ptr） | 新建 `shared_ptr`，一次原子 exchange | 原子 load 拿快照，引用计数保证生命周期 |
+| ≤ 8 字节且 trivially copyable（`bool`/`int`/`float`/枚举/句柄） | `std::atomic<T>` | `store(release)` + 原子置脏 | `load(acquire)` |
+| > 8 字节或非平凡（`D2D1_RECT_F` 16B、`std::wstring`、结构体） | **seqlock + 双槽预分配**：`std::atomic<uint64_t> seq_` + 两个 `T` 槽 | `seq_` 递增到奇数 → 写非活动槽（预分配，不分配新内存）→ `seq_` 递增到偶数（release） | 循环：`s1=seq_.load(acquire)`；若奇数重试；读槽；`s2=seq_.load(acquire)`；`s1==s2` 则成功，否则重试 |
 
-规则：
+为什么不给非平凡值用 `std::atomic<std::shared_ptr<const T>>`：
 
-- **脏位是原子的**：`std::atomic<bool> dirty_`，写属性用 `dirty_.store(true, release)`；
-  渲染线程每帧 `exchange(false)` 一次，多个线程重复置脏是幂等的。
-- **`onDirty` 回调不得在持锁状态执行**（本来也没有锁），且允许在**写属性的那个线程**执行；
-  需要"只通知一次"时用原子 compare-exchange 做一次性闸门，不许上锁。
-- **`Mutate()`** 这类"读-改-写"操作若需要原子性，用 CAS 循环（POD）或
-  `std::atomic<std::shared_ptr>` 的 `compare_exchange_weak` 重试（非平凡），
-  **不许**为此引入 mutex。
-- **同一属性被两线程同时写** = 最后完成 store 的那个生效（这就是原子写的自然语义），
-  文档里写死这句话，不搞"未定义"。
+- MSVC 的 `atomic<shared_ptr>` 是**基于锁**的实现，`is_lock_free()` 为 false ——
+  换上去只是把 mutex 藏起来，属性路径依然不是无锁，还多一次引用计数。
+- 16 字节的 `std::atomic<T>`（如 `D2D1_RECT_F`）在 MSVC 上同样**不保证** lock-free
+  （只保证 ≤8 字节），别拿 `is_lock_free()` 赌运气。
+- seqlock 双槽：写方只是一次预分配槽的赋值 + 两次原子自增；读方零分配、零引用计数、
+  零系统调用，失败就重试（重试次数可测，正常 <2 次）。
+- **禁止**出现的替代：`atomic<shared_ptr>`（内部锁）、mutex 保护属性、每写一次分配新对象。
+
+### 2.2 同步原语的选择顺序（从轻到重，越往后越要写清理由）
+
+1. `std::atomic`（首选；≤8 字节）；
+2. **seqlock / 双缓冲 + 原子索引**（大对象、快照语义）；
+3. `std::binary_semaphore` / `std::counting_semaphore`（**只**用于"必须真的挂起等待"的场景，
+   底层是 `WaitOnAddress`/futex，重量远小于 mutex + 条件变量）；
+4. `std::mutex` / `std::shared_mutex` / `condition_variable`（**最后手段**，
+   只允许出现在：文档文本 `textMutex_`（R23 单副本要求）、TSF `callMutex_`。
+   用一次必须在注释里写明"为什么不能用 1/2/3"）。
+
+### 2.3 脏位与回调
+
+- 脏位是原子的：`std::atomic<bool> dirty_`，写属性 `store(true, release)`；
+  渲染线程每帧 `exchange(false, acq_rel)`，多线程重复置脏幂等。
+- `onDirty` 回调不得在持有任何同步原语时执行；需要"只通知一次"用原子 CAS 闸门，不许上锁。
+- `Mutate()` 这类读-改-写：≤8 字节用 CAS 循环；大对象用 seqlock 的"读-校验-重试"。
+- 同一属性被两线程同时写 = **最后完成发布（seq/store）的那个生效**，写死在文档里。
 
 ## 3. 哪些地方仍然需要顺序化（且不在属性路径上）
 
@@ -98,23 +113,17 @@
 
 任何 API 方案到我这里终审，下面两条是**一票否决项**，没有"看起来还行"的余地。
 
-### 8.1 `std::atomic<std::shared_ptr<const T>>` 的引用计数开销会不会顶穿 3ms
+### 8.1 seqlock 双槽的读侧重试成本，会不会顶穿 3ms
 
-这是把 `std::wstring` 这类非平凡属性做成"无锁快照"的代价所在，必须给数字，不许给感觉：
+判据要数字，不许感觉：
 
-- **写侧**：一次 `exchange` 要动两个原子（指针 + 控制块引用计数），MSVC 的实现里
-  还可能有控制块自旋。要实测：单线程连续写属性的 p50 / p99（ns），
-  以及 4 线程争抢同一属性时的 p99 与重试次数。
-- **读侧**：渲染线程每帧读属性的次数是固定的（控件数 × 每控件读取次数），
-  要给出"每帧读侧总成本"的估算与实测。判据：
-  **读侧每帧总成本 ≤ 0.1ms**，且 `peakMs` 相对基线（1.32~1.80ms）涨幅 ≤ 0.15ms。
-- 不达标的备选（按优先级）：
-  1. 属性值改成**可拷贝 POD + 双缓冲索引**（`std::atomic<uint32_t> index_`，
-     写方写另一槽再翻转索引；读方一次原子 load 拿索引），彻底避开引用计数；
-  2. 每帧一次"属性快照"（帧首把脏属性聚合拷进渲染快照），写方只置脏；
-  3. 只有真正需要跨线程传递的大对象才用原子 `shared_ptr`，小对象一律走 1。
-- **禁止**的"优化"：为了省引用计数就用裸指针 + `delete`（UAF）；
-  或者退回 mutex（违反 R27 属性路径无锁）。
+- **读侧**：渲染线程每帧读属性次数 × 每次读的原子 load 数（seqlock 读是 2 次 `seq_` load）
+  → 每帧读侧总成本必须 **≤ 0.1ms**；`peakMs` 相对基线（1.32~1.80ms）涨幅 **≤ 0.15ms**。
+- **重试**：实测读者重试次数 p50/p99/max（写方是短赋值，正常 <2 次）；
+  若 p99 重试 >4 次，说明写太频繁或槽太大，必须分批/降频，而不是加重试上限。
+- **写侧**：单线程连续写 p50/p99（ns）；4 线程争抢同一属性时 p99 与 seq 冲突率。
+- **禁止**：`atomic<shared_ptr>`（MSVC 上是锁实现）、16B `atomic<T>`（不保证 lock-free）、
+  mutex 保护属性。任何"为了省事退回锁"的方案直接否决。
 
 ### 8.2 `Add`/`Remove` 投递到帧边界会不会把 17 页画廊自检弄红
 

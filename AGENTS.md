@@ -131,6 +131,30 @@
 - 自查：如果一次工具调用预期超过 60s，问自己"它能不能后台跑？我能不能同时做点别的？"
   两个答案都是"不能"时才允许前台阻塞。
 
+## R23 — 文档只允许一份，零额外拷贝；违反即视为失败
+
+- **唯一副本**：输入框的文本只存在于 `TextInput::text_` 一处。`platform/` 侧（`SimpleTextStore`/`TextService`）
+  **禁止持有任何文本副本**——包括但不限于 `storeText_`、影子文档、`DocumentSnapshot::text`、
+  按 revision 缓存的全文拷贝。TSF/IME 要读文本，就直接读同一份（`LockRead()` 只覆盖这次读取，读完即放）。
+- **禁止整篇拷贝**：任何"每次按键/每帧把整篇文本 assign/copy 一次"的写法都算失败，
+  不论它挂在 `SyncMirrorFromInput()`、快照发布、通知前 diff、还是别的新名字下。
+  例外只有两类：① `GetText` 把被要求的区间拷进 TSF 自己的缓冲区（API 语义，区间有界）；
+  ② 控件自身为了排版分片取子串（有界、与输入链路无关）。
+- **不许拿"缓存"当理由**：曾用"镜像只是读缓存"为一次 O(N) 拷贝辩护，实测 20 万字符文档
+  每键约 800KB 拷贝，已全部删除（`8d57f57`）。以后任何"加一份副本换锁"的方案直接否决。
+- **渲染线程不得被 TSF 阻塞**：任何方案都不许让渲染线程等 TSF 回执（`SendMessage`、
+  `WaitForSingleObject`、条件变量等）。TSF 线程的写入只允许持 `textMutex_` 完成一次 O(改动)
+  的替换；渲染线程对同一把锁的等待必须是一次读写替换的量级，而不是一整帧、更不是一次往返。
+- **要动这条规则必须先问**：若确实需要"单一所有者 + 渲染线程纯视图"（TSF 线程独占文档、
+  渲染只发 op），按 R14 先停下来问，并必须同时给出：渲染线程**零阻塞**的证据、
+  输入延迟 p50/max 实测、以及压测（`caretVis=0` 即 FAIL）全绿。缺一项即为失败。
+- **验收（每次改输入链路必做）**：
+  1. 自查：`grep` 全仓不应命中 `storeText_|SyncMirrorFromInput|snapshot->text|shadowText`；
+  2. 输入延迟实测：`PostMessage(WM_CHAR)` → dump `text` 增长的 p50/max，并报告相对上次的变化；
+  3. 压测（`artifacts/selftest/torture_input.ps1`，含 L:巨量文本caret）与 Release/Debug 自检
+     `over=0 failures=0`——**自检必须与压测分开跑、窗口在前台**，否则 `scroll-not-swept` 会假失败。
+- 依据与病例：`docs/TSF_IME.md` §11「第六阶段（含零拷贝回退）」、`docs/TSF_MIRROR_PLAN.md` 回退行。
+
 ## 目录约定（2026-11 重组后）
 
 ```

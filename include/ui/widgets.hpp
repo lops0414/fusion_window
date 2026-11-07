@@ -18,7 +18,7 @@
 //   · Add<T> 是结构变更：只能在 App::Run() 之前调用。
 //
 // 高度表（Column 布局用）：
-//   Button 44 / TextBlock 26 / TextInput 44（多行 132）/ ListBox 132 /
+//   Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
 //   Checkbox 32 / Switch 32。
 
 #include "ui/components/button.hpp"
@@ -333,7 +333,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return options_.multiline ? 132.0f : 44.0f;
+			return options_.multiline ? 132.0f : 60.0f;
 		}
 
 		// 订阅文本变化（触发线程：TSF 线程；不要在回调里调用 Text()，见文件头）。

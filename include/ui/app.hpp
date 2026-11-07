@@ -114,7 +114,7 @@ namespace ui {
 			// 控件自身没有 PreferredHeight() 时的内置高度表。
 			static float DefaultPreferredHeight(const fusion::ui::UIComponent& component) {
 				if (const auto* input = dynamic_cast<const fusion::ui::detail::TextInput*>(&component); input) {
-					return input->IsMultiline() ? 132.0f : 44.0f;
+					return input->IsMultiline() ? 132.0f : 60.0f;
 				}
 				if (dynamic_cast<const fusion::ui::detail::Button*>(&component)) {
 					return 44.0f;

@@ -79,19 +79,32 @@ set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT f
 # gen_version.cmake 里已经做了"内容相同就不写文件"，所以 git 没变时它不写，
 # 也就不会触发重新编译和重链接。
 if(WIN32)
-    foreach(_version_target fusion_window ui_gallery)
+    # refs/tags 是"tag 增删"的哨兵。空仓库/新 clone 上它可能不存在，先补出来，
+    # 这样下面的 GLOB 始终有目录可扫。
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags")
+    endif()
+    # MSBuild 不把"目录"当有效输入：直接依赖 refs/tags 目录会报 MSB8064
+    # （项自定义生成成功但依赖项不存在）。改成依赖目录里的 loose tag ref 文件，
+    # 用 CONFIGURE_DEPENDS 让 tag 增删时自动重跑 configure。
+    set(_version_tag_refs "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags")
+        file(GLOB _version_tag_refs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags/*")
+    endif()
+    foreach(_version_target fusion_window ui_gallery ui_hello)
         if(TARGET ${_version_target})
             set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
             # 依赖项要挑"提交时真的会变"的文件：.git/HEAD 里存的是
             # "ref: refs/heads/<branch>"，提交时内容不变、mtime 也不变（只有切分支才变），
             # 单靠它盯不住 commit。真正会变的是 .git/logs/HEAD（每次提交/切分支都追加）
-            # 和 .git/index（git add 会重写）；tag 增删靠 refs/tags 目录的 mtime。
+            # 和 .git/index（git add 会重写）；tag 增删靠 refs/tags 下的 loose ref 文件。
             set(_version_deps "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake")
-            foreach(_git_dep .git/logs/HEAD .git/index .git/HEAD .git/packed-refs .git/refs/tags)
+            foreach(_git_dep .git/logs/HEAD .git/index .git/HEAD .git/packed-refs)
                 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
                     list(APPEND _version_deps "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
                 endif()
             endforeach()
+            list(APPEND _version_deps ${_version_tag_refs})
             add_custom_command(
                 OUTPUT "${_version_rc}"
                 COMMAND ${CMAKE_COMMAND}
@@ -103,11 +116,11 @@ if(WIN32)
                 DEPENDS ${_version_deps}
                 COMMENT "刷新版本资源 ${_version_target}（tag + 6 位哈希）"
                 VERBATIM)
-            if(EXISTS "${_version_rc}")
-                target_sources(${_version_target} PRIVATE "${_version_rc}")
-            else()
-                message(WARNING "版本资源没生成: ${_version_rc}")
-            endif()
+            # 无论 rc 是否已存在都挂进 target：第一轮 configure 时它还不存在，
+            # 但上面的 add_custom_command 已经把 OUTPUT 登记成"生成文件"，
+            # target_sources 会把它接进构建依赖，首次编译就会生成并编进 exe。
+            # 旧写法 `if(EXISTS ...)` 会让新 target 永远拿不到版本资源。
+            target_sources(${_version_target} PRIVATE "${_version_rc}")
         endif()
     endforeach()
 endif()

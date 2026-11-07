@@ -8,8 +8,9 @@
 //   · Signal 本身不做线程同步——第 5 步会把它换成无锁订阅表；对外接口不变。
 //   · Connection 是"取消订阅"的句柄：显式 Disconnect() 后该回调不再执行。
 //     **析构不会自动取消**：docs/API_DESIGN.md §1 的示例
-//     `ok.OnClick([&]{ ... });` 丢弃返回值，回调仍必须生效；需要自动取消时
-//     自己持有 Connection 并在作用域结束前调用 Disconnect()。
+//     `ok.OnClick([&]{ ... });` 丢弃返回值，回调仍必须生效。
+//   · ScopedConnection 是 RAII 版：析构自动 Disconnect()；需要"作用域内才订阅"
+//     时用它（`ui::ScopedConnection sub = widget.OnClick(...);`）。
 //   · Disconnect() 可以在任意线程调用；本步用原子标志保证"已经进入 Emit
 //     的回调不会被撕掉"（回调仍可能执行完），第 5 步换成无锁订阅表后语义不变。
 
@@ -60,6 +61,46 @@ namespace ui {
 
 	private:
 		std::shared_ptr<detail::ConnectionToken> token_;
+	};
+
+	// RAII 版订阅：析构时自动 Disconnect()。
+	// 与 Connection 的分工（docs/API_DESIGN.md §5）：
+	//   · Connection       = 句柄语义：析构**不**断开，丢弃返回值仍保持订阅；
+	//   · ScopedConnection = 作用域语义：离开作用域自动断开，适合"本对象活着才订阅"。
+	// 从 Connection 构造：`ui::ScopedConnection sub = button.OnClick(...);`
+	class ScopedConnection {
+	public:
+		ScopedConnection() = default;
+		explicit ScopedConnection(Connection connection)
+			: connection_(std::move(connection)) {
+		}
+
+		~ScopedConnection() {
+			connection_.Disconnect();
+		}
+
+		ScopedConnection(ScopedConnection&&) noexcept = default;
+		ScopedConnection& operator=(ScopedConnection&& other) noexcept {
+			if (this != &other) {
+				connection_.Disconnect();
+				connection_ = std::move(other.connection_);
+			}
+			return *this;
+		}
+
+		ScopedConnection(const ScopedConnection&) = delete;
+		ScopedConnection& operator=(const ScopedConnection&) = delete;
+
+		void Disconnect() {
+			connection_.Disconnect();
+		}
+
+		[[nodiscard]] bool Connected() const {
+			return connection_.Connected();
+		}
+
+	private:
+		Connection connection_;
 	};
 
 	template <typename... Args>

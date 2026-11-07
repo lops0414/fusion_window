@@ -19,6 +19,7 @@
 #include <wrl/client.h>
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <format>
 #include <functional>
 #include <fstream>
@@ -44,6 +45,16 @@ namespace fusion::platform::detail {
 	// TSF: ITextStoreACP 最小完整实现
 	// 让微软拼音等 TSF 输入法能通过 GetTextExt 获取光标物理屏幕坐标，
 	// 对应标准 EDIT 控件内部的 ITextStoreACP 实现。
+	// 第 2 步：不可变文档快照。TSF 线程构造，渲染线程只读（shared_ptr 发布）。
+	// 本轮先只"发布"，消费端（TextInput 以快照为准）下一轮接入。
+	struct DocumentSnapshot {
+		std::wstring text;
+		size_t anchor = 0;
+		size_t caret = 0;
+		uint64_t revision = 0;
+		bool composing = false;
+	};
+
 	class SimpleTextStore final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
 	public:
 		// COM 对象：引用计数 + 指向输入框的裸指针 + sink 所有权。
@@ -229,6 +240,8 @@ namespace fusion::platform::detail {
 		void GrantQueuedLock();
 		// 文档镜像同步（TSF 线程、callMutex_ 内）。
 		void SyncMirrorFromInput();
+		// 第 2 步：发布不可变快照（TSF 线程）。
+		void PublishSnapshotLocked();
 		// 控件析构前调用（由 TextInput 的析构钩子同步触发）：作废裸指针。
 		void DetachInput(ui_detail::TextInput* ti);
 		[[nodiscard]] std::unique_lock<std::recursive_mutex> SerializeCalls() {
@@ -276,6 +289,9 @@ namespace fusion::platform::detail {
 		size_t storeAnchor_ = 0;
 		size_t storeCaret_ = 0;
 		uint64_t storeRevision_ = 0;
+		// 最近一次发布的不可变快照（TSF 线程写，渲染线程读）。
+		std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
+		uint64_t publishedRevision_ = 0;
 
 		HWND hwnd_ = nullptr;
 		std::atomic<ULONG> ref_{ 1 };
@@ -648,6 +664,22 @@ namespace fusion::platform::detail {
 		TraceImeLine("DetachInput (control destroyed)");
 	}
 
+	// 构造并发布不可变快照（调用点已持 callMutex_、且刚同步过镜像）。
+	inline void SimpleTextStore::PublishSnapshotLocked() {
+		if (storeRevision_ == publishedRevision_ && published_.load(std::memory_order_acquire)) {
+			return;
+		}
+		auto snapshot = std::make_shared<DocumentSnapshot>();
+		snapshot->text = storeText_;
+		snapshot->anchor = storeAnchor_;
+		snapshot->caret = storeCaret_;
+		snapshot->revision = storeRevision_;
+		snapshot->composing = compositionActive_;
+		published_.store(std::move(snapshot), std::memory_order_release);
+		publishedRevision_ = storeRevision_;
+		TraceImeLine(std::format("snapshot published rev={} len={}", storeRevision_, storeText_.size()));
+	}
+
 	inline void SimpleTextStore::SyncMirrorFromInput() {
 		if (!textInput_) {
 			storeText_.clear();
@@ -661,6 +693,7 @@ namespace fusion::platform::detail {
 		storeAnchor_ = r.Anchor();
 		storeCaret_ = r.Caret();
 		storeRevision_ = textInput_->TextStoreVersion();
+		PublishSnapshotLocked();
 	}
 
 	inline void SimpleTextStore::PostGrantQueuedLock() {

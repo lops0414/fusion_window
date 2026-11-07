@@ -230,3 +230,26 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   或者在报告里明确说明"这一项需要 X×Y"，不许脚本在运行中改窗口尺寸。
 - 自查（`artifacts/` 下 pip 到 `SetWindowPos` 的行必须全是上面那个带 `SWP_NOSIZE|SWP_NOMOVE` 的形式）：
   `Get-ChildItem artifacts -Recurse -Include *.ps1 | Select-String -Pattern 'SetWindowPos|MoveWindow|SW_MAXIMIZE'`
+
+## R27 — 多线程跨线程操作 GUI 是本项目的**基底与特点**，不许妥协
+
+- 这套 UI 从第一天起就允许**任意线程**操作控件（TSF 线程写文本、渲染线程读、
+  外部线程改属性）。任何设计/重构/API 提案，只要把模型收缩成"仅 GUI 线程可碰控件"，
+  **直接否决**，不接受"先单线程、以后再说"。
+- 现状证据（改之前先读一遍再动嘴）：`text_input.hpp` 的 `textMutex_` 与
+  `ApplyPendingHostEditsNow()`、`text_service.hpp` 的 `callMutex_` 与锁队列、
+  `ui_window.hpp` 的 `UiWindowLoop::wake`、`host.hpp` 属性 setter 里的
+  `MarkContentChanged()`。详见 `docs/THREADING.md`。
+- 任何对外 API 都必须给出**线程契约矩阵**（操作 × 允许线程 × 同步点 × 最坏阻塞）。
+  缺这一项的 API 文档视为设计不完整，不许进实现。
+- 回调**不持任何 GUI 锁**：调用用户回调之前必须释放控件锁/`textMutex_`/订阅表锁。
+  `TextInput::NotifyChanged` 目前在 `textMutex_` 内回调，属于已知缺陷，改到它附近时必须顺手改成锁外派发。
+- 跨线程投递必须是**显式 API**（`ui::Post<Event>`），不许逼用户自己 `PostMessage`，
+  也不许偷偷把同步语义换成"投给 UI 线程异步执行"而让调用方看不见。
+- 与 R15/R23 的关系：跨线程写只允许"改数据 + 置脏"，**禁止**在调用线程重排/重建命令列表；
+  渲染线程对锁的等待只允许一次读写替换的量级（R23 原文）。
+- 反模式（见到就打回）：引入"GUI 线程"概念并全员 `Post`；一把全局锁保护整棵树；
+  为"避免竞争"禁止跨线程订阅；把回调强行搬到渲染线程再声称线程安全；
+  在文档里回避线程契约矩阵。
+- 验证：线程归属用 `aver::verify` 断言；多线程压测（同时改不同控件 / 同一控件同一属性）
+  固定轮次不触发断言且 `over=0`；Release/Debug 自检全绿。

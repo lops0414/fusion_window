@@ -422,6 +422,10 @@ namespace fusion::platform::detail {
 			ti->SetHostEditSink([this] { RequestHostEditSession(); });
 			ti->SetDetachSink([this, ti] { DetachInput(ti); });
 			// 第 2 步消费端：控件从已发布快照拉数据（渲染线程调用，只读原子 shared_ptr）。
+			ti->SetUndoThreadGuard([] {
+				const DWORD tsfTid = TextService::Instance().TsfThreadId();
+				return tsfTid == 0 || GetCurrentThreadId() == tsfTid;
+			});
 			ti->SetSnapshotPullSink([this](ui_detail::TextInput::SnapshotView& out) {
 				auto snapshot = published_.load(std::memory_order_acquire);
 				if (!snapshot) {

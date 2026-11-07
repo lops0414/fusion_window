@@ -79,6 +79,20 @@ namespace fusion::ui {
 
 			void SetSnapshotPullSink(SnapshotPullSink sink) { snapshotPullSink_ = std::move(sink); }
 
+			// 3a：撤销栈只允许 TSF 线程改。ui 层不依赖 platform，所以由平台在绑定时注入
+			// "当前线程是不是 TSF 线程"的谓词；未注入时跳过（纯本地控件没有 TSF）。
+			using ThreadGuard = std::function<bool()>;
+			void SetUndoThreadGuard(ThreadGuard guard) { undoThreadGuard_ = std::move(guard); }
+
+			void VerifyUndoThread(const char* where) const {
+				if (undoThreadGuard_) {
+					aver::verify(undoThreadGuard_(),
+						"撤销栈只能在 TSF 线程上改：宿主编辑与 IME 写入都走 TSF 线程的锁外落地，"
+						"渲染线程直接改会让撤销记录与文档错位（where 见调用点）");
+				}
+				(void)where;
+			}
+
 			// 用快照覆盖显示副本。三条护栏缺一不可：
 			//   1) revision 必须更新（单调，防旧快照回滚）；
 			//   2) 队列里还有没上报的宿主编辑时不动（否则会把用户刚敲的字冲掉）；
@@ -2567,6 +2581,7 @@ namespace fusion::ui {
 			bool IsComposing() const { return compositionUndo_.tsfComposing || (imeActive_ && !imeComposition_.empty()); }
 
 			void Undo() {
+				VerifyUndoThread("Undo");
 				if (IsComposing() || undoStack_.empty()) {
 					return;
 				}
@@ -2593,6 +2608,7 @@ namespace fusion::ui {
 			}
 
 			void Redo() {
+				VerifyUndoThread("Redo");
 				if (IsComposing() || redoStack_.empty()) {
 					return;
 				}
@@ -2828,6 +2844,7 @@ namespace fusion::ui {
 			HostEditSink hostEditSink_;
 			DetachSink detachSink_;
 			SnapshotPullSink snapshotPullSink_;
+			ThreadGuard undoThreadGuard_;
 			uint64_t appliedSnapshotRevision_ = 0;
 			fusion::ui::SharedTextStoreChange pendingHostChange_{};
 			int pendingHostChangeCount_ = 0;

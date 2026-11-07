@@ -43,8 +43,18 @@ int main() {
 | `ui::Container`（`Column`/`Row`/`ScrollView`/`Spacer`） | 布局容器，`Add<T>` 返回控件句柄 |
 | `ui::Button` 等 24 个控件 | 现有 `detail::Xxx` 的**包装**（组合，不改控件内部），暴露属性与事件 |
 | `ui::WidgetHandle` | 轻量句柄（`shared_ptr<WidgetCore>` + 原子 state/generation），任意线程可拷/查 |
-| `ui::Connection` | RAII 订阅，任意线程 `Disconnect()`/析构 |
+| `ui::Connection` | 订阅句柄，任意线程 `Disconnect()`；**析构不自动断开** |
 | `ui::Post<E>` | 显式跨线程投递（默认投到帧线程），不逼用户 `PostMessage` |
+| `ui::ScopedConnection` | 需要"作用域结束自动断开"时用它（`Connection` 的 RAII 版），两者可互相转换 |
+
+**`Connection` 析构为什么不断开**（与 Qt 一致的取舍）：`ok.OnClick([]{...})` 这种
+"订阅完就走"的写法最顺手，返回的临时对象在语句结束就析构；若析构即断开，
+这类调用等于白订阅。所以规则写死：
+
+- `Connection`：**句柄语义**，析构不断开，需要时显式 `Disconnect()`；
+- `ScopedConnection`：**RAII 语义**，析构自动断开（成员/局部作用域用）；
+- 控件销毁时，所有指向它的 `Connection` 自动变为失效（`Connected()==false`），
+  再次 `Disconnect()` 是无害的 no-op。
 
 `host.hpp` / `ui_window.hpp` / `gallery_scene.hpp` 全部缩进 `detail::`；`demo`/`gallery` 改为
 **使用方**（第一个客户端 + 17 页回归集）。

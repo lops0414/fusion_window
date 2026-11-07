@@ -477,6 +477,16 @@ namespace fusion::platform::detail {
 				const DWORD tsfTid = TextService::Instance().TsfThreadId();
 				return tsfTid == 0 || GetCurrentThreadId() == tsfTid;
 			});
+			// 3b：撤销栈的真实持有者是 store（TSF 线程独占），控件只通过 sink 转发。
+			ti->SetUndoSinks(
+				[this](ui_detail::TextInput::EditRecord r) { undoStack_.PushUndo(std::move(r)); },
+				[this](ui_detail::TextInput::EditRecord r) { undoStack_.PushRedo(std::move(r)); },
+				[this](ui_detail::TextInput::EditRecord& out) { return undoStack_.TakeUndo(out); },
+				[this](ui_detail::TextInput::EditRecord& out) { return undoStack_.TakeRedo(out); },
+				[this] { undoStack_.Clear(); },
+				[this] { undoStack_.ClearRedo(); },
+				[this] { return undoStack_.UndoDepth(); },
+				[this] { return undoStack_.RedoDepth(); });
 			ti->SetSnapshotPullSink([this](ui_detail::TextInput::SnapshotView& out) {
 				auto snapshot = published_.load(std::memory_order_acquire);
 				if (!snapshot) {

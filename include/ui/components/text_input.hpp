@@ -82,6 +82,97 @@ namespace fusion::ui {
 			// 3a：撤销栈只允许 TSF 线程改。ui 层不依赖 platform，所以由平台在绑定时注入
 			// "当前线程是不是 TSF 线程"的谓词；未注入时跳过（纯本地控件没有 TSF）。
 			using ThreadGuard = std::function<bool()>;
+
+			// 3b：撤销栈的真实持有者是 store（TSF 线程独占）。没有 TSF 时（纯本地控件）
+			// 回落到本地栈，行为与以前一致。
+			struct EditRecord {
+				size_t start = 0;
+				std::wstring removed;
+				std::wstring inserted;
+				size_t caretBefore = 0;
+			};
+
+			using PushRecordSink = std::function<void(EditRecord)>;
+			using TakeRecordSink = std::function<bool(EditRecord&)>;
+			using ClearSink = std::function<void()>;
+			using DepthSink = std::function<size_t()>;
+
+			void SetUndoSinks(PushRecordSink pushUndo, PushRecordSink pushRedo, TakeRecordSink takeUndo,
+				TakeRecordSink takeRedo, ClearSink clearAll, ClearSink clearRedo, DepthSink undoDepth, DepthSink redoDepth) {
+				pushUndoSink_ = std::move(pushUndo);
+				pushRedoSink_ = std::move(pushRedo);
+				takeUndoSink_ = std::move(takeUndo);
+				takeRedoSink_ = std::move(takeRedo);
+				clearSink_ = std::move(clearAll);
+				clearRedoSink_ = std::move(clearRedo);
+				undoDepthSink_ = std::move(undoDepth);
+				redoDepthSink_ = std::move(redoDepth);
+			}
+
+			void PushUndoRecord(EditRecord record) {
+				if (pushUndoSink_) {
+					pushUndoSink_(std::move(record));
+					return;
+				}
+				undoStack_.push_back(std::move(record));
+				if (undoStack_.size() > kUndoLimit) {
+					undoStack_.erase(undoStack_.begin());
+				}
+				redoStack_.clear();
+			}
+			void PushRedoRecord(EditRecord record) {
+				if (pushRedoSink_) {
+					pushRedoSink_(std::move(record));
+					return;
+				}
+				redoStack_.push_back(std::move(record));
+				if (redoStack_.size() > kUndoLimit) {
+					redoStack_.erase(redoStack_.begin());
+				}
+			}
+			[[nodiscard]] bool TakeUndoRecord(EditRecord& out) {
+				if (takeUndoSink_) {
+					return takeUndoSink_(out);
+				}
+				if (undoStack_.empty()) {
+					return false;
+				}
+				out = std::move(undoStack_.back());
+				undoStack_.pop_back();
+				return true;
+			}
+			[[nodiscard]] bool TakeRedoRecord(EditRecord& out) {
+				if (takeRedoSink_) {
+					return takeRedoSink_(out);
+				}
+				if (redoStack_.empty()) {
+					return false;
+				}
+				out = std::move(redoStack_.back());
+				redoStack_.pop_back();
+				return true;
+			}
+			void ClearHistory() {
+				if (clearSink_) {
+					clearSink_();
+					return;
+				}
+				undoStack_.clear();
+				redoStack_.clear();
+			}
+			void ClearRedoHistory() {
+				if (clearRedoSink_) {
+					clearRedoSink_();
+					return;
+				}
+				redoStack_.clear();
+			}
+			[[nodiscard]] size_t UndoDepth() const {
+				return undoDepthSink_ ? undoDepthSink_() : undoStack_.size();
+			}
+			[[nodiscard]] size_t RedoDepth() const {
+				return redoDepthSink_ ? redoDepthSink_() : redoStack_.size();
+			}
 			void SetUndoThreadGuard(ThreadGuard guard) { undoThreadGuard_ = std::move(guard); }
 
 			void VerifyUndoThread(const char* where) const {
@@ -338,7 +429,7 @@ namespace fusion::ui {
 					<< " caretLocal=" << caretLocal
 					<< " caretY=" << caretY
 					<< " lineH=" << caretLineHeight
-					<< " undo=" << undoStack_.size() << " redo=" << redoStack_.size() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
+					<< " undo=" << UndoDepth() << " redo=" << RedoDepth() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " pendEdit=" << pendingHostEdits_.size() << " applied=" << hostEditsApplied_
 					// caretVis：光标这一帧到底会不会被画出来（大文本滚动后丢失就是靠它判死的）。
 					<< " caretVis=" << ((!multiline_ || CaretVisibleInLayout(visual.layout, caret_,
@@ -389,11 +480,7 @@ namespace fusion::ui {
 				if (record.removed == record.inserted) {
 					return;
 				}
-				redoStack_.clear();
-				undoStack_.push_back(std::move(record));
-				if (undoStack_.size() > kUndoLimit) {
-					undoStack_.erase(undoStack_.begin());
-				}
+				PushUndoRecord(std::move(record));
 			}
 
 			// 测试专用：按 TSF 的真实写入顺序跑一遍合成（逐段拼音 → 上屏），
@@ -431,7 +518,7 @@ namespace fusion::ui {
 
 			size_t UndoDepthForTest() const {
 				std::shared_lock lk(textMutex_);
-				return undoStack_.size();
+				return UndoDepth();
 			}
 
 			// 自检用：caret 闪烁翻转了多少次（闪烁是否真的在跑，只能靠它观测）。
@@ -582,8 +669,7 @@ namespace fusion::ui {
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
 				std::unique_lock lk(textMutex_);
 				text_.assign(text.begin(), text.end());
-				undoStack_.clear();
-				redoStack_.clear();
+				ClearHistory();
 				compositionUndo_ = CompositionUndoState{};
 				// 文本被外部整体替换后，滚动锚点必须回到开头，否则视图会停在旧位置。
 				scrollAnchor_ = 0;
@@ -2550,13 +2636,6 @@ namespace fusion::ui {
 			// 差分撤销：只记 (起点, 被删内容, 插入内容)，不存全文快照。
 			// 117 万字符的文档里，全文快照每按一个键就是 2MB 以上。
 		public:
-			struct EditRecord {
-				size_t start = 0;
-				std::wstring removed;
-				std::wstring inserted;
-				size_t caretBefore = 0;
-			};
-
 			void RecordEdit(size_t start, std::wstring_view removed, std::wstring_view inserted, size_t caretBefore) {
 				// 把原内容替换成同样的内容（合成结束时 TSF 常这样补一枪）不是可撤销的编辑，
 				// 否则第一次 Ctrl+Z 会空转一次。
@@ -2569,11 +2648,7 @@ namespace fusion::ui {
 				record.inserted.assign(inserted.begin(), inserted.end());
 				record.caretBefore = caretBefore;
 				// 新编辑一旦产生，原来的重做分支就不再成立。
-				redoStack_.clear();
-				undoStack_.push_back(std::move(record));
-				if (undoStack_.size() > kUndoLimit) {
-					undoStack_.erase(undoStack_.begin());
-				}
+				PushUndoRecord(std::move(record));
 			}
 
 			// 合成中的内容不在撤销路径上：Win32 输入框撤销的只有已经上屏的文本。
@@ -2586,18 +2661,17 @@ namespace fusion::ui {
 				if (IsComposing() || undoStack_.empty()) {
 					return;
 				}
-				EditRecord record = std::move(undoStack_.back());
-				undoStack_.pop_back();
+				EditRecord record;
+				if (!TakeUndoRecord(record)) {
+					return;
+				}
 				text_.replace(record.start, record.inserted.size(), record.removed);
 				RecordHostTextChange(record.start, record.start + record.inserted.size(),
 					record.start + record.removed.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.caretBefore, text_.size());
 				selectionAnchor_ = caret_;
-				redoStack_.push_back(std::move(record));
-				if (redoStack_.size() > kUndoLimit) {
-					redoStack_.erase(redoStack_.begin());
-				}
+				PushRedoRecord(std::move(record));
 				++textVersion_;
 				desiredCaretX_.reset();
 				MarkSelectionMetricsDirty();
@@ -2613,8 +2687,10 @@ namespace fusion::ui {
 				if (IsComposing() || redoStack_.empty()) {
 					return;
 				}
-				EditRecord record = std::move(redoStack_.back());
-				redoStack_.pop_back();
+				EditRecord record;
+				if (!TakeRedoRecord(record)) {
+					return;
+				}
 				text_.replace(record.start, record.removed.size(), record.inserted);
 				RecordHostTextChange(record.start, record.start + record.removed.size(),
 					record.start + record.inserted.size());
@@ -2846,6 +2922,14 @@ namespace fusion::ui {
 			DetachSink detachSink_;
 			SnapshotPullSink snapshotPullSink_;
 			ThreadGuard undoThreadGuard_;
+			PushRecordSink pushUndoSink_;
+			PushRecordSink pushRedoSink_;
+			TakeRecordSink takeUndoSink_;
+			TakeRecordSink takeRedoSink_;
+			ClearSink clearSink_;
+			ClearSink clearRedoSink_;
+			DepthSink undoDepthSink_;
+			DepthSink redoDepthSink_;
 			uint64_t appliedSnapshotRevision_ = 0;
 			fusion::ui::SharedTextStoreChange pendingHostChange_{};
 			int pendingHostChangeCount_ = 0;

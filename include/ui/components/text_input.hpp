@@ -200,7 +200,7 @@ namespace fusion::ui {
 				if (view.revision <= appliedSnapshotRevision_) {
 					return;
 				}
-				if (!pendingHostEdits_.empty() || view.composing || compositionUndo_.tsfComposing) {
+				if (!pendingHostEdits_.empty() || view.composing || compState().tsfComposing) {
 					return;
 				}
 				appliedSnapshotRevision_ = view.revision;
@@ -429,7 +429,7 @@ namespace fusion::ui {
 					<< " caretLocal=" << caretLocal
 					<< " caretY=" << caretY
 					<< " lineH=" << caretLineHeight
-					<< " undo=" << UndoDepth() << " redo=" << RedoDepth() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
+					<< " undo=" << UndoDepth() << " redo=" << RedoDepth() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compState().tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " pendEdit=" << pendingHostEdits_.size() << " applied=" << hostEditsApplied_
 					// caretVis：光标这一帧到底会不会被画出来（大文本滚动后丢失就是靠它判死的）。
 					<< " caretVis=" << ((!multiline_ || CaretVisibleInLayout(visual.layout, caret_,
@@ -443,39 +443,39 @@ namespace fusion::ui {
 			// TSF 合成开始 / 结束：合成期间的写入不压栈，结束时合并成一条。
 			void TsfCompositionStarted(size_t start) {
 				std::unique_lock lk(textMutex_);
-				compositionUndo_.tsfComposing = true;
-				compositionUndo_.active = false;
-				compositionUndo_.removed.clear();
+				compState().tsfComposing = true;
+				compState().active = false;
+				compState().removed.clear();
 				// 合成还没写入任何字符时 start == end，DrawImeUnderline 自然不画。
 				// 这个起点必须与 TsfReplaceRange 首次写入时记下的 start 同源（都来自选区起点），
 				// 否则下划线范围和真正被替换的范围会错位。
-				compositionUndo_.start = (std::min)(start, text_.size());
-				compositionUndo_.end = compositionUndo_.start;
+				compState().start = (std::min)(start, text_.size());
+				compState().end = compState().start;
 			}
 
 			void TsfCompositionEnded() {
 				std::unique_lock lk(textMutex_);
-				compositionUndo_.tsfComposing = false;
+				compState().tsfComposing = false;
 				// 防御性归零：Esc 取消时 text_ 可能一个字符都没变，终点若留着旧值，
 				// 下一次合成开始前那段旧范围会被误当成"正在合成"。
-				compositionUndo_.end = compositionUndo_.start;
-				if (!compositionUndo_.active) {
+				compState().end = compState().start;
+				if (!compState().active) {
 					return;
 				}
-				const size_t start = (std::min)(compositionUndo_.start, text_.size());
-				const size_t removedLen = compositionUndo_.removed.size();
+				const size_t start = (std::min)(compState().start, text_.size());
+				const size_t removedLen = compState().removed.size();
 				size_t insertedLen = 0;
-				if (text_.size() + removedLen >= compositionUndo_.lengthBefore) {
-					insertedLen = text_.size() - compositionUndo_.lengthBefore + removedLen;
+				if (text_.size() + removedLen >= compState().lengthBefore) {
+					insertedLen = text_.size() - compState().lengthBefore + removedLen;
 				}
 				insertedLen = (std::min)(insertedLen, text_.size() - start);
 				EditRecord record;
 				record.start = start;
-				record.removed = compositionUndo_.removed;
+				record.removed = compState().removed;
 				record.inserted = text_.substr(start, insertedLen);
-				record.caretBefore = (std::min)(compositionUndo_.caretBefore, text_.size());
-				compositionUndo_.active = false;
-				compositionUndo_.removed.clear();
+				record.caretBefore = (std::min)(compState().caretBefore, text_.size());
+				compState().active = false;
+				compState().removed.clear();
 				// 合成被取消时 removed 与 inserted 相同，压进去只会让第一次撤销空转。
 				if (record.removed == record.inserted) {
 					return;
@@ -513,7 +513,7 @@ namespace fusion::ui {
 
 			TsfCompSnapshot CompositionSnapshotForTest() const {
 				std::shared_lock lk(textMutex_);
-				return TsfCompSnapshot{ compositionUndo_.tsfComposing, compositionUndo_.start, compositionUndo_.end };
+				return TsfCompSnapshot{ compState().tsfComposing, compState().start, compState().end };
 			}
 
 			size_t UndoDepthForTest() const {
@@ -619,15 +619,15 @@ namespace fusion::ui {
 				const LONG len = static_cast<LONG>(text_.size());
 				const LONG s = (std::min)((std::max)(start, 0L), len);
 				const LONG e = (std::min)((std::max)(end, s), len);
-				if (compositionUndo_.tsfComposing) {
+				if (compState().tsfComposing) {
 					// 合成期间 TSF 每敲一个拼音都会改写这段文本。这里只记下合成前的原文，
 					// 不压撤销栈；合成结束时由 TsfCompositionEnded 合并成一条记录。
-					if (!compositionUndo_.active) {
-						compositionUndo_.active = true;
-						compositionUndo_.start = static_cast<size_t>(s);
-						compositionUndo_.lengthBefore = text_.size();
-						compositionUndo_.caretBefore = caret_;
-						compositionUndo_.removed = text_.substr(static_cast<size_t>(s), static_cast<size_t>(e - s));
+					if (!compState().active) {
+						compState().active = true;
+						compState().start = static_cast<size_t>(s);
+						compState().lengthBefore = text_.size();
+						compState().caretBefore = caret_;
+						compState().removed = text_.substr(static_cast<size_t>(s), static_cast<size_t>(e - s));
 					}
 				}
 				else {
@@ -639,8 +639,8 @@ namespace fusion::ui {
 				const LONG newCaret = s + static_cast<LONG>(repl.size());
 				selectionAnchor_ = static_cast<size_t>(newCaret);
 				caret_ = static_cast<size_t>(newCaret);
-				if (compositionUndo_.tsfComposing) {
-					compositionUndo_.end = static_cast<size_t>(newCaret);
+				if (compState().tsfComposing) {
+					compState().end = static_cast<size_t>(newCaret);
 				}
 				desiredCaretX_.reset();
 				// 走 TSF 写入时同样要让内容层失效，否则粘贴/输入法上屏后画面还是旧文本，
@@ -670,7 +670,7 @@ namespace fusion::ui {
 				std::unique_lock lk(textMutex_);
 				text_.assign(text.begin(), text.end());
 				ClearHistory();
-				compositionUndo_ = CompositionUndoState{};
+				compState() = CompositionUndoState{};
 				// 文本被外部整体替换后，滚动锚点必须回到开头，否则视图会停在旧位置。
 				scrollAnchor_ = 0;
 				scrollY_ = 0.0f;
@@ -766,7 +766,7 @@ namespace fusion::ui {
 			void SyncFromSharedTextStore() {
 				std::unique_lock textLk(textMutex_);
 				// 合成状态已不再从这里同步：起点/终点由 TsfCompositionStarted、TsfReplaceRange、
-				// TsfCompositionEnded 直接写在 compositionUndo_ 上（进程级全局会多窗口串台）。
+				// TsfCompositionEnded 直接写在 compState() 上（进程级全局会多窗口串台）。
 				// 这个方法现在只负责清掉 IMM32 的临时状态并让布局/内容缓存失效。
 				imeActive_ = false;
 				imeComposition_.clear();
@@ -853,9 +853,9 @@ namespace fusion::ui {
 				s.layoutOffset = LayoutOffset();
 				s.absoluteCaret = caret_;
 				s.layoutCaret = LayoutCaret();
-				s.composing = compositionUndo_.tsfComposing;
-				s.compositionStart = compositionUndo_.start;
-				s.compositionEnd = compositionUndo_.end;
+				s.composing = compState().tsfComposing;
+				s.compositionStart = compState().start;
+				s.compositionEnd = compState().end;
 				return s;
 			}
 
@@ -2654,7 +2654,7 @@ namespace fusion::ui {
 			// 合成中的内容不在撤销路径上：Win32 输入框撤销的只有已经上屏的文本。
 			// 只有真的存在合成串时才挡撤销：imeActive_ 若因 OnImeEnd 未到而悬着，
 			// 按旧写法会把撤销永久禁掉。
-			bool IsComposing() const { return compositionUndo_.tsfComposing || (imeActive_ && !imeComposition_.empty()); }
+			bool IsComposing() const { return compState().tsfComposing || (imeActive_ && !imeComposition_.empty()); }
 
 			void Undo() {
 				VerifyUndoThread("Undo");
@@ -2901,6 +2901,7 @@ namespace fusion::ui {
 			std::vector<EditRecord> redoStack_;
 			// TSF 合成期间的撤销合并：合成中每次拼音改写都不压栈，
 			// 合成结束时把整段合成压成一条记录，撤销一次即可去掉上屏内容。
+		public:
 			struct CompositionUndoState {
 				bool tsfComposing = false;
 				bool active = false;
@@ -2912,7 +2913,6 @@ namespace fusion::ui {
 				size_t caretBefore = 0;
 				std::wstring removed;
 			};
-			CompositionUndoState compositionUndo_;
 			std::deque<HostEdit> pendingHostEdits_;
 			uint64_t hostEditsApplied_ = 0;
 			uint64_t hostEditsEnqueued_ = 0;
@@ -2922,6 +2922,13 @@ namespace fusion::ui {
 			DetachSink detachSink_;
 			SnapshotPullSink snapshotPullSink_;
 			ThreadGuard undoThreadGuard_;
+			// 3c：合成合并记录的唯一实例由 store 持有（TSF 线程），控件只是借用；
+			// 没有 TSF 的纯本地控件回落到本地实例。
+			CompositionUndoState* compStateOwner_ = nullptr;
+			CompositionUndoState localComposition_;
+			CompositionUndoState& compState() { return compStateOwner_ ? *compStateOwner_ : localComposition_; }
+			const CompositionUndoState& compState() const { return compStateOwner_ ? *compStateOwner_ : localComposition_; }
+			void SetCompositionStateOwner(CompositionUndoState* owner) { compStateOwner_ = owner; }
 			PushRecordSink pushUndoSink_;
 			PushRecordSink pushRedoSink_;
 			TakeRecordSink takeUndoSink_;
@@ -2938,9 +2945,9 @@ namespace fusion::ui {
 			// 否则就地执行（纯本地控件不需要 TSF 参与）。
 			void RequestHostEditLocked(HostEdit op) {
 				// 合成期间这段文本归输入法：宿主编辑一律丢弃并计数。
-				// 闸门必须放在控件锁里（compositionUndo_.tsfComposing 也在同一把锁下写），
+				// 闸门必须放在控件锁里（compState().tsfComposing 也在同一把锁下写），
 				// 放在 TSF 线程判断会读到滞后一帧的旧值，且挡不住"键已转发"的竞态。
-				if (compositionUndo_.tsfComposing) {
+				if (compState().tsfComposing) {
 					++hostEditsDropped_;
 					return;
 				}

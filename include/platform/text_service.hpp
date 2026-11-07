@@ -340,6 +340,8 @@ namespace fusion::platform::detail {
 		size_t storeCaret_ = 0;
 		uint64_t storeRevision_ = 0;
 		TextUndoStack undoStack_;
+		// 3c：合成合并记录的唯一实例（TSF 线程独占）；控件通过借用指针读写它。
+		ui_detail::TextInput::CompositionUndoState compositionState_;
 		// 最近一次发布的不可变快照（TSF 线程写，渲染线程读）。
 		std::atomic<std::shared_ptr<const DocumentSnapshot>> published_;
 		uint64_t publishedRevision_ = 0;
@@ -473,6 +475,7 @@ namespace fusion::platform::detail {
 			ti->SetHostEditSink([this] { RequestHostEditSession(); });
 			ti->SetDetachSink([this, ti] { DetachInput(ti); });
 			// 第 2 步消费端：控件从已发布快照拉数据（渲染线程调用，只读原子 shared_ptr）。
+			ti->SetCompositionStateOwner(&compositionState_);
 			ti->SetUndoThreadGuard([] {
 				const DWORD tsfTid = TextService::Instance().TsfThreadId();
 				return tsfTid == 0 || GetCurrentThreadId() == tsfTid;
@@ -734,6 +737,9 @@ namespace fusion::platform::detail {
 		auto call = SerializeCalls();
 		if (textInput_ != ti) {
 			return;
+		}
+		if (ti) {
+			ti->SetCompositionStateOwner(nullptr);
 		}
 		textInput_ = nullptr;
 		lockQueue_.clear();

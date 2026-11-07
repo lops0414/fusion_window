@@ -581,8 +581,14 @@ Release `peakMs=1.24 wallPeakMs=1.37 over=0 failures=0`；Debug `peakMs=1.97 wal
 `push_back + trim` 文本会让锚点 count 变 2、静默不替换；`EditRecord` 作为 sink 参数类型
 必须前移到声明之前。
 
-**尚未完成（3c）**：`CompositionUndoState` 与 `TsfCompositionEnded` 的合并逻辑仍在 `TextInput`。
-这一项比 3b 更耦合（合并需要合成前的文本片段），需要同样的"记录持有者换人 + sink 转发"改造。
+| 3c 合成合并收编 | `2653322` | `CompositionUndoState` 唯一实例改由 store 持有；控件经 `compState()` 借用（绑定注入、解绑收回、无 TSF 回落本地），42 处引用统一 |
+
+**3c 承重方式**：`SimpleTextStore::compositionState_` 是唯一实例；`TsfCompositionStarted/
+TsfReplaceRange(合成分支)/TsfCompositionEnded` 都通过借用指针读写它，语义不变；
+`DrawImeUnderline` 仍从已发布快照读 `composing/start/end`。
+
+**至此三步走全部完成**：文档与选区快照归 store、撤销栈归 store、合成合并状态归 store；
+`TextInput` 只保留显示副本、命中测试与版面缓存。
 
 ### 已知未完成（下一步，不混进本次）
 

@@ -278,16 +278,16 @@ namespace fusion::platform {
 		}
 
 		inline std::ostream* TraceStream() {
-			// 用户口径：文件流由调用方持有，输出仍走 utils::console(流, 格式, 参数)。
-			static std::ofstream* stream = []() -> std::ofstream* {
-				const char* path = std::getenv("FUSION_WINDOW_TRACE_LOG");
-				if (!path) {
-					return nullptr;
+			// 函数内静态**对象**（不是 new 出来的指针）：进程退出时由析构函数
+			// flush + 关闭，不存在泄漏。返回的指针指向这个静态对象，生命期到程序结束。
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const char* path = std::getenv("FUSION_WINDOW_TRACE_LOG")) {
+					file.open(path, std::ios::binary | std::ios::trunc);
 				}
-				auto* file = new std::ofstream(path, std::ios::binary | std::ios::trunc);
-				return file->is_open() ? file : nullptr;
+				return file;
 			}();
-			return stream;
+			return stream.is_open() ? &stream : nullptr;
 		}
 
 		template <typename... Args>

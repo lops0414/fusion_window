@@ -86,11 +86,15 @@ namespace {
 	// 故意做成进程级对象且不析构：异步打印线程可能在 main 返回之后才写出最后一批。
 	std::ostream* MirrorLog() {
 		wchar_t path[MAX_PATH]{};
-		if (GetEnvironmentVariableW(L"FUSION_GALLERY_LOG", path, MAX_PATH) == 0) {
-			return nullptr;
-		}
-		static std::ofstream* stream = new std::ofstream(path, std::ios::binary | std::ios::trunc);
-		return stream->is_open() ? stream : nullptr;
+		// 函数内静态对象（RAII）：不 new、不泄漏，退出时自动 flush。
+		static std::ofstream stream = [&path] {
+			std::ofstream file;
+			if (GetEnvironmentVariableW(L"FUSION_GALLERY_LOG", path, MAX_PATH) != 0) {
+				file.open(path, std::ios::binary | std::ios::trunc);
+			}
+			return file;
+		}();
+		return stream.is_open() ? &stream : nullptr;
 	}
 
 	struct LogSink {

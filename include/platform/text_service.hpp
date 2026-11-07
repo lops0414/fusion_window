@@ -63,7 +63,7 @@ namespace fusion::platform::detail {
 			sinkMask_(std::exchange(other.sinkMask_, 0)),
 			caretProvider_(std::move(other.caretProvider_)),
 			locked_(std::exchange(other.locked_, false)),
-			pendingLockFlags_(std::exchange(other.pendingLockFlags_, 0)),
+			lockQueue_(std::move(other.lockQueue_)),
 			textInput_(std::exchange(other.textInput_, nullptr)) {
 			other.ref_.store(0, std::memory_order_relaxed);
 			other.syncPosted_.store(true, std::memory_order_relaxed);
@@ -77,7 +77,7 @@ namespace fusion::platform::detail {
 				sinkMask_ = std::exchange(other.sinkMask_, 0);
 				caretProvider_ = std::move(other.caretProvider_);
 				locked_ = std::exchange(other.locked_, false);
-				pendingLockFlags_ = std::exchange(other.pendingLockFlags_, 0);
+				lockQueue_ = std::move(other.lockQueue_);
 				textInput_ = std::exchange(other.textInput_, nullptr);
 				other.ref_.store(0, std::memory_order_relaxed);
 				other.syncPosted_.store(true, std::memory_order_relaxed);
@@ -93,30 +93,17 @@ namespace fusion::platform::detail {
 
 		void MarkSyncConsumed() { syncPosted_.store(false, std::memory_order_release); }
 
+		// 外部要求"选区 / 布局变了，请告诉输入法"：只置 pending 并投递窗口消息。
+		// 真正的 sink 调用在窗口线程（TSF 线程）的消息处理里做——绝不在调用方
+		// 的调用栈里直接回调 TSF（那会形成"通知 → TSF 重入 RequestLock → 再通知"的环）。
 		void NotifySelectionChange() {
-			TraceImeLine(std::format("OnSelectionChange delivered (locked={})", locked_ ? 1 : 0));
-			if (sink_ && (sinkMask_ & TS_AS_SEL_CHANGE)) {
-				sink_->OnSelectionChange();
-			}
+			notifySelectionPending_ = true;
+			RequestHostEditSession();
 		}
 
 		void NotifyLayoutChange() {
-			TraceImeLine(std::format("OnLayoutChange delivered (locked={})", locked_ ? 1 : 0));
-			if (sink_ && (sinkMask_ & TS_AS_LAYOUT_CHANGE)) {
-				sink_->OnLayoutChange(TS_LC_CHANGE, 0);
-			}
-		}
-
-		void NotifyTextChange(const fusion::ui::SharedTextStoreChange& change) {
-			TraceImeLine(std::format("OnTextChange delivered {}-{}-{} (locked={})",
-				change.start, change.oldEnd, change.newEnd, locked_ ? 1 : 0));
-			if (sink_ && (sinkMask_ & TS_AS_TEXT_CHANGE)) {
-				TS_TEXTCHANGE textChange{};
-				textChange.acpStart = change.start;
-				textChange.acpOldEnd = change.oldEnd;
-				textChange.acpNewEnd = change.newEnd;
-				sink_->OnTextChange(0, &textChange);
-			}
+			notifyLayoutPending_ = true;
+			RequestHostEditSession();
 		}
 
 		void SetCaretProvider(std::function<fusion::ui::ImeCaretRect()> provider) {
@@ -230,17 +217,46 @@ namespace fusion::platform::detail {
 		HRESULT STDMETHODCALLTYPE OnUpdateComposition(ITfCompositionView*, ITfRange*) override;
 		HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView*) override;
 
-		// 把宿主侧（非 TSF）改过的文本/选区/布局补通知给输入法。
-		// 每条消息派发完之后调用一次（ui_window.hpp 的 DispatchCommand）。
-		// 只能在锁外调用：ITextStoreACPSink 的通知不许出现在别的 ITextStoreACP 方法里。
-		void SyncHostEditsToSink();
+		// 任何线程调用：请 TSF 线程处理一次宿主编辑/状态核对（只投递一条窗口消息，自动合并）。
+		void RequestHostEditSession();
+		// 窗口线程（TSF 线程）调用：申请文档锁，在会话里执行宿主编辑，锁外再发通知。
+		void RunHostEditSession();
+		// 窗口线程调用：核对宿主侧改动，在锁外把通知发出去（RunHostEditSession 内部用）。
+		void ReportHostEdits();
+		// TSF 线程、会话之外：把排队的宿主编辑落地（调用点保证不在锁里）。
+		void ApplyPendingHostEditsNow();
+		// 排队锁的补授（窗口消息处理，TSF 线程、锁外）。
+		void GrantQueuedLock();
+		void PostGrantQueuedLock();
 
 	private:
 		void PostTextStoreSync() const;
+		// 通知的三种 pending：由 ReportHostEdits / Notify* 置位，NotifyNow 消费。
+		void ReadInputState(size_t& length, size_t& anchor, size_t& caret) const;
+		void NotifyNow();
 		size_t lastSyncedLength_ = 0;
 		size_t lastSyncedAnchor_ = 0;
 		size_t lastSyncedCaret_ = 0;
-		bool syncingHostEdits_ = false;
+		// 文本版本：宿主改文本不一定改长度（覆盖式替换），只比长度会漏。
+		uint64_t lastSyncedVersion_ = 0;
+		fusion::ui::SharedTextStoreChange pendingTextChange_{};
+		// 通知发出之后才提交到 lastSynced_：先提交后发送的话，发送失败/延后会让
+		// "TSF 已知状态"跑到前面，那批改动就再也报不出来（永久丢通知）。
+		size_t pendingKnownLength_ = 0;
+		uint64_t pendingKnownVersion_ = 0;
+		size_t pendingKnownAnchor_ = 0;
+		size_t pendingKnownCaret_ = 0;
+		bool notifyTextPending_ = false;
+		bool notifySelectionPending_ = false;
+		bool notifyLayoutPending_ = false;
+		// 闸门二：正在通知时又来的通知不递归派发，记下来延后一条消息。
+		bool notifying_ = false;
+		bool notifyDeferred_ = false;
+		// 合成会话：会话期间（含结束/取消回调）不核对宿主改动、不发通知。
+		bool compositionActive_ = false;
+		bool cancellingComposition_ = false;
+		std::atomic<bool> hostEditPosted_{ false };
+		std::atomic<bool> grantPosted_{ false };
 
 		HWND hwnd_ = nullptr;
 		std::atomic<ULONG> ref_{ 1 };
@@ -248,7 +264,8 @@ namespace fusion::platform::detail {
 		DWORD sinkMask_ = 0;
 		std::function<fusion::ui::ImeCaretRect()> caretProvider_;
 		bool locked_ = false;
-		DWORD pendingLockFlags_ = 0;
+		// 闸门一：已持锁时到达的异步锁请求排队，绝不在已持锁时递归回调 OnLockGranted。
+		std::deque<DWORD> lockQueue_;
 		ui_detail::TextInput* textInput_ = nullptr;
 		// TSF 一次编辑会连续触发文本/选区/布局三类通知。若每次都投递同步消息，
 		// 同一次编辑会被重复同步多次，而每次同步都会让内容层失效并整层重录。
@@ -274,10 +291,12 @@ namespace fusion::platform::detail {
 		void Shutdown();
 
 		[[nodiscard]] bool Ready() const { return threadMgr_ != nullptr; }
+		[[nodiscard]] DWORD TsfThreadId() const { return tsfThreadId_; }
 		[[nodiscard]] HRESULT InitError() const { return initError_; }
 		[[nodiscard]] ITfThreadMgr* ThreadMgr() const { return threadMgr_.Get(); }
 		[[nodiscard]] ITfDocumentMgr* DocMgr() const { return docMgr_.Get(); }
 		[[nodiscard]] ITfContext* Context() const { return context_.Get(); }
+		[[nodiscard]] TfClientId ClientId() const { return clientId_; }
 				[[nodiscard]] HWND AssociatedWindow() const { return associatedHwnd_; }
 		[[nodiscard]] SimpleTextStore* Store() const { return textStore_.Get(); }
 		[[nodiscard]] bool HasSink() const { return textStore_ && textStore_->HasSink(); }
@@ -314,6 +333,9 @@ namespace fusion::platform::detail {
 		ComPtr<ITfDocumentMgr> docMgr_;
 		ComPtr<ITfContext> context_;
 		TfEditCookie editCookie_ = 0;
+		// 创建 ITfThreadMgr 的线程。TSF 的一切调用都必须在它上面，
+		// 跨线程回调 sink 是未定义行为（实测会把输入法卡死）。
+		DWORD tsfThreadId_ = 0;
 		ComPtr<SimpleTextStore> textStore_;
 		HWND associatedHwnd_ = nullptr;
 		DWORD compositionCookie_ = 0;
@@ -348,11 +370,32 @@ namespace fusion::platform::detail {
 	}
 
 	inline void SimpleTextStore::BindTextInput(ui_detail::TextInput* ti) {
+		// 换绑时清掉旧输入框的待执行编辑：那些按键属于旧控件，落到新控件上就是错位。
+		if (textInput_ && textInput_ != ti) {
+			textInput_->ClearPendingHostEdits();
+			textInput_->SetHostEditSink({});
+		}
 		// 只设置新指针：textInput_ 是裸指针，旧输入框在切页时可能已经销毁，
 		// 对它回调等于悬垂访问，会直接破坏堆内存。
 		textInput_ = ti;
+		// 换绑必须复位合成态：旧框的 tsfComposing 若悬着，会永久挡住新框的通知。
+		compositionActive_ = false;
+		cancellingComposition_ = false;
+		lockQueue_.clear();
 		if (ti) {
 			ti->SetTsfTextStoreActive(true);
+			ti->SetHostEditSink([this] { RequestHostEditSession(); });
+			// 注意：不能把 lastSyncedLength_ 归零。TSF 的文档是**每个 context 一份**，
+			// 它记着旧框的长度；归零后报 0..0..newLen 等于告诉它"文档原本是空的"，
+			// 它会以为旧内容还在，之后所有 acpOldEnd 都对不上。保留旧长度，
+			// 第一次核对自然报成 0..oldLen..newLen。
+			lastSyncedVersion_ = 0;
+			// 新框的候选窗/光标需要一次选择+布局通知。
+			notifySelectionPending_ = true;
+			pendingKnownAnchor_ = ti->TextSelection().first;
+			pendingKnownCaret_ = ti->TextSelection().second;
+			notifyLayoutPending_ = true;
+			RequestHostEditSession();
 		}
 		TextService::Instance().Trace(std::format("BindTextInput ti={} prev-null={}", static_cast<const void*>(ti), ti ? 0 : 1));
 		// 聚焦瞬间的 IME 上下文状态：open=0 表示输入法在本窗口是关的，
@@ -368,80 +411,264 @@ namespace fusion::platform::detail {
 			}
 		}
 	}
-	// 宿主侧编辑（回车换行 / 退格 / 删除 / 撤销 / 整体赋值）不经过 TSF，输入法收不到
-	// 任何通知，它维护的那份文档影子副本就会漂移：微软拼音开合成时发现存储里的文本跟
-	// 副本对不上，就把这次合成挂起——候选窗照弹、合成串一个字都不写，下一键再把上一个
-	// 合成结束掉重来。表现就是多行框里一回车，头一两键没有合成串。
-	// 所以每条消息派发完之后（ui_window.hpp 的 DispatchCommand），在锁外把宿主改过的
-	// 文本/选区/布局补通知一次。只补宿主侧改动：TSF 自己的写入在 SetText /
-	// InsertTextAtSelection 里已经通知过，这里再补一次等于把输入法的编辑原样回声给它自己，
-	// 反而让合成重启。
-inline void SimpleTextStore::SyncHostEditsToSink() {
-		if (!textInput_ || !sink_ || locked_ || syncingHostEdits_) {
+	// ---------------- 会话、锁队列与通知 ----------------
+	//
+	// TSF 的编辑链路只有一条：RequestLock 授予文档锁 → OnLockGranted 里做事 → 锁释放。
+	// 这里把它做严：改文本、读文本、报通知都必须落在同一次会话里，并且**绝不**在已持锁
+	// 时递归回调 OnLockGranted——"通知 → TSF 重入 RequestLock → 再通知"的环就是卡死源头。
+	//
+	// 通知（OnTextChange / OnSelectionChange / OnLayoutChange）必须同时满足三条：
+	//   1) 只在 TSF 线程上发（跨线程回调 ctfmon 会把它拖死，删字符必现）；
+	//   2) 只在任何 ITextStoreACP 方法之外发（文档明确禁止在 store 方法内部调 sink）；
+	//   3) 通知过程中再来的通知不递归派发，延后到下一次消息循环。
+	// 所以通知统一"置 pending + 投递窗口消息"：窗口线程就是 TSF 线程，消息处理点不在
+	// 任何 store 调用栈里。
+
+	inline void SimpleTextStore::ReadInputState(size_t& length, size_t& anchor, size_t& caret) const {
+		length = 0;
+		anchor = 0;
+		caret = 0;
+		if (!textInput_) {
 			return;
 		}
-		fusion::ui::detail::TextInput::TextStoreEdit edit{};
-		const bool hasEdit = textInput_->ConsumeTextStoreEdit(edit);
+		auto r = textInput_->LockRead();
+		length = r.Length();
+		anchor = r.Anchor();
+		caret = r.Caret();
+	}
+
+	inline void SimpleTextStore::RequestHostEditSession() {
+		if (!hwnd_ || !sink_) {
+			return;
+		}
+		if (hostEditPosted_.exchange(true, std::memory_order_acq_rel)) {
+			return;
+		}
+		if (!PostMessageW(hwnd_, fusion::ui::kWmAppImeReportHostEdit, 0, 0)) {
+			hostEditPosted_.store(false, std::memory_order_release);
+		}
+	}
+
+	// TSF 线程、且当前不在任何文档锁会话里时，把排队的宿主编辑落地。
+	// 两个调用点：请求消息的处理（RunHostEditSession）与每次会话结束（RequestLock 尾部）。
+	inline void SimpleTextStore::ApplyPendingHostEditsNow() {
+		if (!textInput_ || locked_ || compositionActive_ || cancellingComposition_) {
+			return;
+		}
+		ui_detail::TextInput* input = textInput_;
+		const uint64_t versionBefore = input->TextStoreVersion();
+		input->ApplyPendingHostEdits();
+		TextService::Instance().Trace(std::format(
+			"host-edit applied tid={} tsfTid={} version={}->{} pending={}",
+			static_cast<unsigned>(GetCurrentThreadId()),
+			static_cast<unsigned>(TextService::Instance().TsfThreadId()),
+			static_cast<unsigned long long>(versionBefore),
+			static_cast<unsigned long long>(input->TextStoreVersion()),
+			input->HasPendingHostEdits()));
+	}
+
+	inline void SimpleTextStore::RunHostEditSession() {
+		hostEditPosted_.store(false, std::memory_order_release);
+		if (!sink_ || !textInput_) {
+			return;
+		}
+		const bool needApply = textInput_->HasPendingHostEdits();
+		if (needApply) {
+			// 合成会话（含结束/取消回调）期间不执行宿主编辑：输入法正在写自己那段文本，
+			// 此时插进去会把它的合成状态机打乱。OnEndComposition 会再投递一次。
+			if (compositionActive_ || cancellingComposition_) {
+				// 合成期间不动文档：等 OnEndComposition 再投递一次。
+				// 这里必须重投，否则这一批编辑要等到下一次按键才有人处理。
+				RequestHostEditSession();
+				return;
+			}
+			if (locked_) {
+				// 已经在会话里：不能嵌套改文档。重投一次，等这轮会话结束再处理。
+				RequestHostEditSession();
+				return;
+			}
+			// 宿主编辑全部在 TSF 线程、且不在任何文档锁会话里落地：
+			//   * 渲染线程只入队，绝不自己改 text_（避免和 TSF 回调并发改同一份文档）；
+			//   * TSF 正在会话里（locked_）时先不动，会话结束的 RequestLock 尾部会再处理；
+			//   * 合成期间不动（见上面的 compositionActive_ 分支）。
+			ApplyPendingHostEditsNow();
+		}
+		// 锁外、TSF 线程上把改动报给输入法。
+		ReportHostEdits();
+	}
+
+	inline void SimpleTextStore::ReportHostEdits() {
+		hostEditPosted_.store(false, std::memory_order_release);
+		if (!sink_ || !textInput_) {
+			return;
+		}
+		// 合成会话期间（含结束/取消回调）不核对也不通知：输入法此刻正在写自己那段文本，
+		// 任何"文档被别人改了"的通知都会让它重入 SetText / RequestLock。
+		if (compositionActive_ || cancellingComposition_) {
+			return;
+		}
 		size_t length = 0;
 		size_t anchor = 0;
 		size_t caret = 0;
-		{
-			auto r = textInput_->LockRead();
-			length = r.Length();
-			anchor = r.Anchor();
-			caret = r.Caret();
-		}
-		const bool textChanged = hasEdit || length != lastSyncedLength_;
+		ReadInputState(length, anchor, caret);
+		const uint64_t version = textInput_->TextStoreVersion();
+		const bool textChanged = version != lastSyncedVersion_ || length != lastSyncedLength_;
 		const bool selectionChanged = anchor != lastSyncedAnchor_ || caret != lastSyncedCaret_;
-		lastSyncedAnchor_ = anchor;
-		lastSyncedCaret_ = caret;
-		if (!textChanged && !selectionChanged) {
+		if (textChanged) {
+			// 区间一律报整篇：多次编辑合并出来的端点可能和 TSF 记的长度对不上
+			// （旧端点比它记的长度还大），TSF 校验不过会直接 fail-fast。
+			// 整篇长度一定合法，输入法按通知重读一遍文本即可。
+			pendingTextChange_ = fusion::ui::SharedTextStoreChange{ 0,
+				static_cast<LONG>(lastSyncedLength_), static_cast<LONG>(length) };
+			notifyTextPending_ = true;
+			pendingKnownLength_ = length;
+			pendingKnownVersion_ = version;
+			TraceImeLine(std::format("host-edit text 0-{}-{}", pendingTextChange_.oldEnd,
+				pendingTextChange_.newEnd));
+		}
+		if (selectionChanged) {
+			pendingKnownAnchor_ = anchor;
+			pendingKnownCaret_ = caret;
+			notifySelectionPending_ = true;
+		}
+		if (!notifyTextPending_ && !notifySelectionPending_ && !notifyLayoutPending_) {
 			return;
 		}
-		syncingHostEdits_ = true;
-		if (textChanged) {
-			// 区间一律报整篇：多次宿主编辑合并出来的区间可能和 TSF 手里那份模型对不上
-			// （旧区间端点比它记的长度还大），TSF 校验不过会直接 fail-fast。
-			// 整篇长度一定合法，输入法按通知重读一遍文本即可。
-			TraceImeLine(std::format("host-edit OnTextChange 0-{}-{}", lastSyncedLength_, length));
-			NotifyTextChange(fusion::ui::SharedTextStoreChange{ 0,
-				static_cast<LONG>(lastSyncedLength_), static_cast<LONG>(length) });
+		notifyLayoutPending_ = true;
+		NotifyNow();
+	}
+
+	inline void SimpleTextStore::NotifyNow() {
+		if (!sink_) {
+			return;
 		}
-		lastSyncedLength_ = length;
-		if (selectionChanged) {
-			TraceImeLine(std::format("host-edit OnSelectionChange {}/{}", anchor, caret));
-			NotifySelectionChange();
+		// R21：这两条是不变量，破坏时已经不可能正确，必须当场停。
+		const DWORD tsfTid = TextService::Instance().TsfThreadId();
+		if (tsfTid != 0) {
+			aver::verify(GetCurrentThreadId() == tsfTid,
+				"sink 通知必须在创建 ITfThreadMgr 的线程上发：跨线程回调 ctfmon 会把输入链路拖死");
 		}
-		NotifyLayoutChange();
-		syncingHostEdits_ = false;
+		aver::verify(!locked_,
+			"sink 通知不能在文档锁会话内发：TSF 约定此时返回 TS_E_NOLOCK，较新版本还会直接 fail-fast");
+		if (notifying_) {
+			// 闸门二：通知过程中又有通知请求 —— 不许在同一调用栈里递归派发。
+			notifyDeferred_ = true;
+			return;
+		}
+		notifying_ = true;
+		if (notifyTextPending_) {
+			notifyTextPending_ = false;
+			TS_TEXTCHANGE textChange{};
+			textChange.acpStart = pendingTextChange_.start;
+			textChange.acpOldEnd = pendingTextChange_.oldEnd;
+			textChange.acpNewEnd = pendingTextChange_.newEnd;
+			TraceImeLine(std::format("notify OnTextChange {}-{}-{} tid={} tsfTid={}",
+				textChange.acpStart, textChange.acpOldEnd, textChange.acpNewEnd,
+				static_cast<unsigned>(GetCurrentThreadId()),
+				static_cast<unsigned>(TextService::Instance().TsfThreadId())));
+			if (sinkMask_ & TS_AS_TEXT_CHANGE) {
+				sink_->OnTextChange(0, &textChange);
+			}
+			// 发送成功之后才提交"TSF 已知长度/版本"。
+			lastSyncedLength_ = pendingKnownLength_;
+			lastSyncedVersion_ = pendingKnownVersion_;
+		}
+		if (notifySelectionPending_) {
+			notifySelectionPending_ = false;
+			TraceImeLine("notify OnSelectionChange");
+			if (sinkMask_ & TS_AS_SEL_CHANGE) {
+				sink_->OnSelectionChange();
+			}
+			lastSyncedAnchor_ = pendingKnownAnchor_;
+			lastSyncedCaret_ = pendingKnownCaret_;
+		}
+		if (notifyLayoutPending_) {
+			notifyLayoutPending_ = false;
+			TraceImeLine("notify OnLayoutChange");
+			if (sinkMask_ & TS_AS_LAYOUT_CHANGE) {
+				sink_->OnLayoutChange(TS_LC_CHANGE, 0);
+			}
+		}
+		notifying_ = false;
+		if (notifyDeferred_) {
+			notifyDeferred_ = false;
+			RequestHostEditSession();
+		}
+	}
+
+	inline void SimpleTextStore::PostGrantQueuedLock() {
+		if (!hwnd_ || !sink_) {
+			return;
+		}
+		if (grantPosted_.exchange(true, std::memory_order_acq_rel)) {
+			return;
+		}
+		if (!PostMessageW(hwnd_, fusion::ui::kWmAppImeGrantQueuedLock, 0, 0)) {
+			grantPosted_.store(false, std::memory_order_release);
+		}
+	}
+
+	inline void SimpleTextStore::GrantQueuedLock() {
+		grantPosted_.store(false, std::memory_order_release);
+		if (!sink_ || locked_) {
+			return;
+		}
+		// 每条消息最多补授 4 个：能排掉积压，又不会长时间不返回消息循环。
+		for (int i = 0; i < 4 && !lockQueue_.empty() && !locked_; ++i) {
+			const DWORD flags = lockQueue_.front();
+			lockQueue_.pop_front();
+			locked_ = true;
+			const HRESULT hr = sink_->OnLockGranted(flags);
+			locked_ = false;
+			TraceImeLine(std::format("queued OnLockGranted flags=0x{:X} hr=0x{:08X}",
+				flags, static_cast<unsigned>(hr)));
+		}
+		if (!lockQueue_.empty()) {
+			PostGrantQueuedLock();
+		}
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::RequestLock(DWORD dwLockFlags, HRESULT* phrSession) {
 		if (!phrSession) return E_INVALIDARG;
-		TextService::Instance().Trace(std::format("RequestLock flags=0x{:X} locked={} sink={}",
-			dwLockFlags, locked_ ? 1 : 0, sink_ ? 1 : 0));
+		TextService::Instance().Trace(std::format("RequestLock flags=0x{:X} locked={} sink={} tid={} tsfTid={}",
+			dwLockFlags, locked_ ? 1 : 0, sink_ ? 1 : 0,
+			static_cast<unsigned>(GetCurrentThreadId()),
+			static_cast<unsigned>(TextService::Instance().TsfThreadId())));
 		if (!sink_) {
 			*phrSession = E_FAIL;
 			return S_OK;
 		}
+		// TS_LF_READWRITE == 0x6、TS_LF_READ == 0x2：不能用 `flags & TS_LF_READWRITE` 判写位
+		// （0x2 & 0x6 也非零），否则纯读会话会被当成写会话。
+		const DWORD wanted = ((dwLockFlags & TS_LF_READWRITE) == TS_LF_READWRITE) ? TS_LF_READWRITE : TS_LF_READ;
 		if (locked_) {
-			pendingLockFlags_ |= dwLockFlags;
-			if ((pendingLockFlags_ & TS_LF_READWRITE) != 0) {
-				pendingLockFlags_ &= ~TS_LF_READ;
+			// 闸门一/三：已经有会话在跑时，绝不递归回调 OnLockGranted。
+			// 同步锁直接拒（调用方必须改走异步），异步锁入队，等当前会话结束再授予。
+			if (dwLockFlags & TS_LF_SYNC) {
+				TraceImeLine("RequestLock rejected TS_E_SYNCHRONOUS");
+				*phrSession = TS_E_SYNCHRONOUS;
+				return S_OK;
 			}
+			lockQueue_.push_back(wanted);
+			TraceImeLine(std::format("RequestLock queued depth={}", lockQueue_.size()));
 			*phrSession = TS_S_ASYNC;
 			return S_OK;
 		}
-		DWORD lockFlags = dwLockFlags;
-		do {
-			locked_ = true;
-			pendingLockFlags_ = 0;
-			const HRESULT sessionHr = sink_->OnLockGranted(lockFlags);
-			*phrSession = sessionHr;
-			TextService::Instance().Trace(std::format("OnLockGranted hr=0x{:08X}", static_cast<unsigned>(sessionHr)));
-			locked_ = false;
-			lockFlags = pendingLockFlags_;
-		} while (lockFlags != 0);
+		// 一次调用只授予**本次请求**这一个会话：排队的锁另走消息（GrantQueuedLock），
+		// 绝不在同一次调用栈里连授多个会话——那期间消息泵停摆，和死锁同形。
+		// 也绝不在会话里改文档：宿主编辑只在消息处理里、锁外落地。
+		locked_ = true;
+		const HRESULT sessionHr = sink_->OnLockGranted(wanted);
+		locked_ = false;
+		TraceImeLine(std::format("OnLockGranted hr=0x{:08X}", static_cast<unsigned>(sessionHr)));
+		*phrSession = sessionHr;
+		if (!lockQueue_.empty()) {
+			PostGrantQueuedLock();
+		}
+		// 只能在锁外改文档：这里只投递，真正的落地在消息处理里（RunHostEditSession）。
+		// 曾经在这里直接 ApplyPendingHostEdits：那是在 RequestLock 内部改文档，
+		// TSF 正处在授予锁的过程中，文本被偷改会让它的状态机错位（偶发死锁）。
+		RequestHostEditSession();
 		return S_OK;
 	}
 
@@ -492,11 +719,12 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 		}
 		// 这次选区是输入法自己设的，它已经知道；记成"已同步"，否则下一次消息派发
 		// 会把它原样回声回去，输入法可能把回声当成"外部改了选区"而重启合成。
-		lastSyncedAnchor_ = static_cast<size_t>((std::max)(anchor, 0L));
-		lastSyncedCaret_ = static_cast<size_t>((std::max)(caret, 0L));
+		// 越界写进 lastSynced_ 会让下一条通知的 acpOldEnd 超过 TSF 记忆的长度，
+		// TSF 校验不过会直接 fail-fast；这里一律钳到"已知长度"。
+		const size_t knownLen = lastSyncedLength_;
+		lastSyncedAnchor_ = (std::min)(static_cast<size_t>((std::max)(anchor, 0L)), knownLen);
+		lastSyncedCaret_ = (std::min)(static_cast<size_t>((std::max)(caret, 0L)), knownLen);
 		PostTextStoreSync();
-		NotifySelectionChange();
-		NotifyLayoutChange();
 		return S_OK;
 	}
 
@@ -548,13 +776,12 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 			p->acpOldEnd = change.oldEnd;
 			p->acpNewEnd = change.newEnd;
 		}
-		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
-		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
-		lastSyncedLength_ = textInput_ ? textInput_->TextLength() : 0;
+		// "TSF 已知长度"只按**这次替换**推进，绝不读实时长度：实时长度里可能已经含
+		// 一笔还没上报的宿主编辑，读回来等于把它记成"已知"，那笔通知就永久丢了。
+		const LONG knownBefore = static_cast<LONG>(lastSyncedLength_);
+		lastSyncedLength_ = static_cast<size_t>((std::max)(0L,
+			knownBefore - (change.oldEnd - change.start) + (change.newEnd - change.start)));
 		PostTextStoreSync();
-		NotifyTextChange(change);
-		NotifySelectionChange();
-		NotifyLayoutChange();
 		return S_OK;
 	}
 
@@ -589,13 +816,12 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 			p->acpOldEnd = change.oldEnd;
 			p->acpNewEnd = change.newEnd;
 		}
-		// 合成终点的维护已经交给 TextInput::TsfReplaceRange（它知道替换后的 newEnd），
-		// 这里再写一遍进程级全局只会让多窗口互相覆盖。
-		lastSyncedLength_ = textInput_ ? textInput_->TextLength() : 0;
+		// "TSF 已知长度"只按**这次替换**推进，绝不读实时长度：实时长度里可能已经含
+		// 一笔还没上报的宿主编辑，读回来等于把它记成"已知"，那笔通知就永久丢了。
+		const LONG knownBefore = static_cast<LONG>(lastSyncedLength_);
+		lastSyncedLength_ = static_cast<size_t>((std::max)(0L,
+			knownBefore - (change.oldEnd - change.start) + (change.newEnd - change.start)));
 		PostTextStoreSync();
-		NotifyTextChange(change);
-		NotifySelectionChange();
-		NotifyLayoutChange();
 		return S_OK;
 	}
 
@@ -659,6 +885,8 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 		TextService::Instance().Trace(std::format("OnStartComposition acp={} len={}",
 			caret, textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		if (textInput_) textInput_->TsfCompositionStarted(static_cast<size_t>(caret));
+		// 合成会话开始：期间不核对宿主改动、不发外部通知（见 ReportHostEdits）。
+		compositionActive_ = true;
 		PostTextStoreSync();
 		return S_OK;
 	}
@@ -674,8 +902,16 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 		TextService::Instance().Trace(std::format("OnEndComposition len={}",
 			textInput_ ? static_cast<LONG>(textInput_->TextLength()) : -1L));
 		// 合成结束：把整段合成合并成一条撤销记录，撤销一次就能去掉上屏内容。
+		// 结束回调（含 Esc / 退格删空导致的上屏或取消）期间禁止外部改动插进来：
+		// 输入法会在这个回调里回调 SetText / RequestLock，重入 SetText 会让它把
+		// 上一次合成当成"被提交"而不是"被取消"（Chromium 记过同一条坑）。
+		cancellingComposition_ = true;
 		if (textInput_) textInput_->TsfCompositionEnded();
+		cancellingComposition_ = false;
+		compositionActive_ = false;
 		PostTextStoreSync();
+		// 合成期间攒下的宿主改动在这里补一次核对（延迟到消息里，不在锁内通知）。
+		RequestHostEditSession();
 		return S_OK;
 	}
 
@@ -727,6 +963,8 @@ inline void SimpleTextStore::SyncHostEditsToSink() {
 			return false;
 		}
 		docMgr_->Push(context_.Get());
+		tsfThreadId_ = GetCurrentThreadId();
+		Trace(std::format("init tid={} hwnd={}", static_cast<unsigned>(tsfThreadId_), static_cast<const void*>(hwnd)));
 
 		ComPtr<ITfSource> source;
 		if (SUCCEEDED(context_->QueryInterface(IID_PPV_ARGS(&source)))) {

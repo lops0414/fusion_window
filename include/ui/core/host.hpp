@@ -23,6 +23,14 @@ namespace fusion::ui {
 	// 宿主窗口约定的自定义消息：应用发它来让 TextInput 同步 TextStore 状态。
 	inline constexpr UINT kWmAppSyncTextStoreState = WM_APP + 0x4C;
 
+// 渲染线程 -> 窗口线程：宿主侧改了文本，请窗口线程（TSF 线程）在文档锁会话里
+// 把改动报给输入法。跨线程直接回调 ITextStoreACPSink 会把 ctfmon 拖死。
+// 0x55 已经被 demo 的"模拟合成"测试消息占用了，这里用 0x56。
+inline constexpr UINT kWmAppImeReportHostEdit = WM_APP + 0x56;
+// 渲染线程 -> 窗口线程：把 RequestLock 期间排队、尚未授予的文档锁补授出去。
+// 一次 RequestLock 只授予本次请求的那一个会话，排队的放到消息里授予。
+inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
+
 	class UiHost;
 
 	class DirtyManager {

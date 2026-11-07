@@ -8,6 +8,7 @@
 
 #include <fstream>
 #include <ostream>
+#include <deque>
 #include <sstream>
 
 namespace fusion::ui {
@@ -49,25 +50,53 @@ namespace fusion::ui {
 				return caret_;
 			}
 
-			// 宿主自己改过的一段文本。TSF 只知道自己发起的那几次编辑，宿主侧
-			// （回车、退格、删除、撤销、整体赋值）改完必须由平台层补发
-			// ITextStoreACPSink::OnTextChange，否则输入法维护的文档影子副本会
-			// 漂移——微软拼音会因此把合成挂起：候选窗照弹，合成串一个字不写。
-			struct TextStoreEdit {
-				bool hasText = false;
-				size_t start = 0;
-				size_t oldEnd = 0;
-				size_t newEnd = 0;
+						// 宿主编辑（打字 / 回车 / 退格 / Delete / 删选区 / 撤销 / 重做 / 粘贴）的
+			// 唯一入口。接了 TSF 时只入队，等平台层在**文档锁会话**里统一执行
+			// （ApplyPendingHostEdits）——宿主改文本和输入法改文本落在同一把文档锁上，
+			// 不存在"绕过 TSF 直接改内存"的旁路。没接 TSF（纯本地控件）时就地执行。
+			struct HostEdit {
+				enum class Kind { Insert, Backspace, Delete, DeleteSelection, Undo, Redo };
+				Kind kind = Kind::Insert;
+				std::wstring text;
 			};
 
-			bool ConsumeTextStoreEdit(TextStoreEdit& out) {
+			using HostEditSink = std::function<void()>;
+
+			// 平台层绑定输入框时注入：请求一次写锁会话（实现里只投递窗口消息）。
+			void SetHostEditSink(HostEditSink sink) { hostEditSink_ = std::move(sink); }
+
+			[[nodiscard]] bool HasPendingHostEdits() const {
+				std::shared_lock lk(textMutex_);
+				return !pendingHostEdits_.empty();
+			}
+
+			void ClearPendingHostEdits() {
 				std::unique_lock lk(textMutex_);
-				if (!pendingStoreEdit_.hasText) {
-					return false;
+				pendingHostEdits_.clear();
+			}
+
+			// 文本状态版本：每次真正改动都会 +1（含等长替换），平台层靠它发现
+			// "宿主改过文本"——只比长度会漏掉覆盖式修改。
+			[[nodiscard]] uint64_t TextStoreVersion() const {
+				std::shared_lock lk(textMutex_);
+				return textVersion_;
+			}
+
+			// 自检用：从外部触发一次宿主编辑请求（内部自己加锁）。
+			void RequestHostEditForTest(HostEdit op) {
+				std::unique_lock lk(textMutex_);
+				RequestHostEditLocked(std::move(op));
+			}
+
+			// 在文档锁会话里执行所有排队的宿主编辑（调用点不持 textMutex_）。
+			void ApplyPendingHostEdits() {
+				std::unique_lock lk(textMutex_);
+				while (!pendingHostEdits_.empty()) {
+					HostEdit op = std::move(pendingHostEdits_.front());
+					pendingHostEdits_.pop_front();
+					++hostEditsApplied_;
+					ApplyHostEditLocked(op);
 				}
-				out = pendingStoreEdit_;
-				pendingStoreEdit_ = TextStoreEdit{};
-				return true;
 			}
 
 			bool IsMultiline() const { return multiline_; }
@@ -209,6 +238,8 @@ namespace fusion::ui {
 					<< " caretY=" << caretY
 					<< " lineH=" << caretLineHeight
 					<< " undo=" << undoStack_.size() << " redo=" << redoStack_.size() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
+					<< " pendEdit=" << pendingHostEdits_.size() << " applied=" << hostEditsApplied_
+					<< " enq=" << hostEditsEnqueued_ << " keydown=" << keyDownCount_
 					<< " maxScrollY=" << visual.maxScrollY << "\n";
 				utils::console(stream, "{}", line.str());
 			}
@@ -363,27 +394,29 @@ namespace fusion::ui {
 					"另一个输入框自己的合成终点要正常推进，不受本框状态影响");
 				other.TsfCompositionEnded();
 
-				// 场景 4：宿主侧改文本必须留下待补的通知区间。
-				// TSF 只知道自己发起的那几次编辑；回车换行、退格、删除、撤销都是宿主
-				// 自己改的。这些改动不通知输入法，它维护的文档影子副本就会漂移，
-				// 微软拼音会把合成挂起——候选窗照弹、合成框里一个字都没有。
-				TextStoreEdit edit{};
-				aver::verify(!ConsumeTextStoreEdit(edit),
-					"自检开始前不该有挂起的宿主编辑记录");
-				InsertText(L"x");
-				aver::verify(ConsumeTextStoreEdit(edit) && edit.hasText,
-					"宿主插入一个字符后必须留下一条待补的 OnTextChange 记录");
-				aver::verify(edit.oldEnd + 1 == edit.newEnd,
-					"宿主插入的记录里 newEnd 必须比 oldEnd 大 1，否则报给输入法的区间是错的");
-				aver::verify(!ConsumeTextStoreEdit(edit),
-					"记录只能被消费一次，重复补通知会让输入法把同一次改动处理两遍");
-				// TSF 自己写的文本不能再记成宿主编辑：那是回声，会让输入法
-				// 把刚写进去的拼音当成外部改动，合成反复重启。
-				TsfCompositionStarted(caret0);
-				TsfReplaceRange(static_cast<LONG>(caret0), static_cast<LONG>(caret0), L"ni");
-				TsfCompositionEnded();
-				aver::verify(!ConsumeTextStoreEdit(edit),
-					"TSF 自己的写入不许被记成宿主编辑，否则输入法会收到自己编辑的回声");
+				// 场景 4：宿主编辑必须"入队 → 文档锁会话里执行"，不能就地改内存。
+				// 接了 TSF 时按键只入队；平台层在锁会话里调 ApplyPendingHostEdits 落地。
+				const size_t lengthBeforeQueue = TextLength();
+				const uint64_t versionBeforeQueue = TextStoreVersion();
+				int requests = 0;
+				SetTsfTextStoreActive(true);
+				SetHostEditSink([&requests] { ++requests; });
+				RequestHostEditLocked(HostEdit{ HostEdit::Kind::Insert, L"x" });
+				aver::verify(HasPendingHostEdits(),
+					"接了 TSF 时宿主插入必须只入队：在按键回调里直接改 text_ 就又成了绕开 TSF 的旁路");
+				aver::verify(TextLength() == lengthBeforeQueue,
+					"入队阶段文本不许变化——真正的修改只能发生在文档锁会话里");
+				aver::verify(requests == 1,
+					"入队后必须请求一次写锁会话（平台层据此申请文档锁）");
+				ApplyPendingHostEdits();
+				aver::verify(!HasPendingHostEdits(),
+					"锁会话里执行完必须清空队列，否则同一个字符会被插入多次");
+				aver::verify(TextLength() == lengthBeforeQueue + 1,
+					"锁会话执行后文本必须真的多出一个字符");
+				aver::verify(TextStoreVersion() != versionBeforeQueue,
+					"执行后版本号必须变化：平台层靠它发现宿主改过文本（等长替换也要能发现）");
+				SetHostEditSink({});
+				SetTsfTextStoreActive(false);
 				Undo();
 				aver::verify(TextLength() == textBefore,
 					"自检收尾：文本必须回到自检前的长度");
@@ -443,9 +476,7 @@ namespace fusion::ui {
 
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
 				std::unique_lock lk(textMutex_);
-				const size_t previousLength = text_.size();
 				text_.assign(text.begin(), text.end());
-				MarkHostTextEdit(0, previousLength, text_.size());
 				undoStack_.clear();
 				redoStack_.clear();
 				compositionUndo_ = CompositionUndoState{};
@@ -552,7 +583,9 @@ namespace fusion::ui {
 				imeCursorPos_ = 0;
 				desiredCaretX_.reset();
 				ensureCaretVisible_ = true;
-				++textVersion_;
+				// 这里**不动 textVersion_**：这个方法不改文本，动版本号会让
+				// "版本变了"变成幻影改动，下次核对就补一条根本没发生的 OnTextChange，
+				// 输入法会当成"外部改了文本"而重启合成（TSF_IME.md §10 的回声机制）。
 				MarkSelectionMetricsDirty();
 				InvalidateTextLayoutState();
 				MarkContentChanged();
@@ -1055,6 +1088,7 @@ namespace fusion::ui {
 
 			void OnKeyDown(WPARAM key, const KeyModifiers& modifiers) override {
 				std::unique_lock textLk(textMutex_);
+				++keyDownCount_;
 				if (modifiers.ctrl) {
 					switch (key) {
 					case 'A':
@@ -1078,26 +1112,26 @@ namespace fusion::ui {
 					case 'x':
 						if (HasSelection()) {
 							WriteClipboardText(std::wstring_view(text_.data() + SelectionStart(), SelectionLength()));
-							DeleteSelection();
+							RequestHostEditLocked(HostEdit{ HostEdit::Kind::DeleteSelection, {} });
 						}
 						return;
 					case 'V':
 					case 'v':
-						InsertText(GetClipboardText());
+						RequestHostEditLocked(HostEdit{ HostEdit::Kind::Insert, GetClipboardText() });
 						return;
 					case 'Z':
 					case 'z':
 						// Ctrl+Shift+Z 与 Ctrl+Y 都做重做。
 						if (modifiers.shift) {
-							Redo();
+							RequestHostEditLocked(HostEdit{ HostEdit::Kind::Redo, {} });
 						}
 						else {
-							Undo();
+							RequestHostEditLocked(HostEdit{ HostEdit::Kind::Undo, {} });
 						}
 						return;
 					case 'Y':
 					case 'y':
-						Redo();
+						RequestHostEditLocked(HostEdit{ HostEdit::Kind::Redo, {} });
 						return;
 					default:
 						break;
@@ -1105,35 +1139,10 @@ namespace fusion::ui {
 				}
 				switch (key) {
 				case VK_BACK:
-					if (DeleteSelection()) {
-						return;
-					}
-					if (caret_ > 0) {
-						RecordEdit(caret_ - 1, std::wstring_view(text_).substr(caret_ - 1, 1), {}, caret_);
-						text_.erase(caret_ - 1, 1);
-						MarkHostTextEdit(caret_ - 1, caret_, caret_ - 1);
-						lastEditAt_ = std::chrono::steady_clock::now();
-						--caret_;
-						selectionAnchor_ = caret_;
-						++textVersion_;
-						MarkSelectionMetricsDirty();
-						desiredCaretX_.reset();
-						NotifyChanged();
-					}
+					RequestHostEditLocked(HostEdit{ HostEdit::Kind::Backspace, {} });
 					break;
 				case VK_DELETE:
-					if (DeleteSelection()) {
-						return;
-					}
-					if (caret_ < text_.size()) {
-						RecordEdit(caret_, std::wstring_view(text_).substr(caret_, 1), {}, caret_);
-						text_.erase(caret_, 1);
-						MarkHostTextEdit(caret_, caret_ + 1, caret_);
-						lastEditAt_ = std::chrono::steady_clock::now();
-						++textVersion_;
-						desiredCaretX_.reset();
-						NotifyChanged();
-					}
+					RequestHostEditLocked(HostEdit{ HostEdit::Kind::Delete, {} });
 					break;
 				case VK_LEFT:
 					MoveCaret(caret_ > 0 ? caret_ - 1 : 0, modifiers.shift);
@@ -1183,7 +1192,7 @@ namespace fusion::ui {
 				std::unique_lock textLk(textMutex_);
 				if (ch == L'\r') {
 					if (multiline_) {
-						InsertText(L"\n");
+						RequestHostEditLocked(HostEdit{ HostEdit::Kind::Insert, L"\n" });
 					}
 					return;
 				}
@@ -1194,8 +1203,7 @@ namespace fusion::ui {
 					return;
 				}
 				if (std::iswprint(ch) || (multiline_ && ch == L'\n')) {
-					std::wstring value(1, ch);
-					InsertText(value);
+					RequestHostEditLocked(HostEdit{ HostEdit::Kind::Insert, std::wstring(1, ch) });
 				}
 			}
 
@@ -2337,9 +2345,7 @@ namespace fusion::ui {
 				const size_t start = SelectionStart();
 				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
 				RecordEdit(start, std::wstring_view(text_).substr(start, SelectionLength()), {}, caret_);
-				const size_t removedEnd = start + SelectionLength();
 				text_.erase(start, SelectionLength());
-				MarkHostTextEdit(start, removedEnd, start);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
 				selectionAnchor_ = start;
@@ -2390,8 +2396,6 @@ namespace fusion::ui {
 				EditRecord record = std::move(undoStack_.back());
 				undoStack_.pop_back();
 				text_.replace(record.start, record.inserted.size(), record.removed);
-				MarkHostTextEdit(record.start, record.start + record.inserted.size(),
-					record.start + record.removed.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.caretBefore, text_.size());
 				selectionAnchor_ = caret_;
@@ -2416,8 +2420,6 @@ namespace fusion::ui {
 				EditRecord record = std::move(redoStack_.back());
 				redoStack_.pop_back();
 				text_.replace(record.start, record.removed.size(), record.inserted);
-				MarkHostTextEdit(record.start, record.start + record.removed.size(),
-					record.start + record.inserted.size());
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.start + record.inserted.size(), text_.size());
 				selectionAnchor_ = caret_;
@@ -2447,7 +2449,6 @@ namespace fusion::ui {
 					ShiftStyledRanges(start, static_cast<ptrdiff_t>(replacement.size()));
 				}
 				text_.replace(start, length, replacement.data(), replacement.size());
-				MarkHostTextEdit(start, start + length, start + replacement.size());
 				RecordEdit(undoStart, undoRemoved, replacement, undoCaret);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start + replacement.size();
@@ -2583,8 +2584,20 @@ namespace fusion::ui {
 				}
 			}
 
-			void PublishSharedTextStoreText() const {}
-			void PublishSharedTextStoreSelectionOnly() const {}
+			// 文本/选区变化要能到达 TSF：这两个过去是空桩，于是方向键、点击、拖选
+			// 产生的新选区永远传不出去（只剩 DispatchCommand 每消息扫一遍那条粗路）。
+			// 现在改成"置脏 + 请平台层核对"，仍然只投递一条消息（合并）。
+			void PublishSharedTextStoreText() const { MarkTsfStateDirty(); }
+			void PublishSharedTextStoreSelectionOnly() const { MarkTsfStateDirty(); }
+
+			void MarkTsfStateDirty() const {
+				if (!tsfTextStoreActive_ || !hostEditSink_) {
+					return;
+				}
+				// sink 只投递一条窗口消息，不回调进控件，持锁调用安全。
+				HostEditSink sink = hostEditSink_;
+				sink();
+			}
 
 			std::wstring label_;
 			std::wstring placeholder_;
@@ -2625,22 +2638,94 @@ namespace fusion::ui {
 				std::wstring removed;
 			};
 			CompositionUndoState compositionUndo_;
-			TextStoreEdit pendingStoreEdit_;
+			std::deque<HostEdit> pendingHostEdits_;
+			uint64_t hostEditsApplied_ = 0;
+			uint64_t hostEditsEnqueued_ = 0;
+			uint64_t hostEditsDropped_ = 0;
+			uint64_t keyDownCount_ = 0;
+			HostEditSink hostEditSink_;
 
-			// 调用点都已经持有 textMutex_。这里记的区间只用于自检和诊断：
-			// 真正补通知时平台层按"整篇长度"报（合并出来的端点可能和 TSF 记的长度对不上，
-			// TSF 校验不过会 fail-fast），所以合并规则只要单调覆盖即可。
-			void MarkHostTextEdit(size_t start, size_t oldEnd, size_t newEnd) {
-				if (!pendingStoreEdit_.hasText) {
-					pendingStoreEdit_ = TextStoreEdit{ true, start, oldEnd, newEnd };
+			// 调用点持有 textMutex_。接了 TSF 就入队并请求一次写锁会话，
+			// 否则就地执行（纯本地控件不需要 TSF 参与）。
+			void RequestHostEditLocked(HostEdit op) {
+				// 合成期间这段文本归输入法：宿主编辑一律丢弃并计数。
+				// 闸门必须放在控件锁里（compositionUndo_.tsfComposing 也在同一把锁下写），
+				// 放在 TSF 线程判断会读到滞后一帧的旧值，且挡不住"键已转发"的竞态。
+				if (compositionUndo_.tsfComposing) {
+					++hostEditsDropped_;
 					return;
 				}
-				pendingStoreEdit_.start = (std::min)(pendingStoreEdit_.start, start);
-				pendingStoreEdit_.oldEnd = (std::max)(pendingStoreEdit_.oldEnd, oldEnd);
-				pendingStoreEdit_.newEnd = (std::max)(pendingStoreEdit_.newEnd, newEnd);
+				if (!tsfTextStoreActive_ || !hostEditSink_) {
+					ApplyHostEditLocked(op);
+					return;
+				}
+				pendingHostEdits_.push_back(std::move(op));
+				++hostEditsEnqueued_;
+				if (hostEditSink_) {
+					// sink 只投递一条窗口消息，不会回调进输入框，持锁调用是安全的。
+					HostEditSink sink = hostEditSink_;
+					sink();
+				}
 			}
 
-			// 内容层缓存：只在内容本身变化时重建
+			void ApplyHostEditLocked(HostEdit& op) {
+				switch (op.kind) {
+				case HostEdit::Kind::Insert:
+					InsertText(op.text);
+					break;
+				case HostEdit::Kind::Backspace:
+					DeleteBackwardLocked();
+					break;
+				case HostEdit::Kind::Delete:
+					DeleteForwardLocked();
+					break;
+				case HostEdit::Kind::DeleteSelection:
+					DeleteSelection();
+					break;
+				case HostEdit::Kind::Undo:
+					Undo();
+					break;
+				case HostEdit::Kind::Redo:
+					Redo();
+					break;
+				}
+			}
+
+			// 退格：先删选区，否则删光标前一个字符。调用点持有 textMutex_。
+			void DeleteBackwardLocked() {
+				if (DeleteSelection()) {
+					return;
+				}
+				if (caret_ == 0) {
+					return;
+				}
+				RecordEdit(caret_ - 1, std::wstring_view(text_).substr(caret_ - 1, 1), {}, caret_);
+				text_.erase(caret_ - 1, 1);
+				lastEditAt_ = std::chrono::steady_clock::now();
+				--caret_;
+				selectionAnchor_ = caret_;
+				++textVersion_;
+				MarkSelectionMetricsDirty();
+				desiredCaretX_.reset();
+				NotifyChanged();
+			}
+
+			void DeleteForwardLocked() {
+				if (DeleteSelection()) {
+					return;
+				}
+				if (caret_ >= text_.size()) {
+					return;
+				}
+				RecordEdit(caret_, std::wstring_view(text_).substr(caret_, 1), {}, caret_);
+				text_.erase(caret_, 1);
+				lastEditAt_ = std::chrono::steady_clock::now();
+				++textVersion_;
+				desiredCaretX_.reset();
+				NotifyChanged();
+			}
+
+						// 内容层缓存：只在内容本身变化时重建
 			// 失效条件：textVersion_ / singleLineLayoutOffset_ / multilineLayoutOffset_ / SingleLineLayoutLimit()
 			// 注意：滚动 / 选区 / 视口尺寸 / 滚动条透明度 变化均不触发重建
 			mutable ComPtr<ID2D1CommandList> staticLayerCache_;

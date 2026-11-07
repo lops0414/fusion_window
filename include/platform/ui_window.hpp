@@ -808,13 +808,9 @@ namespace fusion::platform {
 					}
 					state.host->HandleWin32Message(command.hwnd, command.msg, command.wParam, command.lParam);
 				}
-				// 宿主侧改完文本（回车换行、退格、删除、撤销）在这里补通知 TSF。
-				// 不能在编辑现场通知：那里还握着文本锁，而通知会同步回调进
-				// GetText/GetSelection；也不能等到输入法下一次抢锁——那时它已经
-				// 按旧文档模型把合成挂起了，第一键必丢。
-				if (auto* store = TextService::Instance().Store()) {
-					store->SyncHostEditsToSink();
-				}
+				// 这里**不再**对每条消息做 TSF 核对：鼠标移动/定时器每秒上百条，
+				// 每条都去抢渲染线程的文本锁 + 比版本号，是纯粹的抖动源。
+				// 真正的脏由编辑/选区/布局变化的入口自己置位（见 TextInput）。
 				break;
 			case FrameCommand::Kind::Resize:
 				state.resizeWidth.store(command.width, std::memory_order_relaxed);
@@ -1167,6 +1163,20 @@ namespace fusion::platform {
 					BlurTextService();
 				}
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			case fusion::ui::kWmAppImeGrantQueuedLock: {
+				// 把 RequestLock 时排队的文档锁补授出去（TSF 线程、锁外、分批）。
+				if (auto* store = TextService::Instance().Store()) {
+					store->GrantQueuedLock();
+				}
+				return 0;
+			}
+			case fusion::ui::kWmAppImeReportHostEdit: {
+				// 窗口线程就是创建 ITfThreadMgr 的线程：在这里核对宿主改动并发通知。
+				if (auto* store = TextService::Instance().Store()) {
+					store->RunHostEditSession();
+				}
+				return 0;
+			}
 			case kSyncCaretMessage: {
 				if (!state.config.manageTextService) {
 					return 0;

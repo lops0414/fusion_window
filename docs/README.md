@@ -12,6 +12,7 @@
 | [WINDOW_LAYER.md](WINDOW_LAYER.md) | 窗口层：合成顺序（交换链在最底、标题栏层在宿主层之下）、三个必需的配置位 |
 | [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |
 | [TSF_IME.md](TSF_IME.md) | IME 链路：`ITextStoreACP` 最小实现、候选窗定位、`GetTextExt` 与插入符对齐 |
+| [TSF_CHAIN_V2.md](TSF_CHAIN_V2.md) | **TSF 输入链路 v2 设计论证**：对标 Chromium 的单写者模型、锁协议、通知批处理，附子代理对抗评审结论 |
 | [CONSOLE.md](CONSOLE.md) | 附加控制台的静默最小化 |
 | [DIAGNOSTICS.md](DIAGNOSTICS.md) | 断言与运行期诊断（`aver::verify`）的使用规范 |
 

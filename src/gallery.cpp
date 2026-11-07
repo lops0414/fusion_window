@@ -1308,28 +1308,32 @@ int main() {
 										log("gallery: selftest FAIL reason=typed-overflow-no-scrollbar chars={} visible={} maxOffset={:.1f}\n",
 												sparse.size(), barShown, barRange);
 								}
-								// 宿主侧改文本必须留下待补的 TSF 通知。回归现场：回车换行、退格、
-								// 删除、撤销都是宿主自己改的文本，从不通知输入法，它维护的文档
-								// 影子副本就漂移了；微软拼音据此把合成挂起——候选窗照弹、合成框
-								// 里一个字都没有，回车之后头两键必丢。TSF 自己的写入不能记成宿主
-								// 编辑，否则输入法会收到自己编辑的回声，合成反复重启。
-								fusion::ui::detail::TextInput::TextStoreEdit edit{};
-								(void)multiInput->ConsumeTextStoreEdit(edit);
-								const size_t lengthBeforeSet = multiInput->TextLength();
-								multiInput->SetTextForTest(L"ab");
-								const bool recorded = multiInput->ConsumeTextStoreEdit(edit);
-								const bool onceOnly = !multiInput->ConsumeTextStoreEdit(edit);
-								// 整体赋值就是"把 lengthBeforeSet 个字符换成 2 个"，
-								// 通知区间必须如实覆盖这一段。
-								const bool rangeOk = recorded && edit.hasText && edit.start == 0
-									&& edit.oldEnd == lengthBeforeSet && edit.newEnd == 2;
-								const bool hostEditOk = rangeOk && onceOnly;
-								log("gallery: host edit notify start={} oldEnd={} newEnd={} onceOnly={} ok={}\n",
-									edit.start, edit.oldEnd, edit.newEnd, onceOnly, hostEditOk);
+								// 宿主编辑必须走"入队 → 文档锁会话里执行"，不能就地改内存。
+								// 回归现场：宿主改完文本不通知 TSF，输入法的影子副本漂移，
+								// 微软拼音把合成挂起（回车后头两键没有合成串）；反过来若在
+								// 渲染线程直接回调 ITextStoreACPSink，ctfmon 会卡死。
+								const size_t lengthBeforeQueue = multiInput->TextLength();
+								const uint64_t versionBeforeQueue = multiInput->TextStoreVersion();
+								int sessionRequests = 0;
+								multiInput->SetHostEditSink([&sessionRequests] { ++sessionRequests; });
+								multiInput->SetTsfTextStoreActive(true);
+								multiInput->RequestHostEditForTest(fusion::ui::detail::TextInput::HostEdit{
+									fusion::ui::detail::TextInput::HostEdit::Kind::Insert, L"x" });
+								const bool queuedOnly = multiInput->HasPendingHostEdits()
+									&& multiInput->TextLength() == lengthBeforeQueue && sessionRequests == 1;
+								multiInput->ApplyPendingHostEdits();
+								const bool appliedOk = !multiInput->HasPendingHostEdits()
+									&& multiInput->TextLength() == lengthBeforeQueue + 1
+									&& multiInput->TextStoreVersion() != versionBeforeQueue;
+								multiInput->SetHostEditSink({});
+								multiInput->SetTsfTextStoreActive(false);
+								const bool hostEditOk = queuedOnly && appliedOk;
+								log("gallery: host edit queue queuedOnly={} appliedOk={} requests={} ok={}\n",
+									queuedOnly, appliedOk, sessionRequests, hostEditOk);
 								if (!hostEditOk) {
 									++g_selftest.failures;
-									log("gallery: selftest FAIL reason=host-edit-notify rangeOk={} onceOnly={}\n",
-										rangeOk, onceOnly);
+									log("gallery: selftest FAIL reason=host-edit-not-in-lock queuedOnly={} appliedOk={}\n",
+										queuedOnly, appliedOk);
 								}
 								// 复原：清空文本，免得后面的切页/滚动相位被这段长文本干扰。
 								multiInput->SetTextForTest(L"");

@@ -560,6 +560,30 @@ p50 ≈ **13.1ms**，max ≈ **26.5ms**。一帧（60Hz）本身就是 16.7ms，
 - 录屏 `artifacts/frames_ime/torture_gallery.mp4`（40s）末段就是巨量文本段，
   抽帧 `torture_gallery_huge_t36.png` 可见第 3000 行之后的空行上有光标。
 
+### 第六阶段：单所有者镜像（第 1 步、第 2 步、3a、3b 已落地）
+
+目标：把"文档"的所有权从 `TextInput`（渲染线程）搬到 `SimpleTextStore`（TSF 线程），
+渲染线程只投 op、收快照。施工计划与验收门槛见 [TSF_MIRROR_PLAN.md](TSF_MIRROR_PLAN.md)。
+
+**已完成**
+
+| 小步 | 提交 | 内容 |
+|---|---|---|
+| 1 镜像 | `2baeda7`、`e733347` | store 持 `storeText_/storeAnchor_/storeCaret_/storeRevision_`；`GetText/GetSelection/GetEndACP/QueryInsert/GetACPFromPoint` 全读镜像，TSF 读路径不再 `LockRead()` |
+| 2 快照 | `775218e`、`1e72b44`、`1493af2` | 不可变 `DocumentSnapshot` 经原子 `shared_ptr` 发布；控件在 `0x4C` 后按 revision 消费，三道护栏（revision 单调 / 无待上报宿主编辑 / 非合成中） |
+| 3a 线程断言 | `d8a740f` | `Undo()/Redo()` 入口 `aver::verify`：非 TSF 线程调用直接停 |
+| 3b 撤销栈收编 | `93c67ff`、`58940a4` | `TextUndoStack` 归 store；`TextInput` 的 10 个调用点全部改走注入 sink，本地栈仅作无 TSF 兜底 |
+
+**证据**：压测 2–3 launches × 12 相位全过（撤销相位 D 正常、L 三个判点 `caretVis=1`）；
+Release `peakMs=1.24 wallPeakMs=1.37 over=0 failures=0`；Debug `peakMs=1.97 wallPeakMs=2.21 over=0 failures=0`。
+
+**踩坑**：补丁顺序——"新增 helper 实现"必须放在调用点替换之后，否则 helper 里同样的
+`push_back + trim` 文本会让锚点 count 变 2、静默不替换；`EditRecord` 作为 sink 参数类型
+必须前移到声明之前。
+
+**尚未完成（3c）**：`CompositionUndoState` 与 `TsfCompositionEnded` 的合并逻辑仍在 `TextInput`。
+这一项比 3b 更耦合（合并需要合成前的文本片段），需要同样的"记录持有者换人 + sink 转发"改造。
+
 ### 已知未完成（下一步，不混进本次）
 
 - 单所有者镜像（TSF 线程独占 `storeText_`，渲染线程只发 op、收快照）：两个评审子代理都推荐，

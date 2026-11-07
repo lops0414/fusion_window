@@ -279,6 +279,10 @@ namespace fusion::ui {
 					<< " lineH=" << caretLineHeight
 					<< " undo=" << undoStack_.size() << " redo=" << redoStack_.size() << " ime=" << (imeActive_ ? 1 : 0) << " compose=" << (compositionUndo_.tsfComposing ? 1 : 0) << " focused=" << (focused_ ? 1 : 0) << " caretOpacity=" << caretOpacityAnimation_.Value() << " drag=" << static_cast<int>(scrollDragMode_) << " selAnchor=" << selectionAnchor_ << " showV=" << visual.showVerticalScroll
 					<< " pendEdit=" << pendingHostEdits_.size() << " applied=" << hostEditsApplied_
+					// caretVis：光标这一帧到底会不会被画出来（大文本滚动后丢失就是靠它判死的）。
+					<< " caretVis=" << ((!multiline_ || CaretVisibleInLayout(visual.layout, caret_,
+						multilineLayoutOffset_, visual.renderText.size(), visual.content.top,
+						visual.content.bottom, scrollY_)) ? 1 : 0)
 					<< " enq=" << hostEditsEnqueued_ << " keydown=" << keyDownCount_
 					<< " maxScrollY=" << visual.maxScrollY << "\n";
 				utils::console(stream, "{}", line.str());
@@ -682,6 +686,7 @@ namespace fusion::ui {
 				size_t selectionLength = 0;
 				size_t displayTextSize = 0;
 				size_t layoutOffset = 0;
+				size_t absoluteCaret = 0;
 				size_t layoutCaret = 0;
 				bool composing = false;
 				size_t compositionStart = 0;
@@ -696,6 +701,7 @@ namespace fusion::ui {
 				s.selectionLength = SelectionLength();
 				s.displayTextSize = DisplayText().size();
 				s.layoutOffset = LayoutOffset();
+				s.absoluteCaret = caret_;
 				s.layoutCaret = LayoutCaret();
 				s.composing = compositionUndo_.tsfComposing;
 				s.compositionStart = compositionUndo_.start;
@@ -837,7 +843,7 @@ namespace fusion::ui {
 				// 它的 y 就会落到内容矩形之外。放在 PopAxisAlignedClip 之后画，
 				// 光标会被原样画到输入框外面，也就是肉眼看到的「光标出界」。
 				if (focused && caretOpacity > 0.15f
-					&& CaretVisibleInLayout(visual.layout, snap.layoutCaret, frameMultilineWindowStart,
+					&& CaretVisibleInLayout(visual.layout, snap.absoluteCaret, frameMultilineWindowStart,
 						visual.renderText.size(), visual.content.top, visual.content.bottom, scrollY)) {
 					DrawCaret(context, visual.layout, origin,
 						styleOverride_ ? textStyle_->color : textColor_,

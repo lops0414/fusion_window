@@ -681,6 +681,9 @@ namespace fusion::ui {
 				InvalidateTextLayoutState();
 				MarkContentChanged();
 				ResetCaretBlink();
+				// 放开文本锁之后消费最新快照（ApplyDocumentSnapshot 自己要拿 unique_lock）。
+				textLk.unlock();
+				ApplyDocumentSnapshot();
 			}
 
 			// 宿主注入插入符接收方：注入后不再写进程级全局，避免多窗口互相覆盖。

@@ -3,6 +3,7 @@
 // Button：primary/secondary 两种视觉。
 
 #include "ui/components/scroll_area.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -37,6 +38,10 @@ namespace fusion::ui {
 				  verticalAlign(verticalAlign_),
 				  textPaddingX(textPaddingX_),
 				  textPaddingY(textPaddingY_) {
+				// 以前这里硬编码 `RoundedRect(bounds_, 12, 12)` 与 14/6 内边距；
+				// 现在统一成一份 SurfaceStyle（四边同宽同色可跟随属性，见 SyncSurfaceColor）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+					EdgeInsets{ 6.0f, 14.0f, 6.0f, 14.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -48,14 +53,18 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
-				auto rounded = D2D1::RoundedRect(bounds_, 12.0f, 12.0f);
-				auto* fill = PrepareSharedBrush(context, SharedBrushSlot::Primary, primary_ ? primaryFillColor_ : secondaryFillColor_, 1.0f - 0.18f * HoverProgress() - 0.12f * PressProgress());
+				// 表面样式：内边距由 textPadding 属性驱动（属性可随时改），
+				// 边框颜色跟随 outlineColor，宽度随焦点加粗。
+				SurfaceStyle frame = surface_;
+				frame.padding = EdgeInsets{ textPaddingY_, textPaddingX_, textPaddingY_, textPaddingX_ };
+				SyncSurfaceColor(frame, outlineColor_);
 				const float hover = HoverProgress();
 				const float press = PressProgress();
-				context->FillRoundedRectangle(rounded, fill);
-				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.55f + 0.45f * FocusProgress());
-				context->DrawRoundedRectangle(rounded, outlineBrush, 1.0f + FocusProgress());
-				const D2D1_RECT_F textRect = D2D1::RectF(bounds_.left + textPaddingX_, bounds_.top + textPaddingY_, bounds_.right - textPaddingX_, bounds_.bottom - textPaddingY_);
+				auto* fill = PrepareSharedBrush(context, SharedBrushSlot::Primary, primary_ ? primaryFillColor_ : secondaryFillColor_, 1.0f - 0.18f * hover - 0.12f * press);
+				FillSurface(context, bounds_, frame, fill);
+				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f);
+				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f + FocusProgress(), 0.55f + 0.45f * FocusProgress()), outlineBrush);
+				const D2D1_RECT_F textRect = SurfaceViewport(bounds_, frame);
 				TextStyle effectiveStyle = textStyle_;
 				effectiveStyle.horizontalAlign = horizontalAlign_;
 				effectiveStyle.verticalAlign = verticalAlign_;
@@ -107,6 +116,14 @@ namespace fusion::ui {
 			Property<float> textPaddingX_;
 			Property<float> textPaddingY_;
 			mutable TextLayoutCache layoutCache_;
+			// 表面样式（边框/圆角/内边距）。公开 setter 见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 6.0f, 14.0f, 6.0f, 14.0f });
+
+		public:
+			// 逐边/逐角定制入口：控件不再硬编码边框。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

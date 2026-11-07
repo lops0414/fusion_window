@@ -3,6 +3,7 @@
 // ImageFrame：图片占位框。
 
 #include "ui/components/button.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -21,6 +22,10 @@ namespace fusion::ui {
 				  scrollY(scrollY_) {
 				hScrollBar_.SetSuppressOutline(true);
 				vScrollBar_.SetSuppressOutline(true);
+				// 表面：旧硬编码是 `RoundedRect(bounds_, 14, 14)` 填充 + 1px 描边；
+				// 内容视区（图片/遮罩/滚动条）的四边 12px 内边距由 SurfaceStyle 驱动。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 14.0f,
+					EdgeInsets{ 12.0f, 12.0f, 12.0f, 12.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -51,8 +56,10 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				const auto metrics = ComputeMetrics();
 				UpdateScrollBarAnimations(metrics);
-				auto rounded = D2D1::RoundedRect(bounds_, 14.0f, 14.0f);
-				context->FillRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Primary, mutedColor_));
+				// 表面：填充/边框由 SurfaceStyle 驱动；图片/遮罩绘制本身不动，只用它算内容视区。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, mutedColor_));
 				const float offsetX = (metrics.contentWidth - metrics.viewportWidth) * scrollX_;
 				const float offsetY = (metrics.contentHeight - metrics.viewportHeight) * scrollY_;
 				context->PushAxisAlignedClip(metrics.viewport, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -71,7 +78,7 @@ namespace fusion::ui {
 				context->DrawLine(D2D1::Point2F(metrics.viewport.left + metrics.contentWidth * 0.45f - offsetX, metrics.viewport.top + metrics.contentHeight * 0.34f - offsetY), D2D1::Point2F(metrics.viewport.left + metrics.contentWidth - 16.0f - offsetX, metrics.viewport.top + metrics.contentHeight * 0.64f - offsetY), accentBrush, 2.0f);
 				context->PopAxisAlignedClip();
 
-				const D2D1_RECT_F baseViewport = InflateRect(bounds_, 12.0f);
+				const D2D1_RECT_F baseViewport = SurfaceViewport(bounds_, surface_);
 				if (metrics.renderHorizontal) {
 					hScrollBar_.bounds = D2D1::RectF(baseViewport.left, baseViewport.bottom - kScrollGutter, baseViewport.right, baseViewport.bottom);
 					hScrollBar_.SetPageSize(1.0f / 1.65f);
@@ -88,7 +95,8 @@ namespace fusion::ui {
 					vScrollBar_.ApplyExternalValue(scrollY_);
 					vScrollBar_.Render(context);
 				}
-				context->DrawRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 0.55f), 1.0f);
+				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f, 0.55f),
+					PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 1.0f));
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -191,7 +199,7 @@ namespace fusion::ui {
 
 			Metrics ComputeMetrics() const {
 				Metrics metrics;
-				const D2D1_RECT_F baseViewport = InflateRect(bounds_, 12.0f);
+				const D2D1_RECT_F baseViewport = SurfaceViewport(bounds_, surface_);
 				metrics.viewport = baseViewport;
 				const float rawWidth = (std::max)(1.0f, baseViewport.right - baseViewport.left);
 				const float rawHeight = (std::max)(1.0f, baseViewport.bottom - baseViewport.top);
@@ -294,6 +302,9 @@ namespace fusion::ui {
 			ColorProperty outlineColor_;
 			ColorProperty accentColor_;
 			ColorProperty mutedColor_;
+			// 表面样式（外框/圆角/内边距）。公开入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 14.0f,
+				EdgeInsets{ 12.0f, 12.0f, 12.0f, 12.0f });
 			Property<float> scrollX_;
 			Property<float> scrollY_;
 			ScrollBar hScrollBar_;
@@ -309,6 +320,11 @@ namespace fusion::ui {
 			float originScrollX_ = 0.0f;
 			float originScrollY_ = 0.0f;
 			static constexpr float kScrollGutter = 18.0f;
+
+		public:
+			// 逐边/逐角定制入口：外框不再硬编码（图片遮罩与滚动条仍按原样绘制）。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

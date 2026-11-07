@@ -3,6 +3,7 @@
 // Table：只读表格，列头 + 行，交替底色（Radix Table 的视觉）。
 
 #include "ui/components/toggle_button.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -25,6 +26,9 @@ namespace fusion::ui {
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })) {
+				// 表面：旧硬编码是 RoundedRect(bounds_, 6, 6) 填充 + 1px outline 描边。
+				// 表格没有表面级内边距（单元格留白是逐列文本沟槽，见 Render）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			// 行悬停要做逐帧补间，所以必须常驻动态层。
@@ -52,10 +56,14 @@ namespace fusion::ui {
 					return;
 				}
 				const float width = (bounds_.right - bounds_.left) / static_cast<float>(headers_.size());
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				// 表面：填充走 SurfaceStyle（旧硬编码 r=6）；边框在末尾统一描。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
 				context->FillRectangle(D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + kRowHeight),
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.28f));
 				for (size_t column = 0; column < headers_.size(); ++column) {
+					// 单元格左右留白（10 / 6）是逐列文本沟槽，不是表面内边距，保持硬编码。
 					const D2D1_RECT_F cell = D2D1::RectF(bounds_.left + width * static_cast<float>(column) + 10.0f, bounds_.top,
 						bounds_.left + width * static_cast<float>(column + 1) - 6.0f, bounds_.top + kRowHeight);
 					TextStyle style = mutedStyle_.Get();
@@ -89,7 +97,9 @@ namespace fusion::ui {
 					context->DrawLine(D2D1::Point2F(bounds_.left, top + kRowHeight - 0.5f), D2D1::Point2F(bounds_.right, top + kRowHeight - 0.5f),
 						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f), 1.0f);
 				}
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_), 1.0f);
+				// 边框最后画：四边一致走一条圆角描边，与旧 DrawRoundedRectangle 外观一致。
+				DrawSurfaceBorder(context, bounds_, frame,
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 			}
 
 			// 鼠标离开表格（或离开窗口）时清掉行悬停。
@@ -151,6 +161,17 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;
 			int hoverRow_ = -1;
+			// 外表样式（旧硬编码：r=6、1px 边框、无表面内边距）。公开入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 6.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+		public:
+			// 逐边/逐角定制入口：外表边框不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+			// 内容视区 = 外框 - 四边边框 - 内边距（表格默认无表面内边距）。
+			// 单元格栅格仍按 bounds_ + 每列固定留白算，不改行命中契约。
+			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
 		};
 
 	} // namespace detail

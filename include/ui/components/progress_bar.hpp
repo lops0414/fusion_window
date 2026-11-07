@@ -3,6 +3,7 @@
 // ProgressBar：由 UIAnimation 驱动的进度条。
 
 #include "ui/components/slider.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -25,6 +26,10 @@ namespace fusion::ui {
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  label(label_),
 				  textStyle(textStyle_) {
+				// 轨道原来是硬编码的 `RoundedRect(track, 8, 8)` 纯填充、没有描边；
+				// 现在统一成一份 SurfaceStyle：默认 0 宽描边 + 8 圆角 + 无内边距，
+				// 外观与旧硬编码一致，逐边/逐角定制走 SetSurfaceStyle。
+				surface_ = SurfaceStyle::Uniform(0.0f, surfaceColor, 8.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			// 只有"动画在跑"或"还没把最终值画出来"时才需要每帧重绘。
@@ -76,7 +81,11 @@ namespace fusion::ui {
 				}
 				DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyle_->color), cachedProgressLabel_, D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + 18.0f), &textStyle_.Get());
 				D2D1_RECT_F track = D2D1::RectF(bounds_.left, bounds_.top + 20.0f, bounds_.right, bounds_.top + 32.0f);
-				context->FillRoundedRectangle(D2D1::RoundedRect(track, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				// 轨道表面（底色 + 圆角）由 SurfaceStyle 驱动；进度填充条本身仍是硬编码几何。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, surfaceColor_);
+				FillSurface(context, track, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				DrawSurfaceBorder(context, track, frame, PrepareSharedBrush(context, SharedBrushSlot::Secondary, surfaceColor_));
 				D2D1_RECT_F fill = D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * progress, track.bottom);
 				context->FillRoundedRectangle(D2D1::RoundedRect(fill, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_));
 				// 记下画出去的值：动画停了但最终值还没画时，IsDynamic 靠这个再要一帧。
@@ -100,6 +109,13 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			mutable int cachedProgressPercent_ = -1;
 			mutable std::wstring cachedProgressLabel_;
+			// 轨道表面样式（边框/圆角/内边距）。公开 setter 见 SetSurfaceStyle。
+			SurfaceStyle surface_{};
+
+		public:
+			// 逐边/逐角定制入口：控件不再硬编码轨道的圆角与边框。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

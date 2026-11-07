@@ -3,6 +3,7 @@
 // ScrollBar：滚动条（ScrollArea/ListBox/TextInput 复用）。
 
 #include "ui/components/expandable_note.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -17,6 +18,10 @@ namespace fusion::ui {
 				float pageSize,
 				std::function<void(float)> onChanged)
 				: orientation_(orientation), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), value_(Clamp01(value), [this]() { MarkCacheDirty(); }), pageSize_(Clamp01(pageSize)), onChanged_(std::move(onChanged)) {
+				// 表面：旧硬编码是 `RoundedRect(bounds_, 10, 10)` 的 1px 描边（无填充）。
+				// 轨道/滑块是滚动条自己的硬编码几何，不属于表面。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 10.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -63,7 +68,12 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				if (visibilityOpacity_ < 0.01f) return;
 				if (!suppressOutline_) {
-					context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 10.0f, 10.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, (0.5f + 0.5f * FocusProgress()) * visibilityOpacity_), focused_ ? 1.4f : 1.0f);
+					// 外框是滚动条唯一的表面：宽度/alpha 的焦点与淡出调制烘进 Scaled()。
+					SurfaceStyle frame = surface_;
+					SyncSurfaceColor(frame, outlineColor_);
+					DrawSurfaceBorder(context, bounds_,
+						frame.Scaled(focused_ ? 1.4f : 1.0f, (0.5f + 0.5f * FocusProgress()) * visibilityOpacity_),
+						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 				}
 				RenderStandardScrollbar(context, MakeScrollState(), accentColor_, outlineColor_, visibilityOpacity_);
 			}
@@ -117,6 +127,9 @@ namespace fusion::ui {
 			D2D1_COLOR_F surfaceColor_{};
 			D2D1_COLOR_F accentColor_{};
 			D2D1_COLOR_F outlineColor_{};
+			// 外框表面（只有描边，无填充）。轨道/滑块仍按 ScrollbarState 硬编码绘制。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 10.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			Property<float> value_{};
 			float pageSize_ = 0.2f;
 			float visibilityOpacity_ = 1.0f;
@@ -128,6 +141,11 @@ namespace fusion::ui {
 			bool externalDragging_ = false;
 			UIAnimation valueAnimation_{};
 			std::function<void(float)> onChanged_;
+
+		public:
+			// 逐边/逐角定制入口：只影响外框描边；轨道/滑块几何不受影响。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

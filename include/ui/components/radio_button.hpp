@@ -3,6 +3,7 @@
 // RadioButton：共享值的单选项。
 
 #include "ui/components/checkbox.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -33,6 +34,9 @@ namespace fusion::ui {
 				  text(text_),
 				  selected(selected_),
 				  textStyle(textStyle_) {
+				// 单选圈是控件表面：20x20 的外框 + 10 圆角 == 原来的 r=10 圆。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 10.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 				if (selectedValue_) {
 						selectedValue_->AddOnDirty([this]() { SyncSelectionState(); });
 				}
@@ -54,10 +58,16 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				const float cx = bounds_.left + 11.0f;
 				const float cy = bounds_.top + 18.0f;
+				const D2D1_RECT_F ring = D2D1::RectF(cx - 10.0f, cy - 10.0f, cx + 10.0f, cy + 10.0f);
 				TextStyle effectiveStyle = textStyle_.Get();
 				effectiveStyle.verticalAlign = VerticalAlign::Center;
-				context->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 10.0f, 10.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 10.0f, 10.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.55f + 0.45f * FocusProgress()), 1.0f + FocusProgress());
+				// 表面是 20x20 方框 + 10 圆角（四角半径等于半宽/半高，就是旧实现的那个圆）；
+				// 内部 accent 圆点是选中指示器，不是表面，保持原样。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, ring, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, 1.0f));
+				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f);
+				DrawSurfaceBorder(context, ring, frame.Scaled(1.0f + FocusProgress(), 0.55f + 0.45f * FocusProgress()), outlineBrush);
 				const float selected = selectionAnimation_.Value();
 				if (selected > 0.01f) {
 					context->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 3.0f + selected * 2.0f, 3.0f + selected * 2.0f), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, accentColor_, 0.5f + 0.3f * selected + 0.2f * HoverProgress()));
@@ -118,6 +128,13 @@ namespace fusion::ui {
 			Property<bool> selected_;
 			UIAnimation selectionAnimation_{};
 			std::function<void(int)> onChanged_;
+			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 10.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+		public:
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

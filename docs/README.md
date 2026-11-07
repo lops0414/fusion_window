@@ -11,6 +11,7 @@
 | [RENDER_CACHE.md](RENDER_CACHE.md) | 渲染缓存与脏区：两条绘制路径、局部坐标缓存、滚动整段平移重放、预热、每帧 3ms 绘制预算 |
 | [WINDOW_LAYER.md](WINDOW_LAYER.md) | 窗口层：合成顺序（交换链在最底、标题栏层在宿主层之下）、三个必需的配置位 |
 | [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |
+| [SURFACE_STYLE.md](SURFACE_STYLE.md) | 控件的"表面"：逐边边框宽度/颜色、逐角圆角、逐边内边距，`SurfaceViewport`/`FillSurface`/`DrawSurfaceBorder` |
 | [TSF_IME.md](TSF_IME.md) | IME 链路：`ITextStoreACP` 最小实现、候选窗定位、`GetTextExt` 与插入符对齐 |
 | [TSF_MIRROR_PLAN.md](TSF_MIRROR_PLAN.md) | **单所有者镜像改造三步走**：storeText_ + op 信箱 → 快照发布 → 撤销栈收编，含每步验收门槛与回滚策略 |
 | [TSF_CHAIN_V2.md](TSF_CHAIN_V2.md) | **TSF 输入链路 v2 设计论证**：对标 Chromium 的单写者模型、锁协议、通知批处理，附子代理对抗评审结论 |

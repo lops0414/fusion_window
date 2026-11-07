@@ -3,6 +3,7 @@
 // ImageButton：带图标位的按钮。
 
 #include "ui/components/image_frame.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -31,6 +32,10 @@ namespace fusion::ui {
 				  textStyle(textStyle_),
 				  horizontalAlign(horizontalAlign_),
 				  verticalAlign(verticalAlign_) {
+				// 表面：旧硬编码是 `RoundedRect(bounds_, 12, 12)` + 1px 描边，文字内边距 6/12。
+				// 图标底板、折线与圆点是图标装饰（不是表面），仍按原样硬编码。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+					EdgeInsets{ 6.0f, 12.0f, 6.0f, 12.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -38,16 +43,23 @@ namespace fusion::ui {
 			CursorKind Cursor() const override { return CursorKind::Hand; }
 
 			void Render(ID2D1DeviceContext* context) override {
-				auto rounded = D2D1::RoundedRect(bounds_, 12.0f, 12.0f);
-				context->FillRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, 1.0f - 0.12f * HoverProgress() - 0.08f * PressProgress()));
-				context->DrawRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.55f + 0.45f * FocusProgress()), 1.0f + FocusProgress());
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame,
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_,
+						1.0f - 0.12f * HoverProgress() - 0.08f * PressProgress()));
+				DrawSurfaceBorder(context, bounds_,
+					frame.Scaled(1.0f + FocusProgress(), 0.55f + 0.45f * FocusProgress()),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
+				// 图标底板是内容装饰，保留原几何；文字区右/上/下由表面内边距推导。
+				const D2D1_RECT_F inner = SurfaceViewport(bounds_, frame);
 				const D2D1_RECT_F imageRect = D2D1::RectF(bounds_.left + 12.0f, bounds_.top + 8.0f, bounds_.left + 48.0f, bounds_.bottom - 8.0f);
 				context->FillRoundedRectangle(D2D1::RoundedRect(imageRect, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, accentColor_, 0.25f));
 				auto* accentBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, accentColor_, 0.85f);
 				context->DrawLine(D2D1::Point2F(imageRect.left + 8.0f, imageRect.bottom - 10.0f), D2D1::Point2F(imageRect.left + 18.0f, imageRect.top + 16.0f), accentBrush, 2.0f);
 				context->DrawLine(D2D1::Point2F(imageRect.left + 18.0f, imageRect.top + 16.0f), D2D1::Point2F(imageRect.right - 8.0f, imageRect.bottom - 12.0f), accentBrush, 2.0f);
 				context->FillEllipse(D2D1::Ellipse(D2D1::Point2F(imageRect.right - 12.0f, imageRect.top + 12.0f), 4.0f, 4.0f), accentBrush);
-				const D2D1_RECT_F textRect = D2D1::RectF(imageRect.right + 12.0f, bounds_.top + 6.0f, bounds_.right - 12.0f, bounds_.bottom - 6.0f);
+				const D2D1_RECT_F textRect = D2D1::RectF(imageRect.right + 12.0f, inner.top, inner.right, inner.bottom);
 				TextStyle effectiveStyle = textStyle_;
 				effectiveStyle.horizontalAlign = horizontalAlign_;
 				effectiveStyle.verticalAlign = verticalAlign_;
@@ -90,6 +102,14 @@ namespace fusion::ui {
 			Property<HorizontalAlign> horizontalAlign_;
 			Property<VerticalAlign> verticalAlign_;
 			mutable TextLayoutCache layoutCache_;
+			// 表面样式（外框/圆角/内边距）。公开入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 6.0f, 12.0f, 6.0f, 12.0f });
+
+		public:
+			// 逐边/逐角定制入口：控件外框不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

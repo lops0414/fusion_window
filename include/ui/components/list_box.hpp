@@ -3,6 +3,7 @@
 // ListBox：单选高亮 + 滚动。
 
 #include "ui/components/text_input.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -18,6 +19,9 @@ namespace fusion::ui {
 				const D2D1_COLOR_F& textColor,
 				std::function<void(std::wstring_view)> onChanged)
 				: items_(std::move(items)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), onChanged_(std::move(onChanged)), textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
+				// 表面：旧硬编码是 RoundedRect(bounds_, 12, 12) + 1px 边框，内容四边内缩 10。
+				// 边框颜色跟随 outlineColor（属性颜色见 SyncSurfaceColor 的约定）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f, EdgeInsets{ 10.0f, 10.0f, 10.0f, 10.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -67,11 +71,19 @@ namespace fusion::ui {
 
 			void Render(ID2D1DeviceContext* context) override {
 				UpdateScrollBarAnimation(ShouldRevealScrollBar());
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f + 0.5f * FocusProgress()), 1.0f + FocusProgress());
+				// 表面：填充 + 边框。焦点调制保持原乘数（宽度 1→2、描边 alpha 0.5→1）；
+				// alpha 烘进边框色，画刷不透明度固定 1.0。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f + FocusProgress(), 0.5f + 0.5f * FocusProgress()),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 				constexpr float kRowStride = 26.0f;
 				const bool showScrollBar = NeedsScrollBar();
 				const bool renderScrollBar = showScrollBar || ScrollBarOpacity() > 0.01f;
+				// 行栅格（10px 内缩 / 26px 行距 / 可见行数）是命中测试、滚轮和滚动条状态
+				// 共用的布局契约（见 VisibleRows / RowFromPoint / MakeScrollState），继续用
+				// 固定常量；SurfaceStyle 只驱动外表绘制，内容视区见 ContentViewport()。
 				D2D1_RECT_F content = InflateRect(bounds_, 10.0f);
 				if (renderScrollBar) {
 					content.right -= kScrollGutter;
@@ -364,8 +376,19 @@ namespace fusion::ui {
 			mutable std::chrono::steady_clock::time_point scrollRevealUntil_{};
 			std::function<void(std::wstring_view)> onChanged_;
 			std::function<void(float)> onScrollChanged_;
+			// 外表样式（旧硬编码：r=12、1px 边框、四边 10px 内缩）。公开入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 10.0f, 10.0f, 10.0f, 10.0f });
 			ScrollBar embeddedBar_{ ScrollOrientation::Vertical, surfaceColor_, accentColor_, outlineColor_, 0.0f, 0.5f, nullptr };
 			static constexpr float kScrollGutter = 18.0f;
+
+		public:
+			// 逐边/逐角定制入口：外表边框不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+			// 内容视区 = 外框 - 四边边框 - 内边距。行布局仍走上面的固定栅格，
+			// 所以这里只给绘制/外部布局用，不改命中测试。
+			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
 		};
 
 

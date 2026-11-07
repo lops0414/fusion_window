@@ -3,6 +3,7 @@
 // ComboBox：下拉选择 + 动画。
 
 #include "ui/components/chip_strip.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -18,6 +19,12 @@ namespace fusion::ui {
 				const D2D1_COLOR_F& textColor,
 				std::function<void(std::wstring_view)> onChanged)
 				: items_(std::move(items)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), onChanged_(std::move(onChanged)), textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
+				// 闭合框的表面：旧硬编码是 RoundedRect(bounds_, 12, 12) + 1px 描边，
+				// 文字左内缩 14、右内缩 30（让出箭头），现在统一成一份 SurfaceStyle。
+				// 内边距表达的是"内容视区"：左右留白进 padding，上下为 0（文字纵向居中
+				// 仍按 bounds_ 高度算，与旧几何一致）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, kCornerRadius,
+					EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -95,13 +102,22 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				const float openAmount = openAnimation_.Value();
 				UpdatePopupScrollBarAnimation(ShouldRevealPopupScrollBar());
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, kCornerRadius, kCornerRadius), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, kCornerRadius, kCornerRadius), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f + 0.5f * (std::max)(FocusProgress(), openAmount)), 1.0f + (std::max)(FocusProgress(), openAmount));
+				// 闭合框：填充 + 边框走 SurfaceStyle。焦点/展开调制保持原乘数
+				// （宽度 1 + progress、描边 alpha 0.5 + 0.5 * progress），
+				// alpha 烘进边框色，画刷不透明度固定 1.0。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				const float revealProgress = (std::max)(FocusProgress(), openAmount);
+				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f + revealProgress, 0.5f + 0.5f * revealProgress),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 				if (!items_.empty()) {
+					// 闭合框内容视区 = bounds_ - 边框 - SurfaceStyle 内边距（左侧 14 / 右侧 30）。
+					const D2D1_RECT_F textViewport = SurfaceViewport(bounds_, frame);
 					const std::wstring& selected = items_[selectedIndex_];
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), selected, textStyleOverride_ ? &textStyle_.Get() : nullptr);
 					const float textTop = bounds_.top + (std::max)(0.0f, std::floor(((bounds_.bottom - bounds_.top) - (std::max)(metrics.height, detail::kLineHeight)) * 0.5f));
-					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyleOverride_ ? textStyle_->color : textColor_), selected, D2D1::RectF(bounds_.left + 14.0f, textTop, bounds_.right - 30.0f, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f), textStyleOverride_ ? &textStyle_.Get() : nullptr);
+					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyleOverride_ ? textStyle_->color : textColor_), selected, D2D1::RectF(textViewport.left, textTop, textViewport.right, textTop + (std::max)(metrics.height, detail::kLineHeight) + 1.0f), textStyleOverride_ ? &textStyle_.Get() : nullptr);
 				}
 				DrawIndicatorChevron(context, openAmount);
 				if (openAmount <= 0.01f) {
@@ -111,6 +127,8 @@ namespace fusion::ui {
 				// 弹层透明度与位移共用一条 0.16s 曲线：只改 alpha，不改尺寸/布局，
 				// 不会触发静态段重录，也不会出现"框没动、内容先跳出来"。
 				const float popupAlpha = (std::clamp)(openAmount, 0.0f, 1.0f);
+				// 弹层是临时覆盖层，几何（12 圆角 / 1.5px 描边 / 6px 内容内缩）保持原样，
+				// 不跟随 surface_：展开、命中、滚动条状态都以这组固定常量为准。
 				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, popupAlpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, popupAlpha), 1.5f);
 				const bool renderScrollBar = NeedsPopupScrollBar() || PopupScrollBarOpacity() > 0.01f;
@@ -511,9 +529,21 @@ namespace fusion::ui {
 			mutable D2D1_RECT_F cachedPopupHostBounds_{ D2D1::RectF() };
 			mutable D2D1_RECT_F cachedPopupBounds_{ D2D1::RectF() };
 			mutable float cachedPopupOpenAmount_ = -1.0f;
+			// 闭合框的表面样式（旧硬编码：r=12、1px 边框、左 14 / 右 30 文字内缩）。
+			// 弹层不在此列，见 Render 里的固定几何。公开入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), kCornerRadius,
+				EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
 			ScrollBar popupScrollBar_{ ScrollOrientation::Vertical, surfaceColor_, accentColor_, outlineColor_, 0.0f, 0.5f, nullptr };
 			static constexpr size_t kPopupMaxVisibleRows = 5;
 			static constexpr float kPopupScrollGutter = 18.0f;
+
+		public:
+			// 逐边/逐角定制入口：闭合框的边框不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+			// 闭合框内容视区 = 外框 - 四边边框 - 内边距；文字绘制用它。
+			// 箭头仍按 ChevronGeometry()（与 kCornerRadius 绑定），不改几何探针契约。
+			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
 		};
 
 

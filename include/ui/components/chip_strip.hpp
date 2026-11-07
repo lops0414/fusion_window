@@ -3,6 +3,7 @@
 // ChipStrip：横向胶囊标签串。
 
 #include "ui/components/list_box.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -19,6 +20,10 @@ namespace fusion::ui {
 				const D2D1_COLOR_F& textColor,
 				std::vector<std::wstring> items)
 				: label_(std::move(label)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), captionFormat_(std::move(captionFormat)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), labelStyle_(MakeTextStyleProperty(CaptureTextStyle(captionFormat_.Get(), textColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })), itemStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { itemStyleOverride_ = true; MarkContentChanged(); })), items_(std::move(items)) {
+				// 表面：旧硬编码是 `RoundedRect(viewport, 12, 12)` + 1px 描边，内容四边内缩 8。
+				// 现在统一成一份 SurfaceStyle；胶囊内部高亮与滚动条仍是硬编码（见 Render）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+					EdgeInsets{ 8.0f, 8.0f, 8.0f, 8.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -47,21 +52,29 @@ namespace fusion::ui {
 				UpdateScrollBarAnimation(ShouldRevealScrollBar());
 				const bool showScroll = NeedsScrollBar();
 				const bool renderScroll = showScroll || ScrollBarOpacity() > 0.01f;
-				D2D1_RECT_F viewport = D2D1::RectF(bounds_.left, bounds_.top + 22.0f, bounds_.right, bounds_.bottom);
-				D2D1_RECT_F contentViewport = viewport;
+				const D2D1_RECT_F surfaceBounds = D2D1::RectF(bounds_.left, bounds_.top + 22.0f, bounds_.right, bounds_.bottom);
+				// 表面：填充 + 边框由 SurfaceStyle 驱动；焦点时描边 1→2、alpha 0.45→0.9。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, surfaceBounds, frame,
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				DrawSurfaceBorder(context, surfaceBounds,
+					frame.Scaled(1.0f + FocusProgress(), 0.45f + 0.45f * FocusProgress()),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
+				// 胶囊轨道是 HitChip 的命中契约，继续用旧常量（SurfaceStyle 只驱动外表）；
+				// 内容裁剪视区则由 SurfaceViewport 推导。
+				D2D1_RECT_F contentViewport = SurfaceViewport(surfaceBounds, frame);
 				if (renderScroll) {
 					contentViewport.bottom -= kScrollGutter;
 				}
-				context->FillRoundedRectangle(D2D1::RoundedRect(viewport, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(viewport, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.45f + 0.45f * FocusProgress()), 1.0f + FocusProgress());
-				context->PushAxisAlignedClip(D2D1::RectF(contentViewport.left + 8.0f, contentViewport.top + 8.0f, contentViewport.right - 8.0f, contentViewport.bottom - 8.0f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-				float x = contentViewport.left + 12.0f - scrollOffset_;
-				const float laneHeight = (std::max)(1.0f, contentViewport.bottom - contentViewport.top);
+				context->PushAxisAlignedClip(contentViewport, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				float x = surfaceBounds.left + 12.0f - scrollOffset_;
+				const float laneHeight = (std::max)(1.0f, (surfaceBounds.bottom - surfaceBounds.top) - (renderScroll ? kScrollGutter : 0.0f));
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const auto metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(), items_[index], itemStyleOverride_ ? &itemStyle_.Get() : nullptr);
 					const float pillWidth = PillWidthFor(metrics.widthIncludingTrailingWhitespace);
 					const float pillHeight = PillHeightFor(laneHeight, metrics.height);
-					const float pillTop = contentViewport.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
+					const float pillTop = surfaceBounds.top + (std::max)(8.0f, std::floor((laneHeight - pillHeight) * 0.5f));
 					const D2D1_RECT_F pill = D2D1::RectF(x, pillTop, x + pillWidth, pillTop + pillHeight);
 					const float textHeight = (std::max)(metrics.height, detail::kLineHeight);
 					// 文字再高也不能被胶囊底部切掉：居中偏移夹在 [0, 胶囊高 - 一行] 里。
@@ -277,6 +290,9 @@ namespace fusion::ui {
 			D2D1_COLOR_F accentColor_{};
 			D2D1_COLOR_F outlineColor_{};
 			D2D1_COLOR_F textColor_{};
+			// 表面样式（外框/圆角/内边距）。胶囊内部高亮与滚动条不属于表面，仍硬编码。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 8.0f, 8.0f, 8.0f, 8.0f });
 			TextStyleProperty labelStyle_;
 			TextStyleProperty itemStyle_;
 			bool labelStyleOverride_ = false;
@@ -292,6 +308,11 @@ namespace fusion::ui {
 			mutable std::chrono::steady_clock::time_point scrollRevealUntil_{};
 			ScrollBar embeddedBar_{ ScrollOrientation::Horizontal, surfaceColor_, accentColor_, outlineColor_, 0.0f, 0.5f, nullptr };
 			static constexpr float kScrollGutter = 18.0f;
+
+		public:
+			// 逐边/逐角定制入口：外框边框不再硬编码（胶囊轨道布局不受影响）。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

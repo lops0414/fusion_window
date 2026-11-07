@@ -3,6 +3,7 @@
 // ScrollArea：裁剪 + 滚动 + 滚轮。
 
 #include "ui/components/scroll_bar.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -20,6 +21,11 @@ namespace fusion::ui {
 				contentHeight(contentHeight_),
 				scrollOffset(scrollOffset_) {
 				embeddedBar_.SetSuppressOutline(true);
+				// 表面：旧硬编码是 `RoundedRect(bounds_, 14, 14)` 填充 + 1px 描边。
+				// 内容裁剪矩形仍是 2px 的布局/命中契约（见 BaseContentClipBounds），
+				// 这里只把外表绘制交给 SurfaceStyle（ScrollArea 被画廊当卡片壳用，保守处理）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, kCardRadius,
+					EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f });
 			}
 
 			bool IsDynamic() const override {
@@ -105,9 +111,12 @@ namespace fusion::ui {
 					return;
 				}
 				UpdateScrollBarAnimation(ShouldRevealScrollBar());
-				auto rounded = D2D1::RoundedRect(bounds_, kCardRadius, kCardRadius);
-				context->FillRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Primary, fillColor_));
-				context->DrawRoundedRectangle(rounded, PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_), 1.0f);
+				// 表面：填充 + 边框由 SurfaceStyle 驱动；内容裁剪与滚动条仍走固定契约。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, fillColor_));
+				DrawSurfaceBorder(context, bounds_, frame,
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 
 				if (scrollBar_.Visible() || ScrollBarOpacity() > 0.01f) {
 					UpdateScrollBarViewport();
@@ -217,7 +226,10 @@ namespace fusion::ui {
 				if (!factory || !geometry) {
 					return E_INVALIDARG;
 				}
-				return factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(bounds_, kCardRadius, kCardRadius), reinterpret_cast<ID2D1RoundedRectangleGeometry**>(geometry));
+				// 命中几何跟随表面圆角（默认 kCardRadius，与旧硬编码一致）；
+				// 四角不一致时 FillSurface 会退化成矩形，这里同样用 0 半径保持一致。
+				const float radius = surface_.radius.Uniform() ? surface_.radius.topLeft : 0.0f;
+				return factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(bounds_, radius, radius), reinterpret_cast<ID2D1RoundedRectangleGeometry**>(geometry));
 			}
 
 		private:
@@ -266,6 +278,8 @@ namespace fusion::ui {
 				return (std::max)(1.0f, clip.bottom - clip.top);
 			}
 
+			// 内容裁剪仍是固定 2px 内缩：画廊等外部按 ContentClipBounds 摆放内容，
+			// 滚动条视口与命中测试也共用它，所以不随 SurfaceStyle 变化（只迁移了绘制）。
 			D2D1_RECT_F BaseContentClipBounds() const {
 				return D2D1::RectF(bounds_.left + 2.0f, bounds_.top + 2.0f, bounds_.right - 2.0f, bounds_.bottom - 2.0f);
 			}
@@ -274,6 +288,9 @@ namespace fusion::ui {
 			ColorProperty outlineColor_;
 			ColorProperty scrollThumbColor_;
 			ColorProperty scrollTrackColor_;
+			// 表面样式（外框/圆角/内边距）。内容裁剪是固定 2px 布局契约，见 BaseContentClipBounds。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), kCardRadius,
+				EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f });
 			Property<float> contentHeight_;
 			Property<float> scrollOffset_;
 			float dragStartY_ = 0.0f;
@@ -284,6 +301,11 @@ namespace fusion::ui {
 			mutable ScrollbarState scrollBar_{ ScrollOrientation::Vertical };
 			ScrollBar embeddedBar_;
 			static constexpr float kScrollbarGutter = 18.0f;
+
+		public:
+			// 逐边/逐角定制入口：只影响外框绘制与命中几何；内容裁剪仍按固定 2px 契约。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

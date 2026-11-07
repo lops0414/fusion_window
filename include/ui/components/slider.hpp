@@ -3,6 +3,7 @@
 // Slider：连续值滑杆。
 
 #include "ui/components/radio_button.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -30,6 +31,9 @@ namespace fusion::ui {
 				  label(label_),
 				  value(value_),
 				  textStyle(textStyle_) {
+				// 轨道原来是硬编码 `RoundedRect(track, 8, 8)` 填充 + 1px 描边；
+				// 现在统一成一份 SurfaceStyle（四边同宽同色，描边颜色跟随 outlineColor）。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 8.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -48,11 +52,16 @@ namespace fusion::ui {
 			void Render(ID2D1DeviceContext* context) override {
 				DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyle_->color), label_.Get(), D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + 18.0f), &textStyle_.Get());
 				D2D1_RECT_F track = TrackBounds();
-				context->FillRoundedRectangle(D2D1::RoundedRect(track, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				// 轨道是滑杆唯一的"表面"：底色/描边/圆角由 SurfaceStyle 驱动；
+				// 填充条与滑块（thumb）仍是硬编码几何，数值一字不改。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, track, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
 				const float value = valueAnimation_.Value();
 				D2D1_RECT_F fill = D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * value, track.bottom);
 				context->FillRoundedRectangle(D2D1::RoundedRect(fill, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(track, 8.0f, 8.0f), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 0.45f + 0.55f * FocusProgress()), 1.0f + FocusProgress());
+				DrawSurfaceBorder(context, track, frame.Scaled(1.0f + FocusProgress(), 0.45f + 0.55f * FocusProgress()),
+					PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 1.0f));
 				float handleX = fill.right;
 				const float handleRadius = 7.0f + HoverProgress() + PressProgress();
 				context->FillEllipse(D2D1::Ellipse(D2D1::Point2F(handleX, (track.top + track.bottom) * 0.5f), handleRadius, handleRadius), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_));
@@ -123,6 +132,13 @@ namespace fusion::ui {
 			mutable D2D1_RECT_F cachedTrackBoundsHost_{ D2D1::RectF() };
 			mutable D2D1_RECT_F cachedTrackBounds_{ D2D1::RectF() };
 			std::function<void(float)> onChanged_;
+			// 轨道表面样式（边框/圆角/内边距）。公开 setter 见 SetSurfaceStyle。
+			SurfaceStyle surface_{};
+
+		public:
+			// 逐边/逐角定制入口：控件不再硬编码轨道的圆角与边框。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

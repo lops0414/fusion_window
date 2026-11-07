@@ -3,6 +3,7 @@
 // ToggleButton：可按下/弹起的按钮（Radix Toggle）。
 
 #include "ui/components/avatar.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -29,6 +30,9 @@ namespace fusion::ui {
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  text(text_),
 				  pressed(pressedValue_) {
+				// 外框（圆角 6、1px 描边）统一成 SurfaceStyle；颜色仍按按下进度混合。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -57,16 +61,17 @@ namespace fusion::ui {
 					return MakeColor(from.r + (to.r - from.r) * t, from.g + (to.g - from.g) * t,
 						from.b + (to.b - from.b) * t, from.a + (to.a - from.a) * t);
 				};
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, mix(surface, accent), 1.0f - 0.1f * t));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 6.0f, 6.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, mix(outlineColor_.Get(), accent), 0.6f + 0.4f * FocusProgress()), 1.0f);
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, mix(outlineColor_.Get(), accent));
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, mix(surface, accent), 1.0f - 0.1f * t));
+				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f);
+				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f, 0.6f + 0.4f * FocusProgress()), outlineBrush);
 				TextStyle style = textStyle_.Get();
 				style.horizontalAlign = HorizontalAlign::Center;
 				style.verticalAlign = VerticalAlign::Center;
 				style.color = mix(style.color, MakeColor(1.0f, 1.0f, 1.0f, 1.0f));
 				DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color),
-					text_.Get(), bounds_, &style);
+					text_.Get(), SurfaceViewport(bounds_, frame), &style);
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
@@ -96,6 +101,13 @@ namespace fusion::ui {
 			UIAnimation pressAnimation_{};
 			std::function<void(bool)> onChanged_;
 			TextStyleProperty textStyle_;
+			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 6.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+		public:
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 	} // namespace detail

@@ -3,6 +3,7 @@
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
 #include "ui/components/progress_bar.hpp"
+#include "ui/core/surface_style.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
 
@@ -17,6 +18,11 @@ namespace fusion::ui {
 
 		class TextInput final : public UIComponent {
 		public:
+			// 表面样式：四边边框宽度/颜色、四角圆角、四边内边距全部可定制。
+			// 绘制与内容视区都由它推导，控件里不再有硬编码的 RoundedRect/内边距。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+
 			class ReadLock {
 			public:
 				ReadLock(std::shared_lock<std::shared_mutex> lk,
@@ -1680,6 +1686,18 @@ namespace fusion::ui {
 				return imeOpen && hasConversion && ((conversion & IME_CMODE_NATIVE) != 0);
 			}
 
+			// 表面样式。行内边距统一成 6/12：以前多行是四边 12，单行是左右 12、上下 6，
+			// 于是同一排里多行框的上下留白比单行多一倍——这就是"留白"的来源之一。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 6.0f, 12.0f, 6.0f, 12.0f });
+
+			// 边框颜色跟随 outlineColor_（逐边定制过就不再跟随），绘制与视区共用。
+			[[nodiscard]] SurfaceStyle ContentFrame() const {
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				return frame;
+			}
+
 			static constexpr float kScrollGutter = 18.0f;
 			static constexpr float kSingleLineScrollGutter = 12.0f;
 
@@ -1718,8 +1736,7 @@ namespace fusion::ui {
 			// 裁掉下半截、滚动条正好压在字上——用户看到的就是"内容被遮盖"。
 			// 所以这里先保证给文字留够一行，剩下的空间才给滚动条。
 			D2D1_RECT_F SingleLineContentRect(const D2D1_RECT_F& box, bool reserveGutter) const {
-				D2D1_RECT_F content = D2D1::RectF(
-					box.left + 12.0f, box.top + 6.0f, box.right - 12.0f, box.bottom - 6.0f);
+				D2D1_RECT_F content = SurfaceViewport(box, ContentFrame());
 				if (!reserveGutter) {
 					return content;
 				}
@@ -1779,7 +1796,7 @@ namespace fusion::ui {
 				state.verticalOpacity = multiline_ ? verticalScrollVisibilityAnimation_.Value() : 0.0f;
 
 				state.content = multiline_
-					? InflateRect(state.box, 12.0f)
+					? SurfaceViewport(state.box, ContentFrame())
 					: SingleLineContentRect(state.box, hasHorizontalScroll_);
 
 				if (hasVerticalScroll_) {
@@ -1819,7 +1836,7 @@ namespace fusion::ui {
 						// 滚动条出现/消失会改变内容宽度（让出 gutter），行数随之变化，
 						// 所以要按新宽度重排一次再定高度（与单行分支同一套路）。
 						hasVerticalScroll_ = needsScroll;
-						state.content = InflateRect(state.box, 12.0f);
+						state.content = SurfaceViewport(state.box, ContentFrame());
 						if (hasVerticalScroll_) state.content.right -= kScrollGutter;
 						state.layout = CreateLayout(state.renderText, state.content);
 						state.metrics = state.layout ? cachedTextLayoutMetrics_ : DWRITE_TEXT_METRICS{};
@@ -1834,6 +1851,14 @@ namespace fusion::ui {
 						state.verticalScroll = MakeVerticalScrollState(state.box, state.maxScrollY,
 							static_cast<float>(scrollAnchor_) * measuredPxPerChar_);
 						lastVerticalScrollTrack_ = state.verticalScroll.TrackBounds();
+					}
+
+					// 内容贴底：不滚动时把内容视区压到文本实际高度，于是"内容底边到边框"
+					// 恰好是一份 padding.bottom，不会在文字下方堆出空白带。
+					// 槽位（TextBounds）不变，所以同一排控件不会因此重新布局。
+					if (!hasVerticalScroll_ && state.metrics.height > 0.0f) {
+						state.content.top = (std::max)(state.content.top,
+							state.content.bottom - state.metrics.height);
 					}
 				}
 				else {
@@ -1905,23 +1930,19 @@ namespace fusion::ui {
 				}
 
 				// ---- 框 + 边框 ----
+				const SurfaceStyle frame = ContentFrame();
 				D2D1_RECT_F box = TextBounds();
 				if (focused_) {
-					context->FillRoundedRectangle(
-						D2D1::RoundedRect(
-							D2D1::RectF(box.left - 1.0f, box.top - 1.0f,
-								box.right + 1.0f, box.bottom + 1.0f),
-							12.0f, 12.0f),
+					FillSurface(context,
+						D2D1::RectF(box.left - 1.0f, box.top - 1.0f, box.right + 1.0f, box.bottom + 1.0f),
+						frame,
 						PrepareSharedBrush(context, SharedBrushSlot::Primary, selectionColor_, 0.12f));
 				}
-				context->FillRoundedRectangle(
-					D2D1::RoundedRect(box, 12.0f, 12.0f),
+				FillSurface(context, box, frame,
 					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
-				context->DrawRoundedRectangle(
-					D2D1::RoundedRect(box, 12.0f, 12.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_,
-						0.58f + FocusProgress() * 0.42f),
-					focused_ ? 1.8f : 1.0f);
+				DrawSurfaceBorder(context, box,
+					frame.Scaled(focused_ ? 1.8f : 1.0f, 0.58f + FocusProgress() * 0.42f),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 			}
 
 			// 视口层：每帧画。placeholder 只在无文本时出现。
@@ -2392,7 +2413,9 @@ namespace fusion::ui {
 					}
 					// 末尾留一行空白：否则滚到文档末尾时最后一行刚好压在裁切边上，
 					// 表现为「最后一行被切掉一半、光标压在框外」。
-					const float maxScrollY = (std::max)(0.0f, textMetrics.height + EstimateLineHeight() - visibleHeight);
+					// 能滚到的最远处就是"最后一行贴住视区下沿"：不再额外预留一整行。
+					// 多留的那一行会让文档末尾出现整行空白，也是"整体上滚过头"的来源之一。
+					const float maxScrollY = (std::max)(0.0f, textMetrics.height - visibleHeight);
 					scrollY_ = (std::clamp)(scrollY_, 0.0f, maxScrollY);
 					if (ensureCaretVisible_) {
 						// 光标不在视口内时只挪锚点，下一帧按新锚点重新切分片。

@@ -3,6 +3,7 @@
 // Tabs：横向标签页，选中项 accent 文字 + 下划线（Radix Tabs）。
 
 #include "ui/components/separator.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -28,6 +29,15 @@ namespace fusion::ui {
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })),
 				  selected(selected_) {
+				// Tabs 没有外框填充，唯一的"表面"是底部 1px 基线（旧硬编码：
+				// bounds.bottom - 0.5f、宽 1.0f、颜色 outlineColor）。把它表达成
+				// "仅下边框可见"的 SurfaceStyle：其余三边置 visible=false（不是 0 宽），
+				// DrawSurfaceBorder 的逐边路径就只会画这一条线。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 0.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+				for (auto& edge : surface_.edges) {
+					edge.visible = false;
+				}
+				surface_.edges[kBorderBottom].visible = true;
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -47,8 +57,10 @@ namespace fusion::ui {
 				}
 				const float width = (bounds_.right - bounds_.left) / static_cast<float>(count);
 				const float indicator = (std::clamp)(AnimationSlotValue(L"tabIndicator", static_cast<float>(selected_.Get())), 0.0f, static_cast<float>(count - 1));
-				context->DrawLine(D2D1::Point2F(bounds_.left, bounds_.bottom - 0.5f), D2D1::Point2F(bounds_.right, bounds_.bottom - 0.5f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, outlineColor_), 1.0f);
+				// 基线走 SurfaceStyle（仅下边框可见，见构造函数）。悬停 pill 与选中下划线
+				// 是内容装饰，按约定保持硬编码。
+				DrawSurfaceBorder(context, bounds_, surface_,
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, outlineColor_, 1.0f));
 				const D2D1_COLOR_F accent = accentColor_.Get();
 				const D2D1_COLOR_F muted = mutedStyle_->color;
 				for (size_t index = 0; index < count; ++index) {
@@ -123,6 +135,17 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;
 			int hover_ = -1;
+			// 表面样式：目前只描述底部基线（其余三边不可见）。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 0.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+		public:
+			// 逐边/逐角定制入口：底部基线不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+			// 内容视区 = 外框 - 绘制的边框 - 内边距（默认只有底边 1px）。
+			// tab 均分与命中测试仍按 bounds_ 算，不改既有布局契约。
+			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
 		};
 
 	} // namespace detail

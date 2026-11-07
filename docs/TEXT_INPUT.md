@@ -498,3 +498,22 @@ state.maxScrollY = needsScroll ? 1.0f : 0.0f;   // 只是个标志位，不是�
    截图看起来像"只打到第 4 行"。模拟"逐行输入"要么走真实消息队列（`keybd_event` + `Ctrl+V`），
    要么就别用截图做判据。另外 `keybd_event` 敲字母后用 `Enter` 会被输入法当合成提交吃掉，
    新行根本进不去——别拿它证明"输入无响应"。
+
+## 多行输入的竖直滚动偏移（2026-11 修）
+
+- **现象**：多行输入里连续打字/回车，文本整体被顶上去太多，文字下面出现整块空白
+  （实测文档末尾 18.85px ≈ 1.1 行；光标在文档中部时 51.87px ≈ 3.1 行）。
+- **根因**：`SyncScrollOffsets()` 里
+  `maxScrollY = textMetrics.height + EstimateLineHeight() - visibleHeight`
+  给文档末尾**多留了一整行**的可滚动空间；而 `scrollY_ = anchorY` 又把锚点行顶到
+  视区顶端。两者叠加：既滚得过界（dump 里 `scrollY > maxScrollY`），底部还空一行。
+- **改法**：`maxScrollY = max(0, textMetrics.height - visibleHeight)`。
+  滚动上限就是"最后一行刚好贴住视区下沿"。
+- **证据**：`artifacts/frames_ime/memo_gap_ab.png`（上=改前 下=改后）、
+  `memo_gap_before.png` / `memo_gap_c1.png`。dump 读数：
+  改前 `scrollY=244.545 > maxScrollY=225.695`、底部 gap=18.85px；
+  改后 `scrollY=133.144 == maxScrollY=133.144`、底部 gap=0.00px、`caretVis=1`。
+- **别踩**：不要为了"最小滚动"把锚点从"跟住光标"改成"只在滚轮时变"——
+  多行分片窗口是按 `scrollAnchor_` 切片的，锚点不再跟光标时窗口停在文档开头，
+  巨量文本下 caret 会被判成不在窗口内（`caretVis=0`，压测 L 阶段变红）。
+  锚点继续跟光标，滚动过界由 `maxScrollY` 收口。

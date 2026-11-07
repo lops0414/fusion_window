@@ -3,6 +3,7 @@
 // Switch：Radix 风格的开关（轨道 + thumb，accent 表示开启）。
 
 #include "ui/components/common.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -30,6 +31,9 @@ namespace fusion::ui {
 				  text(text_),
 				  checked(checked_),
 				  textStyle(textStyle_) {
+				// 轨道（44x24、圆角 12、1px 描边）是开关的表面；thumb 是指示器，保持原样。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -48,13 +52,15 @@ namespace fusion::ui {
 				const D2D1_RECT_F track = D2D1::RectF(bounds_.left, bounds_.top + (bounds_.bottom - bounds_.top - trackHeight) * 0.5f,
 					bounds_.left + trackWidth, bounds_.top + (bounds_.bottom - bounds_.top - trackHeight) * 0.5f + trackHeight);
 				const float progress = thumbAnimation_.Value();
-				context->FillRoundedRectangle(D2D1::RoundedRect(track, trackHeight * 0.5f, trackHeight * 0.5f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				// 轨道是开关的表面：底色/描边由 SurfaceStyle 驱动；accent 叠层复用同一几何。
+				// thumb（下面的白色圆点）是指示器，不是表面，保持原样。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, track, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, 1.0f));
 				const D2D1_COLOR_F accent = accentColor_.Get();
-				context->FillRoundedRectangle(D2D1::RoundedRect(track, trackHeight * 0.5f, trackHeight * 0.5f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, accent, progress * (0.75f + 0.25f * HoverProgress())));
-				context->DrawRoundedRectangle(D2D1::RoundedRect(track, trackHeight * 0.5f, trackHeight * 0.5f),
-					PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 1.0f - progress * 0.6f), 1.0f);
+				FillSurface(context, track, frame, PrepareSharedBrush(context, SharedBrushSlot::Secondary, accent, progress * (0.75f + 0.25f * HoverProgress())));
+				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, outlineColor_, 1.0f);
+				DrawSurfaceBorder(context, track, frame.Scaled(1.0f, 1.0f - progress * 0.6f), outlineBrush);
 				const float thumbRadius = 9.0f;
 				const float travel = trackWidth - trackHeight;
 				const D2D1_POINT_2F center = D2D1::Point2F(track.left + trackHeight * 0.5f + travel * progress, (track.top + track.bottom) * 0.5f);
@@ -102,6 +108,13 @@ namespace fusion::ui {
 			Property<bool> checked_;
 			UIAnimation thumbAnimation_{};
 			std::function<void(bool)> onChanged_;
+			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+		public:
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 	} // namespace detail

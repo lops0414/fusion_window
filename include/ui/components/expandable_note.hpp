@@ -3,6 +3,7 @@
 // ExpandableNote：可折叠说明块。
 
 #include "ui/components/text_block.hpp"
+#include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -27,6 +28,10 @@ namespace fusion::ui {
 				titleStyle(titleStyle_),
 				bodyStyle(bodyStyle_),
 				expanded(expanded_) {
+				// 表面：旧硬编码是 `RoundedRect(bounds_, 12, 12)` + 1px 描边，
+				// 头部 8/14、底部 12 的内边距统一进 SurfaceStyle；箭头/正文仍是内容绘制。
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+					EdgeInsets{ 8.0f, 14.0f, 12.0f, 14.0f });
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -41,12 +46,17 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
-				auto* surfaceBrush = PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_);
+				// 表面：填充/边框由 SurfaceStyle 驱动；焦点时描边 1→2、alpha 0.4→0.9。
+				SurfaceStyle frame = surface_;
+				SyncSurfaceColor(frame, outlineColor_);
+				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
+				DrawSurfaceBorder(context, bounds_,
+					frame.Scaled(1.0f + FocusProgress(), 0.4f + 0.5f * FocusProgress()),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.4f + 0.5f * FocusProgress());
 				auto* textBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, titleStyle_->color);
-				context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), surfaceBrush);
-				context->DrawRoundedRectangle(D2D1::RoundedRect(bounds_, 12.0f, 12.0f), outlineBrush, 1.0f + FocusProgress());
-				const D2D1_RECT_F headerRect = D2D1::RectF(bounds_.left + 14.0f, bounds_.top + 8.0f, bounds_.right - 28.0f, bounds_.top + 30.0f);
+				const D2D1_RECT_F inner = SurfaceViewport(bounds_, frame);
+				const D2D1_RECT_F headerRect = D2D1::RectF(inner.left, inner.top, inner.right - 14.0f, inner.top + 22.0f);
 				DrawStyledText(context, dwriteFactory_.Get(), titleFormat_.Get(), textBrush, title_.Get(), headerRect, &titleStyle_.Get());
 				const float expand = AnimationSlotValue(L"expand", 0.0f);
 				const float arrowCenterX = bounds_.right - 16.0f;
@@ -57,7 +67,7 @@ namespace fusion::ui {
 				if (expand <= 0.01f) {
 					return;
 				}
-				const D2D1_RECT_F bodyRect = D2D1::RectF(bounds_.left + 14.0f, bounds_.top + 34.0f, bounds_.right - 14.0f, bounds_.bottom - 12.0f);
+				const D2D1_RECT_F bodyRect = D2D1::RectF(inner.left, bounds_.top + 34.0f, inner.right, inner.bottom);
 				const float visibleHeight = (bodyRect.bottom - bodyRect.top) * expand;
 				const D2D1_RECT_F clip = D2D1::RectF(bodyRect.left, bodyRect.top, bodyRect.right, bodyRect.top + visibleHeight);
 				context->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -110,6 +120,14 @@ namespace fusion::ui {
 			TextStyleProperty titleStyle_;
 			TextStyleProperty bodyStyle_;
 			Property<bool> expanded_;
+			// 表面样式（外框/圆角/内边距）。箭头与正文排版不属于表面。
+			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
+				EdgeInsets{ 8.0f, 14.0f, 12.0f, 14.0f });
+
+		public:
+			// 逐边/逐角定制入口：控件外框不再硬编码。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
 		};
 
 

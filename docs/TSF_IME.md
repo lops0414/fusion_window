@@ -495,6 +495,24 @@ demo 与画廊表现一致（同一个 `TextInput`）。
   Debug 两次 `2.32/4.08`（首次带编译后磁盘抖动）与 `2.14/2.17`，`over=0`。
 - 诊断日志新增 `DetachInput (control destroyed)` 与 `host-edit exact s-old-new`，可确认走的是哪条路径。
 
+### 第三阶段：「全折腾输入框」压测（交付门槛）
+
+验收不再是"点几下没问题"，而是一套可复跑的折腾套件：
+
+- 脚本：`artifacts/selftest/torture_input.ps1`（录屏用 `artifacts/selftest/record_torture.ps1`）。
+- 每个 launch 依次跑 11 个相位：连打合成→合成中退格+Esc→退格风暴→撤销重做→连续回车→Ctrl+A 删除→
+  粘贴 200 行→方向键/翻页→切页往返→失焦复焦→空闲 3s 后再输入。
+- 每个相位后校验三条：进程活着、窗口 800ms 内响应、dump 自洽（`0<=caret<=text`、`focused==1`）；
+  任一不满足即 FAIL 并以非零退出码结束（可直接接 CI）。
+- 键注入用 `PostMessage(WM_KEYDOWN/WM_CHAR)`（不依赖前台焦点，结果可判定）；
+  只有合成相位用真键 `keybd_event`（走 IME 真实链路）。
+
+**实测（Release）**：gallery 5 launches（55 相位）+ gallery 1 launch（11）+ demo 3 launches（33）
+= **99 个相位，0 FAIL、0 崩溃、0 卡死**。典型读数见 `artifacts/frames_ime/torture_report.txt`。
+
+**录屏**：`artifacts/frames_ime/torture_gallery.mp4`、`torture_demo.mp4`：
+合成→上屏→合成中退格→Esc→退格风暴→撤销重做→回车后再合成→切页往返再输入。
+
 ### 已知未完成（下一步，不混进本次）
 
 - `TextInput` 与 store 之间仍是裸指针绑定（切页/析构存在极窄的 UAF 窗口）：应改成代际句柄 + 延迟销毁。

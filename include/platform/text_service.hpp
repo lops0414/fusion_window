@@ -742,7 +742,7 @@ namespace fusion::platform::detail {
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::QueryInsert(LONG s, LONG e, ULONG, LONG* rs, LONG* re) {
 		auto call = SerializeCalls();
-		const LONG len = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
+		const LONG len = static_cast<LONG>(storeText_.size());
 		const LONG start = (std::clamp)((std::min)(s, e), 0L, len);
 		const LONG end = (std::clamp)((std::max)(s, e), 0L, len);
 		if (rs) *rs = start;
@@ -905,14 +905,14 @@ namespace fusion::platform::detail {
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetEndACP(LONG* p) {
 		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
-		*p = textInput_ ? static_cast<LONG>(textInput_->TextLength()) : 0;
+		*p = static_cast<LONG>(storeText_.size());
 		return S_OK;
 	}
 
 	inline HRESULT STDMETHODCALLTYPE SimpleTextStore::GetACPFromPoint(TsViewCookie, const POINT*, DWORD, LONG* p) {
 		auto call = SerializeCalls();
 		if (!p) return E_INVALIDARG;
-		*p = textInput_ ? static_cast<LONG>(textInput_->TextCaret()) : 0;
+		*p = static_cast<LONG>(storeCaret_);
 		return S_OK;
 	}
 

@@ -244,6 +244,15 @@ demo 现在的标题栏（`g_CaptionHeight`、`GetCaptionButtonBounds`、`HTCLOS
 **顺序**：第 3 步只做"入口统一"（现在这一步）；**M1 在第 5 步**做；**M2 在第 6 步**做。
 第 3 步交付时我会明确说明"M1/M2 尚未完成"，不会拿入口统一冒充页面迁移。
 
+### 6.2 两个终极验收（都必须用公开 API 拼）
+
+1. **Markdown 渲染编辑器** —— `docs/MARKDOWN_ACCEPTANCE.md`；
+2. **空当接龙 (FreeCell)** —— `docs/FREECELL_ACCEPTANCE.md`。
+
+两者都是"库能力不够就改库"的判定项，都要求 `grep detail::` 为空。
+FreeCell 额外要求补 **拖拽事件（pointer capture + OnDragStart/OnDrag/OnDragEnd）**
+与 **自由布局/Overlay + z-order**（见 `EVENTS.md` §2.5、`FREECELL_ACCEPTANCE.md` §2）。
+
 ## 7. 终审判定（决定性结论）
 
 - **A 稿：不过。** ① 仍用 `atomic<shared_ptr>`（MSVC 为锁）且把 16B `D2D1_COLOR_F` 归到 ≤8B 档；

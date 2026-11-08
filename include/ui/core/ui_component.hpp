@@ -193,6 +193,17 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		bool alt = false;
 	};
 
+	// 宿主级菜单路由的抽象接口：detail::MenuBar 实现它，UiHost 在焦点控件之前
+	// 先问菜单（Alt 加速键 / 展开后的方向键/Enter/Esc）。宿主不认识 facade 层。
+	class MenuBarHost {
+	public:
+		virtual ~MenuBarHost() = default;
+		// 普通键盘（展开状态下消费）。
+		virtual bool HandleMenuKey(WPARAM key, const KeyModifiers& modifiers) = 0;
+		// Alt+字母（WM_SYSKEYDOWN）。
+		virtual bool HandleMenuAccelerator(WPARAM key, const KeyModifiers& modifiers) = 0;
+	};
+
 	enum class HorizontalAlign {
 		Left,
 		Center,
@@ -1116,6 +1127,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		virtual void OnPointerMove(D2D1_POINT_2F) {}
+		// 每次 WM_MOUSEMOVE 都会对当前悬停目标调用（不需要指针捕获）：
+		// MenuBar 靠它做"已展开时移到别的顶级项就切换"。
+		virtual void OnPointerHover(D2D1_POINT_2F) {}
 		virtual bool OnMouseWheel(int, D2D1_POINT_2F) { return false; }
 		virtual void OnKeyDown(WPARAM, const KeyModifiers&) {}
 		virtual void OnChar(wchar_t) {}

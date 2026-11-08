@@ -24,3 +24,4 @@
 #include "ui/components/toggle_button.hpp"
 #include "ui/components/table.hpp"
 #include "ui/core/host.hpp"
+#include "ui/menu_bar.hpp"

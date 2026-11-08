@@ -839,7 +839,7 @@ namespace fusion::platform {
 			switch (command.kind) {
 			case FrameCommand::Kind::Win32Message:
 				if (state.host) {
-					if (command.msg == WM_KEYDOWN) {
+					if (command.msg == WM_KEYDOWN || command.msg == WM_SYSKEYDOWN) {
 						// 键盘必须真的送到控件。以前这一层少了这一步：打字能进去
 						// （WM_CHAR 走另一条路），但方向键/Home/End/Delete/PageUp
 						// 永远到不了输入框，表现是"光标不跟着左右移动"。
@@ -1424,7 +1424,7 @@ namespace fusion::platform {
 				state.wake.Notify();
 				if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP
 					|| msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL
-					|| msg == WM_KEYDOWN || msg == WM_CHAR || msg == WM_TIMER) {
+					|| msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_TIMER) {
 					state.redrawRequested.store(true, std::memory_order_relaxed);
 				}
 				// 键盘与 IME 不能吞：TSF 依赖 DefWindowProcW 的默认处理，

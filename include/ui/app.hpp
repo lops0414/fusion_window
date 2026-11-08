@@ -42,6 +42,7 @@
 
 #include "ui/events.hpp"
 #include "ui/layout.hpp"
+#include "ui/menu_bar.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
 #include "ui/widgets.hpp"
@@ -272,6 +273,11 @@ namespace ui {
 					}
 					if (!component) {
 						continue;
+					}
+					// 宿主级 Alt 路由：把当前场景里的 MenuBar 交给宿主，WM_SYSKEYDOWN/
+					// WM_KEYDOWN 先过它、再由焦点控件消费（R30/R28 的宿主层职责）。
+					if (auto* menuBar = dynamic_cast<fusion::ui::MenuBarHost*>(component.get())) {
+						SetMenuBar(menuBar);
 					}
 					component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
 					// 容器自带的表面（ScrollView 的 ScrollArea）必须画在子项**下面**，

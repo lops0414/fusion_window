@@ -136,17 +136,6 @@ bool g_TextInputImeFocused = false;
 constexpr COLORREF kPanelBackground = RGB(240, 240, 240);
 HBRUSH g_panelBackgroundBrush = nullptr;
 
-// R30：DWM 调用已经收进 platform/dwm.hpp；这里只经平台公开查询拿三键矩形，
-// 供自绘标题栏（GPU 标题栏 / 命中带判定）使用。
-RECT GetCaptionButtonBounds(HWND hwnd) {
-	return fusion::platform::CaptionButtonBounds(hwnd);
-}
-
-bool IsPointInCaptionButtons(HWND hwnd, POINT clientPt) {
-	RECT rc = GetCaptionButtonBounds(hwnd);
-	return !IsRectEmpty(&rc) && PtInRect(&rc, clientPt);
-}
-
 inline auto compute_standard_caption_height_for_window(HWND window_handle) {
 	auto const accounting_for_borders = 2;
 	auto dpi = GetDpiForWindow(window_handle);
@@ -200,53 +189,12 @@ inline auto compute_sector_of_window(HWND window_handle, WPARAM, LPARAM lparam, 
 	return HTNOWHERE;
 }
 
-// =========================================================
-// 【修复 C3861】：提前声明菜单相关函数和数据
-// =========================================================
-struct MenuItemInfo { const wchar_t* text; float width; };
-MenuItemInfo g_MenuItems[] = { { L"文件(F)", 0.0f }, { L"编辑(E)", 0.0f }, { L"视图(V)", 0.0f }, { L"帮助(H)", 0.0f } };
-const int g_MenuCount = 4;
-const float g_MenuPadding = 20.0f;
-const float g_MenuStartX = 210.0f;
-
-float GetMenuStartLogicalX();
-float GetMenuEndLogicalX();
-
 inline int GetPanelWidth() {
 	return S(200);
 }
 
 inline int GetPanelContentTop() {
 	return g_CaptionHeight.load(std::memory_order_relaxed) + S(10);
-}
-
-float GetTotalMenuWidth() {
-	float total = 0.0f;
-	for (int i = 0; i < g_MenuCount; ++i) total += g_MenuItems[i].width;
-	return total;
-}
-
-void CalculateMenuWidths() {
-	ComPtr<IDWriteFactory> dwriteFactory;
-	if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf())))) return;
-	ComPtr<IDWriteTextFormat> menuFormat;
-	// 菜单字体 14px，标准样式
-	dwriteFactory->CreateTextFormat(L"Microsoft YaHei UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"zh-cn", &menuFormat);
-	for (int i = 0; i < g_MenuCount; ++i) {
-		ComPtr<IDWriteTextLayout> textLayout;
-		dwriteFactory->CreateTextLayout(g_MenuItems[i].text, static_cast<UINT32>(wcslen(g_MenuItems[i].text)), menuFormat.Get(), 10000.0f, 10000.0f, &textLayout);
-		DWRITE_TEXT_METRICS metrics; textLayout->GetMetrics(&metrics);
-		g_MenuItems[i].width = metrics.width + g_MenuPadding;
-	}
-}
-
-int GetMenuIndexFromLogicalX(float logicalX) {
-	float currentX = GetMenuStartLogicalX();
-	for (int i = 0; i < g_MenuCount; ++i) {
-		if (logicalX >= currentX && logicalX < currentX + g_MenuItems[i].width) return i;
-		currentX += g_MenuItems[i].width;
-	}
-	return -1;
 }
 
 HFONT g_hFont = NULL;
@@ -337,72 +285,6 @@ std::atomic<bool> g_ImGuiWantCaptureMouse(false);
 
 // 渲染线程的 AVRT 句柄：线程特性在层起的渲染线程里设置，退出时还原。
 HANDLE g_avrtHandle = nullptr;
-
-bool g_MenuVisibleState = false;
-int g_HoveredMenuIndex = -1;
-std::atomic<bool> g_IsMenuPopupActive(false);
-std::atomic<int> g_NextMenuIndex{-1};
-std::atomic<bool> g_IsTitleMenuVisible(false);
-std::atomic<int> g_PressedMenuIndexForRender{ -1 };
-constexpr int kCloseMenuRequest = -2;
-
-POINT g_CaptionPressPoint{ 0, 0 };
-int g_PressedMenuIndex = -1;
-bool g_IsCaptionPressActive = false;
-bool g_IsCaptionDragStarted = false;
-
-
-constexpr float kCaptionLogicalInset = 8.0f;
-constexpr float kCaptionTextGap = 8.0f;
-
-float GetMenuStartLogicalX() {
-	return (float)GetPanelWidth() / g_dpiScale + kCaptionLogicalInset;
-}
-
-float GetMenuEndLogicalX() {
-	return GetMenuStartLogicalX() + GetTotalMenuWidth();
-}
-
-bool IsInCustomCaptionBand(POINT clientPt) {
-	//utils::console("\nPOINT client:({},{}) GetPanelWidth()={}\n\n", clientPt.x, clientPt.y, GetPanelWidth());
-	return clientPt.y >= 0
-		&& clientPt.y <= g_CaptionHeight.load(std::memory_order_relaxed)
-		&& clientPt.x > GetPanelWidth()
-		&& !IsPointInCaptionButtons(g_hMainWindow, clientPt);
-}
-
-bool IsInMenuBarBand(POINT clientPt) {
-	if (!IsInCustomCaptionBand(clientPt)) {
-		return false;
-	}
-	float logicalX = (float)clientPt.x / g_dpiScale;
-	return logicalX >= GetMenuStartLogicalX() && logicalX < GetMenuEndLogicalX();
-}
-
-bool IsInDraggableCaptionBand(POINT clientPt) {
-	return clientPt.y >= 0
-		&& clientPt.y <= g_CaptionHeight.load(std::memory_order_relaxed)
-		&& !IsInMenuBarBand(clientPt)
-		&& !IsPointInCaptionButtons(g_hMainWindow, clientPt);
-}
-
-void UpdateTitleMenuVisibilityFromPoint(POINT clientPt, bool pointerInWindow) {
-	bool shouldShowMenu = g_IsMenuPopupActive.load(std::memory_order_relaxed)
-		|| (pointerInWindow && IsInCustomCaptionBand(clientPt));
-	g_IsTitleMenuVisible.store(shouldShowMenu, std::memory_order_relaxed);
-}
-
-void UpdateTitleMenuVisibilityFromCursor(HWND hwnd) {
-	POINT screenPt{};
-	GetCursorPos(&screenPt);
-	POINT clientPt = screenPt;
-	ScreenToClient(hwnd, &clientPt);
-	RECT clientRect{};
-	GetClientRect(hwnd, &clientRect);
-	UpdateTitleMenuVisibilityFromPoint(clientPt, PtInRect(&clientRect, clientPt));
-	uint64_t packed = ((uint64_t)(uint32_t)clientPt.y << 32) | (uint64_t)(uint32_t)clientPt.x;
-	g_LastMousePosPacked.store(packed, std::memory_order_relaxed);
-}
 
 ComPtr<ID2D1Bitmap1> CreateBitmapFromHicon(ID2D1DeviceContext* d2dContext, HICON hIcon, UINT size) {
 	if (!d2dContext || !hIcon || size == 0) {
@@ -498,12 +380,9 @@ public:
 
 		double progressVal = 0; g_AnimProgressVar->GetValue(&progressVal);
 		PostMessage(g_hPanel, WM_UPDATE_PROGRESS, (WPARAM)progressVal, 0);
-		double menuA = 0; g_VarMenuAlpha->GetValue(&menuA);
+		// 菜单带已由 ui::MenuBar 接管：UIAnimation 只再驱动原生进度条。
+		double menuA = 0.0;
 		std::array<float, 4> hoverA = { 0 };
-		for (int i = 0; i < g_MenuCount; ++i) {
-			double val = 0; g_VarHoverAlpha[i]->GetValue(&val);
-			hoverA[i] = static_cast<float>(val);
-		}
 		// 层：原来 push(CmdUpdateAnim{...}) + g_RenderEvent.Notify()；现在写跨线程
 		// 快照并经层命令队列唤醒渲染线程。数值和顺序与基线一致。
 		{
@@ -530,7 +409,6 @@ void InitUIAnimation() {
 	CoCreateInstance(CLSID_UIAnimationTransitionLibrary, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_AnimLibrary));
 	g_AnimManager->CreateAnimationVariable(0.0, &g_AnimProgressVar);
 	g_AnimManager->CreateAnimationVariable(0.0, &g_VarMenuAlpha);
-	for (int i = 0; i < g_MenuCount; ++i) g_AnimManager->CreateAnimationVariable(0.0, &g_VarHoverAlpha[i]);
 	ComPtr<IUIAnimationTimerUpdateHandler> updateHandler; g_AnimManager.As(&updateHandler);
 	g_AnimTimer->SetTimerUpdateHandler(updateHandler.Get(), UI_ANIMATION_IDLE_BEHAVIOR_DISABLE);
 	ComPtr<CAnimationEventHandler> pEventHandler = new CAnimationEventHandler();
@@ -794,27 +672,9 @@ public:
 	}
 
 	void OnRenderTitleLayer(float logicalW, float captionHeightLogical) {
-		drawTitleAndCaptionButtons(1.0f - currentMenuAlpha, captionHeightLogical, logicalW);
-		int pressedIdx = g_PressedMenuIndexForRender.load(std::memory_order_acquire);
-		if (currentMenuAlpha > 0.01f) {
-			float startX = GetMenuStartLogicalX();
-			for (int i = 0; i < g_MenuCount; ++i) {
-				float itemWidth = g_MenuItems[i].width;
-				float hAlpha = currentHoverAlphas[i];
-				bool isPressed = (i == pressedIdx);
-
-				if (hAlpha > 0.01f || isPressed) {
-					float bgAlpha = isPressed ? 1.f : hAlpha;
-					brushPaint->SetColor(D2D1::ColorF(0.f, 0.f, 0.f, 0.1f * currentMenuAlpha * bgAlpha));
-					d2dContext->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(startX, 0, startX + itemWidth, captionHeightLogical), 0.0f, 0.0f), brushPaint.Get());
-				}
-
-				brushMenuText->SetOpacity(currentMenuAlpha);
-				d2dContext->DrawTextW(g_MenuItems[i].text, static_cast<UINT32>(wcslen(g_MenuItems[i].text)), menuFormat.Get(),
-					D2D1::RectF(startX + g_MenuPadding / 2.0f, 0.0f, startX + itemWidth, captionHeightLogical), brushMenuText.Get());
-				startX += itemWidth;
-			}
-		}
+		// 菜单带已由 ui::MenuBar 接管；这一层只画图标 + 窗口标题（5f-3 的 TitleBar
+		// 会继续替换它，demo 本轮仍是 System + extend）。
+		drawTitleAndCaptionButtons(1.0f, captionHeightLogical, logicalW);
 	}
 
 private:
@@ -825,7 +685,11 @@ private:
 		UINT dpi = GetDpiForWindow(g_hMainWindow);
 		int iconSizePx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
 		float iconSizeLogical = (float)iconSizePx / g_dpiScale;
-		float startX = GetMenuStartLogicalX();
+		// 标题/图标从菜单条右侧开始（菜单条从 host 视口左边 = panel 宽开始）。
+		constexpr float kTitleStartLogical = 208.0f;
+		constexpr float kCaptionLogicalInset = 8.0f;
+		constexpr float kCaptionTextGap = 8.0f;
+		float startX = kTitleStartLogical;
 		float iconTop = (captionHeightLogical - iconSizeLogical) * 0.5f;
 
 		// 1. 直接使用缓存好的 Bitmap 绘制图标
@@ -891,132 +755,6 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 		g_titleBarSnapshot.command = cmd;
 	}
 	PostDemoCommand(WM_APP_DEMO_UPDATE_TITLEBAR);
-}
-
-// =========================================================
-// UI 线程：原生 Win32 右键菜单生成器
-// =========================================================
-LRESULT CALLBACK MenuMsgFilterHook(int code, WPARAM wParam, LPARAM lParam) {
-	if (code == MSGF_MENU) {
-		MSG* msg = (MSG*)lParam;
-		if (msg->message == WM_MOUSEMOVE) {
-			POINT pt = msg->pt;
-			ScreenToClient(g_hMainWindow, &pt);
-			if (IsInMenuBarBand(pt)) {
-				int hoverIdx = GetMenuIndexFromLogicalX((float)pt.x / g_dpiScale);
-				if (hoverIdx != -1 && hoverIdx != g_PressedMenuIndexForRender.load()) {
-					g_NextMenuIndex.store(hoverIdx);
-					PostMessageW(g_hMainWindow, WM_CANCELMODE, 0, 0);
-				}
-			}
-		}
-		/*else if (msg->message == WM_LBUTTONDOWN || msg->message == WM_LBUTTONUP) {
-			POINT pt = msg->pt;
-			ScreenToClient(g_hMainWindow, &pt);
-			if (IsInMenuBarBand(pt)) {
-				const int clickedIndex = GetMenuIndexFromLogicalX((float)pt.x / g_dpiScale);
-				if (clickedIndex != -1) {
-					const int activeIndex = g_PressedMenuIndexForRender.load(std::memory_order_acquire);
-					g_NextMenuIndex.store(clickedIndex == activeIndex ? kCloseMenuRequest : clickedIndex);
-					PostMessageW(g_hMainWindow, WM_CANCELMODE, 0, 0);
-					return 1;
-				}
-			}
-		}*/
-
-		else if (msg->message == WM_LBUTTONDOWN) {
-			POINT pt = msg->pt;
-			ScreenToClient(g_hMainWindow, &pt);
-			if (IsInMenuBarBand(pt)) {
-				const int clickedIndex = GetMenuIndexFromLogicalX((float)pt.x / g_dpiScale);
-				if (clickedIndex != -1) {
-					const int activeIndex = g_PressedMenuIndexForRender.load(std::memory_order_acquire);
-					g_NextMenuIndex.store(clickedIndex == activeIndex ? kCloseMenuRequest : clickedIndex);
-					PostMessageW(g_hMainWindow, WM_CANCELMODE, 0, 0);
-					return 1;
-				}
-			}
-		}
-		else if (msg->message == WM_LBUTTONUP) {
-			POINT pt = msg->pt;
-			ScreenToClient(g_hMainWindow, &pt);
-			if (IsInMenuBarBand(pt)) {
-				return 1; // 拦截松开事件：防止按住拖动到其他菜单项后松手时发生误关
-			}
-		}
-	}
-	return CallNextHookEx(NULL, code, wParam, lParam);
-}
-
-void ShowCustomWin32Menu(HWND hwnd, int selectedIndex) {
-	int currentIndex = selectedIndex;
-
-	while (currentIndex >= 0 && currentIndex < g_MenuCount) {
-		g_NextMenuIndex.store(-1);
-		g_PressedMenuIndexForRender.store(currentIndex, std::memory_order_release);
-
-		HMENU hMenu = CreatePopupMenu();
-		if (currentIndex == 0) {
-			AppendMenuW(hMenu, MF_STRING, 3001, L"新建画布 (New)\tCtrl+N");
-			HMENU hRecent = CreatePopupMenu();
-			AppendMenuW(hRecent, MF_STRING, 3002, L"项目: 赛博空间");
-			AppendMenuW(hRecent, MF_STRING, 3003, L"项目: 极简打靶场");
-			AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hRecent, L"打开近期 (Open Recent) ►");
-			AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-			AppendMenuW(hMenu, MF_STRING, 2002, L"退出 (Exit)\tAlt+F4");
-		}
-		else if (currentIndex == 1) {
-			AppendMenuW(hMenu, MF_STRING, 2001, L"撤销弹孔 (Undo)\tCtrl+Z");
-			AppendMenuW(hMenu, MF_STRING, 3004, L"清空所有 (Clear All)\tC");
-		}
-		else if (currentIndex == 2) {
-			AppendMenuW(hMenu, MF_STRING | MF_CHECKED, 3005, L"显示网格 (Show Grid)");
-			AppendMenuW(hMenu, MF_STRING, 3006, L"性能监控面板 (Perf Overlay)");
-		}
-		else if (currentIndex == 3) {
-			AppendMenuW(hMenu, MF_STRING, 3007, L"关于 D2D 引擎 (About)...");
-		}
-
-		float popupX = GetMenuStartLogicalX();
-		for (int i = 0; i < currentIndex; ++i) popupX += g_MenuItems[i].width;
-
-		POINT pt = { (int)(popupX * g_dpiScale), g_CaptionHeight.load() };
-		ClientToScreen(hwnd, &pt);
-		g_IsMenuPopupActive.store(true, std::memory_order_relaxed);
-		if (!g_MenuVisibleState) { g_MenuVisibleState = true; PlayAnimation(g_VarMenuAlpha, 1.0, 0.2); }
-		RequestRedraw();
-		SetForegroundWindow(hwnd);
-		HHOOK hHook = SetWindowsHookExW(WH_MSGFILTER, MenuMsgFilterHook, NULL, GetCurrentThreadId());
-		UINT command = TrackPopupMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, g_hMainWindow, NULL);
-		UnhookWindowsHookEx(hHook);
-		if (command != 0) {
-			SendMessageW(g_hMainWindow, WM_COMMAND, MAKEWPARAM(command, 0), 0);
-		}
-		DestroyMenu(hMenu);
-
-		currentIndex = g_NextMenuIndex.load();
-		if (currentIndex == kCloseMenuRequest) {
-			break;
-		}
-	}
-
-	g_PressedMenuIndexForRender.store(-1, std::memory_order_release);
-	g_IsMenuPopupActive.store(false, std::memory_order_relaxed);
-	UpdateTitleMenuVisibilityFromCursor(hwnd);
-	RequestRedraw();
-
-	if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) {
-		POINT pt;
-		GetCursorPos(&pt);
-		ScreenToClient(hwnd, &pt);
-		if (IsInCustomCaptionBand(pt)) {
-			SetCapture(hwnd);
-			g_CaptionPressPoint = pt;
-			g_IsCaptionPressActive = true;
-			g_IsCaptionDragStarted = false;
-			g_PressedMenuIndex = -1; // 设置为-1，确保本次鼠标松开时不会再次打开菜单
-		}
-	}
 }
 
 // =========================================================
@@ -1128,8 +866,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		g_CaptionHeight.store(compute_standard_caption_height_for_window(hwnd), std::memory_order_relaxed);
 		SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
 			SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+		PushTitleBarInfoToGPU(hwnd);
 		//SetWindowLongPtr(hwnd, GWL_EXSTYLE, GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-		PushTitleBarInfoToGPU(hwnd); // [新增]
 		PAINTSTRUCT ps;
 		HDC hdc = BeginPaint(hwnd, &ps);
 
@@ -1163,7 +901,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		g_dpiScale = HIWORD(wParam) / 96.0f;
 		g_CaptionHeight.store(compute_standard_caption_height_for_window(hwnd), std::memory_order_relaxed);
 		UpdateGlobalFont(); // 刷新字体大小
-		PushTitleBarInfoToGPU(hwnd); // [新增]
+		PushTitleBarInfoToGPU(hwnd);
 		RECT* const prcNewWindow = (RECT*)lParam;
 		SetWindowPos(hwnd, NULL, prcNewWindow->left, prcNewWindow->top, prcNewWindow->right - prcNewWindow->left, prcNewWindow->bottom - prcNewWindow->top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 		result = 0; return true;
@@ -1179,36 +917,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			g_bMouseInCanvas.store(true, std::memory_order_relaxed);
 		}
 
-		int y = GET_Y_LPARAM(lParam); int x = GET_X_LPARAM(lParam); POINT pt = { x, y };
-		bool shouldShowMenu = g_IsMenuPopupActive.load() || IsInCustomCaptionBand(pt);
-		if (shouldShowMenu != g_MenuVisibleState) {
-			g_MenuVisibleState = shouldShowMenu;
-			PlayAnimation(g_VarMenuAlpha, shouldShowMenu ? 1.0 : 0.0, 0.2);
-		}
-		int hoverIdx = (shouldShowMenu && IsInMenuBarBand(pt)) ? GetMenuIndexFromLogicalX((float)x / g_dpiScale) : -1;
-		if (hoverIdx != g_HoveredMenuIndex) {
-			if (g_HoveredMenuIndex != -1) PlayAnimation(g_VarHoverAlpha[g_HoveredMenuIndex], 0.0, 0.15);
-			if (hoverIdx != -1) PlayAnimation(g_VarHoverAlpha[hoverIdx], 1.0, 0.15);
-			g_HoveredMenuIndex = hoverIdx;
-		}
-
-		if (g_IsCaptionPressActive && (wParam & MK_LBUTTON) && IsInCustomCaptionBand(g_CaptionPressPoint)) {
-			int dragX = GetSystemMetrics(SM_CXDRAG);
-			int dragY = GetSystemMetrics(SM_CYDRAG);
-			if (abs(x - g_CaptionPressPoint.x) >= dragX || abs(y - g_CaptionPressPoint.y) >= dragY) {
-				g_IsCaptionDragStarted = true;
-				g_IsCaptionPressActive = false;
-				g_PressedMenuIndex = -1;
-				ReleaseCapture();
-				if (g_MenuVisibleState) {
-					g_MenuVisibleState = false;
-					PlayAnimation(g_VarMenuAlpha, 0.0, 0.2);
-				}
-				POINT screenPt = pt; ClientToScreen(hwnd, &screenPt);
-				SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(screenPt.x, screenPt.y)); result = 0; return true;
-			}
-		}
-
+		int y = GET_Y_LPARAM(lParam); int x = GET_X_LPARAM(lParam);
 		uint64_t packed = ((uint64_t)y << 32) | (uint64_t)(uint32_t)x;
 		g_LastMousePosPacked.store(packed, std::memory_order_relaxed);
 		PostWin32Message(hwnd, msg, wParam, lParam);
@@ -1220,15 +929,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		GetCursorPos(&currMousePt);          // 获取鼠标屏幕坐标
 		ScreenToClient(hwnd, &currMousePt);  // 转为窗口客户区坐标
 		g_bMouseInCanvas.store(false, std::memory_order_relaxed);
-		if (!IsInMenuBarBand(currMousePt) && g_MenuVisibleState && !g_IsMenuPopupActive.load()) {
-			g_MenuVisibleState = false;
-			g_PressedMenuIndexForRender.store(-1, std::memory_order_release);
-			PlayAnimation(g_VarMenuAlpha, 0.0, 0.2);
-		}
-		if (g_HoveredMenuIndex != -1) {
-			PlayAnimation(g_VarHoverAlpha[g_HoveredMenuIndex], 0.0, 0.15);
-			g_HoveredMenuIndex = -1;
-		}
 		RequestRedraw(); result = 0; return true;
 	}
 	case WM_LBUTTONDOWN: {
@@ -1236,17 +936,9 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		POINT pt = { x, y };
 		PostWin32Message(hwnd, msg, wParam, lParam);
 		SetFocus(hwnd);
-		if (IsInCustomCaptionBand(pt)) {
-			SetCapture(hwnd);
-			g_CaptionPressPoint = pt;
-			g_IsCaptionPressActive = true;
-			g_IsCaptionDragStarted = false;
-			g_PressedMenuIndex = IsInMenuBarBand(pt) ? GetMenuIndexFromLogicalX((float)x / g_dpiScale) : -1;
-			RequestRedraw();
-			result = 0; return true;
-		}
 		if (x > GetPanelWidth() && !g_ImGuiWantCaptureMouse.load(std::memory_order_relaxed)) {
-			if (y > g_CaptionHeight.load()) {
+			// 菜单条（caption 之下 28 逻辑像素）里的点击属于 UI，不要打弹孔。
+			if (y > g_CaptionHeight.load() + S(28)) {
 				PostDemoCommand(WM_APP_DEMO_ADD_HITMARK, PackFloat((float)x / g_dpiScale), (LPARAM)PackFloat((float)y / g_dpiScale));
 			}
 		}
@@ -1260,19 +952,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (GetCapture() == hwnd) {
 			ReleaseCapture();
 		}
-		if (g_IsCaptionPressActive && !g_IsCaptionDragStarted) {
-			int releasedMenuIndex = IsInMenuBarBand(pt) ? GetMenuIndexFromLogicalX((float)x / g_dpiScale) : -1;
-			if (g_PressedMenuIndex != -1 && g_PressedMenuIndex == releasedMenuIndex) {
-				g_IsCaptionPressActive = false;
-				g_PressedMenuIndex = -1;
-				g_PressedMenuIndexForRender.store(releasedMenuIndex, std::memory_order_release);
-				ShowCustomWin32Menu(hwnd, releasedMenuIndex);
-				result = 0; return true;
-			}
-		}
-		g_IsCaptionPressActive = false;
-		g_IsCaptionDragStarted = false;
-		g_PressedMenuIndex = -1;
 		result = 0; return true;
 	}
 	case WM_RBUTTONDOWN:
@@ -1321,10 +1000,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			g_InjectedAltDown.store(true, std::memory_order_relaxed);
 			result = 0; return true;
 		}
-		if (wParam == 'F') { ShowCustomWin32Menu(hwnd, 0); result = 0; return true; }
-		if (wParam == 'E') { ShowCustomWin32Menu(hwnd, 1); result = 0; return true; }
-		if (wParam == 'V') { ShowCustomWin32Menu(hwnd, 2); result = 0; return true; }
-		if (wParam == 'H') { ShowCustomWin32Menu(hwnd, 3); result = 0; return true; }
+		// Alt+字母由平台转给宿主，宿主先给 MenuBar、未消费再给焦点控件（5f-2）。
 		return false;
 	}
 	case WM_KEYDOWN: {
@@ -1599,11 +1275,9 @@ uiwin::UiWindowHooks BuildHooks() {
 		const float logicalWidth = static_cast<float>((std::max)(client.right, 1L)) / scale;
 		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
 		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
-		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
-		// 与 0cb699c 完全相同：UiHost 视口 = (panel, caption)..(client)。
-		// 卡片位置/宽度由 demo_scene 的 Row(padding 24, gap 24) 按旧
-		// VerticalStackLayout 的常量摆出来，不再反扩视口凑像素。
-		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
+		// 5f-2：菜单条是场景里的第一个控件（Overlay，高 = caption），所以宿主视口
+		// 从 y=0 开始；卡片仍从 28 逻辑像素开始，绝对位置不变。
+		return D2D1::RectF(panelLogicalW, 0.0f, logicalWidth, logicalHeight);
 	};
 
 	// 诊断浮层的锚点必须贴 caption（基线 y≈63），不能跟反扩后的布局视口走。
@@ -1621,17 +1295,8 @@ uiwin::UiWindowHooks BuildHooks() {
 
 	hooks.onCommand = [](const uiwin::FrameCommand& command) { HandleDemoCommand(command); };
 
-	// R30：顶层窗口不再自己写 WM_NCHITTEST；平台在 customCaption 模式下统一返回
-	// 三键/缩放边/标题栏命中，这里只补 demo 私有的菜单条与拖动带。
-	hooks.onHitTest = [](HWND, POINT clientPt, const RECT&) -> LRESULT {
-		if (IsInMenuBarBand(clientPt)) {
-			return HTCLIENT;   // 菜单条要接鼠标，不能当成拖动条
-		}
-		if (IsInDraggableCaptionBand(clientPt)) {
-			return HTCAPTION;
-		}
-		return -1;             // 交回平台（三键/缩放边/HTCLIENT）
-	};
+	// R30：拖动/双击/缩放边/标题栏命中全部由平台统一返回；菜单条位于 caption
+	// 之下的客户区（y > captionHeight），本来就是 HTCLIENT，不需要私有覆盖。
 
 	hooks.onAfterPresent = [] {
 		auto& state = uiwin::detail::State();
@@ -1723,9 +1388,6 @@ int main() {
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES }; InitCommonControlsEx(&icex);
 
-	// 【首次初始化排版】：先算出物理文字宽度
-	CalculateMenuWidths();
-
 	HINSTANCE hInstance = GetModuleHandle(NULL);
 	WNDCLASSW wcPanel = { 0 }; wcPanel.lpfnWndProc = PanelWndProc; wcPanel.hInstance = hInstance; wcPanel.hbrBackground = g_panelBackgroundBrush = CreateSolidBrush(kPanelBackground); wcPanel.lpszClassName = L"PanelClass"; RegisterClassW(&wcPanel);
 
@@ -1787,6 +1449,8 @@ int main() {
 		if (logicalWidth <= panelLogicalW || logicalHeight <= captionHeightLogical) {
 			return D2D1::RectF();
 		}
+		// 宿主层从 caption 下沿开始：菜单条画在 caption 之下的 client 区，标题层
+		// 仍然独占 caption 带（否则宿主层的透明交换链会盖掉标题）。
 		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
 	};
 	config.layers.push_back(hostLayer);
@@ -1802,6 +1466,11 @@ int main() {
 		.aimStyleChanged = [](int style) { g_Renderer.aimStyle = style; },
 		.aimRadiusChanged = [](float radius) { g_Renderer.aimRadius = radius; },
 		.resetCanvas = [] { g_Renderer.hitMarks.clear(); },
+		.menuCommand = [](int command) {
+			// 与 v1 的原生菜单一致：命令号走 WM_COMMAND（demo 原有处理器）。
+			PostMessageW(g_hMainWindow, WM_COMMAND, MAKEWPARAM(command, 0), 0);
+		},
+		.captionHeight = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / (g_dpiScale > 0.0f ? g_dpiScale : 1.0f),
 	});
 
 	const int code = app.Run();

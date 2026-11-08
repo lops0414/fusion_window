@@ -214,6 +214,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				UIComponent* target = host.captured_ ? host.captured_ : resolvePointerTarget(point, true);
 				updateCardHoverState(point, target);
 				host.UpdateHovered(target == host.leftCard_ || target == host.rightCard_ ? nullptr : target);
+				if (target) {
+					// 悬停切换（MenuBar 的顶级项/下拉行）：每次移动都通知目标一次。
+					target->OnPointerHover(point);
+				}
 				if (cardScrollTarget(point)) {
 					host.currentCursor_ = CursorKind::Arrow;
 				}
@@ -1278,6 +1282,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			UpdateFocused(component);
 		}
 
+		// 宿主级 Alt 路由：App 在装好场景后把当前 MenuBar 交给宿主；之后 WM_SYSKEYDOWN/
+		// WM_KEYDOWN 都先过它，再由焦点控件消费。传 nullptr 注销。
+		void SetMenuBar(MenuBarHost* menuBar) { menuBar_ = menuBar; }
+		MenuBarHost* MenuBarInterface() const { return menuBar_; }
+
 		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
 		void SetCardLayout(float leftWidth) {
 			fixedLeftWidth_ = leftWidth;
@@ -1511,7 +1520,19 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			eventDispatcher_.HandleWin32Message(*this, hwnd, msg, wParam, lParam);
 		}
 
+		// 宿主级菜单路由（R30 的"先菜单、后焦点控件"）：MenuBar 展开时消费方向键/
+		// Enter/Esc；WM_SYSKEYDOWN 的 Alt+字母走 HandleKeyDown 的同一条路径。
 		bool HandleKeyDown(WPARAM key, const KeyModifiers& modifiers) {
+			if (menuBar_ != nullptr) {
+				if (modifiers.alt && menuBar_->HandleMenuAccelerator(key, modifiers)) {
+					dynamicDirty_ = true;
+					return true;
+				}
+				if (menuBar_->HandleMenuKey(key, modifiers)) {
+					dynamicDirty_ = true;
+					return true;
+				}
+			}
 			return eventDispatcher_.HandleKeyDown(*this, key, modifiers);
 		}
 
@@ -2510,6 +2531,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		UIComponent* hovered_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;
+		MenuBarHost* menuBar_ = nullptr;
 		UIAnimation progressAnimation_;
 		UIAnimationSystem animationSystem_;
 		CursorKind currentCursor_ = CursorKind::None;

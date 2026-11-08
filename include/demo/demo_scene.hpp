@@ -24,6 +24,10 @@ namespace demo {
 		std::function<void()> resetCanvas;
 		// 状态行文字（基线在原生面板底部左对齐）。空实现 = 不显示状态。
 		std::function<void(std::wstring)> statusChanged;
+		// MenuBar 触发项：回传命令号（demo 走 WM_COMMAND，与 v1 原生菜单一致）。
+		std::function<void(int)> menuCommand;
+		// caption 高度（逻辑像素）：菜单条 = Overlay 的第一行。
+		float captionHeight = 28.0f;
 	};
 
 	struct SceneHandles {

@@ -52,6 +52,29 @@ namespace demo {
 			};
 		}
 
+
+		// 5f-2：菜单数据（与 v1 原生菜单的项/命令号一致）。
+		std::vector<ui::MenuBar::Item> DemoMenuItems() {
+			using Item = ui::MenuBar::Item;
+			return {
+				Item{ .text = L"文件(F)", .accelerator = L'F', .children = {
+					Item{ .text = L"新建画布 (New)", .shortcut = L"Ctrl+N", .command = 3001 },
+					Item{ .text = L"打开近期 (Open Recent)", .children = {
+						Item{ .text = L"项目: 赛博空间", .command = 3002 },
+						Item{ .text = L"项目: 极简打靶场", .command = 3003 } } },
+					Item{ .separator = true },
+					Item{ .text = L"退出 (Exit)", .shortcut = L"Alt+F4", .command = 2002 } } },
+				Item{ .text = L"编辑(E)", .accelerator = L'E', .children = {
+					Item{ .text = L"撤销弹孔 (Undo)", .shortcut = L"Ctrl+Z", .command = 2001 },
+					Item{ .text = L"清空所有 (Clear All)", .shortcut = L"C", .command = 3004 } } },
+				Item{ .text = L"视图(V)", .accelerator = L'V', .children = {
+					Item{ .text = L"显示网格 (Show Grid)", .checked = true, .command = 3005 },
+					Item{ .text = L"性能监控面板 (Perf Overlay)", .command = 3006 } } },
+				Item{ .text = L"帮助(H)", .accelerator = L'H', .children = {
+					Item{ .text = L"关于 D2D 引擎 (About)...", .command = 3007 } } },
+			};
+		}
+
 	} // namespace
 
 	SceneHandles InstallDemoScene(ui::App& app, SceneCallbacks callbacks) {
@@ -65,6 +88,17 @@ namespace demo {
 		// 基线根布局：host 视口 = (panel, caption)..(client)，Row 的 padding 24
 		// 与 gap 24 就是 0cb699c 的 VerticalStackLayout(24, 8) 外框 + host 卡片间距。
 		auto& root = app.Root(ui::Column{ .gap = 0, .padding = 0 });
+
+		// 5f-2：菜单条 = 场景第一行（Overlay，最高 z）。放在 Overlay 里是为了让下拉
+		// 走层内 z 序压在内容上，而不是新造 Layer 类型（R31）。
+		{
+			auto& menuBand = root.Add(ui::Overlay{});
+			menuBand.preferredHeight = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
+			auto& menu = menuBand.Add<ui::MenuBar>({ .items = DemoMenuItems() });
+			if (callbacks.menuCommand) {
+				menu.OnTriggered([callback = callbacks.menuCommand](int command) { callback(command); });
+			}
+		}
 
 		// 主体：左命令面板 + 右内容，各用一个可滚动卡片。
 		// host 把场景排进 rightCard 的 LayoutBounds（卡片 bounds 再内缩 2）；

@@ -114,15 +114,30 @@ set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT f
 if(WIN32)
     # refs/tags 是"tag 增删"的哨兵。空仓库/新 clone 上它可能不存在，先补出来，
     # 这样下面的 GLOB 始终有目录可扫。
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
-        file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags")
+    #
+    # worktree 里 `.git` 是**文件**（内容 `gitdir: <path>`），不是目录；旧写法
+    # `if(EXISTS .git)` 在 worktree 里为真，紧接着 `file(MAKE_DIRECTORY .git/refs/tags)`
+    # 直接报 "No such file or directory"，整个 configure 失败。这里先把两种形态
+    # 都归一到真实的 git dir。
+    set(_version_git_dir "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    if(EXISTS "${_version_git_dir}" AND NOT IS_DIRECTORY "${_version_git_dir}")
+        file(STRINGS "${_version_git_dir}" _version_gitdir_line LIMIT_COUNT 1)
+        if(_version_gitdir_line MATCHES "^gitdir:[ \t]*(.+)$")
+            set(_version_git_dir "${CMAKE_MATCH_1}")
+            if(NOT IS_ABSOLUTE "${_version_git_dir}")
+                set(_version_git_dir "${CMAKE_CURRENT_SOURCE_DIR}/${_version_git_dir}")
+            endif()
+        endif()
+    endif()
+    if(IS_DIRECTORY "${_version_git_dir}")
+        file(MAKE_DIRECTORY "${_version_git_dir}/refs/tags")
     endif()
     # MSBuild 不把"目录"当有效输入：直接依赖 refs/tags 目录会报 MSB8064
     # （项自定义生成成功但依赖项不存在）。改成依赖目录里的 loose tag ref 文件，
     # 用 CONFIGURE_DEPENDS 让 tag 增删时自动重跑 configure。
     set(_version_tag_refs "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags")
-        file(GLOB _version_tag_refs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/.git/refs/tags/*")
+    if(EXISTS "${_version_git_dir}/refs/tags")
+        file(GLOB _version_tag_refs CONFIGURE_DEPENDS "${_version_git_dir}/refs/tags/*")
     endif()
     foreach(_version_target fusion_window ui_gallery ui_hello)
         if(TARGET ${_version_target})
@@ -132,9 +147,9 @@ if(WIN32)
             # 单靠它盯不住 commit。真正会变的是 .git/logs/HEAD（每次提交/切分支都追加）
             # 和 .git/index（git add 会重写）；tag 增删靠 refs/tags 下的 loose ref 文件。
             set(_version_deps "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_version.cmake")
-            foreach(_git_dep .git/logs/HEAD .git/index .git/HEAD .git/packed-refs)
-                if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
-                    list(APPEND _version_deps "${CMAKE_CURRENT_SOURCE_DIR}/${_git_dep}")
+            foreach(_git_dep logs/HEAD index HEAD packed-refs)
+                if(EXISTS "${_version_git_dir}/${_git_dep}")
+                    list(APPEND _version_deps "${_version_git_dir}/${_git_dep}")
                 endif()
             endforeach()
             list(APPEND _version_deps ${_version_tag_refs})

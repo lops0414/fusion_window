@@ -8,3 +8,7 @@ artifacts/vid/
 records/
 artifacts/dist/
 
+
+# 证据只保留 artifacts/selftest（脚本/测试/日志），其余全部不入库
+/artifacts/*
+!/artifacts/selftest/

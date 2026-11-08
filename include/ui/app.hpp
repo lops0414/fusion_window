@@ -145,8 +145,8 @@ namespace ui {
 		//   2) 没有登记时按控件类型查内置表。
 		class ColumnLayout final : public fusion::ui::LayoutBase {
 		public:
-			ColumnLayout(Column options, std::unordered_map<const fusion::ui::UIComponent*, float> heights)
-				: options_(options), heights_(std::move(heights)) {
+			ColumnLayout(Column options, std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facades)
+				: options_(options), facades_(std::move(facades)) {
 			}
 
 			float Arrange(std::span<fusion::ui::UIComponent*> items, const D2D1_RECT_F& bounds, float, float scrollOffset = 0.0f) override {
@@ -173,9 +173,11 @@ namespace ui {
 
 		private:
 			float HeightOf(const fusion::ui::UIComponent& component) const {
-				const auto found = heights_.find(&component);
-				if (found != heights_.end()) {
-					return found->second;
+				const auto found = facades_.find(&component);
+				if (found != facades_.end() && found->second) {
+					// 每次 Arrange 都读 facade 的实时高度：Add 之后改 preferredHeight，
+					// 下一帧布局就跟着变（setter 已 RequestRedraw）。
+					return found->second->PreferredHeight();
 				}
 				return DefaultPreferredHeight(component);
 			}
@@ -204,7 +206,7 @@ namespace ui {
 			}
 
 			Column options_{};
-			std::unordered_map<const fusion::ui::UIComponent*, float> heights_;
+			std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facades_;
 		};
 
 		// 最小 SceneHost：复用 gallery 的卡片/滚动/命中索引通路，但只搭一列内容。
@@ -237,6 +239,22 @@ namespace ui {
 						facade->CommitFrame();
 					}
 				}
+				// OnFocus/OnBlur（5b）：宿主在帧首比较焦点变化，只对发生变化的
+				// facade 派发一次；不冒泡、不阻塞帧。
+				fusion::ui::UIComponent* focused = FocusedComponent();
+				if (focused != lastFocused_) {
+					for (WidgetFacade* facade : facades_) {
+						if (facade && facade->Component() == lastFocused_) {
+							facade->NotifyFocus(false);
+						}
+					}
+					for (WidgetFacade* facade : facades_) {
+						if (facade && facade->Component() == focused) {
+							facade->NotifyFocus(true);
+						}
+					}
+					lastFocused_ = focused;
+				}
 			}
 
 		private:
@@ -263,13 +281,13 @@ namespace ui {
 				SetContentLayout(true, 0.0f);
 				SetCacheDiagnostics(false);
 
-				std::unordered_map<const fusion::ui::UIComponent*, float> heights;
+				std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facadeByComponent;
 				for (const SceneEntry& entry : entries) {
 					if (entry.facade && entry.facade->Component()) {
-						heights.emplace(entry.facade->Component(), entry.height);
+						facadeByComponent.emplace(entry.facade->Component(), entry.facade);
 					}
 				}
-				SetRootLayout(std::make_unique<ColumnLayout>(column, std::move(heights)));
+				SetRootLayout(std::make_unique<ColumnLayout>(column, std::move(facadeByComponent)));
 
 				for (SceneEntry& entry : entries) {
 					if (!entry.facade) {
@@ -289,6 +307,7 @@ namespace ui {
 			Theme theme_{};
 			Column column_{};
 			std::vector<WidgetFacade*> facades_;
+			fusion::ui::UIComponent* lastFocused_ = nullptr;
 		};
 
 	} // namespace detail

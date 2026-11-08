@@ -38,17 +38,15 @@ namespace ui {
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.accentColor, context.theme.surfaceColor, context.theme.textColor)) {
 			component_ = widget_.get();
-			preferredHeight = 48.0f;
+			InitPreferredHeight(context, 48.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::wstring> initials = Property<std::wstring>(
 			[this] { const auto* widget = Raw(); return widget ? widget->initials.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->initials = value; } });
 
-		float preferredHeight = 48.0f;
 
 	private:
 		fusion::ui::detail::Avatar* Raw() const { return static_cast<fusion::ui::detail::Avatar*>(component_); }
@@ -77,17 +75,15 @@ namespace ui {
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.accentColor, context.theme.textColor)) {
 			component_ = widget_.get();
-			preferredHeight = 24.0f;
+			InitPreferredHeight(context, 24.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::wstring> text = Property<std::wstring>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
 
-		float preferredHeight = 24.0f;
 
 	private:
 		fusion::ui::detail::Badge* Raw() const { return static_cast<fusion::ui::detail::Badge*>(component_); }
@@ -122,17 +118,15 @@ namespace ui {
 				  context.theme.surfaceColor, context.theme.accentColor,
 				  context.theme.outlineColor, context.theme.textColor, options_.items)) {
 			component_ = widget_.get();
-			preferredHeight = 68.0f;
+			InitPreferredHeight(context, 68.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		// 只读：芯片内容在构造时定下（改 items 需要重建控件，5b 再做）。
 		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
 			[this] { return options_.items; });
 
-		float preferredHeight = 68.0f;
 
 	private:
 		Options options_;
@@ -160,11 +154,10 @@ namespace ui {
 				  context.theme.outlineColor, context.theme.textColor,
 				  [this](std::wstring_view value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 44.0f;
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(std::wstring_view)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -173,7 +166,6 @@ namespace ui {
 		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
 			[this] { return options_.items; });
 
-		float preferredHeight = 44.0f;
 
 	private:
 		Options options_;
@@ -205,11 +197,10 @@ namespace ui {
 				  context.theme.surfaceColor, context.theme.outlineColor,
 				  context.theme.textColor, context.theme.mutedTextColor)) {
 			component_ = widget_.get();
-			preferredHeight = 96.0f;
+			InitPreferredHeight(context, 96.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::wstring> title = Property<std::wstring>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
@@ -221,7 +212,6 @@ namespace ui {
 			[this] { const auto* widget = Raw(); return widget ? widget->expanded.Get() : false; },
 			[this](bool value) { if (auto* widget = Raw()) { widget->expanded = value; } });
 
-		float preferredHeight = 96.0f;
 
 	private:
 		fusion::ui::detail::ExpandableNote* Raw() const {
@@ -260,11 +250,10 @@ namespace ui {
 				  context.theme.outlineColor, context.theme.textColor,
 				  [this] { onClick_.Emit(); })) {
 			component_ = widget_.get();
-			preferredHeight = 44.0f;
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnClick(std::function<void()> callback) {
 			return onClick_.Connect(std::move(callback));
@@ -274,7 +263,6 @@ namespace ui {
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
 
-		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::ImageButton* Raw() const {
@@ -303,11 +291,10 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ImageFrame>(
 				  context.theme.outlineColor, context.theme.accentColor, context.theme.mutedTextColor)) {
 			component_ = widget_.get();
-			preferredHeight = 200.0f;
+			InitPreferredHeight(context, 200.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<float> scrollX = Property<float>(
 			[this] { const auto* widget = Raw(); return widget ? widget->scrollX.Get() : 0.0f; },
@@ -321,7 +308,6 @@ namespace ui {
 			scrollYCell_.Commit();
 		}
 
-		float preferredHeight = 200.0f;
 
 	private:
 		fusion::ui::detail::ImageFrame* Raw() const {
@@ -359,11 +345,10 @@ namespace ui {
 				  context.theme.outlineColor, context.theme.textColor, options_.value,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 96.0f;
+			InitPreferredHeight(context, 96.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(float)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -381,7 +366,6 @@ namespace ui {
 			valueCell_.Commit();
 		}
 
-		float preferredHeight = 96.0f;
 
 	private:
 		fusion::ui::detail::Knob* Raw() const {
@@ -417,11 +401,10 @@ namespace ui {
 				  context.theme.surfaceColor, context.theme.accentColor,
 				  context.theme.textColor, nullptr)) {
 			component_ = widget_.get();
-			preferredHeight = 44.0f;
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::wstring> label = Property<std::wstring>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
@@ -435,7 +418,6 @@ namespace ui {
 			valueCell_.Commit();
 		}
 
-		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::ProgressBar* Raw() const {
@@ -476,11 +458,10 @@ namespace ui {
 				  group_, options_.value,
 				  [this](int value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 32.0f;
+			InitPreferredHeight(context, 32.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(int)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -494,7 +475,6 @@ namespace ui {
 
 		void CommitFrame() override { textCell_.Commit(); }
 
-		float preferredHeight = 32.0f;
 
 	private:
 		fusion::ui::detail::RadioButton* Raw() const {
@@ -525,11 +505,10 @@ namespace ui {
 				  context.theme.accentColor, context.theme.surfaceColor)) {
 			component_ = widget_.get();
 			widget_->contentHeight = options_.contentHeight;
-			preferredHeight = 200.0f;
+			InitPreferredHeight(context, 200.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<float> contentHeight = Property<float>(
 			[this] { const auto* widget = Raw(); return widget ? widget->contentHeight.Get() : 0.0f; },
@@ -543,7 +522,6 @@ namespace ui {
 			scrollOffsetCell_.Commit();
 		}
 
-		float preferredHeight = 200.0f;
 
 	private:
 		fusion::ui::detail::ScrollArea* Raw() const {
@@ -577,11 +555,10 @@ namespace ui {
 				  context.theme.outlineColor, options_.value, options_.pageSize,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = options_.orientation == fusion::ui::detail::ScrollOrientation::Horizontal ? 16.0f : 200.0f;
+			InitPreferredHeight(context, options_.orientation == fusion::ui::detail::ScrollOrientation::Horizontal ? 16.0f : 200.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(float)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -593,7 +570,6 @@ namespace ui {
 
 		void CommitFrame() override { valueCell_.Commit(); }
 
-		float preferredHeight = 200.0f;
 
 	private:
 		fusion::ui::detail::ScrollBar* Raw() const {
@@ -625,11 +601,10 @@ namespace ui {
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.outlineColor, context.theme.mutedTextColor, options_.label)) {
 			component_ = widget_.get();
-			preferredHeight = 24.0f;
+			InitPreferredHeight(context, 24.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::wstring> label = Property<std::wstring>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
@@ -637,7 +612,6 @@ namespace ui {
 
 		void CommitFrame() override { labelCell_.Commit(); }
 
-		float preferredHeight = 24.0f;
 
 	private:
 		fusion::ui::detail::Separator* Raw() const {
@@ -671,11 +645,10 @@ namespace ui {
 				  context.theme.textColor, context.theme.outlineColor, options_.value,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 44.0f;
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(float)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -693,7 +666,6 @@ namespace ui {
 			valueCell_.Commit();
 		}
 
-		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::Slider* Raw() const {
@@ -725,13 +697,11 @@ namespace ui {
 				  context.d2dFactory,
 				  context.theme.accentColor, context.theme.outlineColor, options_.strokeWidth)) {
 			component_ = widget_.get();
-			preferredHeight = 48.0f;
+			InitPreferredHeight(context, 48.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
-		float preferredHeight = 48.0f;
 
 	private:
 		Options options_;
@@ -759,16 +729,14 @@ namespace ui {
 				  context.theme.surfaceColor, context.theme.outlineColor,
 				  context.theme.textColor, context.theme.mutedTextColor)) {
 			component_ = widget_.get();
-			preferredHeight = 200.0f;
+			InitPreferredHeight(context, 200.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Property<std::vector<std::wstring>> headers = Property<std::vector<std::wstring>>(
 			[this] { return options_.headers; });
 
-		float preferredHeight = 200.0f;
 
 	private:
 		Options options_;
@@ -796,11 +764,10 @@ namespace ui {
 				  context.theme.textColor, context.theme.mutedTextColor, options_.selected,
 				  [this](int value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 40.0f;
+			InitPreferredHeight(context, 40.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(int)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -814,7 +781,6 @@ namespace ui {
 
 		void CommitFrame() override { selectedCell_.Commit(); }
 
-		float preferredHeight = 40.0f;
 
 	private:
 		fusion::ui::detail::Tabs* Raw() const {
@@ -849,11 +815,10 @@ namespace ui {
 				  context.theme.outlineColor, context.theme.textColor, options_.pressed,
 				  [this](bool value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
-			preferredHeight = 44.0f;
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-		float PreferredHeight() const override { return preferredHeight; }
 
 		Connection OnInput(std::function<void(bool)> callback) {
 			return onInput_.Connect(std::move(callback));
@@ -868,7 +833,6 @@ namespace ui {
 
 		void CommitFrame() override { textCell_.Commit(); }
 
-		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::ToggleButton* Raw() const {

@@ -100,7 +100,22 @@ namespace ui {
 		// 把底层 UIComponent 交给 UiHost。调用后 facade 仍保留 raw 指针用于属性转发，
 		// 但不再拥有对象——组件随宿主销毁。
 		virtual std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() = 0;
-		virtual float PreferredHeight() const = 0;
+
+		// 布局 pass（帧首 commit 之后、Arrange 之前）实时读取，所以 Add 之后再改
+		// preferredHeight，下一帧布局就会跟着变；setter 会 RequestRedraw。
+		[[nodiscard]] float PreferredHeight() const {
+			return preferredHeightValue_;
+		}
+
+		// SizeHint 落点：用户直接写属性（R29），不是 SetXxx()。
+		Property<float> preferredHeight = Property<float>(
+			[this] { return preferredHeightValue_; },
+			[this](float value) {
+				preferredHeightValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
 
 		// 宿主销毁后由 ShadowHost 回调：切断 raw 指针，避免外部线程仍在写属性时 UAF。
 		virtual void OnHostDestroyed() {
@@ -112,17 +127,50 @@ namespace ui {
 		virtual void CommitFrame() {
 		}
 
+		// 焦点事件（5b）：ShadowHost 在帧首比较 FocusedComponent 的变化后派发。
+		// OnFocus/OnBlur 不冒泡（与 docs/EVENTS.md 一致）。
+		Connection OnFocus(std::function<void()> callback) {
+			return focusChanged_.Connect([callback = std::move(callback)](bool focused) {
+				if (focused && callback) {
+					callback();
+				}
+			});
+		}
+
+		Connection OnBlur(std::function<void()> callback) {
+			return focusChanged_.Connect([callback = std::move(callback)](bool focused) {
+				if (!focused && callback) {
+					callback();
+				}
+			});
+		}
+
+		void NotifyFocus(bool focused) {
+			focusChanged_.Emit(focused);
+		}
+
 		[[nodiscard]] fusion::ui::UIComponent* Component() const {
 			return component_;
 		}
 
 	protected:
+		// 子类构造时调用：写入默认高度并接上 requestRedraw（属性 setter 用）。
+		void InitPreferredHeight(const detail::WidgetContext& context, float value) {
+			preferredHeightValue_ = value > 0.0f ? value : 0.0f;
+			requestRedraw_ = context.requestRedraw;
+		}
+
 		template <typename T>
 		[[nodiscard]] T* Raw() const {
 			return static_cast<T*>(component_);
 		}
 
 		fusion::ui::UIComponent* component_ = nullptr;
+
+	private:
+		float preferredHeightValue_ = 0.0f;
+		std::function<void()> requestRedraw_;
+		Signal<bool> focusChanged_;
 	};
 
 	// ------------------------------------------------------------------
@@ -176,14 +224,11 @@ namespace ui {
 				  }
 			  }) {
 			component_ = widget_.get();
+			InitPreferredHeight(context, 26.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		void CommitFrame() override {
@@ -193,7 +238,6 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<D2D1_COLOR_F> accentColor;
-		float preferredHeight = 26.0f;
 
 	private:
 		fusion::ui::detail::TextBlock* Raw() const {
@@ -245,14 +289,11 @@ namespace ui {
 				  }
 			  }) {
 			component_ = widget_.get();
+			InitPreferredHeight(context, 44.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		void CommitFrame() override {
@@ -264,7 +305,6 @@ namespace ui {
 		}
 
 		Property<std::wstring> text;
-		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::Button* Raw() const {
@@ -329,15 +369,11 @@ namespace ui {
 				   }),
 			  multiline([this] { return options_.multiline; }) {
 			component_ = widget_.get();
-			preferredHeight = options_.multiline ? 132.0f : 60.0f;
+			InitPreferredHeight(context, options_.multiline ? 132.0f : 60.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		// 订阅文本变化（触发线程：TSF 线程；不要在回调里读 text 属性，见文件头）。
@@ -348,7 +384,6 @@ namespace ui {
 		Property<std::wstring> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
 		Property<bool> multiline;
-		float preferredHeight = 60.0f;
 
 	private:
 		fusion::ui::detail::TextInput* Raw() const {
@@ -388,14 +423,11 @@ namespace ui {
 				  })),
 			  selected([this] { return selected_; }) {
 			component_ = widget_.get();
+			InitPreferredHeight(context, 132.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		Connection OnSelectionChanged(std::function<void(std::wstring_view)> callback) {
@@ -404,7 +436,6 @@ namespace ui {
 
 		// 只读：选中项由用户点击驱动，赋值是 no-op。
 		Property<std::wstring> selected;
-		float preferredHeight = 132.0f;
 
 	private:
 		fusion::ui::detail::ListBox* Raw() const {
@@ -469,14 +500,11 @@ namespace ui {
 				  }
 			  }) {
 			component_ = widget_.get();
+			InitPreferredHeight(context, 32.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		Connection OnChanged(std::function<void(bool)> callback) {
@@ -489,7 +517,6 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<bool> checked;
-		float preferredHeight = 32.0f;
 
 	private:
 		fusion::ui::detail::Checkbox* Raw() const {
@@ -555,14 +582,11 @@ namespace ui {
 				  }
 			  }) {
 			component_ = widget_.get();
+			InitPreferredHeight(context, 32.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
-		}
-
-		float PreferredHeight() const override {
-			return preferredHeight;
 		}
 
 		Connection OnChanged(std::function<void(bool)> callback) {
@@ -575,7 +599,6 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<bool> checked;
-		float preferredHeight = 32.0f;
 
 	private:
 		fusion::ui::detail::Switch* Raw() const {

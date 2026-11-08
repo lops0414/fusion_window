@@ -44,8 +44,8 @@ namespace ui {
 
 		Property(const Property&) = delete;
 		Property& operator=(const Property&) = delete;
-		Property(Property&&) = delete;
-		Property& operator=(Property&&) = delete;
+		Property(Property&&) = default;
+		Property& operator=(Property&&) = default;
 
 		// 赋值：任意线程。落地由绑定的 setter 负责（标脏 + 下一帧生效）。
 		template <typename U>

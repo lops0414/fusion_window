@@ -69,6 +69,13 @@ set_property(TARGET ui_hello PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURR
 add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 
+# ==================== 第 5a 步 24 facade 的冒烟窗口（两屏 = 24 个控件） ====================
+add_executable(ui_widgets_smoke WIN32 "${FUSION_SRC_DIR}/widgets_smoke.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_widgets_smoke PRIVATE fusion_ui)
+target_link_options(ui_widgets_smoke PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+# 24 个 facade 全在一个 TU（组件构造函数/模板实例），Debug 节数超限，与 ui_gallery 同理。
+target_compile_options(ui_widgets_smoke PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

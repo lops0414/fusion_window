@@ -57,6 +57,9 @@ namespace ui {
 		// WidgetContext 只在 App::Run() 之前的构建阶段被读；Host 建好后不再修改。
 		struct WidgetContext {
 			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+			// Spinner 等需要 D2D 几何的控件用；MULTI_THREADED 是因为几何可能在
+			// 渲染线程创建（Spinner::EnsureArc），不能是 SINGLE_THREADED 工厂。
+			Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
 			Theme theme{};
 			// App 注入：属性写后叫醒渲染线程，保证"任意线程写、下一帧生效"真的有一帧。
 			std::function<void()> requestRedraw;
@@ -180,7 +183,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return 26.0f;
+			return preferredHeight;
 		}
 
 		void CommitFrame() override {
@@ -190,6 +193,7 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<D2D1_COLOR_F> accentColor;
+		float preferredHeight = 26.0f;
 
 	private:
 		fusion::ui::detail::TextBlock* Raw() const {
@@ -248,7 +252,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return 44.0f;
+			return preferredHeight;
 		}
 
 		void CommitFrame() override {
@@ -260,6 +264,7 @@ namespace ui {
 		}
 
 		Property<std::wstring> text;
+		float preferredHeight = 44.0f;
 
 	private:
 		fusion::ui::detail::Button* Raw() const {
@@ -324,6 +329,7 @@ namespace ui {
 				   }),
 			  multiline([this] { return options_.multiline; }) {
 			component_ = widget_.get();
+			preferredHeight = options_.multiline ? 132.0f : 60.0f;
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -331,7 +337,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return options_.multiline ? 132.0f : 60.0f;
+			return preferredHeight;
 		}
 
 		// 订阅文本变化（触发线程：TSF 线程；不要在回调里读 text 属性，见文件头）。
@@ -342,6 +348,7 @@ namespace ui {
 		Property<std::wstring> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
 		Property<bool> multiline;
+		float preferredHeight = 60.0f;
 
 	private:
 		fusion::ui::detail::TextInput* Raw() const {
@@ -388,7 +395,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return 132.0f;
+			return preferredHeight;
 		}
 
 		Connection OnSelectionChanged(std::function<void(std::wstring_view)> callback) {
@@ -397,6 +404,7 @@ namespace ui {
 
 		// 只读：选中项由用户点击驱动，赋值是 no-op。
 		Property<std::wstring> selected;
+		float preferredHeight = 132.0f;
 
 	private:
 		fusion::ui::detail::ListBox* Raw() const {
@@ -468,7 +476,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return 32.0f;
+			return preferredHeight;
 		}
 
 		Connection OnChanged(std::function<void(bool)> callback) {
@@ -481,6 +489,7 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<bool> checked;
+		float preferredHeight = 32.0f;
 
 	private:
 		fusion::ui::detail::Checkbox* Raw() const {
@@ -553,7 +562,7 @@ namespace ui {
 		}
 
 		float PreferredHeight() const override {
-			return 32.0f;
+			return preferredHeight;
 		}
 
 		Connection OnChanged(std::function<void(bool)> callback) {
@@ -566,6 +575,7 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<bool> checked;
+		float preferredHeight = 32.0f;
 
 	private:
 		fusion::ui::detail::Switch* Raw() const {
@@ -580,3 +590,6 @@ namespace ui {
 	};
 
 } // namespace ui
+
+// 其余 18 个控件 facade（Avatar/Badge/…/ToggleButton）；include 本文件即可拿到 24 个。
+#include "ui/facades.hpp"

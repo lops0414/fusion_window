@@ -412,6 +412,12 @@ namespace ui {
 		aver::verify(SUCCEEDED(hr) && dwriteFactory,
 			"App 构造失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
 		widgetContext_.dwriteFactory = dwriteFactory;
+		Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
+		const HRESULT d2dHr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,
+			__uuidof(ID2D1Factory1), reinterpret_cast<void**>(d2dFactory.GetAddressOf()));
+		aver::verify(SUCCEEDED(d2dHr) && d2dFactory,
+			"App 构造失败：D2D 工厂创建失败，Spinner 等需要几何的控件无法绘制");
+		widgetContext_.d2dFactory = d2dFactory;
 		widgetContext_.theme = theme_;
 		// 属性写后叫醒渲染线程：facade 的 setter 已经只做一次赋值 + 一次 notify。
 		widgetContext_.requestRedraw = [] {

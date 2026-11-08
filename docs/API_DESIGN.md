@@ -266,3 +266,20 @@ FreeCell 额外要求补 **拖拽事件（pointer capture + OnDragStart/OnDrag/O
   3. seqlock 读者重试 p50/p99/max（判据 p99 ≤4，超了分批/降频）；
   4. 静态段重录码分布（`ids` 里不许出现成片 `#3`/`#4`）；
   5. 多线程压测：8 worker 60Hz 写属性 + 结构变更 + TSF 输入，`aver::verify` 不触发、`over=0`。
+
+### 7.1 第 4 步 WidgetCell 实测（`ui_cellbench`，真实机器，Release / Debug）
+
+| 测量项 | Release | Debug | 判据 |
+| --- | --- | --- | --- |
+| `WidgetCell<wstring>` 写，单线程 p50 / p99 | 74.5 / 99.8 ns | 556.0 / 1409.5 ns | 记录，无硬上限 |
+| `WidgetCell<wstring>` 写，4 线程争抢 p50 / p99 | 547.9 / 1762.5 ns | 6597.8 / 9188.8 ns | 第 5 步铺开后 p99 >5µs 要做合并写 |
+| `WidgetCell<uint32>`（atomic 路径）写，单线程 p50 / p99 | 5.5 / 7.7 ns | 11.6 / 56.1 ns | 记录 |
+| `WidgetCell<uint32>` 写，4 线程争抢 p50 / p99 | 53.3 / 136.0 ns | 160.9 / 256.9 ns | 记录 |
+| 帧首 commit（100 cell）脏 1 / 10 / 100，p50 | 0.10 / 0.30 / 2.9 µs | 2.4 / 11.4 / 86.3 µs | 真实页面典型脏数 1~10：Release ≤20µs、Debug ≤50µs |
+| 帧首 commit（100 cell）脏 1 / 10 / 100，p99 | 0.20 / 0.60 / 3.6 µs | 2.8 / 16.9 / 226.5 µs | 同上；超了先做"按控件合并 + 单帧上限" |
+| seqlock 读者重试 p50 / p99 / max | 0 / 3 / 3 | 0 / 3 / 3 | p99 ≤4；有界 3 次回落，读失败不推进版本（不丢更新） |
+
+> 同一次提交（`v2(4/6)`）的真实窗口自检：Release `peakMs=1.52 / wallPeakMs=1.55 / over=0`，
+> Debug `peakMs=1.87 / over=0`；对照第 3b 步的 1.38 / 2.43，未发生退化。
+> 测量方法：`src/widget_cell_bench.cpp`（控制台 target `ui_cellbench`），批量计时，
+> 单线程 200×1000 次、4 线程各 50×1000 次；commit 2000 帧 × 100 cell。

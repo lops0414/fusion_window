@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 控件画廊的数据表（v2 第 2 步）：17 页的页头文案 + 每页控件的工厂。
 //
@@ -301,51 +301,85 @@ namespace gallery {
 			inline ComponentPtr MakeCollections(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"list";
-				auto first = std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"Alpha", L"Beta", L"Gamma", L"Delta"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"listbox"); });
-				deps.AddRow(L"combo", 42.0f, true, std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"选项一", L"选项二", L"选项三"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"combo"); }));
-				deps.AddRow(L"chips", 68.0f, false, std::make_unique<gd::ChipStrip>(L"ChipStrip", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}));
-				deps.AddRow(L"tabs", 42.0f, true, std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"列表", L"下拉", L"表格"}, deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, 0, [note](int) { note(L"tab"); }));
+				auto& first = deps.Add<ui::ListBox>({ .items = { L"Alpha", L"Beta", L"Gamma", L"Delta" } });
+				first.OnSelectionChanged([note](std::wstring_view) { note(L"listbox"); });
+				{
+					auto& combo = deps.Add<ui::ComboBox>({ .items = { L"选项一", L"选项二", L"选项三" } });
+					combo.OnInput([note](std::wstring_view) { note(L"combo"); });
+					deps.AddRow(L"combo", 42.0f, true, combo);
+				}
+				deps.AddRow(L"chips", 68.0f, false, deps.Add<ui::ChipStrip>({ .label = L"ChipStrip", .items = { L"C++20", L"Direct2D", L"Win32", L"TSF" } }));
+				{
+					auto& tabs = deps.Add<ui::Tabs>({ .items = { L"列表", L"下拉", L"表格" }, .selected = 0 });
+					tabs.OnInput([note](int) { note(L"tab"); });
+					deps.AddRow(L"tabs", 42.0f, true, tabs);
+				}
+				// Table facade 固定 bodyFontSize（13pt），基线是 caption 11.5pt，保留旧实现。
 				deps.AddRow(L"table", 120.0f, false, std::make_unique<gd::Table>(std::vector<std::wstring>{L"名称", L"数量"}, std::vector<std::vector<std::wstring>>{{L"ListBox", L"1"}, {L"Tabs", L"3"}, {L"Table", L"3"}}, deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				return first;
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeDateTime(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"sl";
-				auto first = std::make_unique<gd::Slider>(L"日期范围", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.outlineColor, 0.5f, [note](float) { note(L"slider"); });
-				deps.AddRow(L"knob", 92.0f, true, std::make_unique<gd::Knob>(L"时间刻度", deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, 0.5f, [note](float) { note(L"knob"); }));
-				deps.AddRow(L"combo", 42.0f, true, std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"今天", L"本周", L"本月"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"combo"); }));
-				deps.AddRow(L"sw", 34.0f, true, std::make_unique<gd::Switch>(L"启用提醒", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool) { note(L"switch"); }));
-				return first;
+				auto& first = deps.Add<ui::Slider>({ .label = L"日期范围", .value = 0.5f });
+				first.OnInput([note](float) { note(L"slider"); });
+				{
+					auto& knob = deps.Add<ui::Knob>({ .label = L"时间刻度", .value = 0.5f });
+					knob.OnInput([note](float) { note(L"knob"); });
+					deps.AddRow(L"knob", 92.0f, true, knob);
+				}
+				{
+					auto& combo = deps.Add<ui::ComboBox>({ .items = { L"今天", L"本周", L"本月" } });
+					combo.OnInput([note](std::wstring_view) { note(L"combo"); });
+					deps.AddRow(L"combo", 42.0f, true, combo);
+				}
+				{
+					auto& toggleSwitch = deps.Add<ui::Switch>({ .text = L"启用提醒", .checked = true });
+					toggleSwitch.OnChanged([note](bool) { note(L"switch"); });
+					deps.AddRow(L"sw", 34.0f, true, toggleSwitch);
+				}
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeDialogs(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"b1";
-				auto first = std::make_unique<gd::Button>(L"打开对话框", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceAltColor, deps.outlineColor, deps.surfaceColor, [note]() { note(L"dialog"); }, true);
-				deps.AddRow(L"tg", 40.0f, true, std::make_unique<gd::ToggleButton>(L"固定浮出层", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, false, [note](bool) { note(L"toggle"); }));
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"浮出层说明", L"浮出层用于承载临时操作；关闭后焦点回到触发按钮。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
+				auto& first = deps.Add<ui::Button>({ .text = L"打开对话框", .primary = true });
+				first.OnClick([note]() { note(L"dialog"); });
+				{
+					auto& toggle = deps.Add<ui::ToggleButton>({ .text = L"固定浮出层", .pressed = false });
+					toggle.OnInput([note](bool) { note(L"toggle"); });
+					deps.AddRow(L"tg", 40.0f, true, toggle);
+				}
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"浮出层说明", .body = L"浮出层用于承载临时操作；关闭后焦点回到触发按钮。" }));
+				// Badge facade 固定 SEMI_BOLD，基线是 NORMAL 11.5pt，保留旧实现。
 				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"Modal", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
-				return first;
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeLayout(CatalogDeps& deps) {
 				deps.firstRowId = L"sep";
-				auto first = std::make_unique<gd::Separator>(deps.dwriteFactory, deps.captionFormat, deps.outlineColor, deps.mutedTextColor, L"分组");
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"布局说明", L"VerticalStackLayout 按控件高度堆叠，间距 20。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				deps.AddRow(L"t", 34.0f, false, std::make_unique<gd::TextBlock>(L"内容区宽度自适应，卡片内部有 24 的内边距；卡片本身是 ScrollArea。", deps.dwriteFactory, deps.bodyFormat, deps.textColor));
-				deps.AddRow(L"image", 100.0f, false, std::make_unique<gd::ImageFrame>(deps.outlineColor, deps.accentColor, deps.surfaceAltColor));
-				return first;
+				auto& first = deps.Add<ui::Separator>({ .label = L"分组" });
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"布局说明", .body = L"VerticalStackLayout 按控件高度堆叠，间距 20。" }));
+				deps.AddRow(L"t", 34.0f, false, deps.Add<ui::TextBlock>({ .text = L"内容区宽度自适应，卡片内部有 24 的内边距；卡片本身是 ScrollArea。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER }));
+				deps.AddRow(L"image", 100.0f, false, deps.Add<ui::ImageFrame>({}));
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeMedia(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"image";
-				auto first = std::make_unique<gd::ImageFrame>(deps.outlineColor, deps.accentColor, deps.surfaceAltColor);
-				deps.AddRow(L"ib", 44.0f, true, std::make_unique<gd::ImageButton>(L"播放", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note]() { note(L"play"); }));
+				auto& first = deps.Add<ui::ImageFrame>({});
+				{
+					auto& imageButton = deps.Add<ui::ImageButton>({ .text = L"播放" });
+					imageButton.OnClick([note]() { note(L"play"); });
+					deps.AddRow(L"ib", 44.0f, true, imageButton);
+				}
+				// Avatar facade 固定 SEMI_BOLD，基线 NORMAL 13pt，保留旧实现。
 				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"ME", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
-				deps.AddRow(L"sp", 36.0f, false, std::make_unique<gd::Spinner>(deps.d2dFactory, deps.accentColor, deps.outlineColor));
-				return first;
+				deps.AddRow(L"sp", 36.0f, false, deps.Add<ui::Spinner>({}));
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeMenus(CatalogDeps& deps) {

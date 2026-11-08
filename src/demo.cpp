@@ -818,12 +818,6 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		if ((HWND)lParam == GetDlgItem(hwnd, 105)) { PostDemoCommand(WM_APP_DEMO_SET_AIM_RADIUS, PackFloat((float)SendMessage((HWND)lParam, TBM_GETPOS, 0, 0))); RequestRedraw(); }
 		return 0;
 	}
-	case WM_NCHITTEST: {
-		POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-		ScreenToClient(hwnd, &pt);
-		if (pt.y <= g_CaptionHeight.load()) return HTTRANSPARENT;
-		break;
-	}
 	// v1 面板底色 240：类刷负责擦除，STATIC/BUTTON/TRACKBAR 的背景
 	// 通过 WM_CTLCOLOR 走同一块刷子，避免它们各自把父窗口刷成白色。
 	case WM_CTLCOLORSTATIC:

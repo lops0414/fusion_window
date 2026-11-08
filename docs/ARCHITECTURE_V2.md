@@ -361,7 +361,7 @@ facade（`App` + `Container` + `Add<...>` + 属性 + 事件）重建原 DefaultU
 | --- | --- | --- |
 | a | canvas 层 `draw` 回调（网格 / 准星 / 命中标记） | **`// TODO(step7): 换成 ui::Canvas`**，第 7 步替换 |
 | b | 原生子面板（`CreateWindowEx` 子窗口 + Win32 控件 + `windowProc`/`hostViewport`） | 平台胶水，长期留在 demo |
-| c | 5f 之前的标题栏/菜单胶水（`g_MenuItems` / 自绘标题层 / `WM_NCHITTEST`） | 5f 收回 `ui::TitleBar`/`MenuBar` |
+| c | 5f 之前的标题栏/菜单胶水（`g_MenuItems` / 自绘标题层 / `WM_NCHITTEST`） | 5f-2 收回 `MenuBar`（完成）；5f-3 收回 `TitleBar` |
 | d | `App` 构造 + `config.manageTextService` 接线 + 跑循环 | 长期 |
 
 **canvas 与诊断是过渡胶水**：`ui::Canvas`（R31/`docs/LAYERS.md`）尚未实现，demo 的
@@ -390,6 +390,19 @@ swapchain 画布只能走 `UiWindowConfig::layers[].draw`；`App` 目前也把
   现在统一为：卡片 0 / ScrollView 容器 1 / 控件 2 / Overlay 子项 3+。
 - demo_scene 的回调曾按引用捕获局部 `setStatus`（生命周期结束即悬垂）——
   demo_scene 自己的 bug，已改成 shared_ptr 持有状态行指针、回调按值捕获。
+
+**5f-2 裁定：v1 的“自绘 caption + 菜单二合一”与 R30 冲突，不能也不该复刻。**
+
+v1 的 demo 是**有边框窗口**（`WindowFrame::System`），caption 带归 DWM 画；v1 当年把标题、
+菜单、hover 淡入全部画在 caption 带里，这本身就是 R30 禁止的“在客户区画一条假标题栏”。
+5f-2 把菜单换成 `ui::MenuBar` 后，正确落点是 **System 窗口 caption 之下的客户区顶部**
+（标准 Windows 菜单位置），标题/图标仍由 caption 带显示；我们的 `titleLayer` 只保留
+标题/图标文字，**没有任何三键绘制**（三键由 DWM 画）。
+
+这属于**批准的替代方案，不是迁移差异**：菜单带在 v1 是 caption 带的一部分，替换后是
+caption 下方的 28 逻辑像素顶条。证据：`artifacts/m1_visual/5f2/menu_band_v1.png`（v1：
+caption 带内标题 + hover 菜单）与 `menu_band_after.png`（替换后：caption 带只留标题/图标，
+菜单条在其下方），以及 `artifacts/m1_visual/5f2/REPORT.md` §4/§6。
 
 > **验收口径修正（R33）**：M1 的等价性**不是**"功能可达即可"，而是
 > **功能可达 + 视觉像素级一致**。任何结构差异（控件位置/尺寸/圆角/描边/字号/行高/图标/

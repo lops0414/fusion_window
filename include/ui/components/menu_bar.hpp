@@ -74,6 +74,7 @@ namespace fusion::ui {
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"menuAlpha", 0.0f);
 				RegisterAnimationSlot(L"flyoutAlpha", 1.0f);
+				RegisterAnimationSlot(L"hoverAlpha", 0.0f);
 			}
 
 			// R42⑤：离开“父行 ∪ flyout”后延时收起；只在这段时间里要帧 tick。
@@ -306,6 +307,7 @@ namespace fusion::ui {
 					dirty = true;
 				}
 				if (dirty) {
+					AnimateSlot(L"hoverAlpha", (hoverRow_ >= 0 || flyoutHover_ >= 0) ? 1.0f : 0.0f, 0.10);
 					MarkDirty();
 				}
 			}
@@ -668,7 +670,8 @@ namespace fusion::ui {
 					if (static_cast<int>(index) == keyboardRow_ || static_cast<int>(index) == hoverRow_) {
 						context->FillRoundedRectangle(
 							D2D1::RoundedRect(D2D1::RectF(popup.left + 4.0f, y + 2.0f, popup.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
-							PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_, 0.10f));
+							PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,
+								0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f)));
 					}
 					if (row.checked) {
 						DrawText(context, L"\u2713", topFormat_.Get(),
@@ -720,7 +723,8 @@ namespace fusion::ui {
 						if (childIndex == flyoutHover_ || childIndex == keyboardFlyoutRow_) {
 							context->FillRoundedRectangle(
 								D2D1::RoundedRect(D2D1::RectF(fly.left + 4.0f, y + 2.0f, fly.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
-								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_, 0.10f));
+								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,
+									0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f)));
 						}
 						const D2D1_COLOR_F color = child.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
 						DrawText(context, child.text, topFormat_.Get(),

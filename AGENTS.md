@@ -309,3 +309,20 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
 - 验收：`hello_app.cpp` 里**不许**出现 `Text()`/`SetTitle` 之类；
   grep 公开头 `include/ui/{app,widgets,theme,events,layout}.hpp` 不应命中
   `\bSet[A-Z]\w*\(` / `\b[A-Z]\w*\(\)\s*(const)?\s*\{` 形式的属性存取器（动作除外）。
+
+## R30 — 窗口边框/系统外观由 `ui::App` 统一支持，不许各 app 自己调 DWM
+
+- `ui::App` **必须原生支持** `DwmExtendFrameIntoClientArea`、深色模式、
+  标题栏/边框颜色，并以**属性**暴露（R29）：`app.frame = ui::FrameStyle{ ... }`，
+  不许出现 `app.SetFrame(...)` / `app.EnableCustomCaption()` 这类方法。
+- **唯一入口**：所有 DWM 调用集中在 `platform/dwm.hpp`，只有 `App` 调用它；
+  `src/demo.cpp`、`src/gallery.cpp` 里**禁止**出现 `DwmExtendFrameIntoClientArea`、
+  `DwmSetWindowAttribute`、`DwmGetWindowAttribute`（读标题栏按钮矩形的调试代码也要收进 platform）。
+- **能力 ≠ 默认**：能不能把控件放进非客户区是一回事，用户想不想是另一回事。
+  默认关（系统标题栏 + 三键）；用户写 `customCaption = true` 才走自绘路径。
+  判定非客户区命中（`HTCLOSE`/`HTMAXBUTTON`/`HTLEFT`…）由 platform 层按
+  `app.frame.customCaption` 统一返回，不许每个 app 各写一份 `WM_NCHITTEST`。
+- 运行期改 `app.frame` 必须生效：属性写是原子的，DWM 调用在窗口线程执行（帧边界提交，R27）。
+- 验收：`grep -r "DwmExtendFrameIntoClientArea|DwmSetWindowAttribute" src/ include/`
+  只允许命中 `include/platform/dwm.hpp`（以及 `ui/app.hpp` 里对它的调用）；
+  `demo` 与 `gallery` 都必须经 `ui::App` 建窗；两配置构建 + 画廊自检 + demo 关窗全绿。

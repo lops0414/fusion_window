@@ -48,6 +48,37 @@ int main() {
 | `ui::Post<E>` | 显式跨线程投递（默认投到帧线程），不逼用户 `PostMessage` |
 | `ui::ScopedConnection` | 需要"作用域结束自动断开"时用它（`Connection` 的 RAII 版），两者可互相转换 |
 
+### 窗口边框与系统外观是 `App` 的职责，不是各 app 的
+
+`DwmExtendFrameIntoClientArea` / 深色模式 / 标题栏与边框颜色，全部由 `ui::App` 统一处理，
+对外同样是**属性**（R29），不是 `SetFrame()` 之类的方法：
+
+```cpp
+ui::App app({ .title = L"Hello", .size = { 520, 360 } });
+
+app.frame = ui::FrameStyle{
+    .extendIntoClientArea = true,   // 把 DWM 边框扩进客户区（自绘标题栏的前提）
+    .customCaption        = true,   // 标题栏由框架画（命中测试走 platform 层）
+    .darkMode             = true,   // DWMWA_USE_IMMERSIVE_DARK_MODE
+    .captionColor         = ui::rgb(0x202020),
+    .borderColor          = ui::rgb(0x2A2A2A),
+};
+```
+
+规则：
+
+- **唯一入口**：所有 DWM 调用收在 `platform/dwm.hpp`，只有 `App` 调它；
+  `demo.cpp` / `gallery.cpp` 里**不许**再出现 `DwmExtendFrameIntoClientArea` /
+  `DwmSetWindowAttribute`。
+- **可不可以**把控件放到非客户区是另一件事（见 `customCaption` 的扩展点）；
+  **想不想**用它由用户通过 `app.frame` 决定，默认关（系统标题栏 + 系统三键）。
+- 运行期改 `app.frame` 也要生效：DWM 调用在窗口线程执行（帧边界提交，R27），
+  属性写本身仍是原子/无锁。
+- 命中测试（`HTCLOSE`/`HTMAXBUTTON`/`HTLEFT`…）由 `platform` 层根据
+  `app.frame.customCaption` 统一返回，不许每个 app 各写一份 `WM_NCHITTEST`。
+- `demo` 是 `customCaption = true` 的第一个使用方；`gallery` 用默认（系统边框）。
+  两者都必须经 `ui::App` 建窗，这是 v2 第 3 步的验收项。
+
 ### 属性 vs 方法（硬边界）
 
 - **状态 = 属性成员**：`widget.text`、`widget.accentColor`、`app.title`。

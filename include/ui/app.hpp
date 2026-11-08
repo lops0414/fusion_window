@@ -437,6 +437,10 @@ namespace ui {
 		aver::verify(SUCCEEDED(d2dHr) && d2dFactory,
 			"App 构造失败：D2D 工厂创建失败，Spinner 等需要几何的控件无法绘制");
 		widgetContext_.d2dFactory = d2dFactory;
+		// 窗口的设备上下文必须用**同一个**工厂实例建，控件建的几何/位图才能画上去。
+		// 两套工厂并用时，Spinner 的 PathGeometry 会让整帧 EndDraw 返回
+		// D2DERR_WRONG_FACTORY，其后绘制的静态段被整段丢弃（见 docs/RENDER_CACHE.md 第十一节）。
+		hooks_.d2dFactory = d2dFactory;
 		widgetContext_.theme = theme_;
 		// 属性写后叫醒渲染线程：facade 的 setter 已经只做一次赋值 + 一次 notify。
 		widgetContext_.requestRedraw = [] {

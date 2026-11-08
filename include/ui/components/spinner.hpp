@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Spinner：持续旋转的加载指示器（Radix 风格：淡轨道圆 + accent 弧）。
 //
@@ -6,6 +6,8 @@
 // 避免每帧 CreatePathGeometry 带来的分配与重建开销。
 
 #include "ui/components/tabs.hpp"
+
+#include "utils/aver.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -36,7 +38,7 @@ namespace fusion::ui {
 				context->DrawEllipse(D2D1::Ellipse(center, radius, radius),
 					PrepareSharedBrush(context, SharedBrushSlot::Primary, trackColor_, 0.35f), strokeWidth_);
 
-				if (!EnsureArc()) {
+				if (!EnsureArc(context)) {
 					return;
 				}
 				const double seconds = static_cast<double>(GetTickCount64()) * 0.001;
@@ -54,10 +56,19 @@ namespace fusion::ui {
 			}
 
 		private:
-			bool EnsureArc() {
+			bool EnsureArc(ID2D1DeviceContext* context) {
 				if (arc_) {
 					return true;
 				}
+				// 几何是工厂域对象：必须由**绘制上下文所属的同一个工厂实例**创建。
+				// 两套工厂并用时，DrawGeometry 会让这一帧 EndDraw 返回
+				// D2DERR_WRONG_FACTORY，之后录进命令列表的内容整段丢失（兄弟们跟着消失）。
+				ComPtr<ID2D1Factory> contextFactory;
+				if (context) {
+					context->GetFactory(&contextFactory);
+				}
+				aver::verify(d2dFactory_ && contextFactory.Get() == d2dFactory_.Get(),
+					"Spinner 的 PathGeometry 与绘制上下文必须来自同一个 ID2D1Factory 实例，否则整帧会 D2DERR_WRONG_FACTORY");
 				if (FAILED(d2dFactory_->CreatePathGeometry(&arc_)) || !arc_) {
 					return false;
 				}

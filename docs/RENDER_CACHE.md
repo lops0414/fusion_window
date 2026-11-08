@@ -334,3 +334,24 @@ context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_
 - 证据：include/ui/components/spinner.hpp、include/ui/components/text_input.hpp；smoke step5c_spinner_mid.png。
 - 待办：即使修好变换泄漏，把 Spinner 放在列表中间时后续兄弟仍然不可见（step5c_spinner_mid.png），
   说明静态段在动态控件之后的拆分/裁剪还有第二处问题，需在 5c 继续定位（不是 Column 布局问题）。
+
+## 十一、坑：两套 ID2D1Factory 并用，整帧 D2DERR_WRONG_FACTORY（第 5c 步）
+
+- 症状：Spinner 在列表中间时，**它之后的静态段整段不显示**（A/B/Spinner 在，C/D 消失）；
+  命令列表都在、都重放了、`DrawImage` 也调了，但段内容就是不上屏。Spinner 的弧也只有淡轨道、
+  accent 弧画不出来。把 Spinner 移到列表末尾则一切正常，把动态度量控件换成普通矩形也正常。
+- 定位（关键读数）：`EndDraw()` 每帧都返回 `0x88990012` = **D2DERR_WRONG_FACTORY**
+  （"一起使用的对象必须来自同一个工厂实例"）。D2D 在出错的那一帧把**其后的绘制命令整批丢弃**，
+  于是错误点之后的任务（含静态段）全部消失。只看 `rebuilds/segments/ids` 完全看不出来。
+- 根因：`platform/ui_window.hpp::CreateDeviceResources()` 用 `D2D1CreateFactory(SINGLE_THREADED)`
+  自建了一个工厂来建 `ID2D1Device`/`ID2D1DeviceContext`；而 `ui::App(AppOptions)` 为了先建 facade，
+  又调了一次 `D2D1CreateFactory(MULTI_THREADED)` 给控件用。`Spinner::arc_` 是**第二个工厂**建的
+  `ID2D1PathGeometry`，却画在**第一个工厂**的上下文上 → `DrawGeometry` 触发 D2DERR_WRONG_FACTORY。
+  画廊没这个 bug，因为 `GalleryScene` 直接用 `graphics.d2dFactory`（窗口那一份）。
+- 改法：**一个窗口只允许一个 D2D 工厂实例**。`UiWindowHooks::d2dFactory` 允许 App 注入自己的
+  控件工厂，`CreateDeviceResources()` 优先使用它；`App(AppOptions)` 把 `widgetContext_.d2dFactory`
+  传进去。`Spinner::EnsureArc()` 增加 `aver::verify`：几何工厂必须等于 `context->GetFactory()`。
+  不要用"把 Spinner 挪到末尾"或"每帧重录"绕开——那是掩盖。
+- 证据：`ui_seg_repro` 修前/修后截图 `artifacts/frames_ime/step5c_seg_before_now.png` /
+  `step5c_seg_after.png`；`EndDraw hr=0x88990012` 取自 FUSION_SEG_TRACE 探针；smoke part2
+  `step5c_smoke_p2_after.png`（Spinner 在中间，Switch/Table/Tabs/TextBlock/TextInput/Toggle 全在）。

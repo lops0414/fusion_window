@@ -3,6 +3,7 @@
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
 #include "ui/core/scene_graph.hpp"
+#include "utils/aver.hpp"
 #include "utils/console.hpp"
 
 #include <algorithm>
@@ -414,6 +415,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 	class RenderEngine {
 	public:
 		void Render(THost& host, ID2D1DeviceContext* context) {
+			segmentClipDepth_ = 0;
 			host.lastFrameCacheRebuildCount_ = 0;
 			host.lastFrameRenderedComponentCount_ = 0;
 			host.lastFrameSegmentRebuilds_ = 0;
@@ -749,6 +751,19 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return false;
 		}
 
+		// 段录制期间的裁剪配对计数：D2D 没有 GetAxisAlignedClip，只能自己记账。
+		// 录制一个段必须恰好推一次/弹一次；归零才说明没把裁剪泄漏给下一段。
+		void PushSegmentClip(ID2D1DeviceContext* context, const D2D1_RECT_F& rect) {
+			context->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+			++segmentClipDepth_;
+		}
+
+		void PopSegmentClip(ID2D1DeviceContext* context) {
+			aver::verify(segmentClipDepth_ > 0, "静态段录制：PopAxisAlignedClip 没有对应的 Push，裁剪栈已失衡");
+			context->PopAxisAlignedClip();
+			--segmentClipDepth_;
+		}
+
 		void RebuildStaticSegment(ID2D1DeviceContext* context, StaticSegment& segment, THost& host) {
 			if (!context) {
 				return;
@@ -774,7 +789,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			const bool clipPushed = uniformClip && segment.entries[0].clipOwner && segment.entries[0].clipOwner->Visible();
 			if (clipPushed) {
-				context->PushAxisAlignedClip(segment.entries[0].clipOwner->ContentClipBounds(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				PushSegmentClip(context, segment.entries[0].clipOwner->ContentClipBounds());
 			}
 			for (const auto& entry : segment.entries) {
 				// 整段重录时视区外的条目也会被重新录制（命令列表没法只录一半），
@@ -785,7 +800,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				}
 			}
 			if (clipPushed) {
-				context->PopAxisAlignedClip();
+				PopSegmentClip(context);
 			}
 			// 这一段已按当前内容录完，内容是新的；此时才允许清 cacheDirty_。
 			// 若在动态直画分支里提前清，下一次悬停结束复用旧段时
@@ -905,11 +920,15 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					archivedSegments_.begin() + static_cast<std::ptrdiff_t>(archivedSegments_.size() - kMaxArchivedSegments));
 			}
 			staticSegments_ = std::move(updatedSegments);
+			aver::verify(segmentClipDepth_ == 0,
+				"静态段更新结束：仍有未弹出的 AxisAlignedClip，裁剪会泄漏到后续段/动态控件");
 		}
 
 		std::vector<StaticSegment> archivedSegments_;
 
 		std::vector<StaticSegment> staticSegments_;
+		// 段录制期间的 Push/Pop 配对计数（D2D 没有 GetAxisAlignedClip，只能自己记账）。
+		int segmentClipDepth_ = 0;
 		std::unordered_map<UIComponent*, CardSurface*> componentClipOwners_;
 		size_t cacheGeneration_ = 1;
 	};

@@ -164,6 +164,13 @@ namespace fusion::platform {
 		// 渲染线程：此刻是否还需要下一帧（自检、定时驱动这类非动画需求）。
 		// 没有它，空闲时循环会等 INFINITE，onFrame 就再也不会被调用。
 		std::function<bool()> wantsFrame;
+		// 渲染线程：D2D 工厂实例。为空时窗口层自建一个（gallery/demo 的现状）。
+		// App 把自己的控件工厂注入进来，保证「控件建的资源」与「设备上下文」同源：
+		// Direct2D 规定一起使用的对象必须来自同一个工厂实例，两套工厂并用时，
+		// 控件用工厂 B 建的 PathGeometry 在工厂 A 的设备上下文上 DrawGeometry 会让
+		// 整帧 EndDraw 返回 D2DERR_WRONG_FACTORY(0x88990012)，其后录进命令列表的
+		// 绘制命令全部被丢弃（表现为动态控件之后的静态兄弟整段消失）。
+		Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
 	};
 
 	// 窗口过程 / 其它线程向渲染线程投递命令的入口（内部就是队列 + Notify）。
@@ -358,7 +365,12 @@ namespace fusion::platform {
 			if (FAILED(state.d3dDevice.As(&dxgiDevice))) {
 				return false;
 			}
-			if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1),
+			if (state.hooks.d2dFactory) {
+				// App 注入的工厂：必须与控件创建几何时用的那一份是同一个实例，
+				// 否则 DrawGeometry 会以 D2DERR_WRONG_FACTORY 结束整帧（见 hooks 注释）。
+				state.d2dFactory = state.hooks.d2dFactory;
+			}
+			else if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1),
 				reinterpret_cast<void**>(state.d2dFactory.GetAddressOf())))) {
 				return false;
 			}

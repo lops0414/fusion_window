@@ -927,3 +927,22 @@ state.wake.HybridWait(signal, spinUs, waitMs);
   `textStyle`（Center/Bottom/Top），不要只改 format。
 - **证据**：demo caption 标题改 TextBlock 后，文字 bbox `(479,17)-(862,39)`、n=1905
   与 v1 完全相同；band 逐像素 0（仅 y=0..1 外壳 AA）。
+
+
+## 同一二进制两次抓图差几千像素：ScrollArea 650ms 滚动条 reveal 窗口
+
+- **症状**：同一个 `ui_gallery.exe`、同一页、两次独立进程抓图，p1/p5/p8/p10 的像素差
+  2385–10311：居中文字整体横移约 7px，右侧滚动条列也跟着变。跨进程逐页 diff 因此不可判读
+  （一度把"0 差异"当成迁移验收结论，其实是抓图噪声）。
+- **根因**：`detail::ScrollArea` 的滚动条显隐有 650ms 的 reveal 窗口
+  （`TouchScrollReveal()` 把 `scrollRevealUntil_` 设为 now+650ms）。窗口期内
+  `ShouldReserveVerticalScrollBar()` 为真（`scrollBar_.Visible() || ScrollBarOpacity() > 0.01`），
+  内容宽度少一条 `kScrollbarGutter`（~14px）→ 所有居中文字横移 ~7px。抓图脚本原来在切页后
+  700ms 抓，正好卡在窗口边缘；两次运行的 reveal 进度不同，于是同二进制也不同。
+- **改法**：抓图脚本切页后 **settle 2s**（> 650ms reveal + 120ms 淡出），并在
+  `FUSION_CAPTURE_FREEZE=1` 下关自检 / 关诊断浮层 / `wantsFrame=false`、光标停在屏幕角；
+  **产品行为（滚动条动画）一行没改**。抓图统一用
+  `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT=2)`，避免抓到另一路 agent 的窗口。
+- **证据**：改后 p1/p5/p8/p10 同一二进制两次抓图 diff = **0**；全 17 页里 12 页完全 0，
+  其余 5 页只在 Spinner / 动态进度条的 bbox 内不同（按 R33 附则一列掩码）。
+  见 `artifacts/m2/REPORT.md` 与 `artifacts/m2/6a2_repdiff_p*.png`。

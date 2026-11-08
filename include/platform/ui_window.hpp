@@ -178,6 +178,15 @@ namespace fusion::platform {
 		// 渲染线程：此刻是否还需要下一帧（自检、定时驱动这类非动画需求）。
 		// 没有它，空闲时循环会等 INFINITE，onFrame 就再也不会被调用。
 		std::function<bool()> wantsFrame;
+		// 渲染线程：预热钩子。场景不再是宿主子类时（App 拥有 UiHost、场景只是
+		// host 的使用者），宿主虚函数路径没法被重写，改由这三个钩子驱动预热：
+		//   warmupPending() 还有没有预热单元；warmupPass() 切到下一个单元并标脏
+		//   （返回 false = 结束）；warmupFinish() 收尾（回到第一页）。
+		// 只要设了 warmupPending 就走钩子；UiHost 的 WarmupPending/
+		// PrepareWarmupPass/FinishWarmup 虚函数路径原样保留给旧宿主（demo）。
+		std::function<bool()> warmupPending;
+		std::function<bool()> warmupPass;
+		std::function<void()> warmupFinish;
 		// 渲染线程：D2D 工厂实例。为空时窗口层自建一个（gallery/demo 的现状）。
 		// App 把自己的控件工厂注入进来，保证「控件建的资源」与「设备上下文」同源：
 		// Direct2D 规定一起使用的对象必须来自同一个工厂实例，两套工厂并用时，
@@ -795,16 +804,29 @@ namespace fusion::platform {
 			}
 
 			// 预热：把还没画过、因而还没有命令列表缓存的界面提前录一遍。只录制不 Present。
-			if (state.host->WarmupPending()) {
+			// 优先用 hooks 里的预热钩子（场景不是宿主子类的新 API）；没设时回落到
+			// UiHost 的虚函数路径（旧宿主，demo/gallery 迁移期）。两条路径互斥。
+			const bool warmupPending = state.hooks.warmupPending
+				? state.hooks.warmupPending()
+				: state.host->WarmupPending();
+			if (warmupPending) {
 				for (int pass = 0; pass < 128; ++pass) {
-					if (!state.host->PrepareWarmupPass()) {
+					const bool more = state.hooks.warmupPass
+						? state.hooks.warmupPass()
+						: state.host->PrepareWarmupPass();
+					if (!more) {
 						break;
 					}
 					for (auto& layer : state.layers) {
 						(void)DrawLayer(state, layer);
 					}
 				}
-				state.host->FinishWarmup();
+				if (state.hooks.warmupFinish) {
+					state.hooks.warmupFinish();
+				}
+				else {
+					state.host->FinishWarmup();
+				}
 			}
 
 			const auto drawStartedAt = std::chrono::steady_clock::now();

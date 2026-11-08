@@ -7,6 +7,11 @@
 //   gallery/gallery_scene.hpp 场景（本文件）
 //   platform/ui_window.hpp    可复用的窗口层
 //   ui/native_ui.hpp          组件库聚合头
+//
+// M2-a：场景不再自己当宿主。窗口由 ui::App 创建、UiHost 由 App 拥有，
+// 本类只是"往宿主里摆场景"的普通对象：GalleryScene(UiHost&)。
+// 宿主虚函数（WarmupPending 等）不再被重写，预热改由
+// platform::UiWindowHooks 的 warmup* 钩子驱动（接线见 src/gallery.cpp）。
 
 #include <functional>
 #include <memory>
@@ -27,25 +32,31 @@ namespace gallery {
 	using fusion::ui::UIComponent;
 	using fusion::ui::SceneGraph;
 	using fusion::ui::UiHost;
-	using fusion::ui::GraphicsContext;
-	using fusion::ui::HostCallbacks;
 
-	class GalleryHost final : public fusion::ui::UiHost {
+	class GalleryScene {
 	public:
-		GalleryHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks)
-			: UiHost(graphics, std::move(callbacks)),
-			  dwriteFactory_(graphics.dwriteFactory),
-			  d2dFactory_(graphics.d2dFactory) {
+		// 宿主由 App 拥有；工厂从宿主同一份 GraphicsContext 来（D2D 对象必须
+		// 与设备上下文同源，否则 EndDraw 会返回 D2DERR_WRONG_FACTORY）。
+		GalleryScene(fusion::ui::UiHost& host, ComPtr<ID2D1Factory1> d2dFactory, ComPtr<IDWriteFactory> dwriteFactory)
+			: host_(host),
+			  dwriteFactory_(std::move(dwriteFactory)),
+			  d2dFactory_(std::move(d2dFactory)) {
 			CreateFormats();
-			// InitializeScene() = BuildScene() + RebuildSceneGraph()，后者会按 components_ 重建场景图，
-			// 把 BuildScene 期间设置的 lane 冲掉，所以场景放到它之后搭。
-			InitializeScene();
 			BuildGallery();
 		}
 
-		// 先把页内控件还回场景再析构：ProgressBar/Spinner 这类组件持有指向基类对象的指针。
-		~GalleryHost() override {
+		// 先把页内控件还回场景再析构：ProgressBar/Spinner 这类组件持有指向
+		// 宿主对象（动画系统）的指针。调用点保证 host 还活着（onShutdown）。
+		~GalleryScene() {
 			ClearPage();
+		}
+
+		GalleryScene(const GalleryScene&) = delete;
+		GalleryScene& operator=(const GalleryScene&) = delete;
+
+		// 宿主读数（自检用）：RightCardScrollOffset / FocusOrder / LastFramePhases …
+		UiHost& Host() {
+			return host_;
 		}
 
 		int PageCount() const {
@@ -105,28 +116,29 @@ namespace gallery {
 			}
 			if (currentPage_ >= 0) {
 				for (const auto& id : pageIdsByPage_[static_cast<size_t>(currentPage_)]) {
-					SetSceneComponentVisible(id, false);
+					host_.SetSceneComponentVisible(id, false);
 				}
 			}
 			currentPage_ = index;
 			for (const auto& id : pageIdsByPage_[page]) {
-				SetSceneComponentVisible(id, true);
+				host_.SetSceneComponentVisible(id, true);
 			}
 			pageIds_ = pageIdsByPage_[page];
 			// 切页要重置滚动进度：每页内容高度不同，沿用上一页的偏移会让新页
 			// 整块滚出视区（用户视角就是"切过去什么都没有"）。
-			ResetRightCardScroll();
+			host_.ResetRightCardScroll();
 		}
 
 		// 预热：第一帧呈现之前，把每一页都真画一遍，让各页控件都留下命令列表缓存。
 		// 之后切页才是真的"只切显隐"——否则首次访问某页时那些控件还没画过，
 		// 只能各录一次（读数 8/15 就是这么来的）。
 		// 这些预热帧只录制、不呈现，用户看不到闪烁。
-		bool WarmupPending() const override {
+		// 由 platform::UiWindowHooks::warmupPending/Pass/Finish 调用（公有）。
+		bool WarmupPending() const {
 			return !warmupFinished_;
 		}
 
-		bool PrepareWarmupPass() override {
+		bool PrepareWarmupPass() {
 			if (warmupPage_ >= PageCount()) {
 				return false;
 			}
@@ -135,14 +147,10 @@ namespace gallery {
 			return true;
 		}
 
-		void FinishWarmup() override {
+		void FinishWarmup() {
 			ShowPage(0);
 			warmupPage_ = PageCount();
 			warmupFinished_ = true;
-		}
-
-	protected:
-		void BuildScene() override {
 		}
 
 	private:
@@ -152,7 +160,7 @@ namespace gallery {
 				dwriteFactory_, d2dFactory_, titleFormat_, bodyFormat_, captionFormat_, fieldFormat_,
 				surfaceColor_, surfaceAltColor_, outlineColor_, accentColor_, accentSoftColor_, textColor_, mutedTextColor_,
 				[this](std::wstring_view text) { Note(text); },
-				ProgressAnimation(),
+				host_.ProgressAnimation(),
 				[this](int index) {
 					if (pageRequest_) {
 						pageRequest_(index);
@@ -189,19 +197,22 @@ namespace gallery {
 			leftCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
 			leftCard->zIndex = 0;
 			gd::ScrollArea* leftRaw = leftCard.get();
-			AddSceneComponent("gallery.nav.card", std::move(leftCard), SceneGraph::Lane::Floating, false);
+			host_.AddSceneComponent("gallery.nav.card", std::move(leftCard), SceneGraph::Lane::Floating, false);
 
 			auto rightCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
 			rightCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
 			rightCard->zIndex = 0;
 			gd::ScrollArea* rightRaw = rightCard.get();
-			AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
+			host_.AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
 
-			SetCardSurfaces(leftRaw, rightRaw);
+			host_.SetCardSurfaces(leftRaw, rightRaw);
+			// App 的内置 ShadowHost 默认是单栏内容模式（隐藏左卡）。画廊要的是
+			// "左栏定宽 300 + 右栏铺满"的双栏，先把单栏模式关掉，否则左栏整块消失。
+			host_.SetContentLayout(false, 0.0f);
 			// 侧栏定宽 300，内容卡铺满右侧（不要留黑边）。
-			SetCardLayout(300.0f);
-			SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
-			SetCacheDiagnostics(true);
+			host_.SetCardLayout(300.0f);
+			host_.SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
+			host_.SetCacheDiagnostics(true);
 
 			// ---- 左栏：全部用真实控件拼出来 ----
 			AddNav(L"brand", std::make_unique<gd::TextBlock>(L"控件画廊", dwriteFactory_, titleFormat_, textColor_), 36.0f, false);
@@ -242,7 +253,7 @@ namespace gallery {
 			// 所有已构建页面的控件都要还回场景再析构（退出时一次性清空）。
 			for (auto& ids : pageIdsByPage_) {
 				for (const auto& id : ids) {
-					RemoveSceneComponentById(id);
+					host_.RemoveSceneComponentById(id);
 				}
 				ids.clear();
 			}
@@ -256,7 +267,7 @@ namespace gallery {
 			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, height);
 			component->zIndex = 1;
 			std::string key = "gallery.nav." + ToAscii(id);
-			AddSceneComponent(key, std::move(component), SceneGraph::Lane::LeftCard, focusable);
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::LeftCard, focusable);
 		}
 
 		void AddPage(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
@@ -268,7 +279,7 @@ namespace gallery {
 			component->SetOwnerHidden(true);
 			UIComponent* raw = component.get();
 			std::string key = "gallery.page." + std::to_string(pageSeq_++) + "." + ToAscii(id);
-			AddSceneComponent(key, std::move(component), SceneGraph::Lane::RightCard, focusable);
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::RightCard, focusable);
 			if (buildingPage_ >= 0) {
 				const size_t page = static_cast<size_t>(buildingPage_);
 				pageIdsByPage_[page].push_back(key);
@@ -312,6 +323,7 @@ namespace gallery {
 			lastInteraction_.assign(text);
 		}
 
+		UiHost& host_;
 		std::vector<std::string> pageIds_;
 		// 每页的控件 id（构建一次，之后只切显隐）。pageIds_ 只放当前页的，供自检统计。
 		std::vector<std::vector<std::string>> pageIdsByPage_;

@@ -145,6 +145,16 @@ namespace {
 	};
 
 	SelftestState g_selftest;
+
+	// M2-a：场景不再自己当宿主。宿主由 ui::App 拥有（ShadowHost），
+	// 本进程在渲染线程的第一次 onFrame 里用 App 的 UiHost 建一次 GalleryScene。
+	// 自检/探针（UI 线程）只读 g_scene —— 与旧代码读 platform::detail::State().host
+	// 的时序完全一致（那也是个跨线程只读指针）。
+	std::unique_ptr<gallery::GalleryScene> g_sceneOwner;
+	gallery::GalleryScene* g_scene = nullptr;
+	// FUSION_GALLERY_PAGE=n：预热结束后停在第 n 页（截图/调试用）。
+	int g_startPage = -1;
+
 	constexpr UINT_PTR kSelftestTimer = 0x51;
 	// 来回滚，每种方向 4 次，覆盖"内容从顶到底"。
 	constexpr int kSelftestScrollSteps = 8;
@@ -241,7 +251,7 @@ namespace {
 		// 同理，真实点击也可能把 Tabs / ChipStrip / ToggleButton 拨到终态。
 		// 起始值不是 0 就先反向拨回去，等补间归零再开始取证。
 		int resetWait = 0;
-		gallery::GalleryHost* host = nullptr;
+		gallery::GalleryScene* host = nullptr;
 		AnimProbeBindings bindings;
 	};
 
@@ -319,8 +329,7 @@ namespace {
 		if (!g_geomProbe.enabled || g_geomProbe.stop) {
 			return;
 		}
-		auto* host = fusion::platform::detail::State().host.get();
-		auto* gallery = dynamic_cast<gallery::GalleryHost*>(host);
+		auto* gallery = g_scene;
 		if (!gallery || gallery->CurrentPage() != 6) {
 			return;
 		}
@@ -508,45 +517,45 @@ namespace {
 		return static_cast<int>(detail[code] - L'0');
 	}
 
-	bool BindProbeControl(gallery::GalleryHost& host, int index, AnimProbeBindings& bindings) {
+	bool BindProbeControl(gallery::GalleryScene& scene, int index, AnimProbeBindings& bindings) {
 		using namespace fusion::ui::detail;
 		switch (index) {
 		case kProbeTabs:
-			bindings.tabs = dynamic_cast<Tabs*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.tabs = dynamic_cast<Tabs*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.tabs != nullptr;
 		case kProbeCombo:
-			bindings.combo = dynamic_cast<ComboBox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.combo = dynamic_cast<ComboBox*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.combo != nullptr;
 		case kProbeToggle:
-			bindings.toggle = dynamic_cast<ToggleButton*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.toggle = dynamic_cast<ToggleButton*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.toggle != nullptr;
 		case kProbeChips:
-			bindings.chips = dynamic_cast<ChipStrip*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.chips = dynamic_cast<ChipStrip*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.chips != nullptr;
 		case kProbeTableIn:
 		case kProbeTableOut:
-			bindings.table = dynamic_cast<Table*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.table = dynamic_cast<Table*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.table != nullptr;
 		case kProbeCheckbox:
-			bindings.checkbox = dynamic_cast<Checkbox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.checkbox = dynamic_cast<Checkbox*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.checkbox != nullptr;
 		case kProbeRadio:
-			bindings.radio = dynamic_cast<RadioButton*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.radio = dynamic_cast<RadioButton*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			// 复位要把共享选中值拨回同页的 r0；只点 r1 不会让它回到 0。
-			bindings.radioReset = dynamic_cast<RadioButton*>(host.FindPageComponent(2, L"r0"));
+			bindings.radioReset = dynamic_cast<RadioButton*>(scene.FindPageComponent(2, L"r0"));
 			return bindings.radio != nullptr && bindings.radioReset != nullptr;
 		case kProbeNote:
-			bindings.note = dynamic_cast<ExpandableNote*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.note = dynamic_cast<ExpandableNote*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.note != nullptr;
 		case kProbeKnob:
-			bindings.knob = dynamic_cast<Knob*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.knob = dynamic_cast<Knob*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.knob != nullptr;
 		case kProbeSlider:
-			bindings.slider = dynamic_cast<Slider*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.slider = dynamic_cast<Slider*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.slider != nullptr;
 		case kProbeListHover:
 		case kProbeListSelect:
-			bindings.list = dynamic_cast<ListBox*>(host.FindPageComponent(kProbePages[index], kProbeIds[index]));
+			bindings.list = dynamic_cast<ListBox*>(scene.FindPageComponent(kProbePages[index], kProbeIds[index]));
 			return bindings.list != nullptr;
 		default:
 			return false;
@@ -731,11 +740,11 @@ namespace {
 	}
 
 	// 渲染线程：绘制前推进探针状态机（切页 -> 等布局 -> 触发）。
-	void AnimProbeBeginFrame(fusion::ui::UiHost& host) {
+	void AnimProbeBeginFrame(fusion::ui::UiHost&) {
 		if (!AnimProbeActive()) {
 			return;
 		}
-		auto* gallery = dynamic_cast<gallery::GalleryHost*>(&host);
+		auto* gallery = g_scene;
 		if (!gallery) {
 			return;
 		}
@@ -819,7 +828,7 @@ namespace {
 		const int index = runtime.control;
 		const float value = ProbeValue(index, runtime.bindings);
 		const float target = kProbeTargets[index];
-		const std::wstring detail = runtime.host->FrameRebuildDetail();
+		const std::wstring detail = runtime.host->Host().FrameRebuildDetail();
 		const int reason = ProbeReasonFor(detail, ProbeDetailName(index));
 		AnimProbeWrite("probe: frame control={} page={} n={} value={:.4f} target={:.3f} reason={} detail={}\n",
 			kProbeNames[index], kProbePages[index], runtime.samples, value, target, reason, NarrowDetail(detail));
@@ -880,8 +889,23 @@ int main() {
 	config.resizable = true;
 
 	fusion::platform::UiWindowHooks hooks;
-	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::UiHost> {
-		return std::make_unique<gallery::GalleryHost>(std::move(graphics), std::move(callbacks));
+	// M2-a：不再设 hooks.buildHost —— 宿主由 ui::App 拥有，场景在首帧挂上去。
+	// 视口保持旧行为（整个客户区）：App 的内置场景默认把 hostViewport 反扩 26
+	// （给 App 自己的卡片壳留内缩），画廊自己管两张卡片，不需要那层偏移。
+	hooks.hostViewport = [] {
+		const auto& state = fusion::platform::detail::State();
+		if (state.hwnd == nullptr) {
+			return D2D1::RectF();
+		}
+		RECT client{};
+		GetClientRect(state.hwnd, &client);
+		const float scale = fusion::platform::detail::QueryDpiScale(state.hwnd);
+		const float width = static_cast<float>(client.right - client.left) / scale;
+		const float height = static_cast<float>(client.bottom - client.top) / scale;
+		if (width < 1.0f || height < 1.0f) {
+			return D2D1::RectF();
+		}
+		return D2D1::RectF(0.0f, 0.0f, width, height);
 	};
 	hooks.onCreated = [&log](HWND hwnd) {
 		aver::verify(hwnd != nullptr, "onCreated: hwnd 为空");
@@ -897,12 +921,31 @@ int main() {
 		}
 		log("gallery: window ready selftest={} client={}x{} dpi={} focus={}\n",
 			g_selftest.enabled, client.right, client.bottom, GetDpiForWindow(hwnd), GetFocus() == hwnd);
-		if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
-			gallery->SetPageRequestHandler([hwnd](int index) {
-				PostMessageW(hwnd, kWmGalleryPage, static_cast<WPARAM>(index), 0);
-			});
+		// 场景接线不在这里：宿主由渲染线程在 onCreated 返回**之后**才建，
+		// 此刻 State().host 必为空。切页请求、超预算回调、起始页都在首帧 onFrame 里接
+		// （以前这三段就挂在这里，等于死代码：导航点击一直走的是同步 ShowPage）。
+		if (g_selftest.enabled) {
+			SetTimer(hwnd, kSelftestTimer, 200, nullptr);
+		}
+	};
+	// 逐帧动画探针的三个钩子（见上面 FUSION_ANIM_PROBE 段落）。
+	// 关闭时每次调用只做一次 bool 判断就返回。
+	hooks.onFrame = [&log](fusion::ui::UiHost& host) {
+		if (g_scene == nullptr) {
+			// 首帧：App 拥有的 UiHost 已经建好，把画廊场景挂上去。
+			// 工厂取宿主同一份（D2D 对象必须与设备上下文同源，否则 EndDraw 会
+			// 返回 D2DERR_WRONG_FACTORY，之后录的命令列表整段失效）。
+			const auto& state = fusion::platform::detail::State();
+			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory);
+			g_scene = g_sceneOwner.get();
+			// 导航点击延迟到消息循环：切页会增删场景组件，不能在事件派发栈里做。
+			if (const HWND hwnd = state.hwnd) {
+				g_scene->SetPageRequestHandler([hwnd](int index) {
+					PostMessageW(hwnd, kWmGalleryPage, static_cast<WPARAM>(index), 0);
+				});
+			}
 			// 超预算的帧自己报现场：耗时、重录数、渲染数。没有它就只能瞎猜。
-			gallery->SetDrawBudgetViolationCallback([&log](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
+			g_scene->Host().SetDrawBudgetViolationCallback([&log](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
 				aver::verify(ms > 0.0 && ms < 10000.0, "draw-over-budget: cpuMs 不在合理区间");
 				aver::verify(segments >= 0 && rendered >= 0 && rebuilds >= 0, "draw-over-budget: 计数为负");
 				const auto& phases = fusion::platform::detail::State().host->LastFramePhases();
@@ -910,22 +953,11 @@ int main() {
 					fusion::platform::detail::State().host->LastOverBudgetFrameIndex(),
 					ms, rebuilds, rendered, segments, segmentMs, phases.animate, phases.layout, phases.engine, phases.diagnostics, phases.endDraw, ids);
 			});
+			// FUSION_GALLERY_PAGE=n：预热结束后停在第 n 页（截图/调试用）。
+			wchar_t pageText[16]{};
+			g_startPage = GetEnvironmentVariableW(L"FUSION_GALLERY_PAGE", pageText, 16) != 0 ? _wtoi(pageText) : -1;
+			log("gallery: scene ready pages={} startPage={}\n", g_scene->PageCount(), g_startPage);
 		}
-		// FUSION_GALLERY_PAGE=n：启动后直接停在第 n 页（截图/调试用）。
-		wchar_t pageText[16]{};
-		if (GetEnvironmentVariableW(L"FUSION_GALLERY_PAGE", pageText, 16) != 0) {
-			if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
-				gallery->ShowPage(_wtoi(pageText));
-				log("gallery: requested page={}\n", gallery->CurrentPage());
-			}
-		}
-		if (g_selftest.enabled) {
-			SetTimer(hwnd, kSelftestTimer, 200, nullptr);
-		}
-	};
-	// 逐帧动画探针的三个钩子（见上面 FUSION_ANIM_PROBE 段落）。
-	// 关闭时每次调用只做一次 bool 判断就返回。
-	hooks.onFrame = [](fusion::ui::UiHost& host) {
 		if (g_diagProbe.enabled) {
 			DiagProbeBeforeRender(host);
 		}
@@ -933,6 +965,31 @@ int main() {
 			return;
 		}
 		AnimProbeBeginFrame(host);
+	};
+	// M2-a：预热钩子。场景不是宿主子类了，UiHost 的 WarmupPending/PrepareWarmupPass/
+	// FinishWarmup 虚函数路径够不着，改由平台在首帧前调用这三个回调（旧虚函数路径保留）。
+	hooks.warmupPending = [] {
+		return g_scene != nullptr && g_scene->WarmupPending();
+	};
+	hooks.warmupPass = [] {
+		return g_scene != nullptr && g_scene->PrepareWarmupPass();
+	};
+	hooks.warmupFinish = [&log] {
+		if (g_scene == nullptr) {
+			return;
+		}
+		g_scene->FinishWarmup();
+		// 起始页在预热之后应用：预热本身会把 17 页依次画一遍、最后停在页 0。
+		if (g_startPage >= 0) {
+			g_scene->ShowPage(g_startPage);
+			log("gallery: requested page={}\n", g_scene->CurrentPage());
+			g_startPage = -1;
+		}
+	};
+	hooks.onShutdown = [] {
+		// 场景必须先于宿主销毁：宿主里的控件回调还指着 GalleryScene。
+		g_scene = nullptr;
+		g_sceneOwner.reset();
 	};
 	hooks.onAfterPresent = [] {
 		if (g_animProbe.enabled) {
@@ -952,17 +1009,17 @@ int main() {
 	};
 	hooks.onMessage = [&log](HWND hwnd, UINT msg, WPARAM wParam, LPARAM) -> bool {
 		if (msg == kWmGalleryPage) {
-			if (auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get())) {
+			if (g_scene != nullptr) {
 				// 切页只改场景可见集合；唤醒渲染线程由宿主内部的
 				// SetSceneComponentVisible -> RequestFrame 统一负责。
-				gallery->ShowPage(static_cast<int>(wParam));
+				g_scene->ShowPage(static_cast<int>(wParam));
 			}
 			return true;
 		}
 		if (!g_selftest.enabled || msg != WM_TIMER || wParam != kSelftestTimer) {
 			return false;
 		}
-		auto* gallery = dynamic_cast<gallery::GalleryHost*>(fusion::platform::detail::State().host.get());
+		auto* gallery = g_scene;
 		if (!gallery) {
 			return true;
 		}
@@ -985,7 +1042,7 @@ int main() {
 				// 最后一页内容往往还没超出视口（没得滚），先切回内容最长的那页。
 				g_selftest.scrollStarted = true;
 				gallery->ShowPage(0);
-				g_selftest.scrollBefore = gallery->RightCardScrollOffset();
+				g_selftest.scrollBefore = gallery->Host().RightCardScrollOffset();
 				++g_selftest.scrollStep;
 				return true;
 			}			RECT client{};
@@ -998,7 +1055,7 @@ int main() {
 			SetCursorPos(wheelPoint.x, wheelPoint.y);
 			mouse_event(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(delta), 0);
 			// 记峰值：来回滚的终点可能又回到 0，只看首尾会误判成"没滚"。
-			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->RightCardScrollOffset());
+			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->Host().RightCardScrollOffset());
 			++g_selftest.scrollStep;
 			return true;
 		}
@@ -1008,9 +1065,9 @@ int main() {
 			// 往往比视区矮，偏移量还留在高处，整页就被滚出可见区——用户看到
 			// 的是"切过去一片空白"。这里在滚完一轮之后专门验一次。
 			g_selftest.scrollResetChecked = true;
-			const float beforeSwitch = gallery->RightCardScrollOffset();
+			const float beforeSwitch = gallery->Host().RightCardScrollOffset();
 			gallery->ShowPage(1);
-			const float afterSwitch = gallery->RightCardScrollOffset();
+			const float afterSwitch = gallery->Host().RightCardScrollOffset();
 			log("gallery: page-switch scroll reset before={:.1f} after={:.1f}\n", beforeSwitch, afterSwitch);
 			if (beforeSwitch > 1.0f && afterSwitch > 0.5f) {
 				++g_selftest.failures;
@@ -1039,9 +1096,9 @@ int main() {
 			}
 			// 每帧绘制耗时（BeginDraw..EndDraw）必须守在预算内，超一帧就算失败。
 			// 首帧是进程里第一次执行 D2D 绘制（建管线），单独报，不计入预算。
-			const double peakMs = gallery->MaxFrameDrawMs();
-			const size_t overBudget = gallery->OverBudgetFrameCount();
-			const float scrollAfter = gallery->RightCardScrollOffset();
+			const double peakMs = gallery->Host().MaxFrameDrawMs();
+			const size_t overBudget = gallery->Host().OverBudgetFrameCount();
+			const float scrollAfter = gallery->Host().RightCardScrollOffset();
 			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, scrollAfter);
 			log("gallery: scroll sweep steps={} offset={:.1f}->{:.1f} max={:.1f}\n",
 				g_selftest.scrollStep, g_selftest.scrollBefore, scrollAfter, g_selftest.scrollMax);
@@ -1051,12 +1108,12 @@ int main() {
 				log("gallery: selftest FAIL reason=scroll-not-swept\n");
 			}
 			log("gallery: draw firstMs={:.2f} peakMs={:.2f} wallPeakMs={:.2f} budgetMs={:.2f} over={}\n",
-				gallery->FirstFrameCpuMs(), peakMs, gallery->MaxFrameWallMs(), fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
+				gallery->Host().FirstFrameCpuMs(), peakMs, gallery->Host().MaxFrameWallMs(), fusion::ui::UiHost::kFrameDrawBudgetMs, overBudget);
 
 		// 一帧的阶段拆分（最后一帧）：确认 phases.endDraw 真的有数。以前第三参没传,
 		// 这个字段恒为 0，看超预算现场时会误判成 "EndDraw 不花时间"。
 		{
-			const auto& lastPhases = gallery->LastFramePhases();
+			const auto& lastPhases = gallery->Host().LastFramePhases();
 			log("gallery: phases anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f} endDraw={:.2f}\n",
 				lastPhases.animate, lastPhases.layout, lastPhases.engine, lastPhases.diagnostics, lastPhases.endDraw);
 		}
@@ -1081,7 +1138,7 @@ int main() {
 		if (g_selftest.phase == 1) {
 			// 第二拍：契约自检（只读）——逐个可聚焦控件"点它的中心"，确认命中与可聚焦成立。
 			g_selftest.phase = 2;
-			const auto focusChecks = gallery->RunFocusContractCheck();
+			const auto focusChecks = gallery->Host().RunFocusContractCheck();
 			int focusFails = 0;
 			for (const auto& check : focusChecks) {
 				if (!(check.hit && check.focused)) {
@@ -1091,7 +1148,7 @@ int main() {
 			// 再派发一次真实点击：命中索引正确不等于焦点链路正确，中间还隔着
 			// 卡片滚动接管、modal 解析、IME 绑定，只有真的点一次才知道。
 			g_selftest.clickComponent = nullptr;
-			for (auto* candidate : gallery->FocusOrder()) {
+			for (auto* candidate : gallery->Host().FocusOrder()) {
 				if (candidate && candidate->Visible() && dynamic_cast<fusion::ui::detail::TextInput*>(candidate)) {
 					g_selftest.clickComponent = candidate;
 					break;
@@ -1121,10 +1178,10 @@ int main() {
 		}
 		// 第三拍：断言真实点击后的焦点归属。
 		g_selftest.phase = 0;
-		const bool clickOk = !g_selftest.pendingClickSent || gallery->FocusedComponent() == g_selftest.clickComponent;
+		const bool clickOk = !g_selftest.pendingClickSent || gallery->Host().FocusedComponent() == g_selftest.clickComponent;
 		// 插入符矩形：GetTextExt 只能在 TSF 文档锁内调用（外部直接调会拿到 TS_E_NOLOCK），
 		// 所以这里断言的是"宿主手里握着一份合法的插入符矩形"——那正是 GetTextExt 的数据源。
-		const auto hostCaret = gallery->ImeCaret();
+		const auto hostCaret = gallery->Host().ImeCaret();
 		const bool caretRectOk = hostCaret.valid && hostCaret.screenX > 0 && hostCaret.lineHeight > 0;
 		if (!caretRectOk) {
 			log("gallery: note: caret-rect not published (click may not have landed)\n");
@@ -1161,17 +1218,17 @@ int main() {
 			}
 			return predicate();
 		};
-		auto* focusBeforeKey = gallery->FocusedComponent();
+		auto* focusBeforeKey = gallery->Host().FocusedComponent();
 		// WM_KEYDOWN 的 lParam 有结构：低 16 位重复次数=1，16-23 位扫描码。
 		// 传 0 等于"重复 0 次、扫描码 0"，平台翻译时会被丢弃。
 		const LPARAM keyLParam = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_TAB, MAPVK_VK_TO_VSC)) << 16);
 		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, keyLParam);
 		SendMessageW(hwnd, WM_KEYUP, VK_TAB, keyLParam | 0xC0000000);
-		const bool tabHit = waitFor([&] { return gallery->FocusedComponent() != focusBeforeKey; }, 300);
+		const bool tabHit = waitFor([&] { return gallery->Host().FocusedComponent() != focusBeforeKey; }, 300);
 
 		bool caretChecked = false;
 		bool caretHit = true;
-		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->FocusedComponent())) {
+		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->Host().FocusedComponent())) {
 			const size_t caretBefore = textInput->TextCaret();
 			for (const wchar_t ch : std::wstring_view{ L"abc" }) {
 				SendMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
@@ -1194,7 +1251,7 @@ int main() {
 		// caret 亮着不动，只有移动鼠标（产生脏区）才跟着翻一下。
 		if (!g_selftest.blinkChecked) {
 			fusion::ui::detail::TextInput* blinkInput = nullptr;
-			for (auto* candidate : gallery->FocusOrder()) {
+			for (auto* candidate : gallery->Host().FocusOrder()) {
 				if (!candidate || !candidate->Visible()) {
 					continue;
 				}
@@ -1205,16 +1262,16 @@ int main() {
 			}
 			if (blinkInput) {
 				g_selftest.blinkChecked = true;
-				gallery->FocusComponentForTest(blinkInput);
-				waitFor([&] { return gallery->FocusedComponent() == blinkInput; }, 200);
-				const size_t framesBefore = gallery->RenderedFrameCount();
+				gallery->Host().FocusComponentForTest(blinkInput);
+				waitFor([&] { return gallery->Host().FocusedComponent() == blinkInput; }, 200);
+				const size_t framesBefore = gallery->Host().RenderedFrameCount();
 				const unsigned togglesBefore = blinkInput->CaretBlinkToggleCountForTest();
 				// UI 线程睡 2s：渲染线程是独立线程，睡眠不影响它出帧。这里刻意
 				// 不伪造输入——伪造输入会产生脏区，正好把"靠输入喂帧"的 bug 掩盖掉。
 				// 阈值留足余量：待机 2s 只出 18 帧左右（~9 帧/秒），修好之后 ~30 帧/秒；
 				// 带电池/降频时会掉一半。真正的判据是 caret 翻转次数，帧数只是旁证。
 				Sleep(2000);
-				const size_t frames = gallery->RenderedFrameCount() - framesBefore;
+				const size_t frames = gallery->Host().RenderedFrameCount() - framesBefore;
 				const unsigned toggles = blinkInput->CaretBlinkToggleCountForTest() - togglesBefore;
 				// 现在的实现是"睡到下一次翻转"，帧数不再是判据（只在淡入淡出那 120ms
 				// 里有帧）。判据是翻转次数；帧数只要求"确实画过"，并把数值打出来，
@@ -1224,12 +1281,12 @@ int main() {
 				log("gallery: caret blink frames={} toggles={} framesOk={} togglesOk={} (2s idle)\n",
 					frames, toggles, framesOk, togglesOk);
 				// 调度表：聚焦时应当恰好 1 条；失焦后必须回到 0（不残留、不悬垂）。
-				const size_t scheduled = gallery->ScheduledFrameCountForTest();
-				gallery->FocusComponentForTest(nullptr);
+				const size_t scheduled = gallery->Host().ScheduledFrameCountForTest();
+				gallery->Host().FocusComponentForTest(nullptr);
 				const bool scheduledCleared = waitFor([&] {
-					return gallery->ScheduledFrameCountForTest() == 0;
+					return gallery->Host().ScheduledFrameCountForTest() == 0;
 				}, 200);
-				const size_t afterBlur = gallery->ScheduledFrameCountForTest();
+				const size_t afterBlur = gallery->Host().ScheduledFrameCountForTest();
 				const bool scheduleOk = scheduled == 1 && scheduledCleared;
 				log("gallery: caret blink schedule focused={} afterBlur={} ok={}\n",
 					scheduled, afterBlur, scheduleOk);
@@ -1239,8 +1296,8 @@ int main() {
 						scheduled, afterBlur);
 				}
 				// 复原焦点：后面的按键相位依赖"有输入框可聚焦"的初始状态。
-				gallery->FocusComponentForTest(blinkInput);
-				(void)waitFor([&] { return gallery->ScheduledFrameCountForTest() == 1; }, 200);
+				gallery->Host().FocusComponentForTest(blinkInput);
+				(void)waitFor([&] { return gallery->Host().ScheduledFrameCountForTest() == 1; }, 200);
 				// 滚动视区不得搬光标（对齐 VS Code：无选区时滚轮只挪视图）。
 				// 回归现场：OnMouseWheel 曾按锚点位移把 caret 平移同样的字符数，用的是
 				// 「字符/像素」估算，实测滚两格就把 caret 顶到视口上沿并钉住；更糟的是
@@ -1248,7 +1305,7 @@ int main() {
 				// 叠在第一行文字上——用户看到的就是「滚视区时 caret 跟着动」。
 				if (!g_selftest.wheelCaretChecked) {
 						fusion::ui::detail::TextInput* multiInput = nullptr;
-						for (auto* candidate : gallery->FocusOrder()) {
+						for (auto* candidate : gallery->Host().FocusOrder()) {
 								if (!candidate || !candidate->Visible()) {
 										continue;
 								}
@@ -1261,8 +1318,8 @@ int main() {
 						}
 						if (multiInput) {
 								g_selftest.wheelCaretChecked = true;
-								gallery->FocusComponentForTest(multiInput);
-								(void)waitFor([&] { return gallery->FocusedComponent() == multiInput; }, 200);
+								gallery->Host().FocusComponentForTest(multiInput);
+								(void)waitFor([&] { return gallery->Host().FocusedComponent() == multiInput; }, 200);
 								// 造一段肯定超出一屏的文本，光标落到末尾。
 								std::wstring body;
 								for (int line = 0; line < 60; ++line) {
@@ -1352,14 +1409,14 @@ int main() {
 					const auto started = std::chrono::steady_clock::now();
 					volatile bool sink = false;
 					for (int i = 0; i < kOps; ++i) {
-						sink = gallery->NeedsContinuousRedraw() || sink;
+						sink = gallery->Host().NeedsContinuousRedraw() || sink;
 					}
 					(void)sink;
 					const auto elapsed = std::chrono::steady_clock::now() - started;
 					const double nsPerCall = static_cast<double>(
 						std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()) / kOps;
 					log("gallery: frame-tick scan components={} nsPerCall={:.1f} ops={}\n",
-						gallery->ComponentCountForTest(), nsPerCall, kOps);
+						gallery->Host().ComponentCountForTest(), nsPerCall, kOps);
 				}
 				if (!framesOk || !togglesOk) {
 					++g_selftest.failures;

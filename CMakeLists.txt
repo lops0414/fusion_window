@@ -76,6 +76,11 @@ target_link_options(ui_widgets_smoke PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCR
 # 24 个 facade 全在一个 TU（组件构造函数/模板实例），Debug 节数超限，与 ui_gallery 同理。
 target_compile_options(ui_widgets_smoke PRIVATE "/bigobj")
 
+# ==================== 第 5c 步静态段最小复现（A/B/Spinner/C/D） ====================
+add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_seg_repro PRIVATE fusion_ui)
+target_link_options(ui_seg_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

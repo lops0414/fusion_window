@@ -604,6 +604,12 @@ TsfReplaceRange(合成分支)/TsfCompositionEnded` 都通过借用指针读写�
 实测输入延迟 p50 13.1ms → 13.4ms（探测粒度内无变化，说明延迟由一帧派发主导，不是拷贝）；
 压测/自检全绿，且每键额外拷贝从 2×O(N) 降为 **0**。
 
+**5d-1 补记（变更回调的 R23 修正）**：`NotifyChanged` 不再复制全文，只发布
+`TextChange{start, removedLength, insertedLength, inserted≤64}`（`EditScope` 解锁后派发）。
+实测 `PostMessage(WM_CHAR) → 回调落地`：10 次采样 **0.7 / 0.8 / 1.8 / 2.0 / 2.0 / 3.4 /
+4.6 / 6.7 / 6.9 / 10.5 ms**，p50 ≈ **3.4ms**、max ≈ **10.5ms**；探测点在回调内打 QPC，
+排除了旧方法 dump 轮询的粒度误差，与 13.1/13.4ms 基线相比没有退化。压测 12 相位全绿。
+
 **至此三步走全部完成（含零拷贝回退）**：文档与选区快照归 store、撤销栈归 store、合成合并状态归 store；
 `TextInput` 只保留显示副本、命中测试与版面缓存。
 

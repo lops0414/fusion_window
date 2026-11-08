@@ -50,6 +50,9 @@
 
 namespace ui {
 
+	// 一次文本变更的有界描述（component 层定义；回调里不携带全文，R23）。
+	using fusion::ui::TextChange;
+
 	namespace detail {
 
 		// App 在构造时创建 DirectWrite 工厂，之后每个 facade 用它建文本格式。
@@ -455,7 +458,7 @@ namespace ui {
 				  context.theme.mutedTextColor,
 				  context.theme.accentColor,
 				  options_.multiline,
-				  [this](std::wstring_view value) { onTextChanged_.Emit(value); })),
+				  [this](const fusion::ui::TextChange& change) { onTextChanged_.Emit(change); })),
 			  text([this]() {
 					   const auto* widget = Raw();
 					   if (!widget) {
@@ -484,8 +487,10 @@ namespace ui {
 			return std::move(widget_);
 		}
 
-		// 订阅文本变化（触发线程：TSF 线程；回调在 textMutex_ 之外执行，可以安全读 text 属性）。
-		Connection OnTextChanged(std::function<void(std::wstring_view)> callback) {
+		// 订阅文本变化（触发线程：TSF 线程；回调在 textMutex_ 之外执行）。
+		// 回调参数是**有界**的 TextChange（start/removedLength/insertedLength，插入 ≤64
+		// 字符才带回显）；需要全文请自己读 `input.text`（LockRead，一次性读取）。
+		Connection OnTextChanged(std::function<void(const TextChange&)> callback) {
 			return onTextChanged_.Connect(std::move(callback));
 		}
 
@@ -500,7 +505,7 @@ namespace ui {
 
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::TextInput> widget_;
-		Signal<std::wstring_view> onTextChanged_;
+		Signal<fusion::ui::TextChange> onTextChanged_;
 	};
 
 	// ------------------------------------------------------------------

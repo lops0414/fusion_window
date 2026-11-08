@@ -345,5 +345,6 @@ v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
 - 验收：`ui_app_scene`（App(config,hooks) + d2dFactory + TSF）聚焦 TextInput、
   输入中文、caret 可见、关窗 <2s；TSF 日志可见 `BindTextInput` 与 5 次
   `OnTextChange`；窗口日志只有 `app: internal scene host`，没有第二个宿主。
-- 顺带修掉 R27 点名的缺陷：`TextInput::NotifyChanged` 改为 `EditScope` 解锁后派发
-  （快照只在真有订阅者时复制），回调里可以安全读 `text`。
+- 顺带修掉 R27 点名的缺陷：`TextInput::NotifyChanged` 改为 `EditScope` 解锁后派发。
+  回调参数是**有界**的 `TextChange{start, removedLength, insertedLength, inserted≤64}`
+  （R23：不复制全文；需要全文由订阅者 `LockRead()`）。

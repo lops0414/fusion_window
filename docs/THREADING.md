@@ -91,8 +91,9 @@
 - 默认在**触发线程**执行（TSF 通知→TSF 线程，外部线程改属性→外部线程）。
 - **不持锁**：任何锁/脏位闸门都要在调用户回调前放开。
   `TextInput::NotifyChanged` 已在 5d 修掉：编辑在 `EditScope` 内完成，作用域结束先解锁、
-  再把变更快照派发出去；回调里可以 `LockRead()` / 读 `text` 属性，不会自锁。
-  （快照只在"真有订阅者"时复制一次；没有订阅者时零拷贝。）
+  再把**有界变更** `TextChange{start, removedLength, insertedLength, inserted≤64}` 派发出去；
+  回调里可以 `LockRead()` / 读 `text` 属性，不会自锁。**不复制全文**（R23）：需要全文的
+  订阅者自己 `LockRead()`。
 - 跨线程派发是**显式**的：`ui::Post<Event>(widget, args...)`（默认投到帧线程）。
 - 回调里允许做重活（因为不持锁），代价由用户承担，不许反过来要求框架把回调搬走。
 

@@ -14,6 +14,21 @@
 #include <sstream>
 
 namespace fusion::ui {
+
+	// 一次文本变更的**有界**描述（R23：绝不携带全文）。
+	//   · start/removedLength/insertedLength：本次变更的区间（O(1)）；
+	//   · inserted：仅当本次插入量 <= kMaxInsertedEcho（默认 64 字符）时填，
+	//     超过就留空——粘贴 7000 行时也不会把整篇塞进通知里；
+	//   · 需要全文请在回调里 LockRead()（R23：读取只覆盖这次回调，读完即放）。
+	struct TextChange {
+		static constexpr size_t kMaxInsertedEcho = 64;
+		size_t start = 0;
+		size_t removedLength = 0;
+		size_t insertedLength = 0;
+		std::wstring inserted;
+		[[nodiscard]] bool HasInsertedText() const { return !inserted.empty(); }
+	};
+
 	namespace detail {
 
 		class TextInput final : public UIComponent {
@@ -555,7 +570,7 @@ namespace fusion::ui {
 				// 后开始合成的那一个会把前一个的下划线范围覆盖掉——多窗口串台就是这么来的。
 				TextInput other{ L"", L"", L"", dwriteFactory_, format_,
 					surfaceColor_, outlineColor_, textColor_, mutedColor_, selectionColor_,
-					false, nullptr };
+					false, std::function<void(const TextChange&)>{ nullptr } };
 				other.TsfCompositionStarted(0);
 				other.TsfReplaceRange(0, 0, L"ni");
 				const auto otherState = other.CompositionSnapshotForTest();
@@ -615,6 +630,8 @@ namespace fusion::ui {
 				}
 				text_.replace(static_cast<size_t>(s), static_cast<size_t>(e - s),
 					repl.data(), repl.size());
+				const size_t insertedLength = repl.size();
+				const size_t removedLength = static_cast<size_t>(e - s);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				const LONG newCaret = s + static_cast<LONG>(repl.size());
 				selectionAnchor_ = static_cast<size_t>(newCaret);
@@ -629,6 +646,8 @@ namespace fusion::ui {
 				MarkSelectionMetricsDirty();
 				MarkContentChanged();
 				ensureCaretVisible_ = true;
+				// TSF/IME 驱动的写入也要通知订阅者（有界区间；不回显超长粘贴）。
+				NotifyChanged(static_cast<size_t>(s), removedLength, insertedLength, repl);
 				return SharedTextStoreChange{ s, e, newCaret };
 			}
 
@@ -648,6 +667,7 @@ namespace fusion::ui {
 
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
 				EditScope lk(*this);
+				const size_t previousLength = text_.size();
 				text_.assign(text.begin(), text.end());
 				ClearHistory();
 				compState() = CompositionUndoState{};
@@ -663,6 +683,8 @@ namespace fusion::ui {
 				MarkSelectionMetricsDirty();
 				MarkContentChanged();
 				ResetCaretBlink();
+				// 显式整篇替换：只报区间，不回显全文（R23；全文由订阅者 LockRead）。
+				NotifyChanged(0, previousLength, text_.size(), {});
 			}
 
 			TextInput(std::wstring label,
@@ -676,7 +698,7 @@ namespace fusion::ui {
 				const D2D1_COLOR_F& mutedColor,
 				const D2D1_COLOR_F& selectionColor,
 				bool multiline,
-				std::function<void(std::wstring_view)> onChanged)
+				std::function<void(const TextChange&)> onChanged)
 				: label_(std::move(label)), placeholder_(std::move(placeholder)), text_(std::move(initialText)),
 				dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)),
 				surfaceColor_(surfaceColor), outlineColor_(outlineColor), textColor_(textColor),
@@ -686,6 +708,31 @@ namespace fusion::ui {
 				labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })) {
 				caret_ = text_.size();
 				selectionAnchor_ = caret_;
+			}
+
+			// 兼容旧回调（5e 删除 demo/gallery 的旧调度后删掉这个重载）：
+			// 旧调用点只关心"文本变了"这个事件；这里给的是**有界**的本次插入回显
+			// （≤64 字符），不是全文——R23 不允许为了兼容再复制整篇。
+			TextInput(std::wstring label,
+				std::wstring placeholder,
+				std::wstring initialText,
+				ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedColor,
+				const D2D1_COLOR_F& selectionColor,
+				bool multiline,
+				std::function<void(std::wstring_view)> onChanged)
+				: TextInput(std::move(label), std::move(placeholder), std::move(initialText),
+					std::move(dwriteFactory), std::move(format),
+					surfaceColor, outlineColor, textColor, mutedColor, selectionColor, multiline,
+					[legacy = std::move(onChanged)](const TextChange& change) {
+						if (legacy) {
+							legacy(std::wstring_view(change.inserted));
+						}
+					}) {
 			}
 
 			// 只在真的需要每帧更新时才算动态：有焦点（caret 闪烁依赖连续帧）、
@@ -2611,10 +2658,11 @@ namespace fusion::ui {
 			bool DeleteSelection() {
 				if (!HasSelection()) return false;
 				const size_t start = SelectionStart();
-				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(SelectionLength()), SelectionLength());
-				RecordEdit(start, std::wstring_view(text_).substr(start, SelectionLength()), {}, caret_);
-				const size_t removedEndForNotify = start + SelectionLength();
-				text_.erase(start, SelectionLength());
+				const size_t selectionLength = SelectionLength();
+				ShiftStyledRanges(start, -static_cast<ptrdiff_t>(selectionLength), selectionLength);
+				RecordEdit(start, std::wstring_view(text_).substr(start, selectionLength), {}, caret_);
+				const size_t removedEndForNotify = start + selectionLength;
+				text_.erase(start, selectionLength);
 				RecordHostTextChange(start, removedEndForNotify, start);
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = start;
@@ -2622,7 +2670,7 @@ namespace fusion::ui {
 				++textVersion_;
 				MarkSelectionMetricsDirty();
 				ensureCaretVisible_ = true;
-				NotifyChanged();
+				NotifyChanged(start, selectionLength, 0);
 				return true;
 			}
 
@@ -2661,6 +2709,14 @@ namespace fusion::ui {
 				text_.replace(record.start, record.inserted.size(), record.removed);
 				RecordHostTextChange(record.start, record.start + record.inserted.size(),
 					record.start + record.removed.size());
+				// 有界变更记录：只在插入量 <=64 时带一份回显；不改动 record 本身。
+				const size_t changeStart = record.start;
+				const size_t changeRemoved = record.inserted.size();
+				const size_t changeInserted = record.removed.size();
+				std::wstring changeEcho;
+				if (changeInserted <= TextChange::kMaxInsertedEcho) {
+					changeEcho = record.removed;
+				}
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.caretBefore, text_.size());
 				selectionAnchor_ = caret_;
@@ -2672,7 +2728,7 @@ namespace fusion::ui {
 				MarkContentChanged();
 				PublishSharedTextStoreText();
 				ResetCaretBlink();
-				NotifyChanged();
+				NotifyChanged(changeStart, changeRemoved, changeInserted, changeEcho);
 			}
 
 			void Redo() {
@@ -2687,6 +2743,13 @@ namespace fusion::ui {
 				text_.replace(record.start, record.removed.size(), record.inserted);
 				RecordHostTextChange(record.start, record.start + record.removed.size(),
 					record.start + record.inserted.size());
+				const size_t changeStart = record.start;
+				const size_t changeRemoved = record.removed.size();
+				const size_t changeInserted = record.inserted.size();
+				std::wstring changeEcho;
+				if (changeInserted <= TextChange::kMaxInsertedEcho) {
+					changeEcho = record.inserted;
+				}
 				lastEditAt_ = std::chrono::steady_clock::now();
 				caret_ = (std::min)(record.start + record.inserted.size(), text_.size());
 				selectionAnchor_ = caret_;
@@ -2701,14 +2764,17 @@ namespace fusion::ui {
 				MarkContentChanged();
 				PublishSharedTextStoreText();
 				ResetCaretBlink();
-				NotifyChanged();
+				NotifyChanged(changeStart, changeRemoved, changeInserted, changeEcho);
 			}
 
 			void ReplaceRange(size_t start, size_t length, std::wstring_view replacement) {
 				const size_t undoStart = start;
 				const size_t undoCaret = caret_;
+				const size_t actualRemoved = (start <= text_.size())
+					? (std::min)(length, text_.size() - start)
+					: 0;
 				const std::wstring undoRemoved =
-					(length > 0 && start <= text_.size()) ? text_.substr(start, (std::min)(length, text_.size() - start)) : std::wstring{};
+					(actualRemoved > 0) ? text_.substr(start, actualRemoved) : std::wstring{};
 				if (length > 0) {
 					ShiftStyledRanges(start, -static_cast<ptrdiff_t>(length), length);
 				}
@@ -2726,7 +2792,7 @@ namespace fusion::ui {
 				ensureCaretVisible_ = true;
 				PublishSharedTextStoreText();
 				ResetCaretBlink();
-				NotifyChanged();
+				NotifyChanged(start, actualRemoved, replacement.size(), replacement);
 			}
 
 			void InsertText(std::wstring_view value) {
@@ -2842,37 +2908,45 @@ namespace fusion::ui {
 				return (std::min)(index, text_.size());
 			}
 
-			void NotifyChanged() {
+			// R23：这里**不许**碰整篇文本。只记录本次变更的有界区间（含 ≤64 字符的
+			// 插入回显），全文由订阅者自己 LockRead()。
+			void NotifyChanged(size_t start, size_t removedLength, size_t insertedLength, std::wstring_view inserted = {}) {
 				MarkSelectionMetricsDirty();
 				InvalidateTextLayoutState();
 				PublishSharedTextStoreText();
 				MarkContentChanged();
 				if (onChanged_) {
-					// 只在真有订阅者时做一次快照（没有订阅者零拷贝）；真正的回调派发
-					// 在 textMutex_ 之外，见 DispatchPendingChange / EditScope。
-					pendingChangeText_.assign(text_);
-					pendingChange_.store(true, std::memory_order_release);
+					TextChange change;
+					change.start = start;
+					change.removedLength = removedLength;
+					change.insertedLength = insertedLength;
+					if (!inserted.empty() && inserted.size() <= TextChange::kMaxInsertedEcho) {
+						change.inserted.assign(inserted.begin(), inserted.end());
+					}
+					pendingChange_ = std::move(change);
+					pendingChangeReady_.store(true, std::memory_order_release);
 				}
 			}
 
 			// R27：用户回调不允许在 textMutex_ 内执行（回调里 LockRead 会自锁）。
-			// EditScope 离开作用域时先解锁再调这里：短暂重新取锁把快照换出来，
+			// EditScope 离开作用域时先解锁再调这里：短暂重新取锁把**小**变更记录换出来，
 			// 释放后才真正调用 onChanged_。
 			void DispatchPendingChange() {
-				if (!pendingChange_.load(std::memory_order_acquire)) {
+				if (!pendingChangeReady_.load(std::memory_order_acquire)) {
 					return;
 				}
-				std::wstring snapshot;
+				TextChange change;
 				{
 					std::unique_lock<std::shared_mutex> lock(textMutex_);
-					if (!pendingChange_.load(std::memory_order_relaxed)) {
+					if (!pendingChangeReady_.load(std::memory_order_relaxed)) {
 						return;
 					}
-					pendingChange_.store(false, std::memory_order_release);
-					snapshot.swap(pendingChangeText_);
+					pendingChangeReady_.store(false, std::memory_order_release);
+					change = std::move(pendingChange_);
+					pendingChange_ = TextChange{};
 				}
 				if (onChanged_) {
-					onChanged_(snapshot);
+					onChanged_(change);
 				}
 			}
 
@@ -2895,9 +2969,10 @@ namespace fusion::ui {
 			std::wstring placeholder_;
 			mutable std::shared_mutex textMutex_;
 			std::wstring text_;
-			// 变更回调的锁外派发：只在有订阅者时写快照；派发由 EditScope 在解锁后触发。
-			std::wstring pendingChangeText_;
-			std::atomic<bool> pendingChange_{ false };
+			// 变更回调的锁外派发：只在有订阅者时写一条**有界**变更记录（不含全文）；
+			// 派发由 EditScope 在解锁后触发（R23/R27）。
+			TextChange pendingChange_;
+			std::atomic<bool> pendingChangeReady_{ false };
 			uint64_t textVersion_ = 1;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
@@ -3022,7 +3097,7 @@ namespace fusion::ui {
 				++textVersion_;
 				MarkSelectionMetricsDirty();
 				desiredCaretX_.reset();
-				NotifyChanged();
+				NotifyChanged(caret_, 1, 0);
 			}
 
 			void DeleteForwardLocked() {
@@ -3038,7 +3113,7 @@ namespace fusion::ui {
 				lastEditAt_ = std::chrono::steady_clock::now();
 				++textVersion_;
 				desiredCaretX_.reset();
-				NotifyChanged();
+				NotifyChanged(caret_, 1, 0);
 			}
 
 						// 内容层缓存：只在内容本身变化时重建
@@ -3108,7 +3183,7 @@ namespace fusion::ui {
 			size_t compositionAnchor_ = 0;
 			size_t compositionReplaceLength_ = 0;
 			mutable std::optional<float> desiredCaretX_;
-			std::function<void(std::wstring_view)> onChanged_;
+			std::function<void(const TextChange&)> onChanged_;
 			TextStyleProperty textStyle_;
 			TextStyleProperty labelStyle_;
 			bool styleOverride_ = false;

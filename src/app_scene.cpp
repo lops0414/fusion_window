@@ -12,10 +12,34 @@
 #include "ui/app.hpp"
 #include "ui/widgets.hpp"
 
+#include "utils/console.hpp"
+
 #include <d2d1_1.h>
 #include <wrl.h>
 
+#include <atomic>
+#include <cstdlib>
 #include <format>
+#include <fstream>
+
+namespace {
+
+	// 输入延迟取证（只在本 target 用）：回调落地瞬间记一条 QPC 时间戳，
+	// 脚本用同一 QPC 域算"PostMessage(WM_CHAR) -> 文本落地"的端到端延迟。
+	void InputLatencyTrace(long long sequence, long long qpc) {
+		static std::ofstream stream = [] {
+			const wchar_t* path = _wgetenv(L"FUSION_INPUT_TRACE");
+			if (!path || !*path) {
+				return std::ofstream{};
+			}
+			return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			utils::console(stream, "change {} {}\n", sequence, qpc);
+		}
+	}
+
+} // namespace
 
 int main() {
 	Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
@@ -55,13 +79,22 @@ int main() {
 	ui::TextBlock& focusStatus = form.Add<ui::TextBlock>({ .text = L"宿主焦点：无", .fontSize = 12 });
 	focusLine = &focusStatus;
 	// 订阅变更：回调在 textMutex_ 之外执行（5d 顺手修掉的已知缺陷）。
-	// 状态行同时打印码点，便于验收脚本核对"到底哪几个字符进了文本"。
-	input.OnTextChanged([&status](std::wstring_view value) {
-		std::wstring codepoints;
-		for (wchar_t ch : value) {
-			codepoints += std::format(L"{:04X} ", static_cast<unsigned>(ch));
+	// 参数是有界的 TextChange（start / removed / inserted 长度 + ≤64 字符回显），
+	// 不携带全文；需要全文就自己读 `input.text`（LockRead，一次性读取）。
+	std::atomic<int> changeSequence{ 0 };
+	input.OnTextChanged([&status, &changeSequence](const ui::TextChange& change) {
+		const int sequence = ++changeSequence;
+		std::wstring echo;
+		for (wchar_t ch : change.inserted) {
+			echo += std::format(L"{:04X} ", static_cast<unsigned>(ch));
 		}
-		status.text = std::format(L"事件：OnTextChanged {} 字符 [{}]", value.size(), codepoints);
+		status.text = std::format(L"事件：change#{} start={} -{} +{} [{}]",
+			sequence, change.start, change.removedLength, change.insertedLength, echo);
+		if (std::getenv("FUSION_INPUT_TRACE")) {
+			LARGE_INTEGER counter{};
+			QueryPerformanceCounter(&counter);
+			InputLatencyTrace(sequence, counter.QuadPart);
+		}
 	});
 	auto& clear = form.Add<ui::Button>({ .text = L"清空" });
 	clear.OnClick([&input] { input.text = L""; });

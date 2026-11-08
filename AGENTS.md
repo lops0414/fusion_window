@@ -448,3 +448,21 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
 - 一旦出现安全警告弹窗：**立刻关闭弹窗、停止该验证项、如实上报**，不许反复尝试、不许留着弹窗挡住用户。
   换方案（例如用仓库内既有截图 + v1 源码常量核对）比强行跑一个会弹窗的 exe 正确。
 - 判定：任何一次出现该弹窗，视为该步验收失败（不是"环境问题"）。
+
+## R35 — **`WindowFrame::System` 下"标题栏 + 菜单栏二合一"必须成立**，禁止"菜单下沉"
+
+- 有边框窗口（`System`，demo 就是）**必须**能做到"标题栏与菜单栏在**同一条带**里"，
+  也就是 v1 那种二合一外观。**不许**用"菜单下沉到 caption 下方 26px 条"作为替代方案，
+  那不是迁移，是改版；再出现这种"替代"视为失败。
+- 实现方式唯一：`WindowFrame::System` **+ `extendIntoClientArea`**（`DwmExtendFrameIntoClientArea`
+  的 margins 覆盖整条 caption 高度）→ 客户区从**窗口顶端**开始 → 我们在这条带里用**控件**
+  画标题（`TextBlock`）与 `MenuBar`；**最小化/最大化/关闭三键仍由 DWM 画**（R30 不变，绝不自绘三键）。
+- 布局必须**给三键让位**：用 `platform::CaptionButtonBounds(hwnd)`（或 `dwm.hpp` 的等价接口）
+  取三键区域，band 的右侧内容止于该区域左边界；窗口宽度变化/DPI 变化时重算。
+- 命中测试：band 内的空白区返回 `HTCAPTION`（保持拖动 / 双击最大化）；band 内属于我们控件的区域
+  返回 `HTCLIENT`；三键区域交回 `DefWindowProc`/`DwmDefWindowProc`（R30）。
+- 客户区原点 `client top == window top`（v1 就是这样），`hostViewport` 的 caption 偏移按此归零；
+  任何"扩展后客户区下移"的副作用必须在本步修掉。
+- 验收（R33 口径）：与 **v1 的 0cb699c** 逐像素比，"标题+菜单条"整条带差异 **0**；
+  三键由 DWM 画且位置正确；拖动/双击最大化/边缘 resize 正常；关窗 <2s。
+- 之前文档里那句"二合一与 R30 冲突、菜单下沉是批准的替代方案"**作废**，需改写。

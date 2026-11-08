@@ -56,14 +56,26 @@ int main() {
 ```cpp
 ui::App app({ .title = L"Hello", .size = { 520, 360 } });
 
+// 默认：有边框窗口。标题栏与三键由 DWM 画，我们只管调色，绝不自绘。
 app.frame = ui::FrameStyle{
-    .extendIntoClientArea = true,   // 把 DWM 边框扩进客户区（自绘标题栏的前提）
-    .customCaption        = true,   // 标题栏由框架画（命中测试走 platform 层）
-    .darkMode             = true,   // DWMWA_USE_IMMERSIVE_DARK_MODE
-    .captionColor         = ui::rgb(0x202020),
-    .borderColor          = ui::rgb(0x2A2A2A),
+    .window               = ui::WindowFrame::System,
+    .darkMode             = true,                   // DWMWA_USE_IMMERSIVE_DARK_MODE
+    .captionColor         = ui::rgb(0x202020),      // DWMWA_CAPTION_COLOR
+    .borderColor          = ui::rgb(0x2A2A2A),      // DWMWA_BORDER_COLOR
+};
+
+// 无边框窗口（例如启动器/播放器/自绘标题栏的专用程序）才自绘三键：
+app.frame = ui::FrameStyle{
+    .window               = ui::WindowFrame::Frameless,
+    .extendIntoClientArea = true,   // DWM 边框扩进客户区（自绘标题栏的前提）
+    .customCaption        = true,   // 由 ui::TitleBar 提供标题栏与三键
+    .darkMode             = true,
 };
 ```
+
+**铁律**：`WindowFrame::System` 下**绝不自绘**最小化/最大化/关闭三键，也不画假标题栏；
+`WM_NCHITTEST` 原样交回 `DefWindowProc`，尊重 DWM 的绘制与命中。只有在
+`WindowFrame::Frameless` 下才允许 `ui::TitleBar` 与内建三键（`TitleBar` 构造时断言）。
 
 规则：
 
@@ -182,11 +194,11 @@ demo 现在的标题栏（`g_CaptionHeight`、`GetCaptionButtonBounds`、`HTCLOS
 | 现在的行为 | 迁移后由谁提供 |
 | --- | --- |
 | 标题栏高度/DPI/深色 | `ui::TitleBar`（属性：`title`/`height`/`darkMode`，内部读 `platform::CaptionButtonBounds`） |
-| 最小化/最大化/关闭三键 + 悬停/按下态 | `ui::TitleBar` 内建三个 `ImageButton`（`OnMinimize/OnMaximize/OnClose` 事件） |
+| 最小化/最大化/关闭三键 + 悬停/按下态 | **仅 `WindowFrame::Frameless`**：`ui::TitleBar` 内建三个 `ImageButton`（`OnMinimize/OnMaximize/OnClose`）；`WindowFrame::System` 下**不出现**这三个键（DWM 画） |
 | 拖拽移动、双击最大化、边缘 resize、系统菜单(Alt+Space) | `TitleBar` 通过 `platform/dwm.hpp` 的命中契约（`app.frame.customCaption`）统一返回，不在 demo 里写 `WM_NCHITTEST` |
 | 菜单栏（文件/编辑/视图/帮助） | `ui::MenuBar` + `ui::Menu`（数据驱动：`MenuBar::items = { {L"文件(F)", {...}}, ... }`） |
 | 菜单展开/收起、悬停切换、键盘导航、加速键 | `MenuBar` 负责（事件：`OnMenuOpened/Closed/Triggered`），demo 只处理 `OnTriggered` 的业务 |
-| 标题栏与菜单栏二合一（共处一行） | `ui::TitleBar` 允许内嵌 `MenuBar`（`titlebar.Add<ui::MenuBar>(...)`）或 `MenuBar` 作为标题栏的右侧区域 |
+| 标题栏与菜单栏二合一（共处一行） | **仅 `Frameless`**：`ui::TitleBar` 允许内嵌 `MenuBar`（`titlebar.Add<ui::MenuBar>(...)`）；`System` 模式用 `ui::MenuBar` 单独一条（系统标题栏下面） |
 
 验收：
 1. `src/demo.cpp` 里不再出现 `g_MenuItems`/`g_MenuStartX`/`GetCaptionButtonBounds`/
@@ -195,6 +207,10 @@ demo 现在的标题栏（`g_CaptionHeight`、`GetCaptionButtonBounds`、`HTCLOS
    深色/DPI 缩放；每一项都要有截图或消息探针取证（例如发 `WM_NCHITTEST` 断言命中 `HTCLOSE`）；
 3. `TitleBar`/`MenuBar` 只能用公开 API 组合现有控件（`ImageButton`/`TextBlock`/`Popup`），
    不许在控件内部再写一套 D2D 手绘；标题栏背景/分隔线走 `SurfaceStyle`（已有）。
+4. **有边框窗口不许出现自绘三键**：`demo` 用 `Frameless` 才允许 `TitleBar`；
+   另外造一个 `System` 模式的示例（gallery 或 hello_app）验证"系统标题栏 + DWM 三键"路径，
+   并断言在 `System` 下创建 `TitleBar` 会失败（`aver::verify`）；`WM_NCHITTEST` 在 `System`
+   下必须返回 `DefWindowProc` 的结果（探针验证）。
 
 **M2（第 6 步结束时）—— gallery 页面走 catalog + facade**
 - `catalog.hpp` 的 `make` 里不再直接 `std::make_unique<ui_detail::...>`，

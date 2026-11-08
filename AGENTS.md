@@ -318,8 +318,20 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
 - **唯一入口**：所有 DWM 调用集中在 `platform/dwm.hpp`，只有 `App` 调用它；
   `src/demo.cpp`、`src/gallery.cpp` 里**禁止**出现 `DwmExtendFrameIntoClientArea`、
   `DwmSetWindowAttribute`、`DwmGetWindowAttribute`（读标题栏按钮矩形的调试代码也要收进 platform）。
+- **有边框 / 无边框必须是 App 的两个模式，不许混淆**（`ui::WindowFrame::System` /
+  `ui::WindowFrame::Frameless`，默认 `System`）：
+  - **有边框窗口**：标题栏与**最小化/最大化/关闭三键全部交给 DWM 画**。
+    我**们绝不自绘**三大金刚键、也不许在客户区画一条假标题栏。
+    我们的职责只有：`DWMWA_CAPTION_COLOR`/`DWMWA_BORDER_COLOR`/`DWMWA_USE_IMMERSIVE_DARK_MODE`
+    这类"调色"属性，以及把 `WM_NCHITTEST` 原样交回 `DefWindowProc`。
+  - **无边框窗口**（`Frameless`，且必须同时 `customCaption = true`）：
+    才允许出现 `ui::TitleBar` 与内建的最小化/最大化/关闭三个 `ImageButton`；
+    此时拖拽/双击最大化/边缘 resize/`Alt+Space` 的命中由 `platform/dwm.hpp` 统一返回，
+    不许每个 app 自己写 `WM_NCHITTEST`。
+  - 断言：`TitleBar` 只能在 `Frameless` 下创建（`aver::verify`），
+    在 `System` 模式下构造它直接失败——不给"先画着再说"留口子。
 - **能力 ≠ 默认**：能不能把控件放进非客户区是一回事，用户想不想是另一回事。
-  默认关（系统标题栏 + 三键）；用户写 `customCaption = true` 才走自绘路径。
+  默认 `System`（系统标题栏 + DWM 三键）；只有显式 `Frameless` 才走自绘路径。
   判定非客户区命中（`HTCLOSE`/`HTMAXBUTTON`/`HTLEFT`…）由 platform 层按
   `app.frame.customCaption` 统一返回，不许每个 app 各写一份 `WM_NCHITTEST`。
 - 运行期改 `app.frame` 必须生效：属性写是原子的，DWM 调用在窗口线程执行（帧边界提交，R27）。

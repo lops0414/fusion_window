@@ -1,0 +1,97 @@
+# Canvas 控件（对齐 Web Canvas 2D）
+
+> 目标：`ui::Canvas` 的 2D 绘制接口与浏览器 `CanvasRenderingContext2D` **一比一对齐**，
+> 名字、参数顺序、语义都照抄；同时提供两种渲染模式，用来展示图层的解耦能力。
+
+## 1. 用户视角
+
+```cpp
+auto& canvas = form.Add<ui::Canvas>({ .width = 320, .height = 200 });
+canvas.mode = ui::CanvasMode::Composited;      // 或 ui::CanvasMode::Swapchain（独立交换链）
+
+canvas.ctx.fillStyle = ui::css::hex(0x2D6CDF);
+canvas.ctx.fillRect(0, 0, 320, 120);
+
+canvas.ctx.beginPath();
+canvas.ctx.arc(160, 120, 60, 0, 3.14159f * 2);
+canvas.ctx.fillStyle = ui::css::rgba(255, 255, 255, 0.9f);
+canvas.ctx.fill();
+
+canvas.ctx.font = L"20px Segoe UI";
+canvas.ctx.fillStyle = ui::css::hex(0x111111);
+canvas.ctx.fillText(L"Canvas 2D", 96, 128);
+```
+
+- `canvas.ctx` 是**属性**（R29）：换一个 ctx 配置不需要方法调用；
+- `ctx.*()` 是**动作**（画图 = 触发行为），保留括号，和 Web API 一致；
+- 任意线程调用 `ctx` 的绘制方法都安全（R27：内部按帧缓冲 + 原子命令入队，
+  写操作在绘制线程落地；见 §5）。
+
+## 2. 与 Web `CanvasRenderingContext2D` 的对照表
+
+| Web | 这里 | 备注 |
+| --- | --- | --- |
+| `ctx.canvas` | `canvas` | 反向引用 |
+| `ctx.save()` / `restore()` | 同名 | 状态栈（变换/裁剪/样式） |
+| `ctx.scale/rotate/translate/transform/setTransform/resetTransform` | 同名 | 全 3×2 仿射矩阵 |
+| `ctx.globalAlpha/globalCompositeOperation` | 同名 | 合成模式子集：`source-over`/`destination-out`/`lighter` |
+| `ctx.lineWidth/lineCap/lineJoin/miterLimit/lineDashOffset` | 同名 | `setLineDash([...])`/`getLineDash()` 同名 |
+| `ctx.strokeStyle/fillStyle` | 同名 | 接受 `css::hex/rgba`、`CanvasGradient`、`CanvasPattern` |
+| `ctx.createLinearGradient/createRadialGradient/createConicGradient` | 同名 | 返回 `ui::CanvasGradient&`（属性 `addColorStop(offset, color)`） |
+| `ctx.createPattern(image, repeat)` | 同名 | `repeat`：`repeat`/`repeat-x`/`repeat-y`/`no-repeat` |
+| `ctx.shadowBlur/shadowColor/shadowOffsetX/shadowOffsetY` | 同名 | |
+| `ctx.beginPath/closePath/moveTo/lineTo/bezierCurveTo/quadraticCurveTo/arc/arcTo/ellipse/rect/roundRect` | 同名 | `ellipse`/`roundRect` 参数顺序照 Web |
+| `ctx.fill(rule)/stroke()/clip(rule)` | 同名 | `rule`：`nonzero`/`evenodd` |
+| `ctx.fillRect/strokeRect/clearRect` | 同名 | |
+| `ctx.fillText/strokeText/measureText` | 同名 | `measureText` 返回 `TextMetrics{ width, actualBoundingBoxAscent/Descent, ... }` |
+| `ctx.textAlign/textBaseline/direction/font/letterSpacing` | 同名 | `font` 解析 `"20px Segoe UI"` 形式 |
+| `ctx.drawImage(image, dx, dy[, dw, dh])` 及 9 参数版 | 同名 | `image`：`ui::Image`/`ui::Bitmap` |
+| `ctx.createImageData/getImageData/putImageData` | 同名 | `ImageData{ width, height, data (RGBA8) }` |
+| `ctx.setTransform(a,b,c,d,e,f)` | 同名 | |
+| `ctx.isPointInPath(x,y[,rule])` | 同名 | 用于命中测试 |
+| `ctx.reset()` | 同名 | 清空状态与路径（不清画布） |
+
+**不实现**（明确写清，避免以后被问）：`filter`、`drawFocusIfNeeded`、`fontKerning`（可用 `letterSpacing` 近似）、
+`isPointInStroke`（可后续补）、`getTransform`（返回矩阵值对象）。
+
+## 3. 两种渲染模式（解耦图层能力）
+
+| 模式 | 实现 | 优点 | 代价/约束 |
+| --- | --- | --- | --- |
+| `CanvasMode::Composited`（默认） | 画进场景的命令列表，走静态段缓存 | 零额外 GPU 表面、和普通控件一致、可被父容器裁剪 | 内容变化会让该段重录（`#1/#2`），大画布重录贵 |
+| `CanvasMode::Swapchain` | **自己的 DXGI flip swapchain + DComp visual**，作为窗口 visual 的子节点 | 独立帧节奏、独立分辨率、与主场景解耦（主场景重绘不影响它）；可做视频/仪表盘/波形 | 需要与主帧同步点、自己的 Present、DPI/尺寸变更要重建、被裁剪只能靠 DComp 裁剪 |
+
+规则：
+
+- 模式是**属性**：`canvas.mode = ui::CanvasMode::Swapchain;` 运行期可切换（内部销毁/重建 visual，
+  切换期间保留最后一次绘制结果，不许闪白）。
+- **Swapchain 模式必须与主帧有同步点**：主帧 Present 前 `WaitForSingleObject(canvasFrameReady, ...)`
+  只允许等**本帧已提交**的那一帧（超时 1ms 即用上一帧，绝不允许无限等）；
+  这条不得违反 R23「渲染线程不许等外部回执」。
+- **预算**：两种模式都计入 R15。Swapchain 模式的 `BeginDraw→EndDraw` 单独记账并打印
+  `canvas: mode=swapchain draw=X.XXms`；主帧预算里只加同步开销。
+- **DPI**：Swapchain 模式按 `dpiScale` 分配缓冲；DPI 变化时重建。
+- **命中测试/事件**：仍由场景树按 `bounds` 负责（与模式无关），事件按 §EVENTS 转发。
+- **透明度**：Swapchain 模式支持 premultiplied alpha，和 DComp visual 的 `Opacity` 正交。
+- **销毁顺序**：窗口销毁前先 detach visual → 释放 swapchain → 再拆 DComp 设备（写进 `platform/dcomp.hpp` 注释）。
+
+## 4. 测试（必须做，缺一不算完成）
+
+1. **接口一致性**：写一个 `artifacts/selftest/canvas_api_probe.ps1`（或 C++ 自检）逐项调用
+   §2 表里的每一个成员，确保**名字/参数个数/顺序**与 Web 文档一致（编译期断言 + 运行期不崩）。
+2. **两种模式像素一致**：同一段绘制脚本，`Composited` 与 `Swapchain` 各渲一次，
+   用 `getImageData` 或截图逐像素比，差异 **≤ 2/255**（抗锯齿容差），差异超了就是 bug。
+3. **解耦证明**：Swapchain 画布上跑一个每帧变化的动画，同时让主场景静止；
+   抓两帧证明主场景 `Dirty redraws 0`、画布仍在更新（截图 + 诊断浮层读数）。
+4. **性能**：Canvas 大画布（1024×768）`fillRect`×100 + `arc`×50 + `fillText`×20，
+   `Composited` 模式 `peakMs` 涨幅 ≤0.3ms；`Swapchain` 模式画布自身 draw ≤1.0ms。
+5. **关闭**：两种模式下 `WM_CLOSE` 都必须在 2s 内退出（R24 §3 的推广）。
+
+## 5. 线程模型（R27）
+
+- `ctx` 的绘制调用可来自任意线程：内部把命令写进**本画布的帧缓冲队列**
+  （MPSC，节点预分配，写方无锁），场景线程在帧首 `swap` 出来一次性执行。
+- `ctx` 的样式属性（`fillStyle`/`lineWidth`/`font`…）按 `Property` 处理：
+  ≤8 字节原子、>8 字节 seqlock 双槽；读侧在绘制线程本地化，不跨线程读。
+- 跨线程调用 `ctx.*` 后必须 `canvas.dirty = true`（内部自动置位），
+  不许让用户手动 `invalidate()`。

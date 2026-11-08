@@ -10,6 +10,8 @@
 | [PERF_PITFALLS.md](PERF_PITFALLS.md) | **性能踩坑清单**：每帧 ≤3ms 相关的二十条坑，含症状/根因/改法/实测数字，以及"3ms 花在哪"的定位流程 |
 | [RENDER_CACHE.md](RENDER_CACHE.md) | 渲染缓存与脏区：两条绘制路径、局部坐标缓存、滚动整段平移重放、预热、每帧 3ms 绘制预算 |
 | [WINDOW_LAYER.md](WINDOW_LAYER.md) | 窗口层：合成顺序（交换链在最底、标题栏层在宿主层之下）、三个必需的配置位 |
+| [CANVAS.md](CANVAS.md) | Canvas 控件：与 Web Canvas 2D 一比一对齐的接口、Composited/Swapchain 两种渲染模式与解耦图层 |
+| [EVENTS.md](EVENTS.md) | 事件订阅：对齐 Web DOM 的指针/焦点/键盘/滚轮事件矩阵、冒泡与消费语义、线程与生命周期 |
 | [THREADING.md](THREADING.md) | 线程模型：**多线程跨线程操作 GUI 是基底**、线程契约矩阵、回调线程规则、反模式 |
 | [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |
 | [SURFACE_STYLE.md](SURFACE_STYLE.md) | 控件的"表面"：逐边边框宽度/颜色、逐角圆角、逐边内边距，`SurfaceViewport`/`FillSurface`/`DrawSurfaceBorder` |

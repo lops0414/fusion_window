@@ -8,6 +8,15 @@
 namespace fusion::ui {
 	namespace detail {
 
+		// 标题栏三键的图标种类（5f-3）：Default 保留原有装饰图标；
+		// Minimize/Maximize/Close 只画几何符号，供 ui::TitleBar 组合使用。
+		enum class ImageButtonGlyph {
+			Default,
+			Minimize,
+			Maximize,
+			Close,
+		};
+
 		class ImageButton final : public UIComponent {
 		public:
 			ImageButton(std::wstring text,
@@ -17,7 +26,8 @@ namespace fusion::ui {
 				const D2D1_COLOR_F& accentColor,
 				const D2D1_COLOR_F& outlineColor,
 				const D2D1_COLOR_F& textColor,
-				std::function<void()> onClick)
+				std::function<void()> onClick,
+				ImageButtonGlyph glyph = ImageButtonGlyph::Default)
 				: text_(std::move(text), [this]() { MarkContentChanged(); }),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
@@ -27,6 +37,7 @@ namespace fusion::ui {
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  horizontalAlign_(HorizontalAlign::Left, [this]() { MarkContentChanged(); }),
 				  verticalAlign_(VerticalAlign::Center, [this]() { MarkContentChanged(); }),
+				  glyph_(glyph),
 				  onClick_(std::move(onClick)),
 				  text(text_),
 				  textStyle(textStyle_),
@@ -51,6 +62,31 @@ namespace fusion::ui {
 				DrawSurfaceBorder(context, bounds_,
 					frame.Scaled(1.0f + FocusProgress(), 0.55f + 0.45f * FocusProgress()),
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
+				if (glyph_ != ImageButtonGlyph::Default) {
+					// 标题栏三键：只在控件内部画几何符号（不引用任何外部手绘 D2D）。
+					const float cx = (bounds_.left + bounds_.right) * 0.5f;
+					const float cy = (bounds_.top + bounds_.bottom) * 0.5f;
+					auto* glyphBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyle_->color);
+					if (glyphBrush) {
+						switch (glyph_) {
+						case ImageButtonGlyph::Minimize:
+							context->DrawLine(D2D1::Point2F(cx - 7.0f, cy), D2D1::Point2F(cx + 7.0f, cy), glyphBrush, 1.5f);
+							break;
+						case ImageButtonGlyph::Maximize:
+							context->DrawRoundedRectangle(
+								D2D1::RoundedRect(D2D1::RectF(cx - 6.0f, cy - 6.0f, cx + 6.0f, cy + 6.0f), 2.0f, 2.0f),
+								glyphBrush, 1.5f);
+							break;
+						case ImageButtonGlyph::Close:
+							context->DrawLine(D2D1::Point2F(cx - 6.0f, cy - 6.0f), D2D1::Point2F(cx + 6.0f, cy + 6.0f), glyphBrush, 1.5f);
+							context->DrawLine(D2D1::Point2F(cx - 6.0f, cy + 6.0f), D2D1::Point2F(cx + 6.0f, cy - 6.0f), glyphBrush, 1.5f);
+							break;
+						default:
+							break;
+						}
+					}
+					return;
+				}
 				// 图标底板是内容装饰，保留原几何；文字区右/上/下由表面内边距推导。
 				const D2D1_RECT_F inner = SurfaceViewport(bounds_, frame);
 				const D2D1_RECT_F imageRect = D2D1::RectF(bounds_.left + 12.0f, bounds_.top + 8.0f, bounds_.left + 48.0f, bounds_.bottom - 8.0f);
@@ -99,6 +135,7 @@ namespace fusion::ui {
 			ColorProperty outlineColor_;
 			TextStyleProperty textStyle_;
 			std::function<void()> onClick_;
+			ImageButtonGlyph glyph_ = ImageButtonGlyph::Default;
 			Property<HorizontalAlign> horizontalAlign_;
 			Property<VerticalAlign> verticalAlign_;
 			mutable TextLayoutCache layoutCache_;

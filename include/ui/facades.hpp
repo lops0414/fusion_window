@@ -235,6 +235,7 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			float fontSize = 0.0f;
+			fusion::ui::detail::ImageButtonGlyph glyph = fusion::ui::detail::ImageButtonGlyph::Default;
 		};
 
 		ImageButton(const detail::WidgetContext& context, Options options)
@@ -248,7 +249,7 @@ namespace ui {
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.accentColor,
 				  context.theme.outlineColor, context.theme.textColor,
-				  [this] { onClick_.Emit(); })) {
+				  [this] { onClick_.Emit(); }, options_.glyph)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
 		}

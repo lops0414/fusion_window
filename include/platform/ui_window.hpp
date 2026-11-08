@@ -1162,10 +1162,16 @@ namespace fusion::platform {
 						return hit;
 					}
 				}
-				// DWM 先回答它自己画的系统三键（HTCLOSE/HTMAXBUTTON/HTMINBUTTON）。
-				LRESULT dwmHit = 0;
-				if (dwm::DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
-					return dwmHit;
+				// 5f-3：Frameless 下由 ui::TitleBar 自己拥有三键时，平台不把 caption
+				// 右侧交给 DWM 的 HTCLOSE/HTMAXBUTTON，而是返回 HTCLIENT 让 ImageButton
+				// 收到点击；其余 caption 带仍是 HTCAPTION（拖动/双击最大化）。
+				const bool uiCaptionButtons = state.frame.customCaption && state.frame.uiCaptionButtons;
+				if (!uiCaptionButtons) {
+					// DWM 先回答它自己画的系统三键（HTCLOSE/HTMAXBUTTON/HTMINBUTTON）。
+					LRESULT dwmHit = 0;
+					if (dwm::DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
+						return dwmHit;
+					}
 				}
 				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 				const int border = static_cast<int>(6.0f * dpi);
@@ -1181,16 +1187,19 @@ namespace fusion::platform {
 				if (right) return HTRIGHT;
 				if (top) return HTTOP;
 				if (bottom) return HTBOTTOM;
-				// 系统三键矩形拿不到时按等分兜底（Win10 上 DWM 不提供该属性）。
-				RECT buttons = dwm::CaptionButtonBounds(hwnd);
-				if (!IsRectEmpty(&buttons) && PtInRect(&buttons, pt)) {
-					const int width = (std::max)(static_cast<int>(buttons.right - buttons.left) / 3, 1);
-					const int index = (std::min)(2, (std::max)(0, static_cast<int>(pt.x - buttons.left) / width));
-					return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
+				if (!uiCaptionButtons) {
+					// 系统三键矩形拿不到时按等分兜底（Win10 上 DWM 不提供该属性）。
+					RECT buttons = dwm::CaptionButtonBounds(hwnd);
+					if (!IsRectEmpty(&buttons) && PtInRect(&buttons, pt)) {
+						const int width = (std::max)(static_cast<int>(buttons.right - buttons.left) / 3, 1);
+						const int index = (std::min)(2, (std::max)(0, static_cast<int>(pt.x - buttons.left) / width));
+						return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
+					}
 				}
 				const int caption = static_cast<int>(state.config.captionHeight * dpi);
 				if (pt.y < caption) {
 					const int captionButtons = static_cast<int>(state.config.captionButtonsWidth * dpi);
+					// UI 三键区域：HTCLIENT 让 ImageButton 可点；其余 caption 带可拖动。
 					return pt.x >= client.right - captionButtons ? HTCLIENT : HTCAPTION;
 				}
 				return HTCLIENT;

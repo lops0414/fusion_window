@@ -32,6 +32,10 @@ namespace fusion::platform::dwm {
 		bool frameless = false;
 		bool extendIntoClientArea = false;
 		bool customCaption = false;
+		// 5f-3：Frameless 下标题栏三键由 ui::TitleBar 的 ImageButton 承担，
+		// 平台把 caption 带右侧 captionButtonsWidth 区域返回 HTCLIENT（而不是
+		// HTMIN/MAX/CLOSE），其余 caption 带仍返回 HTCAPTION 供拖动。
+		bool uiCaptionButtons = false;
 		bool darkMode = false;
 		float captionHeightLogical = 36.0f;
 		// 约定：alpha == 0 表示“不设置”，保持系统默认颜色。

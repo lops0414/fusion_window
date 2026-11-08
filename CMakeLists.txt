@@ -64,6 +64,12 @@ target_link_libraries(ui_hello PRIVATE fusion_ui)
 target_link_options(ui_hello PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_hello PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== 5f-3 Frameless 示例（TitleBar + app 动作） ====================
+add_executable(ui_frameless WIN32 "${FUSION_SRC_DIR}/ui_frameless.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_frameless PRIVATE fusion_ui)
+target_link_options(ui_frameless PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+set_property(TARGET ui_frameless PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== 第 4 步 WidgetCell 基准（控制台工具，不是产品入口） ====================
 # 只测 inbox 的写/提交/读重试，不起窗口；输出走 utils::console。
 add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp" ${FUSION_HEADERS})
@@ -139,7 +145,7 @@ if(WIN32)
     if(EXISTS "${_version_git_dir}/refs/tags")
         file(GLOB _version_tag_refs CONFIGURE_DEPENDS "${_version_git_dir}/refs/tags/*")
     endif()
-    foreach(_version_target fusion_window ui_gallery ui_hello)
+    foreach(_version_target fusion_window ui_gallery ui_hello ui_frameless)
         if(TARGET ${_version_target})
             set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
             # 依赖项要挑"提交时真的会变"的文件：.git/HEAD 里存的是

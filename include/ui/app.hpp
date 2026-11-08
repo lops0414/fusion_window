@@ -95,6 +95,9 @@ namespace ui {
 		bool extendIntoClientArea = false;
 		// 自绘标题栏：平台据此接管 NCCALCSIZE/NCHITTEST（HTCLOSE/HTMAXBUTTON/…）。
 		bool customCaption = false;
+		// 5f-3：Frameless 下三键是 ui::TitleBar 里的 ImageButton（UI 命中），
+		// 平台把 caption 右侧 captionButtonsWidth 区域返回 HTCLIENT。
+		bool uiCaptionButtons = false;
 		bool darkMode = false;
 		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
@@ -124,6 +127,7 @@ namespace ui {
 			spec.frameless = style.window == WindowFrame::Frameless;
 			spec.extendIntoClientArea = style.extendIntoClientArea;
 			spec.customCaption = style.customCaption;
+			spec.uiCaptionButtons = style.uiCaptionButtons;
 			spec.darkMode = style.darkMode;
 			spec.captionColor = style.captionColor;
 			spec.borderColor = style.borderColor;
@@ -135,6 +139,7 @@ namespace ui {
 			style.window = spec.frameless ? WindowFrame::Frameless : WindowFrame::System;
 			style.extendIntoClientArea = spec.extendIntoClientArea;
 			style.customCaption = spec.customCaption;
+			style.uiCaptionButtons = spec.uiCaptionButtons;
 			style.darkMode = spec.darkMode;
 			style.captionColor = spec.captionColor;
 			style.borderColor = spec.borderColor;
@@ -334,6 +339,11 @@ namespace ui {
 
 		// 任意线程：正常关闭（投 WM_CLOSE，走平台的 DestroyWindow → join 渲染线程）。
 		void Quit();
+		// 5f-3 窗口动作（R29：动作保留括号）：任意线程可调用；最小化/最大化走
+		// ShowWindow（跨线程允许），关闭复用 Quit() 的正常关闭序列。
+		void minimize();
+		void maximize();
+		void close();
 
 		// 阻塞跑消息循环；返回即退出（窗口关闭或 Quit）。只能调用一次。
 		int Run();
@@ -584,6 +594,22 @@ namespace ui {
 		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
 			SetWindowTextW(hwnd, titleText_.c_str());
 		}
+	}
+
+	inline void App::minimize() {
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			ShowWindow(hwnd, SW_MINIMIZE);
+		}
+	}
+
+	inline void App::maximize() {
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+		}
+	}
+
+	inline void App::close() {
+		Quit();
 	}
 
 	inline void App::Quit() {

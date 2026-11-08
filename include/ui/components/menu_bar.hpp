@@ -27,6 +27,7 @@
 namespace fusion::ui {
 	namespace detail {
 
+
 		struct MenuEntry {
 			std::wstring text;
 			std::wstring shortcut;
@@ -79,8 +80,12 @@ namespace fusion::ui {
 			}
 
 			// R42⑤：离开“父行 ∪ flyout”后延时收起；只在这段时间里要帧 tick。
+			// R46/R47：menuAlpha 的淡出也要帧驱动，否则动画最后停在 0.01 上，
+			// 收起后顶部标签会留下一层 2/255 的残影（diff 不为 0）。
 			bool WantsFrameTick() const override {
 				return flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0
+					|| IsAnimating()
+					|| AnimationSlotValue(L"menuAlpha", 0.0f) > 0.001f
 					|| AnimationSlotValue(L"popupAlpha", 0.0f) > 0.01f
 					|| AnimationSlotValue(L"flyoutAlpha", 0.0f) > 0.01f;
 			}
@@ -216,7 +221,9 @@ namespace fusion::ui {
 						return;
 					}
 					if (pressedRow_ < 0) {
+						// 指针在弹层里（不在 band 内）→ 关闭并回标题态。
 						Close();
+						DeactivateBand();
 					}
 				}
 			}
@@ -230,6 +237,7 @@ namespace fusion::ui {
 							const int command = children[static_cast<size_t>(flyRow)].command;
 							const std::wstring text = children[static_cast<size_t>(flyRow)].text;
 							Close();
+							DeactivateBand();
 							if (command != 0 && onTriggered_) {
 								onTriggered_(command, text);
 							}
@@ -329,6 +337,13 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				if (!hovered) {
+					// R47：弹层关闭后宿主可能因命中索引重建误报一次 hover=false。
+					// 以真实光标位置复核：指针仍在 band 内就保持菜单态（弹层关闭 ≠ band 失活）。
+					if (PointerInsideBandNow()) {
+						return;
+					}
+				}
 				if (!hovered && open_ >= 0) {
 					flyoutCloseAtMs_.store(GetTickCount64() + 120, std::memory_order_relaxed);
 				}
@@ -343,6 +358,29 @@ namespace fusion::ui {
 				}
 			}
 
+			bool PointerInsideBandNow() const {
+				// 组件没有 HWND：以当前前台窗口（必须是本进程）作为坐标系。
+				// 窗口失去前台时返回 false —— 那本来就该收起菜单（R39）。
+				HWND foreground = GetForegroundWindow();
+				if (foreground == nullptr) {
+					return false;
+				}
+				DWORD pid = 0;
+				GetWindowThreadProcessId(foreground, &pid);
+				if (pid != GetCurrentProcessId()) {
+					return false;
+				}
+				POINT cursor{};
+				if (!GetCursorPos(&cursor) || !ScreenToClient(foreground, &cursor)) {
+					return false;
+				}
+				const float scale = GetDpiForWindow(foreground) / 96.0f;
+				if (scale <= 0.0f) {
+					return false;
+				}
+				return PointInRect(bounds_, D2D1::Point2F(cursor.x / scale, cursor.y / scale));
+			}
+
 			bool HandleMenuKey(WPARAM key, const KeyModifiers& modifiers) override {
 				return HandleKey(key, modifiers);
 			}
@@ -351,13 +389,7 @@ namespace fusion::ui {
 			}
 			void CloseMenu() override {
 				Close();
-				active_ = false;
-				hoverTop_ = -1;
-				hoverRow_ = -1;
-				openChild_ = -1;
-				keyboardFlyoutRow_ = -1;
-				AnimateSlot(L"menuAlpha", 0.0f, 0.12);
-				MarkDirty();
+				DeactivateBand();
 			}
 
 			void OpenMenuAt(D2D1_POINT_2F point) override {
@@ -431,6 +463,7 @@ namespace fusion::ui {
 							const int command = child.command;
 							const std::wstring text = child.text;
 							Close();
+							DeactivateBand();
 							if (command != 0 && onTriggered_) {
 								onTriggered_(command, text);
 							}
@@ -440,7 +473,9 @@ namespace fusion::ui {
 				}
 				switch (key) {
 				case VK_ESCAPE:
+					// R47：Esc 退出菜单态（指针可能还在 band 内，但键盘路径要求回标题）。
 					Close();
+					DeactivateBand();
 					return true;
 				case VK_LEFT:
 					SwitchTop(-1);
@@ -512,11 +547,14 @@ namespace fusion::ui {
 						else if (now >= flyoutCloseAtMs_.load(std::memory_order_relaxed)) {
 							flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
 							Close();
+							DeactivateBand();
 						}
 					}
 				}
 				EnsureMetrics();
 				const float menuAlpha = MenuAlpha();
+				const float popupAlpha = AnimationSlotValue(L"popupAlpha", open_ >= 0 ? 1.0f : 0.0f);
+				const float flyoutAlpha = AnimationSlotValue(L"flyoutAlpha", openChild_ >= 0 ? 1.0f : 0.0f);
 				if (menuAlpha <= 0.01f && open_ < 0) {
 					return;  // 闈欐锛氬彧鏄剧ず鏍囬锛坴1 鐨?caption 甯︼級锛岃彍鍗曚笉鍗犲儚绱?
 				}
@@ -533,8 +571,6 @@ namespace fusion::ui {
 					DrawText(context, items_[index].text, topFormat_.Get(),
 						D2D1::RectF(left + kTopPadding, bounds_.top, right - kTopPadding, bounds_.bottom), color);
 				}
-				const float popupAlpha = AnimationSlotValue(L"popupAlpha", open_ >= 0 ? 1.0f : 0.0f);
-				const float flyoutAlpha = AnimationSlotValue(L"flyoutAlpha", openChild_ >= 0 ? 1.0f : 0.0f);
 				if (open_ >= 0) {
 					RenderPopup(context, menuAlpha * popupAlpha, (1.0f - popupAlpha) * 4.0f);
 					RenderFlyout(context, menuAlpha * flyoutAlpha, (1.0f - flyoutAlpha) * 4.0f);
@@ -826,9 +862,9 @@ namespace fusion::ui {
 				open_ = -1;
 				openChild_ = -1;
 				keyboardFlyoutRow_ = -1;
-				active_ = false;
-				AnimateSlot(L"menuAlpha", 0.0f, 0.18);
-				hoverTop_ = -1;
+				// R47：Close() 只收弹层，**不**改 active_/menuAlpha。band 是标题态还是
+				// 菜单态由“指针是否在 band 内”决定；指针还停在菜单项上时再点一次关闭，
+				// 必须保持菜单态（否则弹层消失的同时标题闪回来）。
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
 				pressedRow_ = -1;
@@ -837,6 +873,21 @@ namespace fusion::ui {
 					onClosed_(previous);
 				}
 				MarkContentChanged();
+			}
+
+			// R47：指针真的离开 band / 键盘失焦 / 选中命令后才回标题态。
+			void DeactivateBand() {
+				active_ = false;
+				hoverTop_ = -1;
+				hoverRow_ = -1;
+				openChild_ = -1;
+				keyboardRow_ = -1;
+				keyboardFlyoutRow_ = -1;
+				pressedRow_ = -1;
+				pressedFlyoutRow_ = -1;
+				flyoutHover_ = -1;
+				AnimateSlot(L"menuAlpha", 0.0f, 0.18);
+				MarkDirty();
 			}
 
 			void SwitchTop(int direction) {
@@ -915,6 +966,7 @@ namespace fusion::ui {
 				const int command = row.command;
 				const std::wstring text = row.text;
 				Close();
+				DeactivateBand();
 				if (command != 0 && onTriggered_) {
 					onTriggered_(command, text);
 				}

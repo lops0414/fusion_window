@@ -1392,6 +1392,13 @@ namespace fusion::platform {
 				break;
 			}
 			case WM_NCMOUSEMOVE: {
+				// R47：band 的"指针是否还在带内"必须靠系统离窗通知兜底——
+				// 指针直接从 band 移出窗口时不会再收到 WM_MOUSEMOVE，菜单态会卡住。
+				TRACKMOUSEEVENT track{};
+				track.cbSize = sizeof(track);
+				track.dwFlags = TME_LEAVE | TME_NONCLIENT;
+				track.hwndTrack = hwnd;
+				TrackMouseEvent(&track);
 				// band 是 HTCAPTION，客户端收不到 WM_MOUSEMOVE；这里补一条给宿主做 hover。
 				// R44：拖拽期间不转发 hover，避免菜单被重新打开。
 				if (state.captionPressMoved) {
@@ -1569,13 +1576,27 @@ namespace fusion::platform {
 					dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				}
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			case WM_NCMOUSELEAVE: {
+				// R47：指针离开非客户区（band）→ 转成宿主认识的 WM_MOUSELEAVE，
+				// 让 MenuBar 把"指针已不在带内"落成标题态。不能交回 DefWindowProc：
+				// 系统默认处理不会通知宿主，菜单态会一直卡住。
+				FrameCommand command;
+				command.kind = FrameCommand::Kind::Win32Message;
+				command.hwnd = hwnd;
+				command.msg = WM_MOUSELEAVE;
+				command.wParam = 0;
+				command.lParam = 0;
+				state.commands.push(command);
+				state.wake.Notify();
+				state.redrawRequested.store(true, std::memory_order_relaxed);
+				return 0;
+			}
 			case WM_NCRBUTTONDOWN:
 			case WM_NCRBUTTONUP:
 			case WM_NCRBUTTONDBLCLK:
 			case WM_NCMBUTTONDOWN:
 			case WM_NCMBUTTONUP:
 			case WM_NCMBUTTONDBLCLK:
-			case WM_NCMOUSELEAVE:
 				// 这些是窗口/非客户区语义，不属于宿主的客户区输入。
 				// 钩子不处理时必须原样交回系统，尤其 WM_NCLBUTTONDOWN=
 				// HTCLOSE 的默认处理会发 WM_CLOSE；`return 0` 会让三键失效。
@@ -1635,6 +1656,15 @@ namespace fusion::platform {
 					state.wake.Notify();
 				}
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
+			}
+			if (msg == WM_MOUSEMOVE) {
+				// R47：指针从客户区直接移出窗口时也要收到 WM_MOUSELEAVE，
+				// 否则菜单/悬停态会一直停在"指针还在"。
+				TRACKMOUSEEVENT track{};
+				track.cbSize = sizeof(track);
+				track.dwFlags = TME_LEAVE;
+				track.hwndTrack = hwnd;
+				TrackMouseEvent(&track);
 			}
 			if (ShouldForwardToHost(msg)) {
 				FrameCommand command;

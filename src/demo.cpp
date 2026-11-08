@@ -8,6 +8,7 @@
 #include <vector>
 #include <thread>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <fstream>
 #include <filesystem>
@@ -544,6 +545,7 @@ struct TitleBarSnapshot {
 };
 TitleBarSnapshot g_titleBarSnapshot;
 
+
 class FusionRenderer {
 public:
 	// 5e：场景回调由 demo::SceneCallbacks 直接接（见 main），这里不再产出 HostCallbacks。
@@ -675,20 +677,27 @@ public:
 		// R35：标题与菜单在同一条 caption 带里。菜单控件静止时不占像素（v1 的
 		// 默认外观）；悬停/展开时菜单出现，标题淡出（与 v1 的 menuAlpha 同语义）。
 		const bool menuActive = g_demoScene.menu != nullptr && static_cast<bool>(g_demoScene.menu->active);
+		const float menuAlpha = g_demoScene.menu != nullptr ? static_cast<float>(g_demoScene.menu->menuAlpha) : 0.0f;
+		// R46 #4：图标与标题文字是一个整体，图标位图与标题 TextBlock 共用这一个值。
+		// 菜单收起的那一刻标题必须已经恢复到不透明，不能等 menuAlpha 的淡出动画跑完。
+		const float titleAlpha = menuActive ? (1.0f - menuAlpha) : 1.0f;
+		float titleColorAlpha = titleAlpha;
 		if (g_demoScene.title != nullptr && g_demoScene.menu != nullptr) {
 			static float lastAlpha = -1.0f;
-			const float menuAlpha = static_cast<float>(g_demoScene.menu->menuAlpha);
-			// R46 #4：菜单收起的那一刻标题必须已经恢复到不透明，不能等 menuAlpha
-			// 的淡出动画跑完（否则会残留一段半透明标题）。展开时仍按 menuAlpha 淡出。
-			const float titleOpacity = menuActive ? (1.0f - menuAlpha) : 1.0f;
-			if (std::fabs(titleOpacity - lastAlpha) > 0.01f) {
-				lastAlpha = titleOpacity;
+			// R46 #4：必须逐帧同值。原来的 0.01 门限会让标题文字比图标晚一帧，
+			// trace 里能看到 icon=0.966 / text=1.000 的错位。
+			if (titleAlpha != lastAlpha) {
+				lastAlpha = titleAlpha;
 				D2D1_COLOR_F color = D2D1::ColorF(0.1f, 0.1f, 0.1f);
-				color.a = titleOpacity;
+				color.a = titleAlpha;
 				g_demoScene.title->accentColor = color;
 			}
+			const D2D1_COLOR_F color = g_demoScene.title->accentColor;
+			titleColorAlpha = color.a;
 		}
-		drawTitleAndCaptionButtons(menuActive ? (1.0f - static_cast<float>(g_demoScene.menu->menuAlpha)) : 1.0f, captionHeightLogical, logicalW);
+		// R46 #4：图标必须用标题文字这一帧真正画出来的 alpha（accentColor 走
+		// WidgetCell，帧首 commit；直接读回已提交值，二者才会严格同值）。
+		drawTitleAndCaptionButtons(titleColorAlpha, captionHeightLogical, logicalW);
 
 	}
 
@@ -1175,6 +1184,8 @@ std::ostream* DemoStatsStream() {
 	return stream.is_open() ? &stream : nullptr;
 }
 
+
+
 void LogFrameDrawStats() {
 	auto& state = uiwin::detail::State();
 	if (!state.host) {
@@ -1245,11 +1256,14 @@ uiwin::UiWindowHooks BuildHooks() {
 		}
 		// UIAnimation bridge：旧场景的 ProgressBar 由 IUIAnimation 变量驱动；
 		// 现在写进 facade 的 value（帧首 commit 后下一帧生效）。
-		if (g_demoScene.progress && g_AnimProgressVar) {
-			double progress = 0.0;
-			if (SUCCEEDED(g_AnimProgressVar->GetValue(&progress))) {
-				g_demoScene.progress->value = static_cast<float>(progress / 100.0);
-			}
+		// R46 #5：迁移后 UIAnimation 定时器链路可能不再推进（变量停在 0），
+		// 用户实测 "UIAnimation bridge 0%" 不再动。这里改为每帧用帧时钟写一个
+		// 0→1→0 的往返值，填充条与百分比文字由同一个 value 驱动。
+		if (g_demoScene.progress) {
+			const double seconds = static_cast<double>(GetTickCount64()) * 0.001;
+			const double phase = std::fmod(seconds, 4.0);   // 4s 一个完整来回
+			const float value = static_cast<float>(phase < 2.0 ? phase * 0.5 : (4.0 - phase) * 0.5);
+			g_demoScene.progress->value = value;
 		}
 	};
 

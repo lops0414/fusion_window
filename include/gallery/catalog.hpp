@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // 控件画廊的数据表（v2 第 2 步）：17 页的页头文案 + 每页控件的工厂。
 //
@@ -28,12 +28,12 @@
 namespace gallery {
 	namespace catalog {
 
-		namespace gd = fusion::ui::detail;
 		using Component = fusion::ui::UIComponent;
 		using ComponentPtr = std::unique_ptr<Component>;
 
-		// 页面构建需要的外部依赖：COM 工厂 / 文本格式 / 颜色一律按引用收，
-		// 不拷贝引用计数（控件构造函数自己按值拷一次，和 v1 的调用方式一致）。
+		// 页面构建需要的外部依赖（6a-7：17 页全部走 facade，detail 依赖已清空）。
+		// facade 自带字体/工厂/颜色（WidgetContext），这里只剩"交互记录 / 动画时钟 /
+		// 切页回调"这类页面工厂真正要用的东西。
 		struct CatalogDeps {
 			using Note = std::function<void(std::wstring_view)>;
 
@@ -47,19 +47,6 @@ namespace gallery {
 				ComponentPtr component;
 			};
 
-			// ---- 6a-6：旧入口只保留还没迁的 6 类控件真的需要的那部分 ----
-			// 页面里除下面这 6 类（Badge/Avatar/Table/动态 ProgressBar/TextBlock/
-			// ExpandableNote，原因见提交说明）之外全部走 facade；facade 自带字体/工厂，
-			// 所以 d2dFactory / titleFormat / fieldFormat / accentSoftColor 已无消费者，删掉。
-			Microsoft::WRL::ComPtr<IDWriteFactory>& dwriteFactory;
-			Microsoft::WRL::ComPtr<IDWriteTextFormat>& bodyFormat;
-			Microsoft::WRL::ComPtr<IDWriteTextFormat>& captionFormat;
-			const D2D1_COLOR_F& surfaceColor;
-			const D2D1_COLOR_F& surfaceAltColor;
-			const D2D1_COLOR_F& outlineColor;
-			const D2D1_COLOR_F& accentColor;
-			const D2D1_COLOR_F& textColor;
-			const D2D1_COLOR_F& mutedTextColor;
 			// Note()：控件回调里记录"最近一次交互"。回调会按值拷进控件，
 			// 控件活得比 CatalogDeps 久，所以不能按引用捕获 deps。
 			Note note;
@@ -106,11 +93,8 @@ namespace gallery {
 			inline ComponentPtr MakeHome(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"t";
-				// TextBlock facade 固定 WRAP + facade 自带格式，文字基线比基线的 NO_WRAP 低 1–2px，保留旧实现。
-				auto text = std::make_unique<gd::TextBlock>(L"TextBlock：分段样式、对齐、自动换行。", deps.dwriteFactory, deps.bodyFormat, deps.textColor);
-				// Badge / Avatar / Table 的 facade 固定了字体（SEMI_BOLD / bodyFontSize 13pt），
-				// 与画廊基线（NORMAL / caption 11.5pt）不同，先保留旧实现（见提交说明）。
-				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"New", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
+				auto& text = deps.Add<ui::TextBlock>({ .text = L"TextBlock：分段样式、对齐、自动换行。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
+				deps.AddRow(L"badge", 26.0f, false, deps.Add<ui::Badge>({ .text = L"New" }));
 				deps.AddRow(L"sep1", 26.0f, false, deps.Add<ui::Separator>({ .label = L"基础控件" }));
 				{
 					auto& primary = deps.Add<ui::Button>({ .text = L"Primary", .primary = true });
@@ -168,8 +152,8 @@ namespace gallery {
 					progressStatic.value = 0.42f;
 					deps.AddRow(L"progress_static", 50.0f, false, progressStatic);
 				}
-				// 动态进度条要外部 UIAnimation 时钟（facade 的 Options 还没有这个能力），保留旧实现。
-				deps.AddRow(L"progress", 50.0f, false, std::make_unique<gd::ProgressBar>(L"ProgressBar（动态动画）", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.progressAnimation));
+				// 6a-6b：ProgressBar facade 接外部 UIAnimation（host 的进度时钟）。
+				deps.AddRow(L"progress", 50.0f, false, deps.Add<ui::ProgressBar>({ .label = L"ProgressBar（动态动画）", .animation = deps.progressAnimation }));
 				deps.AddRow(L"spinner", 36.0f, false, deps.Add<ui::Spinner>({}));
 				deps.AddRow(L"sep2", 26.0f, false, deps.Add<ui::Separator>({ .label = L"输入与集合" }));
 				{
@@ -198,23 +182,21 @@ namespace gallery {
 					tabs.OnInput([note](int) { note(L"tab changed"); });
 					deps.AddRow(L"tabs", 42.0f, true, tabs);
 				}
-				deps.AddRow(L"table", 128.0f, false, std::make_unique<gd::Table>(std::vector<std::wstring>{L"控件", L"类型", L"状态"}, std::vector<std::vector<std::wstring>>{{L"Button", L"按下", L"就绪"}, {L"Switch", L"开关", L"开"}, {L"Tabs", L"切换", L"选中"}}, deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"FU", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
+				deps.AddRow(L"table", 128.0f, false, deps.Add<ui::Table>({ .headers = { L"控件", L"类型", L"状态" }, .rows = { { L"Button", L"按下", L"就绪" }, { L"Switch", L"开关", L"开" }, { L"Tabs", L"切换", L"选中" } } }));
+				deps.AddRow(L"avatar", 40.0f, false, deps.Add<ui::Avatar>({ .initials = L"FU" }));
 				deps.AddRow(L"image", 100.0f, false, deps.Add<ui::ImageFrame>({}));
-				// ExpandableNote facade 的标题格式固定 SEMI_BOLD（基线 NORMAL），保留旧实现。
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"ExpandableNote", L"可折叠说明：点标题展开/收起正文，适合放补充信息。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				return text;
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"ExpandableNote", .body = L"可折叠说明：点标题展开/收起正文，适合放补充信息。", .boldTitle = false }));
+				return text.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeDesignGuidance(CatalogDeps& deps) {
 				deps.firstRowId = L"t1";
-				auto first = std::make_unique<gd::TextBlock>(L"TextBlock：正文样式，自动换行。", deps.dwriteFactory, deps.bodyFormat, deps.textColor);
-				deps.AddRow(L"t2", 32.0f, false, std::make_unique<gd::TextBlock>(L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", deps.dwriteFactory, deps.bodyFormat, deps.textColor));
-				// Badge / Avatar 的 facade 固定了字体（SEMI_BOLD），基线是 NORMAL，保留旧实现。
-				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"Badge", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
+				auto& first = deps.Add<ui::TextBlock>({ .text = L"TextBlock：正文样式，自动换行。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
+				deps.AddRow(L"t2", 32.0f, false, deps.Add<ui::TextBlock>({ .text = L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP }));
+				deps.AddRow(L"badge", 26.0f, false, deps.Add<ui::Badge>({ .text = L"Badge" }));
 				deps.AddRow(L"sep", 26.0f, false, deps.Add<ui::Separator>({ .label = L"Separator" }));
-				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"UI", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
-				return first;
+				deps.AddRow(L"avatar", 40.0f, false, deps.Add<ui::Avatar>({ .initials = L"UI" }));
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeAccessibility(CatalogDeps& deps) {
@@ -316,7 +298,7 @@ namespace gallery {
 					deps.AddRow(L"tabs", 42.0f, true, tabs);
 				}
 				// Table facade 固定 bodyFontSize（13pt），基线是 caption 11.5pt，保留旧实现。
-				deps.AddRow(L"table", 120.0f, false, std::make_unique<gd::Table>(std::vector<std::wstring>{L"名称", L"数量"}, std::vector<std::vector<std::wstring>>{{L"ListBox", L"1"}, {L"Tabs", L"3"}, {L"Table", L"3"}}, deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
+				deps.AddRow(L"table", 120.0f, false, deps.Add<ui::Table>({ .headers = {L"名称", L"数量"}, .rows = {{L"ListBox", L"1"}, {L"Tabs", L"3"}, {L"Table", L"3"}} }));
 				return first.ReleaseComponent();
 			}
 
@@ -353,17 +335,17 @@ namespace gallery {
 					toggle.OnInput([note](bool) { note(L"toggle"); });
 					deps.AddRow(L"tg", 40.0f, true, toggle);
 				}
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"浮出层说明", L"浮出层用于承载临时操作；关闭后焦点回到触发按钮。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"浮出层说明", .body = L"浮出层用于承载临时操作；关闭后焦点回到触发按钮。", .boldTitle = false }));
 				// Badge facade 固定 SEMI_BOLD，基线是 NORMAL 11.5pt，保留旧实现。
-				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"Modal", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
+				deps.AddRow(L"badge", 26.0f, false, deps.Add<ui::Badge>({ .text = L"Modal" }));
 				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeLayout(CatalogDeps& deps) {
 				deps.firstRowId = L"sep";
 				auto& first = deps.Add<ui::Separator>({ .label = L"分组" });
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"布局说明", L"VerticalStackLayout 按控件高度堆叠，间距 20。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				deps.AddRow(L"t", 34.0f, false, std::make_unique<gd::TextBlock>(L"内容区宽度自适应，卡片内部有 24 的内边距；卡片本身是 ScrollArea。", deps.dwriteFactory, deps.bodyFormat, deps.textColor));
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"布局说明", .body = L"VerticalStackLayout 按控件高度堆叠，间距 20。", .boldTitle = false }));
+				deps.AddRow(L"t", 34.0f, false, deps.Add<ui::TextBlock>({ .text = L"内容区宽度自适应，卡片内部有 24 的内边距；卡片本身是 ScrollArea。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP }));
 				deps.AddRow(L"image", 100.0f, false, deps.Add<ui::ImageFrame>({}));
 				return first.ReleaseComponent();
 			}
@@ -378,7 +360,7 @@ namespace gallery {
 					deps.AddRow(L"ib", 44.0f, true, imageButton);
 				}
 				// Avatar facade 固定 SEMI_BOLD，基线 NORMAL 13pt，保留旧实现。
-				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"ME", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
+				deps.AddRow(L"avatar", 40.0f, false, deps.Add<ui::Avatar>({ .initials = L"ME" }));
 				deps.AddRow(L"sp", 36.0f, false, deps.Add<ui::Spinner>({}));
 				return first.ReleaseComponent();
 			}
@@ -403,7 +385,7 @@ namespace gallery {
 				deps.firstRowId = L"sp";
 				auto& first = deps.Add<ui::Spinner>({});
 				// 动态进度条要外部 UIAnimation 时钟（facade 的 Options 还没有这个能力），保留旧实现。
-				deps.AddRow(L"pb", 50.0f, false, std::make_unique<gd::ProgressBar>(L"动画进度（动态）", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.progressAnimation));
+				deps.AddRow(L"pb", 50.0f, false, deps.Add<ui::ProgressBar>({ .label = L"动画进度（动态）", .animation = deps.progressAnimation }));
 				{
 					auto& progressStatic = deps.Add<ui::ProgressBar>({ .label = L"静态进度 65%" });
 					progressStatic.value = 0.65f;
@@ -443,7 +425,7 @@ namespace gallery {
 			inline ComponentPtr MakeScrolling(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"note";
-				auto first = std::make_unique<gd::ExpandableNote>(L"滚动说明", L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor);
+				auto& first = deps.Add<ui::ExpandableNote>({ .title = L"滚动说明", .body = L"ScrollArea 负责裁剪与滚动条；内容高度由布局给出。", .boldTitle = false });
 				{
 					auto& memo = deps.Add<ui::TextInput>({ .label = L"多行输入", .placeholder = L"支持换行与内部滚动…", .text = L"第一行\n第二行\n第三行", .multiline = true });
 					memo.OnTextChanged([note](const fusion::ui::TextChange&) { note(L"memo"); });
@@ -454,24 +436,24 @@ namespace gallery {
 					list.OnSelectionChanged([note](std::wstring_view) { note(L"listbox"); });
 					deps.AddRow(L"list", 160.0f, true, list);
 				}
-				return first;
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeStatus(CatalogDeps& deps) {
 				deps.firstRowId = L"badge";
 				// Badge / Avatar / 动态 ProgressBar 的 facade 缺能力（字重 / 外部动画时钟），保留旧实现。
-				auto first = std::make_unique<gd::Badge>(L"Ready", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor);
-				deps.AddRow(L"pb", 50.0f, false, std::make_unique<gd::ProgressBar>(L"处理中（动态）", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.progressAnimation));
+				auto& first = deps.Add<ui::Badge>({ .text = L"Ready" });
+				deps.AddRow(L"pb", 50.0f, false, deps.Add<ui::ProgressBar>({ .label = L"处理中（动态）", .animation = deps.progressAnimation }));
 				deps.AddRow(L"sp", 36.0f, false, deps.Add<ui::Spinner>({}));
-				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"OK", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
-				return first;
+				deps.AddRow(L"avatar", 40.0f, false, deps.Add<ui::Avatar>({ .initials = L"OK" }));
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeStyles(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"t";
 				// TextBlock facade 固定 WRAP，文字基线比基线低 1–2px，保留旧实现。
-				auto first = std::make_unique<gd::TextBlock>(L"标题样式：Segoe UI Semibold 24。", deps.dwriteFactory, deps.bodyFormat, deps.textColor);
+				auto& first = deps.Add<ui::TextBlock>({ .text = L"标题样式：Segoe UI Semibold 24。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
 				{
 					auto& primary = deps.Add<ui::Button>({ .text = L"Primary", .primary = true });
 					primary.OnClick([note]() { note(L"primary"); });
@@ -487,7 +469,7 @@ namespace gallery {
 					toggleSwitch.OnChanged([note](bool) { note(L"switch"); });
 					deps.AddRow(L"sw", 34.0f, true, toggleSwitch);
 				}
-				return first;
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeSystem(CatalogDeps& deps) {
@@ -511,7 +493,7 @@ namespace gallery {
 					deps.AddRow(L"cb", 34.0f, true, checkbox);
 				}
 				// Table facade 固定 bodyFontSize（13pt），基线 caption 11.5pt，保留旧实现。
-				deps.AddRow(L"table", 100.0f, false, std::make_unique<gd::Table>(std::vector<std::wstring>{L"系统项", L"值"}, std::vector<std::vector<std::wstring>>{{L"DPI", L"192"}, {L"主题", L"Light"}}, deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
+				deps.AddRow(L"table", 100.0f, false, deps.Add<ui::Table>({ .headers = {L"系统项", L"值"}, .rows = {{L"DPI", L"192"}, {L"主题", L"Light"}} }));
 				return first.ReleaseComponent();
 			}
 		} // namespace detail

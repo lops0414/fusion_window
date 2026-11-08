@@ -39,11 +39,11 @@ namespace ui {
 			: widget_(std::make_unique<fusion::ui::detail::MenuBar>(
 				  std::move(options.items),
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),

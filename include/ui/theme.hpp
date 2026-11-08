@@ -13,6 +13,8 @@
 
 #include <d2d1.h>
 
+#include <string>
+
 namespace ui {
 
 	struct Theme {
@@ -40,6 +42,11 @@ namespace ui {
 		float bodyFontSize = 13.0f;
 		float captionFontSize = 12.0f;
 		float titleFontSize = 20.0f;
+
+		// 字体族：所有 facade 建文本格式时都从这里取，不许各自硬编码。
+		// 默认 Segoe UI；gallery 迁移时改成 L"Microsoft YaHei UI" 即可，
+		// 控件构造代码不需要跟着改。
+		std::wstring fontFamily = L"Segoe UI";
 	};
 
 } // namespace ui

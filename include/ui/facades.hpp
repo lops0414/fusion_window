@@ -32,7 +32,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Avatar>(
 				  options_.initials,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -69,7 +69,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Badge>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -109,10 +109,10 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ChipStrip>(
 				  options_.label,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
@@ -147,7 +147,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ComboBox>(
 				  options_.items,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.accentColor,
@@ -188,10 +188,10 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ExpandableNote>(
 				  options_.title, options_.body,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP),
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP),
 				  context.theme.surfaceAltColor, context.theme.outlineColor,
@@ -243,7 +243,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ImageButton>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -339,7 +339,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Knob>(
 				  options_.label,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
@@ -396,7 +396,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ProgressBar>(
 				  options_.label, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
@@ -451,7 +451,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::RadioButton>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.accentColor,
@@ -597,7 +597,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::Separator>(
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.outlineColor, context.theme.mutedTextColor, options_.label)) {
@@ -639,7 +639,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::Slider>(
 				  options_.label, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
@@ -724,7 +724,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Table>(
 				  options_.headers, options_.rows,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.outlineColor,
@@ -758,7 +758,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::Tabs>(
 				  options_.items, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.accentColor, context.theme.outlineColor,
@@ -809,7 +809,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ToggleButton>(
 				  options_.text, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.accentColor,

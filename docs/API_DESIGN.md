@@ -341,6 +341,20 @@ R35 要求 `WindowFrame::System` 的 caption 带里用 `TextBlock` 画标题；�
    必须在窗口创建与 `WM_DPICHANGED` 时重新取，不许缓存成常量。验收：band diff 0，
    后续 Markdown 编辑器的富文本也复用 `fontFamily`/行距。
 
+4. **`Theme.fontFamily`（6a'-0a，M2 前置）**：`Theme` 增加 `fontFamily`（默认
+   `Segoe UI`），所有 facade 的文本格式统一走
+   `detail::CreateWidgetTextFormat(const WidgetContext&, ...)`，字体族取
+   `Theme.fontFamily`（空串回退 `Segoe UI`）。`ui/widgets.hpp`、`ui/facades.hpp`、
+   `ui/menu_bar.hpp` 里不再有 `L"Segoe UI"` 的控件级字面量；
+   `TextBlock::Options.fontFamily` 只作为显式覆盖（空 = 跟随主题）。
+   为什么先做：gallery 第 0 页用 `Microsoft YaHei UI`，facade 硬编码 `Segoe UI`
+   会让字宽/行高整体不同，R33 的像素 diff 永远清不到 0；先把字体来源对齐，
+   6a'-1 的逐页迁移才有可比基线。验收：`ui_hello`/`ui_menu_test`/`ui_frameless`
+   双配置构建与截图不回归；同一份 `ui_hello` 在主题换成 `Microsoft YaHei UI`
+   后字形/字宽改变（截图 diff 非 0），默认主题仍是 `Segoe UI`。
+   证据：`artifacts/m1_visual/6a0/`（`hello_sego.png` / `hello_yahei.png` / `hello_simsun.png`、
+   `font_diff_yahei.png` / `font_diff_simsun.png`；实测 diff 26731 / 55476 像素）。
+
 **控件命中语义（通用规则）**：只读文本（`TextBlock`）默认应在命中链里让位给下层的
 交互控件——把 `TextBlock` 的 `enabled` 置 false（只显示、不参与命中）是正当用法，
 不是绕 bug；命中顺序为 交互控件 > 只读文本。

@@ -1,8 +1,9 @@
-﻿#include "ui/app.hpp"
+#include "ui/app.hpp"
 #include "ui/widgets.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <string>
 #include <thread>
@@ -14,6 +15,15 @@
 // 并在 std::format 里直接格式化 Property<std::wstring>（formatter 特化的编译验证）。
 int main() {
 	ui::App app({ .title = L"Hello", .size = { 520, 360 } });
+
+	// 6a'-0a 字体来源验收钩子：FUSION_UI_FONT 覆盖 Theme.fontFamily（默认 Segoe UI）。
+	// 证明 facade 的文本格式确实从 Theme 取字体族，而不是各自硬编码；测试脚本用它
+	// 与默认字体做像素 diff（artifacts/m1_visual/6a0/）。
+	if (const wchar_t* family = _wgetenv(L"FUSION_UI_FONT"); family != nullptr && family[0] != L'\0') {
+		ui::Theme theme = app.theme;
+		theme.fontFamily = family;
+		app.theme = theme;
+	}
 
 	auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
 	auto& hint = form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });

@@ -94,6 +94,26 @@ namespace ui {
 			return format;
 		}
 
+		// 6a'-0：facade 统一走这一个重载——字体族来自 Theme.fontFamily，
+		// 只有 TextBlock 这类确实需要覆盖的控件才显式传 fontFamily。
+		// 控件里不许再出现 L"Segoe UI" 字面量（R33：gallery 的 YaHei 字体
+		// 必须在迁移后逐像素一致）。
+		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> CreateWidgetTextFormat(
+			const WidgetContext& context,
+			float fontSize,
+			DWRITE_FONT_WEIGHT weight,
+			DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
+			DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING,
+			DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP,
+			const wchar_t* fontFamily = nullptr,
+			bool italic = false) {
+			const wchar_t* family = fontFamily != nullptr && fontFamily[0] != L'\0'
+				? fontFamily
+				: (context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily.c_str());
+			return CreateWidgetTextFormat(context.dwriteFactory.Get(), fontSize, weight,
+				paragraphAlignment, textAlignment, wrapping, family, italic);
+		}
+
 		inline float ResolveFontSize(const WidgetContext& context, float requested) {
 			return requested > 0.0f ? requested : context.theme.bodyFontSize;
 		}
@@ -341,12 +361,12 @@ namespace ui {
 		TextBlock(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  textFormat_([&context, this] {
-				  auto format = detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  auto format = detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
 					  options_.verticalAlign, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_WRAP,
-					  options_.fontFamily.empty() ? L"Segoe UI" : options_.fontFamily.c_str(),
+					  options_.fontFamily.empty() ? nullptr : options_.fontFamily.c_str(),
 					  options_.italic);
 				  if (format && options_.lineSpacing > 0.0f) {
 					  format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, options_.lineSpacing, options_.lineSpacing * 0.8f);
@@ -439,7 +459,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Button>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -510,7 +530,7 @@ namespace ui {
 				  options_.placeholder,
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -592,7 +612,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::ListBox>(
 				  options_.items,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -647,7 +667,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Checkbox>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -729,7 +749,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Switch>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+				  detail::CreateWidgetTextFormat(context,
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),

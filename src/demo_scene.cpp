@@ -103,6 +103,21 @@ namespace demo {
 			menu.floatingLane = true;
 			menu.preferredWidth = 300.0f;
 			menuHandles.menu = &menu;
+			auto& title = menuBand.Add<ui::TextBlock>({ .text = callbacks.titleText,
+				.fontSize = callbacks.captionFont.fontSize,
+				.bold = callbacks.captionFont.weight >= 600,
+				.fontFamily = callbacks.captionFont.face,
+				.italic = callbacks.captionFont.italic,
+				.verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER });
+			title.bounds = D2D1::RectF(232.0f, 0.0f, 920.0f, caption);
+			title.floatingLane = true;
+			// 标题只显示，不参与命中：否则会挡住同一带里 z 更低的 MenuBar（鼠标落在
+			// TextBlock 的 bounds 上，菜单收不到 hover）。
+			if (auto* titleComponent = title.Component()) {
+				titleComponent->enabled = false;
+			}
+			title.accentColor = D2D1::ColorF(0.1f, 0.1f, 0.1f);
+			menuHandles.title = &title;
 			if (callbacks.menuCommand) {
 				menu.OnTriggered([callback = callbacks.menuCommand](int command) { callback(command); });
 			}

@@ -323,3 +323,23 @@ FreeCell 额外要求补 **拖拽事件（pointer capture + OnDragStart/OnDrag/O
 > Debug `peakMs=1.87 / over=0`；对照第 3b 步的 1.38 / 2.43，未发生退化。
 > 测量方法：`src/widget_cell_bench.cpp`（控制台 target `ui_cellbench`），批量计时，
 > 单线程 200×1000 次、4 线程各 50×1000 次；commit 2000 帧 × 100 cell。
+
+## 9. 库能力补齐清单（5f-2d）
+
+R35 要求 `WindowFrame::System` 的 caption 带里用 `TextBlock` 画标题；补齐三项能力后才做到 band 与 v1 逐像素 0：
+
+1. **`TextBlock::Options.fontFamily` / `italic`**：`CreateWidgetTextFormat` 不再硬编码
+   `Segoe UI`。为什么需要：v1 标题用 `NONCLIENTMETRICS` 的 caption face；硬编码时
+   整段字形不一致（实测 band diff 4246px，非平移）。验收：band 与 v1 逐像素 0
+   （仅 y=0..1 顶边 AA，归 R33 附则二外壳环）。
+2. **`TextBlock::Options.verticalAlign` / `lineSpacing`**：format 的 paragraph 对齐会被
+   布局重建的 `TextStyle.verticalAlign` 覆盖，必须同步进 TextStyle；否则 CENTER 不生效
+   （实测文字整体高 13 物理像素）。验收：标题文字 bbox `(479,17)-(862,39)` 与 v1
+   完全相同（n=1905）。
+3. **`platform::dwm::CaptionFontMetrics` + `QueryCaptionFontMetrics(hwnd)`**：
+   `NONCLIENTMETRICS` + `SystemParametersInfoForDpi`。caption 字体随 DPI/系统主题变化，
+   必须在窗口创建与 `WM_DPICHANGED` 时重新取，不许缓存成常量。验收：band diff 0，
+   后续 Markdown 编辑器的富文本也复用 `fontFamily`/行距。
+
+证据：`artifacts/m1_visual/5f2/REPORT.md`（5f-2d）、`band_v1.png`/`band_default.png`、
+`hittest_band.txt`。

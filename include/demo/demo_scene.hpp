@@ -28,6 +28,8 @@ namespace demo {
 		std::function<void(int)> menuCommand;
 		// caption 高度（逻辑像素）：菜单条 = Overlay 的第一行。
 		float captionHeight = 28.0f;
+		std::wstring titleText;
+		fusion::platform::dwm::CaptionFontMetrics captionFont;
 	};
 
 	struct SceneHandles {
@@ -35,6 +37,7 @@ namespace demo {
 		ui::ProgressBar* progress = nullptr;
 		// 5f-2b（R35）：菜单条在 caption 带内；标题层读 active 决定淡出。
 		ui::MenuBar* menu = nullptr;
+		ui::TextBlock* title = nullptr;
 		// demo.cpp 的命令处理器 / 快捷键可以覆写状态行文字。
 		ui::TextBlock* status = nullptr;
 	};

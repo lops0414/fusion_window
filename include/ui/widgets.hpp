@@ -36,11 +36,14 @@
 #include "ui/events.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
+#include "utils/console.hpp"
 #include "ui/widget_cell.hpp"
 
 #include <dwrite.h>
 #include <wrl.h>
 
+#include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -386,6 +389,12 @@ namespace ui {
 			if (!options_.styledRanges.empty()) {
 				widget_->styledRanges = options_.styledRanges;
 			}
+			// 5f-2d：布局是用 TextStyle 重建的，format 的 paragraph 对齐会被
+			// TextStyle.verticalAlign 覆盖；这里把 Options 的 verticalAlign 同步进去。
+			const fusion::ui::VerticalAlign vertical = options_.verticalAlign == DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+				? fusion::ui::VerticalAlign::Center
+				: (options_.verticalAlign == DWRITE_PARAGRAPH_ALIGNMENT_FAR ? fusion::ui::VerticalAlign::Bottom : fusion::ui::VerticalAlign::Top);
+			widget_->textStyle.Mutate([vertical](fusion::ui::TextStyle& style) { style.verticalAlign = vertical; });
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {

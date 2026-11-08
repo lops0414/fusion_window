@@ -675,6 +675,15 @@ public:
 		// R35：标题与菜单在同一条 caption 带里。菜单控件静止时不占像素（v1 的
 		// 默认外观）；悬停/展开时菜单出现，标题淡出（与 v1 的 menuAlpha 同语义）。
 		const bool menuActive = g_demoScene.menu != nullptr && static_cast<bool>(g_demoScene.menu->active);
+		if (g_demoScene.title != nullptr) {
+			static bool lastActive = false;
+			if (menuActive != lastActive) {
+				lastActive = menuActive;
+				D2D1_COLOR_F color = D2D1::ColorF(0.1f, 0.1f, 0.1f);
+				color.a = menuActive ? 0.0f : 1.0f;
+				g_demoScene.title->accentColor = color;
+			}
+		}
 		drawTitleAndCaptionButtons(menuActive ? 0.0f : 1.0f, captionHeightLogical, logicalW);
 
 	}
@@ -705,11 +714,10 @@ private:
 			textRight = min(textRight, (float)cachedButtonBounds.left / g_dpiScale - kCaptionLogicalInset);
 		}
 
-		brushTitleText->SetOpacity(titleAlpha);
-		float textLeft = startX + iconSizeLogical + kCaptionTextGap;
-		if (textRight > textLeft && !cachedWindowTitle.empty()) {
-			d2dContext->DrawTextW(cachedWindowTitle.c_str(), static_cast<UINT32>(cachedWindowTitle.length()), titleFormat.Get(), D2D1::RectF(textLeft, 0.0f, textRight, captionHeightLogical), brushTitleText.Get());
-		}
+		// R35：标题文字由 caption 带里的 TextBlock 绘制；这里只画图标位图。
+		(void)titleAlpha;
+		(void)textRight;
+		(void)brushTitleText;
 	}
 
 // 数据成员（基线的绘制状态；设备/表面成员已随 RenderThreadScope 删除）
@@ -1470,6 +1478,8 @@ int main() {
 			PostMessageW(g_hMainWindow, WM_COMMAND, MAKEWPARAM(command, 0), 0);
 		},
 		.captionHeight = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / (g_dpiScale > 0.0f ? g_dpiScale : 1.0f),
+		.titleText = std::wstring(config.title),
+		.captionFont = fusion::platform::dwm::QueryCaptionFontMetrics(g_hMainWindow),
 	});
 
 	const int code = app.Run();

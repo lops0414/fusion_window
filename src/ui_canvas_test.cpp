@@ -387,6 +387,7 @@ int main() {
 		auto& hud = canvas.Add<ui::Button>({ .text = L"HUD" });
 		hud.bounds = D2D1::RectF(20.0f, 240.0f, 180.0f, 290.0f);
 		hud.OnClick([&] {
+			fusion::platform::detail::Trace("layer: hud onClick fired\n");
 			hud.text = L"CLICKED";
 		});
 	}

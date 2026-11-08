@@ -86,3 +86,37 @@ over.OnClick([&] { hud.ctx.clearRect(0, 0, 640, 360); });
 Layer 把"渲染"和"present 到屏幕"解耦，所以可以**不建窗口**：每层渲到离屏纹理、按 z 合成成一张图。
 `AppOptions{ .headless = true, .size, .dpiScale, .timeStep }` + `app.RenderFrame()/SaveFrame()`。
 详见 `docs/HEADLESS.md`（R32）。这条同时解决"截图验收必须占用用户桌面"的老问题。
+
+## 8. 踩坑：层内控件的帧首提交必须先于层 Render
+
+**症状**：Swapchain 层上的 `Button` 点击命中、`pressed_=1`、`OnPointerUp` 也调用，
+但屏幕上的文字永远不变（`Dirty redraws` 主层保持 0，层的 `drawMs` 也只有控件那点开销）。
+
+**根因**（`include/ui/app.hpp` 的帧回调顺序）：
+
+```cpp
+// 错误顺序：先画层，再提交 WidgetCell
+layerHost_->Sync();
+layerHost_->Render();
+shadowHost.CommitFrame();   // 太晚——本帧层画的是上一帧的文字
+```
+
+`WidgetCell` 的语义是"写 = 存 inbox，帧首 `Commit` = 写进底层 `Property`"。
+层 Render 早于 `CommitFrame` 时，层读到的永远是上一帧提交前的旧值；主层因为
+`Dirty redraws` 统计在 `CommitFrame` 之后才发生，看起来"主层没变"具有欺骗性。
+
+**改法**：帧回调固定为 `userOnFrame → ShadowHost::CommitFrame() → LayerHost::Sync() → LayerHost::Render()`。
+层内控件的属性变更仍然只走控件自己的 `WidgetCell`/`Property`；CommitFrame 后
+`LayerHost::WantsFrame()` 会看到 `NeedsRedraw()`，只让**该层**重录与 Present，
+**不要**为了让它动而把主层标脏（主层 `rebuilds` 必须保持 0）。
+
+**取证**（`artifacts/canvas/7b_result.json`、`7b_window_trace.log`）：
+
+- `layer: hud onClick fired`；
+- `layer: id=1 button=ui.app.layer.widget.1 text=HUD reason=2` → 点击后
+  `text=CLICKED reason=5`（`#5` = 帧直绘，不是缓存重录）；
+- 同一进程点击前后 HUD 区域像素差 **516**；关窗 `exit=0`、`close=72.6ms`。
+
+**另一条同源坑**：外部探针重复注入 `WM_LBUTTONDOWN`（例如自点击线程与探针各投一次）会把
+`host.captured_` 清空，导致 `WM_LBUTTONUP` 找不到按下目标——点击"打了但不生效"。
+验收只允许**一次**按下/抬起序列。

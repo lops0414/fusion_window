@@ -367,6 +367,8 @@ namespace ui::detail {
 		struct Entry {
 			fusion::ui::UIComponent* component = nullptr;
 			D2D1_RECT_F local{};
+			// 诊断：上一次看到的 Button 文本，变化时打一条（FUSION_WINDOW_TRACE_LOG）。
+			std::wstring lastText;
 		};
 
 		struct Record {
@@ -545,6 +547,23 @@ namespace ui::detail {
 			});
 			for (fusion::ui::UIComponent* component : orderedComponents) {
 				component->RenderCached(record.context.Get());
+				if (auto* button = dynamic_cast<fusion::ui::detail::Button*>(component)) {
+					for (auto& entry : record.entries) {
+						if (entry.component != component) {
+							continue;
+						}
+						const std::wstring text = button->text;
+						if (text != entry.lastText) {
+							entry.lastText = text;
+							fusion::platform::detail::Trace(
+								"layer: id={} button={} text={} reason={}\n",
+								record.id, component->DebugId(),
+								std::string(text.begin(), text.end()),
+								static_cast<int>(component->LastRebuildReason()));
+						}
+						break;
+					}
+				}
 			}
 			const HRESULT hr = record.context->EndDraw();
 			record.drawMs = fusion::platform::detail::ThreadCpuMs() - drawStart;

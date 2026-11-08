@@ -540,11 +540,13 @@ namespace ui {
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
 		hooks_.onFrame = [this](fusion::ui::UiHost& host) {
+			// 先提交 WidgetCell（按钮文字等），再画层——否则层画的是上一帧的
+			// 文本缓冲，点击后"文字变了但屏幕不变"。
+			static_cast<detail::ShadowHost&>(host).CommitFrame();
 			if (layerHost_) {
 				layerHost_->Sync();
 				layerHost_->Render();
 			}
-			static_cast<detail::ShadowHost&>(host).CommitFrame();
 		};
 		hooks_.wantsFrame = [this] { return layerHost_ && layerHost_->WantsFrame(); };
 		hooks_.onShutdown = [this] {
@@ -619,11 +621,11 @@ namespace ui {
 				if (userOnFrame) {
 					userOnFrame(host);
 				}
+				static_cast<detail::ShadowHost&>(host).CommitFrame();
 				if (layerHost_) {
 					layerHost_->Sync();
 					layerHost_->Render();
 				}
-				static_cast<detail::ShadowHost&>(host).CommitFrame();
 			};
 			hooks_.wantsFrame = [this, userWantsFrame = std::move(userWantsFrame)] {
 				return (userWantsFrame && userWantsFrame()) || (layerHost_ && layerHost_->WantsFrame());

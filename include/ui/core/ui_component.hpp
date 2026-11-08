@@ -940,6 +940,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return focused_;
 		}
 
+		// 诊断用：按下态（Layer 命中链路排查）。
+		[[nodiscard]] bool PressedForTest() const {
+			return pressed_;
+		}
+
 		virtual bool IsDynamic() const {
 			return false;
 		}

@@ -262,6 +262,7 @@ int main() {
 	Trace("canvas7a: boot\n");
 	const auto started = Clock::now();
 	std::atomic<bool> animate{ false };
+	std::atomic<int> clickedCount{ 0 };
 	ui::Canvas* canvasPtr = nullptr;
 	ui::App* appPtr = nullptr;
 
@@ -307,6 +308,12 @@ int main() {
 		const float wall = static_cast<float>(host.LastFrameDrawMs());
 		// 主层静止证明：动画段主层重录数必须保持 0（内容全在 swapchain 层）。
 		const int hostRebuilds = host.LastFrameRebuildCountForTest();
+		static int lastClicks = 0;
+		const int clicks = clickedCount.load(std::memory_order_acquire);
+		if (clicks != lastClicks) {
+			lastClicks = clicks;
+			Trace("canvas7b: onclick fired count={}\n", clicks);
+		}
 		// 前 30 帧是进程启动/管线编译/warmup，R15 的首帧开销单列，不计入静止段峰值。
 		if (frameIndex <= 30) {
 			return;
@@ -381,8 +388,6 @@ int main() {
 		hud.bounds = D2D1::RectF(20.0f, 240.0f, 180.0f, 290.0f);
 		hud.OnClick([&] {
 			hud.text = L"CLICKED";
-			app.title = L"canvas7b clicked";
-			Trace("canvas7b: hud button clicked\n");
 		});
 	}
 

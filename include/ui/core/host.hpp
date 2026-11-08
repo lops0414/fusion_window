@@ -21,6 +21,24 @@
 
 namespace fusion::ui {
 
+	// R31 调试：输入命中链（默认关闭，设 FUSION_HOST_INPUT_TRACE=<path>）。
+	inline std::ostream* HostInputTraceStream() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+			if (const char* path = std::getenv("FUSION_HOST_INPUT_TRACE")) {
+				file.open(path, std::ios::binary | std::ios::trunc);
+			}
+			return file;
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	inline void HostInputTrace(const utils::log_format& fmt, auto&&... args) {
+		if (std::ostream* stream = HostInputTraceStream()) {
+			utils::console(*stream, fmt, std::forward<decltype(args)>(args)...);
+		}
+	}
+
 	// 宿主窗口约定的自定义消息：应用发它来让 TextInput 同步 TextStore 状态。
 	inline constexpr UINT kWmAppSyncTextStoreState = WM_APP + 0x4C;
 
@@ -201,6 +219,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			else if (hasMousePoint) {
 				point = D2D1::Point2F(static_cast<float>(GET_X_LPARAM(lParam)) / host.dpiScale_, static_cast<float>(GET_Y_LPARAM(lParam)) / host.dpiScale_);
 			}
+			if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
+				HostInputTrace("input: msg={} point=({:.1f},{:.1f}) viewport=({:.1f},{:.1f},{:.1f},{:.1f})\n",
+					msg == WM_LBUTTONDOWN ? "down" : "up", point.x, point.y,
+					host.VisibleUiBounds().left, host.VisibleUiBounds().top, host.VisibleUiBounds().right, host.VisibleUiBounds().bottom);
+			}
 
 			switch (msg) {
 			case WM_MOUSEMOVE: {
@@ -255,6 +278,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					return;
 				}
 				UIComponent* target = resolvePointerTarget(point, true);
+				HostInputTrace("input: down target={} layer={} bounds=({:.1f},{:.1f},{:.1f},{:.1f})\n",
+					target ? target->DebugId().c_str() : "null", target ? target->HostLayer() : -1,
+					target ? target->Bounds().left : 0.0f, target ? target->Bounds().top : 0.0f,
+					target ? target->Bounds().right : 0.0f, target ? target->Bounds().bottom : 0.0f);
 				updateCardHoverState(point, target);
 				host.currentCursor_ = (target && target != host.leftCard_ && target != host.rightCard_) ? target->CursorAt(point) : CursorKind::Arrow;
 				host.UpdateFocused(target && target->IsFocusable() ? target : nullptr);
@@ -264,12 +291,17 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				host.captured_ = target;
 				if (target) {
 					target->OnPointerDown(point);
+					HostInputTrace("input: after down target={} pressed={}\n",
+						target->DebugId().c_str(), target->PressedForTest() ? 1 : 0);
 					target->MarkDirty();
 					host.dynamicDirty_ = true;
 				}
 				return;
 			}
 			case WM_LBUTTONUP: {
+				HostInputTrace("input: up captured={} point=({:.1f},{:.1f}) pressed={}\n",
+					host.captured_ ? host.captured_->DebugId().c_str() : "null", point.x, point.y,
+					host.captured_ && host.captured_->PressedForTest() ? 1 : 0);
 				if (host.captured_) {
 					const float previousScrollOffset = host.ScrollOffsetForCard(host.captured_);
 					host.captured_->OnPointerUp(point);

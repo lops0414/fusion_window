@@ -1,0 +1,268 @@
+# 架构 v2：重大变更论述（ASCII 版）
+
+> 状态：v1（`0cb699c`）→ v2（进行中）。本文是**变更后的整体架构**，不是提案。
+> 约束基线：R15 每帧 <3ms（Release/Debug 都给数字）、R27 多线程无锁属性、R29 属性即成员、
+> R30 DWM 收进 App、R31 Layer 模型、R32 无头是能力、测试必须真实窗口。
+
+---
+
+## 0. 一页总览
+
+```
+                ┌──────────────────────────────────────────────────────────────┐
+                │                        用户代码（App 层）                     │
+                │   ui::App app({.title,.size});                               │
+                │   app.Root(Column{...}).Add<Button>({.text=L"OK"})           │
+                │   app.title = L"…";  app.frame = FrameStyle{...};            │
+                │   widget.text = L"…";   widget.OnClick([]{...});             │
+                └───────────────┬──────────────────────────────────────────────┘
+                                │  只有这几类：App / 容器 / facade / 属性 / 事件 / Layer
+        ┌───────────────────────┴───────────────────────────────────────────┐
+        │                          ui:: 公开头（薄）                         │
+        │ app.hpp  widgets.hpp  events.hpp  layout.hpp  theme.hpp  canvas.hpp│
+        │ property.hpp  title_bar.hpp  menu_bar.hpp  layers.hpp             │
+        └───────┬───────────────────────┬───────────────────────┬───────────┘
+                │                       │                       │
+   ┌────────────┴───────────┐ ┌─────────┴──────────┐ ┌──────────┴─────────────┐
+   │  SceneHost (detail)    │ │ WidgetCell 管线     │ │ Layer/合成 (detail)     │
+   │  控件树/布局/命中/缓存  │ │ 无锁属性 → 帧首提交 │ │ swapchain+DComp visual │
+   └────────────┬───────────┘ └─────────┬──────────┘ └──────────┬─────────────┘
+                │                       │                       │
+   ┌────────────┴───────────────────────┴───────────────────────┴───────────┐
+   │                        platform::detail（唯一系统入口）                 │
+   │ ui_window.hpp   dwm.hpp   dcomp.hpp   dxgi.hpp   text_service.hpp(TSF)  │
+   │ 建窗/消息循环/黑色 hack/边框命中/swapchain/输入/IME/销毁顺序            │
+   └────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 1. 变更前 vs 变更后
+
+| 维度 | v1（0cb699c） | v2（现在） |
+| --- | --- | --- |
+| 入口 | `RunUiWindow` + `UiWindowHooks` + 自己建 host | `ui::App` 一个门面；hooks 只在需要接管时传 |
+| 加控件 | `std::make_unique<detail::Xxx>(8~15 个参数)` + `AddPage(id, c, h, focusable)` | `form.Add<ui::Button>({.text=L"OK"})`（聚合初始化 + facade） |
+| 状态 | 裸 `T value_` + `SetXxx()/Xxx()` | `Property<T>`（任意线程无锁写、隐式读、比较、`std::format`） |
+| 线程 | "事实多线程，但没有契约" | `docs/THREADING.md` 的契约矩阵 + WidgetCell 两层 |
+| 窗口边框 | 各 app 自己 `DwmExtendFrameIntoClientArea` + 自己 `WM_NCHITTEST` | `app.frame` 属性；`platform/dwm.hpp` 唯一入口；System/Frameless 两模式 |
+| 绘制层次 | 一个窗口一个 swapchain | Layer = swapchain+visual；窗口=Layer 0；Canvas 可以是 Layer，层上还能放控件 |
+| Canvas | 无 | 与 Web Canvas 2D 一比一对齐；Composited / Swapchain 两模式 |
+| 事件 | 各控件自己写 `OnPointerDown` | `OnXxx` 矩阵（含拖拽/指针捕获），冒泡 + bool 消费 |
+| 布局 | 固定高度写死 | 流式 + `PreferredHeight()` → SizeHint（待第 8 步） |
+| 无头 | 无 | `headless` **能力**（导出/素材），验收仍必须真实窗口 |
+| 验收 | 抓屏 + 前台门禁 | 仍是真实窗口（R32），但入口统一后能跑两个终极 App |
+
+---
+
+## 2. 所有权与生命周期
+
+```
+App ──拥有──► PlatformWindow(platform)        一个进程一个窗口（现阶段）
+ │                  └─ HWND / D3D device / DComp device
+ ├──拥有──► SceneHost(detail)                 控件树、布局、命中、静态段缓存
+ │              └── 拥有────► WidgetCore × N
+ │                              ├─ 原子 state/generation
+ │                              ├─ WidgetCell（跨线程 inbox）
+ │                              └─ SignalHub（无锁订阅）
+ ├──拥有──► Layer{0..n}                        每个 = swapchain + visual
+ │              └── 指向────► 属于该层的控件（层内坐标）
+ └──拥有──► Theme（不可变值）
+
+WidgetHandle ──shared_ptr──► WidgetCore     （句柄可拷贝、任意线程；控件删了句柄仍安全）
+Connection   ──shared_ptr──► SlotToken      （句柄语义：析构不断开；ScopedConnection 才 RAII）
+```
+
+要点：
+
+- `detail::UIComponent`（老控件）**不直接暴露**；facade 组合它，`WidgetCore` 包住 facade 的可变状态。
+- 控件销毁：`state = Dead` → 从树摘除 → 帧边界回收；**在飞的句柄**看到 `Dead` 后写属性是 no-op（断言在 Debug 下报）。
+- 层销毁顺序（违反会崩）：`visible=false` → detach visual → 释放 swapchain/target → 处理层内控件 → 最后拆 Layer 0。
+
+---
+
+## 3. 属性管线（v2 的核心）
+
+```
+任意线程                     场景线程（帧首）                    渲染线程（帧内）
+────────                     ────────────────                    ────────────────
+w.text = L"abc"
+   │
+   ├─≤8B: atomic<T>.store ──┐
+   └─>8B: seqlock 双槽       │  ① drain WidgetCell(脏)
+      写奇数→写槽→写偶数     ├─►② Property<T> = 快照值（普通赋值）
+                            │  ③ dirty.exchange(false)
+                            │                              ─► ④ 读 Property<T>（普通引用）
+                            │                                  零原子、零锁、可缓存
+                            └─ 结构变更队列(MPSC)：Add/Remove 也在帧首合并
+```
+
+- **写方**：一次原子 store / seqlock 发布 + 原子置脏；**不碰场景结构、不重排、不重建命令列表**。
+- **读方（渲染）**：读的是 `Property<T>`，就是普通成员访问 —— 3ms 预算不受并发影响。
+- **可见性**：写后**下一帧**生效；同线程连续写最后一个生效；两线程竞争写 = 最后完成发布者生效。
+- **多写者**：seqlock 用**写者令牌 CAS**（不许两个写者同时进奇数区，否则读者可能读到混合值却 `s1==s2`）。
+- **读者有界重试**：最多 3 次，失败回落上次快照 —— 绝无界自旋（写者被抢占时自旋会计入 R15）。
+- 文本（`TextInput::text_`）例外：R23 单副本 + `textMutex_`，渲染线程等待 ≤ 一次读写替换量级。
+
+---
+
+## 4. 事件管线
+
+```
+裸输入（平台线程）                 场景线程                          用户回调线程
+─────────────────                 ────────                          ────────────
+WM_LBUTTONDOWN/MOUSEMOVE ──┐
+WM_KEYDOWN/WM_CHAR        ─┤
+WM_MOUSEWHEEL             ─┤  ① 坐标换算（DPI/层内坐标）
+WM_CONTEXTMENU            ─┼─►② 命中测试（按层 z 从上到下）
+TSF 文本通知（TSF 线程）  ─┘   ③ 冒泡：目标 → 父 → 根
+                                ④ 第一个返回 true 的消费掉
+                                ⑤ 回调在**触发它的线程**上执行，且**不持任何 GUI 锁**
+                                    └─► 用户 lambda（可改属性、可 Disconnect 自己）
+                                        └─ 需要切帧线程时：ui::Post<E>(handle, ...)
+```
+
+- 事件矩阵见 `docs/EVENTS.md`；**拖拽**走指针捕获（`CapturePointer`/`ReleasePointer` + `OnDragStart/OnDrag/OnDragEnd`），
+  捕获期间移出控件仍发给捕获者（FreeCell 拖牌跟手就靠它）。
+- 订阅表无锁（原子链表 + 世代号）；`Connection` 句柄语义（析构不断开），`ScopedConnection` 才 RAII。
+- 控件销毁时所有 `Connection` 自动失效；`Disconnect()` 变成 no-op。
+
+---
+
+## 5. Layer 与合成
+
+```
+窗口（Layer 0：主 swapchain）
+├─ visual(Layer 0)
+│    ├─ 普通控件（绘制进 Layer 0 的命令列表）
+│    └─ Canvas(Swapchain) ─► Layer 1（自己的 swapchain + visual）
+│                              ├─ canvas 的 2D 内容
+│                              └─ 挂在该层的控件（HUD/小地图/按钮）
+└─ visual(Layer 2) ─► 另一个 Swapchain Canvas
+
+合成：DComp visual 树按 layer.z 从下到上；不可见层跳过绘制与 Present。
+预算：sum(layer.drawMs) + 同步开销 ≤ 3ms；每层单独打印 `layer: id= mode= draw= present=`。
+同步：主帧 Present 前只等**本帧已提交**的层（超时 1ms 用上一帧），不许无限等（R23）。
+```
+
+- `CanvasMode::Composited`：不是 Layer，画进宿主层命令列表（走静态段缓存）。
+- `CanvasMode::Swapchain`：是 Layer，**该层上可以继续 `Add<控件>`**；两模式切换整层迁移，保留最后一帧不闪白。
+- 命中测试仍走场景树，跨层按 z 派发；拖拽可跨层（`app.layerAt(point)`）。
+
+---
+
+## 6. 窗口边框（System / Frameless + 黑色 hack）
+
+```
+WindowFrame::System（默认，demo 就是这种）
+┌──────────────────────────── DWM 画 ────────────────────────────┐
+│ [标题]                                    [─][□][×]  ← DWM 三键 │
+├────────────────────────────────────────────────────────────────┤
+│ 客户区（我们画）                                                │
+│   黑色 hack：类背景刷黑 + SetWindowTheme(hwnd,L"",L"")          │
+│   NCCALCSIZE/NCACTIVATE 透传 DefWindowProc；NCHITTEST 也透传      │
+└────────────────────────────────────────────────────────────────┘
+
+WindowFrame::Frameless + customCaption（只有这种才自绘）
+┌────────────────────────────────────────────────────────────────┐
+│ [ui::TitleBar]  标题        [MenuBar]        [─][□][×]  ← 控件   │
+├────────────────────────────────────────────────────────────────┤
+│ 客户区（我们画）                                                │
+│   命中：platform/dwm.hpp 统一返回 HTCLOSE/HTMAXBUTTON/HTLEFT…   │
+└────────────────────────────────────────────────────────────────┘
+
+platform/dwm.hpp::ApplyFrameStyle()：唯一 DWM 入口，幂等（目标值没变就不调）
+  ⚠ 坑：DwmExtendFrameIntoClientArea(margins=0) 也会切合成路径，Debug 实测 +0.2~0.5ms
+```
+
+---
+
+## 7. Canvas：两种模式、同一份命令
+
+```
+用户：canvas.ctx.beginPath()/arc()/fill()/fillText() …（与 Web Canvas 2D 一比一）
+
+Composited                     Swapchain
+──────────                     ─────────
+命令 → Layer 0 命令列表          命令 → Layer 1 自己的 swapchain
+      ↓                              ↓
+静态段缓存（变化就重录 #1/#2）     独立 Present（可与主帧不同节奏）
+无额外表面                        多一层合成
+两模式同画面 → pixel-diff ≤ 2/255（同 seed、同 DPI、同虚拟时钟）
+```
+
+---
+
+## 8. 无头：能力，不是测试手段
+
+```
+headless=true
+   ├─ 不建 HWND / DComp visual / swapchain
+   ├─ Layer 语义不变：各层渲到离屏纹理 → 按 z 合成 → app.image / SaveFrame(png)
+   ├─ 虚拟时钟：app.now / app.timeStep / app.Advance(frames)（控件禁止取墙钟）
+   └─ 用途：导出图片、无桌面环境产素材
+        ✗ 不作为验收证据（R32）：DWM/DPI/TSF/焦点/Present/销毁顺序这些只在真实窗口里出现
+```
+
+---
+
+## 9. 线程契约矩阵（摘要）
+
+| 操作 | 允许线程 | 同步机制 | 最坏阻塞 |
+| --- | --- | --- | --- |
+| 读/写属性 | 任意 | 原子 load/store（>8B seqlock） | 一次原子操作 |
+| 读文本 / 区间写文本 | 任意 | `textMutex_`（R23 单副本） | 一次读写替换量级 |
+| `Add`/`Remove` | 任意 | MPSC 入队，帧首合并 | 入队 O(1) |
+| 订阅/退订 | 任意 | 原子链表 + 世代号 | 一次原子操作 |
+| 布局/尺寸查询 | 任意 | 已提交快照 | 一次快照读 |
+| 回调执行 | 触发线程 | 不持锁 | 0 |
+| DWM/窗口操作 | 属性任意线程写，DWM 在窗口线程执行 | 帧边界提交 | 一次 Post |
+
+---
+
+## 10. 预算与验证
+
+```
+每帧 ≤ 3ms（线程 CPU，Release + Debug 都要报）
+  ├─ Layer 0 绘制（静态段缓存命中时 ~0.6-0.9ms）
+  ├─ 各 Swapchain Layer 绘制（各自 Begin/EndDraw，单独记账）
+  ├─ 帧首提交（WidgetCell drain + 结构变更合并；判据 ≤0.15ms 涨幅）
+  └─ 同步开销（只等本帧已提交的层，超时 1ms）
+验证：真实窗口；gallery 17 页 + 滚轮 + 切页；peakMs/wallPeakMs/over；关窗 <2s
+```
+
+---
+
+## 11. 迁移阶段（v1 → v2）
+
+```
+v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
+ │
+ ├─ v2(1/6)  影子层 App/Theme/Widgets/Events/Layout + ui_hello
+ ├─ v2(1/6b,c) Connection 语义定稿、Debug 自检、TextInput 60、ScopedConnection
+ ├─ v2(2/6)  gallery:catalog（17 页数据表）
+ ├─ v2(3/6)  gallery/demo 入口经 App + R29 属性化
+ ├─ v2(3b/6) R30：platform/dwm.hpp + App::frame（System/Frameless）
+ ├─ v2(4/6)  WidgetCell 无锁属性 + 帧首 commit
+ ├─ v2(5/6)  24 控件 facade + 无锁订阅 + Post；M1：demo 改 hello 写法
+ ├─ v2(5c/6) M1b：MenuBar 控件化（demo 有边框，三键归 DWM）+ Frameless 示例
+ ├─ v2(5b/6) 事件矩阵（含拖拽/指针捕获）
+ ├─ v2(6/6)  M2：gallery RowSpec + 删旧入口
+ ├─ v2(7/6)  Canvas（Composited / Swapchain）
+ ├─ v2(7b/6) 无头能力（仅自测，不作验收）
+ ├─ v2(8/6)  SizeHint → 富文本 run → Overlay/z-order
+ ├─ v2(9/6)  终极验收 1：Markdown 编辑器
+ └─ v2(10/6) 终极验收 2：空当接龙  ──► tag v2
+```
+
+---
+
+## 12. 已知风险与未决
+
+1. **`Property<T>` 全量替换的编译面**：`Get()` 返回 `const T&`、`ValueRef()` 返回 `T&`，150+ 处绑引用；
+   所以 v2 用"WidgetCell 写侧 + 帧首 commit"两层，而不是把 `Property` 直接做成 seqlock。
+2. **Debug 峰值已贴基线**（2.43 / 2.10）：帧首 commit 与多线程压测后必须重新量，涨超过 0.15ms 就查遍历成本。
+3. **SizeHint 会牵动布局/命中/静态段缓存**，是第 8 步最大的不确定项，需单独压测。
+4. **Layer 的数量与 Present 节奏**：多 swapchain 会带来多份 Present 开销，R15 是"所有可见层之和"，
+   需要一条"层数上限/合并策略"的实测结论（暂定：可见层 >3 时警告）。
+5. **富文本 run 的区间命中**：链接点击与选择需要 run 级几何，现有 `TextInput` 的布局缓存要扩展，别复制文本（R23）。

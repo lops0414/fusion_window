@@ -16,6 +16,7 @@
 | [LAYERS.md](LAYERS.md) | Layer 模型：窗口=Layer 0、Swapchain Canvas=Layer、控件可放到任意 Layer、跨层命中/拖拽/预算/销毁顺序 |
 | [HEADLESS.md](HEADLESS.md) | 无头模式（**产品能力，非测试手段**）：不建窗口离屏渲染成一帧图片、虚拟时钟；**验收仍必须真实窗口** |
 | [EVENTS.md](EVENTS.md) | 事件订阅：对齐 Web DOM 的指针/焦点/键盘/滚轮事件矩阵、冒泡与消费语义、线程与生命周期 |
+| [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md) | **架构 v2 重大变更论述**：分层/所有权/属性管线/事件管线/Layer/边框/Canvas/无头/预算/迁移阶段/风险 |
 | [THREADING.md](THREADING.md) | 线程模型：**多线程跨线程操作 GUI 是基底**、线程契约矩阵、回调线程规则、反模式 |
 | [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |
 | [SURFACE_STYLE.md](SURFACE_STYLE.md) | 控件的"表面"：逐边边框宽度/颜色、逐角圆角、逐边内边距，`SurfaceViewport`/`FillSurface`/`DrawSurfaceBorder` |

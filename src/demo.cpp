@@ -675,12 +675,13 @@ public:
 		// R35：标题与菜单在同一条 caption 带里。菜单控件静止时不占像素（v1 的
 		// 默认外观）；悬停/展开时菜单出现，标题淡出（与 v1 的 menuAlpha 同语义）。
 		const bool menuActive = g_demoScene.menu != nullptr && static_cast<bool>(g_demoScene.menu->active);
-		if (g_demoScene.title != nullptr) {
-			static bool lastActive = false;
-			if (menuActive != lastActive) {
-				lastActive = menuActive;
+		if (g_demoScene.title != nullptr && g_demoScene.menu != nullptr) {
+			static float lastAlpha = -1.0f;
+			const float menuAlpha = static_cast<float>(g_demoScene.menu->menuAlpha);
+			if (std::fabs(menuAlpha - lastAlpha) > 0.01f) {
+				lastAlpha = menuAlpha;
 				D2D1_COLOR_F color = D2D1::ColorF(0.1f, 0.1f, 0.1f);
-				color.a = menuActive ? 0.0f : 1.0f;
+				color.a = 1.0f - menuAlpha;
 				g_demoScene.title->accentColor = color;
 			}
 		}
@@ -1491,6 +1492,10 @@ int main() {
 		.resetCanvas = [] { g_Renderer.hitMarks.clear(); },
 		.menuCommand = [](int command) {
 			// 与 v1 的原生菜单一致：命令号走 WM_COMMAND（demo 原有处理器）。
+			// R36：给交互探针一个可观察量——“关于”把窗口标题改掉。
+			if (command == 3007 && g_app != nullptr) {
+				g_app->title = L"menu: About D2D triggered";
+			}
 			PostMessageW(g_hMainWindow, WM_COMMAND, MAKEWPARAM(command, 0), 0);
 		},
 		.captionHeight = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / (g_dpiScale > 0.0f ? g_dpiScale : 1.0f),

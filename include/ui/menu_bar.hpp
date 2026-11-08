@@ -94,10 +94,16 @@ namespace ui {
 		// 数据驱动：读 = 当前项；写 = 整体替换（下一帧生效，任意线程）。
 		Property<std::vector<Item>> items;
 
-		// 只读：菜单当前是否可见（悬停激活或已展开）。标题层据此淡出标题。
+		// 只读：菜单当前是否可见（悬停激活或已展开）。
 		Property<bool> active = Property<bool>([this] {
 			const auto* widget = Raw();
 			return widget != nullptr && widget->IsActive();
+		});
+
+		// 只读：菜单淡入淡出进度（动画 slot 驱动；标题层据此同步淡出）。
+		Property<float> menuAlpha = Property<float>([this] {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->MenuAlpha() : 0.0f;
 		});
 
 	private:

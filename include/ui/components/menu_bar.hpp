@@ -1,19 +1,19 @@
-#pragma once
+﻿#pragma once
 
-// MenuBar：数据驱动的菜单条 + 下拉（5f-2）。
+// MenuBar锛氭暟鎹┍鍔ㄧ殑鑿滃崟鏉?+ 涓嬫媺锛?f-2锛夈€?
 //
-// 分层（R31）：菜单条和下拉都是普通控件，不新造 Layer 类型。下拉画在自身
-// bounds 之外（band 之下），宿主通过 HasOpenPopup/PopupHitTest 把它当弹层处理；
-// 控件本身放进 ui::Overlay 容器，靠层内 z 序（最高 z）压在内容上。
+// 鍒嗗眰锛圧31锛夛細鑿滃崟鏉″拰涓嬫媺閮芥槸鏅€氭帶浠讹紝涓嶆柊閫?Layer 绫诲瀷銆備笅鎷夌敾鍦ㄨ嚜韬?
+// bounds 涔嬪锛坆and 涔嬩笅锛夛紝瀹夸富閫氳繃 HasOpenPopup/PopupHitTest 鎶婂畠褰撳脊灞傚鐞嗭紱
+// 鎺т欢鏈韩鏀捐繘 ui::Overlay 瀹瑰櫒锛岄潬灞傚唴 z 搴忥紙鏈€楂?z锛夊帇鍦ㄥ唴瀹逛笂銆?
 //
-// 数据：MenuEntry{ text / shortcut / enabled / separator / checked /
-//                 accelerator / command / children }；子项在下拉里缩进显示。
+// 鏁版嵁锛歁enuEntry{ text / shortcut / enabled / separator / checked /
+//                 accelerator / command / children }锛涘瓙椤瑰湪涓嬫媺閲岀缉杩涙樉绀恒€?
 //
-// 交互：点击顶级项打开；已展开时移到别的顶级项直接切换；↑↓ 选项、←→ 切顶级、
-// Enter 触发、Esc 关闭，禁用项与分隔线跳过；Alt+字母 加速键。
+// 浜や簰锛氱偣鍑婚《绾ч」鎵撳紑锛涘凡灞曞紑鏃剁Щ鍒板埆鐨勯《绾ч」鐩存帴鍒囨崲锛涒啈鈫?閫夐」銆佲啇鈫?鍒囬《绾с€?
+// Enter 瑙﹀彂銆丒sc 鍏抽棴锛岀鐢ㄩ」涓庡垎闅旂嚎璺宠繃锛汚lt+瀛楁瘝 鍔犻€熼敭銆?
 //
-// 线程契约（R27）：items 属性走 Property（任意线程写，下一帧生效）；交互状态
-// 只在场景线程读写；回调在触发线程执行，不持任何 GUI 锁。
+// 绾跨▼濂戠害锛圧27锛夛細items 灞炴€ц蛋 Property锛堜换鎰忕嚎绋嬪啓锛屼笅涓€甯х敓鏁堬級锛涗氦浜掔姸鎬?
+// 鍙湪鍦烘櫙绾跨▼璇诲啓锛涘洖璋冨湪瑙﹀彂绾跨▼鎵ц锛屼笉鎸佷换浣?GUI 閿併€?
 
 #include "ui/components/text_layout_cache.hpp"
 
@@ -70,6 +70,14 @@ namespace fusion::ui {
 			}
 
 			bool IsDynamic() const override { return true; }
+
+			void OnAttachAnimations() override {
+				RegisterAnimationSlot(L"menuAlpha", 0.0f);
+			}
+
+			[[nodiscard]] float MenuAlpha() const {
+				return AnimationSlotValue(L"menuAlpha", active_ || open_ >= 0 ? 1.0f : 0.0f);
+			}
 			CursorKind Cursor() const override { return CursorKind::Arrow; }
 
 			void SetItems(std::vector<Entry> items) {
@@ -86,8 +94,8 @@ namespace fusion::ui {
 
 			bool HasOpenPopup() const override { return open_ >= 0; }
 
-			// 5f-2b（R35）：菜单默认不画（v1 的 caption 带静止时只显示标题），
-			// 悬停/展开时才出现；标题层读这个值淡出标题。
+			// 5f-2b锛圧35锛夛細鑿滃崟榛樿涓嶇敾锛坴1 鐨?caption 甯﹂潤姝㈡椂鍙樉绀烘爣棰橈級锛?
+			// 鎮仠/灞曞紑鏃舵墠鍑虹幇锛涙爣棰樺眰璇昏繖涓€兼贰鍑烘爣棰樸€?
 			[[nodiscard]] bool IsActive() const { return active_ || open_ >= 0; }
 			bool CapturePointerOutsidePopup() const override { return true; }
 
@@ -105,8 +113,8 @@ namespace fusion::ui {
 				if (!Visible()) {
 					return false;
 				}
-				// 整条菜单带都可命中：静止时标签不可见，但鼠标进入任意位置都激活菜单
-				//（v1 的行为）；具体点击仍由 TopItemIndexAt/RowIndexAt 决定。
+				// 鏁存潯鑿滃崟甯﹂兘鍙懡涓細闈欐鏃舵爣绛句笉鍙锛屼絾榧犳爣杩涘叆浠绘剰浣嶇疆閮芥縺娲昏彍鍗?
+				//锛坴1 鐨勮涓猴級锛涘叿浣撶偣鍑讳粛鐢?TopItemIndexAt/RowIndexAt 鍐冲畾銆?
 				return PointInRect(bounds_, point) || RowIndexAt(point) >= 0;
 			}
 
@@ -146,12 +154,14 @@ namespace fusion::ui {
 					if (open_ < 0 && active_) {
 						active_ = false;
 						hoverTop_ = -1;
+						AnimateSlot(L"menuAlpha", 0.0f, 0.18);
 						MarkDirty();
 					}
 					return;
 				}
 				if (open_ < 0 && !active_) {
 					active_ = true;
+					AnimateSlot(L"menuAlpha", 1.0f, 0.18);
 					MarkDirty();
 				}
 				const int top = TopItemIndexAt(point);
@@ -188,6 +198,7 @@ namespace fusion::ui {
 				if (!hovered && open_ < 0 && (hoverTop_ != -1 || active_)) {
 					hoverTop_ = -1;
 					active_ = false;
+					AnimateSlot(L"menuAlpha", 0.0f, 0.18);
 					MarkDirty();
 				}
 			}
@@ -257,8 +268,9 @@ namespace fusion::ui {
 					return;
 				}
 				EnsureMetrics();
-				if (!IsActive()) {
-					return;  // 静止：只显示标题（v1 的 caption 带），菜单不占像素
+				const float menuAlpha = MenuAlpha();
+				if (menuAlpha <= 0.01f && open_ < 0) {
+					return;  // 闈欐锛氬彧鏄剧ず鏍囬锛坴1 鐨?caption 甯︼級锛岃彍鍗曚笉鍗犲儚绱?
 				}
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const float left = bounds_.left + topLefts_[index];
@@ -269,12 +281,12 @@ namespace fusion::ui {
 							D2D1::RoundedRect(D2D1::RectF(left, bounds_.top, right, bounds_.bottom), 4.0f, 4.0f),
 							PrepareSharedBrush(context, SharedBrushSlot::Primary, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.10f)));
 					}
-					const auto color = items_[index].enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
+					const auto color = ApplyBrushOpacity(items_[index].enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f), menuAlpha);
 					DrawText(context, items_[index].text, topFormat_.Get(),
 						D2D1::RectF(left + kTopPadding, bounds_.top, right - kTopPadding, bounds_.bottom), color);
 				}
 				if (open_ >= 0) {
-					RenderPopup(context);
+					RenderPopup(context, menuAlpha);
 				}
 			}
 
@@ -415,12 +427,12 @@ namespace fusion::ui {
 				return -1;
 			}
 
-			void RenderPopup(ID2D1DeviceContext* context) {
+			void RenderPopup(ID2D1DeviceContext* context, float menuAlpha) {
 				const D2D1_RECT_F popup = PopupRect();
 				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, 1.0f));
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, menuAlpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f), 1.0f);
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, menuAlpha), 1.0f);
 
 				float y = popup.top + kPopupPadding;
 				for (size_t index = 0; index < rows_.size(); ++index) {
@@ -476,6 +488,7 @@ namespace fusion::ui {
 				const int previous = open_;
 				open_ = index;
 				active_ = true;
+				AnimateSlot(L"menuAlpha", 1.0f, 0.18);
 				hoverTop_ = index;
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
@@ -496,6 +509,7 @@ namespace fusion::ui {
 				const int previous = open_;
 				open_ = -1;
 				active_ = false;
+				AnimateSlot(L"menuAlpha", 0.0f, 0.18);
 				hoverTop_ = -1;
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
@@ -617,3 +631,4 @@ namespace fusion::ui {
 
 	}
 }
+

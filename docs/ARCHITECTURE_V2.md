@@ -331,3 +331,19 @@ v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
    这样 host 现有的 `componentClipOwners_` 会自动把子项裁到滚动视口里。
 6. **host 不知道 Column/Row 的区别**：只调用 `LayoutBase::Arrange` 与扁平列表。
    以后加 Grid/GridBag 只写新的布局策略，不改 host。这是本条裁定的验收口径。
+
+### 13.2 5d 落地：App(config, hooks) 组合模式
+
+- `App(config, hooks)` **不设** `hooks.buildHost` 时，App 拥有场景：内部建
+  ShadowHost + 根 Container，`Root()/Add<T>()` 可用。`hooks` 只承载平台胶水
+  （`d2dFactory`、TSF、额外 Layer/原生子面板、`onCreated`/`onFrame`）。
+- 设了 `hooks.buildHost` 是**弃用**路径（gallery/demo 迁移期）：平台日志打印
+  `platform: external hooks.buildHost (deprecated)`；App 不拥有场景、`Root()` 断言。
+  M1 完成后删除该入口（`hooks.appOwnsScene` 用于区分内部/外部宿主）。
+- `AppOptions::manageTextService`（默认 true）：App 把 TSF/IME 交给平台托管；
+  自己已有一套 TSF 的迁移期应用显式设 false，M1 后删除手工接线。
+- 验收：`ui_app_scene`（App(config,hooks) + d2dFactory + TSF）聚焦 TextInput、
+  输入中文、caret 可见、关窗 <2s；TSF 日志可见 `BindTextInput` 与 5 次
+  `OnTextChange`；窗口日志只有 `app: internal scene host`，没有第二个宿主。
+- 顺带修掉 R27 点名的缺陷：`TextInput::NotifyChanged` 改为 `EditScope` 解锁后派发
+  （快照只在真有订阅者时复制），回调里可以安全读 `text`。

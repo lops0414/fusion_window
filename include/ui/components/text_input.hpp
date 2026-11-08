@@ -205,8 +205,29 @@ namespace fusion::ui {
 				}
 			}
 
+			// 编辑作用域（5d，R27）：在 textMutex_ 内做改动，离开作用域时**先解锁**
+			// 再派发变更回调。回调里允许 LockRead()/读 text 属性——持锁派发会自锁。
+			class EditScope {
+			public:
+				explicit EditScope(TextInput& owner)
+					: owner_(owner), lock_(owner.textMutex_) {
+				}
+				EditScope(const EditScope&) = delete;
+				EditScope& operator=(const EditScope&) = delete;
+				~EditScope() {
+					if (lock_.owns_lock()) {
+						lock_.unlock();
+					}
+					owner_.DispatchPendingChange();
+				}
+
+			private:
+				TextInput& owner_;
+				std::unique_lock<std::shared_mutex> lock_;
+			};
+
 			[[nodiscard]] bool ConsumeHostTextChange(fusion::ui::SharedTextStoreChange& out) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				const bool single = pendingHostChangeCount_ == 1;
 				pendingHostChangeCount_ = 0;
 				if (!single) {
@@ -222,7 +243,7 @@ namespace fusion::ui {
 			}
 
 			void ClearPendingHostEdits() {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				pendingHostEdits_.clear();
 			}
 
@@ -235,13 +256,13 @@ namespace fusion::ui {
 
 			// 自检用：从外部触发一次宿主编辑请求（内部自己加锁）。
 			void RequestHostEditForTest(HostEdit op) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				RequestHostEditLocked(std::move(op));
 			}
 
 			// 在文档锁会话里执行所有排队的宿主编辑（调用点不持 textMutex_）。
 			void ApplyPendingHostEdits() {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				while (!pendingHostEdits_.empty()) {
 					HostEdit op = std::move(pendingHostEdits_.front());
 					pendingHostEdits_.pop_front();
@@ -277,7 +298,7 @@ namespace fusion::ui {
 
 			// 自检用：整段替换文本（光标落到末尾、下一帧把视图滚到光标处）。
 			void SetTextForTest(std::wstring_view value) {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				ReplaceRange(0, text_.size(), value);
 				ensureCaretVisible_ = true;
 			}
@@ -401,7 +422,7 @@ namespace fusion::ui {
 
 			// TSF 合成开始 / 结束：合成期间的写入不压栈，结束时合并成一条。
 			void TsfCompositionStarted(size_t start) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				compState().tsfComposing = true;
 				compState().active = false;
 				compState().removed.clear();
@@ -413,7 +434,7 @@ namespace fusion::ui {
 			}
 
 			void TsfCompositionEnded() {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				compState().tsfComposing = false;
 				// 防御性归零：Esc 取消时 text_ 可能一个字符都没变，终点若留着旧值，
 				// 下一次合成开始前那段旧范围会被误当成"正在合成"。
@@ -448,7 +469,7 @@ namespace fusion::ui {
 			void SimulateTsfComposition(std::wstring_view pinyin, std::wstring_view committed) {
 				size_t start = 0;
 				{
-					std::unique_lock lk(textMutex_);
+					EditScope lk(*this);
 					start = (std::min)(caret_, text_.size());
 				}
 				TsfCompositionStarted(start);
@@ -574,7 +595,7 @@ namespace fusion::ui {
 			}
 
 			SharedTextStoreChange TsfReplaceRange(LONG start, LONG end, std::wstring_view repl) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				const LONG len = static_cast<LONG>(text_.size());
 				const LONG s = (std::min)((std::max)(start, 0L), len);
 				const LONG e = (std::min)((std::max)(end, s), len);
@@ -612,7 +633,7 @@ namespace fusion::ui {
 			}
 
 			void TsfSetSelection(LONG anchor, LONG caret) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				const LONG len = static_cast<LONG>(text_.size());
 				selectionAnchor_ = static_cast<size_t>((std::clamp)(anchor, 0L, len));
 				caret_ = static_cast<size_t>((std::clamp)(caret, 0L, len));
@@ -626,7 +647,7 @@ namespace fusion::ui {
 			}
 
 			void TsfSetState(std::wstring_view text, size_t anchor, size_t caret) {
-				std::unique_lock lk(textMutex_);
+				EditScope lk(*this);
 				text_.assign(text.begin(), text.end());
 				ClearHistory();
 				compState() = CompositionUndoState{};
@@ -723,7 +744,7 @@ namespace fusion::ui {
 			}
 
 			void SyncFromSharedTextStore() {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				// 合成状态已不再从这里同步：起点/终点由 TsfCompositionStarted、TsfReplaceRange、
 				// TsfCompositionEnded 直接写在 compState() 上（进程级全局会多窗口串台）。
 				// 这个方法现在只负责清掉 IMM32 的临时状态并让布局/内容缓存失效。
@@ -758,7 +779,7 @@ namespace fusion::ui {
 			void SetTsfTextStoreActive(bool active) { tsfTextStoreActive_ = active; }
 
 			void BindImeWindow(HWND hwnd) {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (!hwnd || imeWindow_ == hwnd) return;
 				imeWindow_ = hwnd;
 				if (focused_) {
@@ -974,7 +995,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				auto visual = ComputeVisualState();
 				if (visual.showHorizontalScroll && visual.horizontalScroll.HitTrack(point)) {
 					UIComponent::OnPointerDown(point);
@@ -1039,7 +1060,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (scrollDragMode_ != ScrollDragMode::None && pressed_) {
 					auto visual = ComputeVisualState();
 					if (scrollDragMode_ == ScrollDragMode::Horizontal && visual.showHorizontalScroll) {
@@ -1109,7 +1130,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (scrollDragMode_ != ScrollDragMode::None) {
 					scrollDragMode_ = ScrollDragMode::None;
 					UIComponent::OnPointerUp(point);
@@ -1192,7 +1213,7 @@ namespace fusion::ui {
 				if (dragAutoScrollDir_ == 0) {
 					return;
 				}
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (!pressed_ || !draggingSelection_) {
 					dragAutoScrollDir_ = 0;
 					return;
@@ -1211,7 +1232,7 @@ namespace fusion::ui {
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (!multiline_ && (singleLineLayoutOffset_ > 0 || text_.size() > SingleLineLayoutLimit())) {
 					const float visibleW = (std::max)(1.0f, bounds_.right - bounds_.left - 24.0f);
 					const size_t charsPerScreen = (std::max)(size_t(1),
@@ -1305,7 +1326,7 @@ namespace fusion::ui {
 			}
 
 			void OnKeyDown(WPARAM key, const KeyModifiers& modifiers) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				++keyDownCount_;
 				if (modifiers.ctrl) {
 					switch (key) {
@@ -1407,7 +1428,7 @@ namespace fusion::ui {
 				if (ShouldDeferCharToIme(ch)) {
 					return;
 				}
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (ch == L'\r') {
 					if (multiline_) {
 						RequestHostEditLocked(HostEdit{ HostEdit::Kind::Insert, L"\n" });
@@ -1483,7 +1504,7 @@ namespace fusion::ui {
 			}
 
 			void OnFocus(bool focused) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				UIComponent::OnFocus(focused);
 				if (!focused) {
 					draggingSelection_ = false;
@@ -1503,7 +1524,7 @@ namespace fusion::ui {
 			}
 
 			void OnImeStart(HWND hwnd) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				imeActive_ = true;
 				imeWindow_ = hwnd;
 				compositionAnchor_ = SelectionStart();
@@ -1545,7 +1566,7 @@ namespace fusion::ui {
 				}
 
 				// ---- 锁内：纯内存 ----
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (!imeActive_) {
 					imeActive_ = true;
 					imeWindow_ = hwnd;
@@ -1575,7 +1596,7 @@ namespace fusion::ui {
 			}
 
 			void OnImeEnd(HWND hwnd) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				imeActive_ = false;
 				imeComposition_.clear();
 				compositionReplaceLength_ = 0;
@@ -1587,7 +1608,7 @@ namespace fusion::ui {
 			}
 
 			void RefreshImeWindowPosition(HWND hwnd) override {
-				std::unique_lock textLk(textMutex_);
+				EditScope textLk(*this);
 				if (!focused_ || !hwnd) return;
 				imeWindow_ = hwnd;
 				CalculateAndPublishImeCaretImmediate(ComputeVisualState());
@@ -2827,7 +2848,31 @@ namespace fusion::ui {
 				PublishSharedTextStoreText();
 				MarkContentChanged();
 				if (onChanged_) {
-					onChanged_(text_);
+					// 只在真有订阅者时做一次快照（没有订阅者零拷贝）；真正的回调派发
+					// 在 textMutex_ 之外，见 DispatchPendingChange / EditScope。
+					pendingChangeText_.assign(text_);
+					pendingChange_.store(true, std::memory_order_release);
+				}
+			}
+
+			// R27：用户回调不允许在 textMutex_ 内执行（回调里 LockRead 会自锁）。
+			// EditScope 离开作用域时先解锁再调这里：短暂重新取锁把快照换出来，
+			// 释放后才真正调用 onChanged_。
+			void DispatchPendingChange() {
+				if (!pendingChange_.load(std::memory_order_acquire)) {
+					return;
+				}
+				std::wstring snapshot;
+				{
+					std::unique_lock<std::shared_mutex> lock(textMutex_);
+					if (!pendingChange_.load(std::memory_order_relaxed)) {
+						return;
+					}
+					pendingChange_.store(false, std::memory_order_release);
+					snapshot.swap(pendingChangeText_);
+				}
+				if (onChanged_) {
+					onChanged_(snapshot);
 				}
 			}
 
@@ -2850,6 +2895,9 @@ namespace fusion::ui {
 			std::wstring placeholder_;
 			mutable std::shared_mutex textMutex_;
 			std::wstring text_;
+			// 变更回调的锁外派发：只在有订阅者时写快照；派发由 EditScope 在解锁后触发。
+			std::wstring pendingChangeText_;
+			std::atomic<bool> pendingChange_{ false };
 			uint64_t textVersion_ = 1;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

@@ -87,6 +87,12 @@ target_link_libraries(ui_layout_repro PRIVATE fusion_ui)
 target_link_options(ui_layout_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_layout_repro PRIVATE "/bigobj")
 
+# ==================== 第 5d 步：App(config, hooks) 组合模式（App 拥有场景） ====================
+add_executable(ui_app_scene WIN32 "${FUSION_SRC_DIR}/app_scene.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_app_scene PRIVATE fusion_ui)
+target_link_options(ui_app_scene PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_app_scene PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

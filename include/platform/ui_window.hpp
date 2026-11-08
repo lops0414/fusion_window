@@ -129,7 +129,12 @@ namespace fusion::platform {
 
 	struct UiWindowHooks {
 		// 渲染线程：设备就绪后建场景宿主。
+		// 【弃用】用户自带宿主的入口（gallery/demo 迁移期）。新代码不要设置它：
+		// 场景应由 ui::App 拥有（App(config, hooks) 不设 buildHost，Root() 可用）。
+		// M1 完成后删除。App 自己安装的 buildHost 会同时置 appOwnsScene=true。
 		std::function<std::unique_ptr<ui::UiHost>(ui::GraphicsContext, ui::HostCallbacks)> buildHost;
+		// App 拥有场景时由 App 置 true：平台据此区分"内部宿主"与"弃用的外部宿主"。
+		bool appOwnsScene = false;
 		// UI 线程：窗口建好之后（建子窗口、挂 TSF、要焦点都在这里）。
 		// 渲染线程在它**返回之后**才启动：demo 要在这里把 DComp 目标子窗口建出来。
 		std::function<void(HWND)> onCreated;
@@ -899,6 +904,11 @@ namespace fusion::platform {
 			}
 			Trace("render thread: layers={}\n", state.layers.size());
 			if (state.hooks.buildHost) {
+				// 弃用路径：外部宿主（gallery/demo 迁移期）。App 拥有场景时会把
+				// appOwnsScene 置 true，平台就不再打这条弃用提示；M1 后删除外部入口。
+				if (!state.hooks.appOwnsScene) {
+					Trace("platform: external hooks.buildHost (deprecated)\n");
+				}
 				const ui::GraphicsContext graphics{ state.d2dFactory, state.d2dDevice, state.d2dContext, state.dwriteFactory };
 				ui::HostCallbacks callbacks{};
 				state.host = state.hooks.buildHost(graphics, std::move(callbacks));

@@ -17,8 +17,7 @@
 //     本步底层 Property 还是裸值，跨线程并发写的数据竞争是**已知技术债**，
 //     第 4 步用 WidgetCell + 帧首 commit 修掉；接口不变。
 //   · 事件订阅/回调：触发线程执行（Click 在输入线程、TextChanged 在 TSF 线程），
-//     回调前不持任何 GUI 锁（TextInput 内部的 NotifyChanged 目前仍在 textMutex_ 内
-//     回调，属 R27 点名缺陷，本步不改控件内部，订阅方不要在回调里读 text 属性）。
+//     回调前**不持任何 GUI 锁**（5d 起 TextInput 的变更回调在 textMutex_ 之外派发）。
 //   · Add<T> 是结构变更：只能在 App::Run() 之前调用。
 	//   · text/accentColor 走 WidgetCell（第 4 步）：写只进 inbox，场景线程帧首
 	//     CommitFrame() 一次提交进底层 Property；渲染线程仍读普通引用（零原子读）。
@@ -485,7 +484,7 @@ namespace ui {
 			return std::move(widget_);
 		}
 
-		// 订阅文本变化（触发线程：TSF 线程；不要在回调里读 text 属性，见文件头）。
+		// 订阅文本变化（触发线程：TSF 线程；回调在 textMutex_ 之外执行，可以安全读 text 属性）。
 		Connection OnTextChanged(std::function<void(std::wstring_view)> callback) {
 			return onTextChanged_.Connect(std::move(callback));
 		}

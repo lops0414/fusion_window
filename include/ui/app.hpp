@@ -8,7 +8,8 @@
 // 两种构造方式：
 //   1) App(AppOptions)：内置影子场景。App 自己建 DirectWrite 工厂、在 Run() 时
 //      组装 detail::ShadowHost，Root()/Add<T>() 可用（hello_app 走这条路）；
-//   2) App(const platform::UiWindowConfig&, platform::UiWindowHooks)：外部接管宿主。
+//   2) App(const platform::UiWindowConfig&, platform::UiWindowHooks)：完整入口（5d）。
+//      不设 hooks.buildHost 时 App 拥有场景（Root() 可用）；设了则退回弃用的外部宿主。
 //      配置与 hooks 原样交给 platform 层，host 构建仍走用户给的 hooks.buildHost；
 //      App 只负责「建窗 + 消息循环 + 生命周期」，并把自己的 hwnd 记录链在用户
 //      onCreated 之后执行（用户 hook 先跑，行为与直接调用 RunUiWindow 时一致）。
@@ -107,6 +108,10 @@ namespace ui {
 			float w, h;
 		} size{ 1148, 695 };
 		bool resizable = true;
+		// 由 App 托管 TSF/IME（默认 true）：平台负责 InitTextService /
+		// AttachTextServiceHost / 焦点绑定 / 系统插入符。只有"自己已经有一套 TSF"
+		// 的迁移期应用（demo）才显式设 false，M1 后必须删掉手工接线。
+		bool manageTextService = true;
 	};
 
 	namespace detail {
@@ -279,12 +284,13 @@ namespace ui {
 	public:
 		explicit App(AppOptions options = {});
 
-		// 外部接管宿主：配置与 hooks 原样交给 platform 层，App 只做建窗/消息循环/
-		// 生命周期。hooks.buildHost 是唯一的宿主来源（App 不装默认 SceneHost）；
-		// hooks 里其余的 onCreated/onMessage/windowProc/onFrame/onAfterPresent/
-		// onShutdown/wantsFrame/hostViewport/... 全部按原语义透传。
-		// 本构造不读 AppOptions，也不创建 DirectWrite 工厂（宿主自己要负责排版）；
-		// Root()/Add<T>() 在此模式下没有内置场景，Root() 会断言。
+		// 完整入口（5d）：App 拥有场景，hooks 只做平台胶水。
+		//   · 不设 hooks.buildHost：App 用内置 ShadowHost + 根 Container，Root()/Add<T>()
+		//     可用；hooks 可传 d2dFactory（窗口/控件同源）、TSF（config.manageTextService）、
+		//     额外 Layer/原生子面板、onCreated/onFrame 等。
+		//   · 设了 hooks.buildHost：走**弃用**的外部宿主路径（gallery/demo 迁移期），
+		//     App 不拥有场景、Root() 断言；M1 完成后删除该入口。
+		// 本构造读 config（标题/尺寸/TSF 托管），不读 AppOptions。
 		explicit App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks = {});
 		~App();
 
@@ -293,8 +299,8 @@ namespace ui {
 		App(App&&) = delete;
 		App& operator=(App&&) = delete;
 
-		// 根容器（仅 AppOptions 构造可用）。Column 参数只在第一次 Add 之前生效。
-		// 外部 hooks 模式下没有内置场景：调用即 aver::verify 失败并终止。
+		// 根容器（App 拥有场景时可用：AppOptions 构造，或 App(config, hooks) 且不设
+		// buildHost）。Column 参数只在第一次 Add 之前生效；弃用的外部宿主模式调用即断言。
 		Container& Root(Column options = {});
 
 		// 窗口标题 / 主题：对外是属性（R29），不是 Set 前缀的括号存取器。写法：
@@ -329,6 +335,9 @@ namespace ui {
 		void AbortPendingScene();
 		// 布局输入变了（容器属性、Overlay z 序、ScrollView 滚动…）：置位 + 叫醒渲染线程。
 		void RequestLayout();
+		// 建控件工厂（DirectWrite + D2D）。App 拥有场景时必须在 Run() 之前建好：
+		// facade 构造要用它们；窗口的设备上下文也必须用同一个 d2dFactory（5c 的坑）。
+		void CreateWidgetFactories();
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
@@ -402,21 +411,9 @@ namespace ui {
 		aver::verify(SUCCEEDED(hr) && dwriteFactory,
 			"App 构造失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
 		widgetContext_.dwriteFactory = dwriteFactory;
-		Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
-		const HRESULT d2dHr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,
-			__uuidof(ID2D1Factory1), reinterpret_cast<void**>(d2dFactory.GetAddressOf()));
-		aver::verify(SUCCEEDED(d2dHr) && d2dFactory,
-			"App 构造失败：D2D 工厂创建失败，Spinner 等需要几何的控件无法绘制");
-		widgetContext_.d2dFactory = d2dFactory;
-		// 窗口的设备上下文必须用**同一个**工厂实例建，控件建的几何/位图才能画上去。
-		// 两套工厂并用时，Spinner 的 PathGeometry 会让整帧 EndDraw 返回
-		// D2DERR_WRONG_FACTORY，其后绘制的静态段被整段丢弃（见 docs/RENDER_CACHE.md 第十一节）。
-		hooks_.d2dFactory = d2dFactory;
-		widgetContext_.theme = theme_;
-		// 属性写后叫醒渲染线程：facade 的 setter 已经只做一次赋值 + 一次 notify。
-		widgetContext_.requestRedraw = [] {
-			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
-		};
+		// D2D 工厂 + 窗口注入 + 主题/唤醒回调，统一在 CreateWidgetFactories 里（5d：
+		// App(config, hooks) 的内置场景模式也走这一条）。
+		CreateWidgetFactories();
 
 		root_ = std::make_unique<Container>(this, ContainerKind::Column, column_);
 
@@ -425,6 +422,8 @@ namespace ui {
 		config_.logicalWidth = (std::max)(1, static_cast<int>(std::lround(options_.size.w)));
 		config_.logicalHeight = (std::max)(1, static_cast<int>(std::lround(options_.size.h)));
 		config_.resizable = options_.resizable;
+		// TSF 由 App/平台托管（默认 true）。自己已经有一套 TSF 的迁移期应用显式设 false。
+		config_.manageTextService = options_.manageTextService;
 		config_.clearColor = theme_.surfaceColor;
 		config_.frame = detail::ToFrameSpec(frame_);
 
@@ -448,7 +447,7 @@ namespace ui {
 			"App 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
 	}
 
-	// 外部接管宿主：只建窗 + 跑消息循环，宿主完全由 hooks.buildHost 提供。
+	// 完整入口（5d）：不设 hooks.buildHost -> App 拥有场景；设了 -> 弃用的外部宿主。
 	// 与直接调 RunUiWindow(config, hooks) 的区别：建窗在构造时完成、消息循环推迟到
 	// Run()（仍在构造线程），App 顺带记录 hwnd 供 Quit/title 属性/析构使用。
 	inline App::App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks)
@@ -486,6 +485,35 @@ namespace ui {
 		config_.className = ownedClassName_.c_str();
 
 		hooks_ = std::move(hooks);
+		// 5d：App(config, hooks) 也走"App 拥有场景"。hooks.buildHost 是弃用入口：
+		// 只有它还留着时才退回外部宿主（gallery/demo 迁移期），M1 后删除。
+		ownsScene_ = !hooks_.buildHost;
+		if (ownsScene_) {
+			// hooks 只做平台胶水：d2dFactory（用户注入优先，否则 App 建并注入窗口）、
+			// TSF（config.manageTextService）、额外 Layer/原生子面板、onFrame 回调。
+			root_ = std::make_unique<Container>(this, ContainerKind::Column, column_);
+			CreateWidgetFactories();
+			hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
+				return BuildHost(std::move(graphics), std::move(callbacks));
+			};
+			hooks_.appOwnsScene = true;
+			std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
+			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+				if (userOnFrame) {
+					userOnFrame(host);
+				}
+				static_cast<detail::ShadowHost&>(host).CommitFrame();
+			};
+			if (!hooks_.hostViewport) {
+				hooks_.hostViewport = [this]() { return RootViewport(); };
+			}
+			fusion::platform::detail::Trace("app: internal scene host (root Container)\n");
+		}
+		else {
+			// 弃用路径：外部 hooks.buildHost 自带宿主。保留到 M1 完成后删除，
+			// 不许再有人新增这种用法（场景必须由 App 拥有）。
+			fusion::platform::detail::Trace("app: external hooks.buildHost (deprecated)\n");
+		}
 		std::function<void(HWND)> userOnCreated = std::move(hooks_.onCreated);
 		hooks_.onCreated = [this, userOnCreated = std::move(userOnCreated)](HWND hwnd) {
 			// 用户的 onCreated 保持原样先跑（建子窗口、挂 TSF、要焦点都在里面）。
@@ -519,7 +547,8 @@ namespace ui {
 
 	inline Container& App::Root(Column options) {
 		aver::verify(ownsScene_,
-			"App::Root 不可用：窗口由外部 hooks 接管（App(config, hooks)），没有内置场景；场景请由 hooks.buildHost 自己创建");
+			"App::Root 不可用：外部 hooks.buildHost 自带宿主（弃用路径），场景由它创建；"
+			"请改用 App(config, hooks) 且不设 buildHost，让 App 拥有场景");
 		// 单线程约束：结构/布局参数在 Run() 之前设置（第 4 步再谈帧边界投递）。
 		if (scene_.empty()) {
 			column_ = options;
@@ -583,7 +612,41 @@ namespace ui {
 		}
 	}
 
+	inline void App::CreateWidgetFactories() {
+		if (!widgetContext_.dwriteFactory) {
+			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+			const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+				__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
+			aver::verify(SUCCEEDED(hr) && dwriteFactory,
+				"App 失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
+			widgetContext_.dwriteFactory = dwriteFactory;
+		}
+		if (!widgetContext_.d2dFactory) {
+			if (hooks_.d2dFactory) {
+				// 用户注入的工厂优先：窗口设备上下文也用它（一个窗口只允许一个工厂实例，
+				// 否则控件建的 PathGeometry 会触发 D2DERR_WRONG_FACTORY）。
+				widgetContext_.d2dFactory = hooks_.d2dFactory;
+			}
+			else {
+				Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
+				const HRESULT d2dHr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,
+					__uuidof(ID2D1Factory1), reinterpret_cast<void**>(d2dFactory.GetAddressOf()));
+				aver::verify(SUCCEEDED(d2dHr) && d2dFactory,
+					"App 失败：D2D 工厂创建失败，Spinner 等需要几何的控件无法绘制");
+				widgetContext_.d2dFactory = d2dFactory;
+				hooks_.d2dFactory = d2dFactory;
+			}
+		}
+		widgetContext_.theme = theme_;
+		// 属性写后叫醒渲染线程：facade 的 setter 只做一次赋值 + 一次 notify。
+		widgetContext_.requestRedraw = [] {
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		};
+	}
+
 	inline std::unique_ptr<fusion::ui::UiHost> App::BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
+		// 只有 App 拥有场景时才会走到这里；外部 hooks.buildHost 走弃用路径、不经过本函数。
+		fusion::platform::detail::Trace("app: build internal scene host\n");
 		std::vector<detail::SceneEntry> entries;
 		std::vector<WidgetFacade*> facades;
 		Container* root = nullptr;

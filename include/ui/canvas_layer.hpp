@@ -327,11 +327,13 @@ namespace ui::detail {
 				// 不能再调 AddVisual/Commit——只释放本层的 COM 引用。R31 要求的
 				// "detach visual → release swapchain" 顺序由 Reset 顺序体现。
 				LayerTrace("layer detach id={}\n", record->id);
+				fusion::platform::detail::Trace("layer detach id={}\n", record->id);
 				record->visual.Reset();
 				record->target.Reset();
 				record->context.Reset();
 				record->swapchain.Reset();
 				LayerTrace("swapchain release id={}\n", record->id);
+				fusion::platform::detail::Trace("swapchain release id={}\n", record->id);
 			}
 			records_.clear();
 		}

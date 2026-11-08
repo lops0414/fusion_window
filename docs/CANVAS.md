@@ -59,7 +59,7 @@ canvas.ctx.fillText(L"Canvas 2D", 96, 128);
 | 模式 | 实现 | 优点 | 代价/约束 |
 | --- | --- | --- | --- |
 | `CanvasMode::Composited`（默认） | 画进场景的命令列表，走静态段缓存 | 零额外 GPU 表面、和普通控件一致、可被父容器裁剪 | 内容变化会让该段重录（`#1/#2`），大画布重录贵 |
-| `CanvasMode::Swapchain` | **自己的 DXGI flip swapchain + DComp visual**，作为窗口 visual 的子节点 | 独立帧节奏、独立分辨率、与主场景解耦（主场景重绘不影响它）；可做视频/仪表盘/波形 | 需要与主帧同步点、自己的 Present、DPI/尺寸变更要重建、被裁剪只能靠 DComp 裁剪 |
+| `CanvasMode::Swapchain` | **自己的 DXGI flip swapchain + DComp visual = 一个 Layer**（见 `docs/LAYERS.md`），作为窗口 visual 的子节点 | 独立帧节奏、独立分辨率、与主场景解耦；**该层上可以继续 `Add<控件>`**（HUD/小地图/按钮） | 需要与主帧同步点、自己的 Present、DPI/尺寸变更要重建、被裁剪只能靠 DComp 裁剪 |
 
 规则：
 

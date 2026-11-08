@@ -343,3 +343,20 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
 - 验收：`grep -r "DwmExtendFrameIntoClientArea|DwmSetWindowAttribute" src/ include/`
   只允许命中 `include/platform/dwm.hpp`（以及 `ui/app.hpp` 里对它的调用）；
   `demo` 与 `gallery` 都必须经 `ui::App` 建窗；两配置构建 + 画廊自检 + demo 关窗全绿。
+
+## R31 — Layer 模型：有 swapchain 才叫 Layer，控件可放到任意 Layer
+
+- **定义**：一个 `Layer` = 一个 swapchain + 一个 DComp visual。**窗口自身就是 Layer 0**
+  （它的 swapchain 就是主层）。任何 `CanvasMode::Swapchain` 的 Canvas **也是一个 Layer**。
+- **必须能承载控件**：Layer 上可以直接 `Add<控件>`，控件坐标是该层的**层内坐标**；
+  不接受"Canvas 走 swapchain 后控件放不上去"——那等于把分层能力和控件体系割裂。
+- **合成顺序**由 DComp visual 树决定（`layer.z` / `MoveAbove/MoveBelow`）；不用的层跳过绘制与 Present。
+- **命中测试**仍走场景树，跨层按 z 从上到下派发，第一层消费（`return true`）即止；拖拽可跨层。
+- **预算**：R15 的 3ms 是**所有可见层之和**，`sum(layer.drawMs) + 同步开销 ≤ 3ms`，
+  每层单独记账并打印 `layer: id= mode= draw= present=`；同步点只等本帧已提交的层（超时 1ms，R23）。
+- **迁移**：`Composited ⇄ Swapchain` 切换时，该 Canvas 及其子控件整体迁移到新层/迁回父层，
+  保留最后一帧，不许闪白；`widget.layer` 运行期可改（帧边界生效）。
+- **销毁顺序**（违反会崩）：`visible=false` → detach visual → 释放 swapchain/D2D target →
+  处理层内控件 → 最后拆 Layer 0。日志必须能看到 `layer detach` → `swapchain release`。
+- 依据与验收：`docs/LAYERS.md`（含 API 形状、5 项验收：控件能落在 Swapchain 层并被点击、
+  主层静止时该层仍动、`sum(layer.drawMs)` 记账、跨层拖拽、关窗 <2s）。

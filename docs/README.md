@@ -13,6 +13,7 @@
 | [MARKDOWN_ACCEPTANCE.md](MARKDOWN_ACCEPTANCE.md) | **最终验收**：用本库公开 API 拼一个 Markdown 渲染编辑器（含能力缺口清单：SizeHint、富文本 run） |
 | [FREECELL_ACCEPTANCE.md](FREECELL_ACCEPTANCE.md) | **终极验收 2**：用本库拼空当接龙（需要拖拽事件 + 自由布局/Overlay） |
 | [CANVAS.md](CANVAS.md) | Canvas 控件：与 Web Canvas 2D 一比一对齐的接口、Composited/Swapchain 两种渲染模式与解耦图层 |
+| [LAYERS.md](LAYERS.md) | Layer 模型：窗口=Layer 0、Swapchain Canvas=Layer、控件可放到任意 Layer、跨层命中/拖拽/预算/销毁顺序 |
 | [EVENTS.md](EVENTS.md) | 事件订阅：对齐 Web DOM 的指针/焦点/键盘/滚轮事件矩阵、冒泡与消费语义、线程与生命周期 |
 | [THREADING.md](THREADING.md) | 线程模型：**多线程跨线程操作 GUI 是基底**、线程契约矩阵、回调线程规则、反模式 |
 | [TEXT_INPUT.md](TEXT_INPUT.md) | 单行/多行输入框：布局、滚动、选区、撤销栈、TSF 对接、caret 闪烁 |

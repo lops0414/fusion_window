@@ -157,17 +157,21 @@ namespace demo {
 		layoutTitle.preferredHeight = 24.0f;
 		layoutTitle.accentColor = theme.mutedTextColor;
 
-		auto& layoutRow = left.Add(ui::Row{ .gap = 8 });
-		layoutRow.preferredHeight = 30.0f;
+		// v1 基线是三个**纵向堆叠**的 162x30 主按钮，分别左/中/右对齐
+		// （VerticalStackLayout 的 LayoutHorizontalAlign）。迁移版曾经把它们塞进
+		// 一个 30 高的 Row，既不是 v1 的结构，又因 Row 的固有宽度只算 gap 而
+		// 被夹成 0 宽（R33 附则二查出的漏检）。这里按 v1 逐个创建 + ui::Align。
 		const wchar_t* alignLabels[3] = { L"Left aligned", L"Center aligned", L"Right aligned" };
+		const ui::Align alignModes[3] = { ui::Align::Left, ui::Align::Center, ui::Align::Right };
 		const wchar_t* alignStatus[3] = {
 			L"Layout demo: left alignment.",
 			L"Layout demo: center alignment.",
 			L"Layout demo: right alignment." };
 		for (int index = 0; index < 3; ++index) {
-			auto& button = layoutRow.Add<ui::Button>({ .text = alignLabels[index], .primary = true });
+			auto& button = left.Add<ui::Button>({ .text = alignLabels[index], .primary = true });
 			button.preferredHeight = 30.0f;
-			button.stretch = 1.0f;
+			button.preferredWidth = 162.0f;
+			button.align = alignModes[index];
 			button.OnClick([setStatus, text = std::wstring(alignStatus[index])] {
 				setStatus(text);
 			});

@@ -819,6 +819,7 @@ namespace ui {
 		}
 		const float padding = row_.padding;
 		float sum = 0.0f;
+		float weightTotal = 0.0f;
 		bool first = true;
 		for (const Child& child : children_) {
 			if (!ChildVisible(child)) {
@@ -831,8 +832,20 @@ namespace ui {
 			float width = ChildMeasureWidth(child);
 			if (child.facade && child.facade->Stretch() > 0.0f) {
 				width = (std::max)(width, child.facade->MinWidth());
+				weightTotal += child.facade->Stretch();
+			}
+			else if (child.container && child.container->Stretch() > 0.0f) {
+				width = (std::max)(width, child.container->MinWidth());
+				weightTotal += child.container->Stretch();
 			}
 			sum += width;
+		}
+		// 含 stretch 子项的 Row 没有"固有宽度"：它的宽度由父容器分配。
+		// 之前这里返回"仅 gap 之和"（例如 3 个零固有宽子项 = 16），ScrollView 会把它
+		// 当成 intrinsic width 把整行夹到 16，子项再按权重分到 0 宽——表现为
+		// "控件明明创建了却只剩一条细线"（3 个 Layout family 按钮就是这样消失的）。
+		if (weightTotal > 0.0f) {
+			return 0.0f;
 		}
 		return sum + padding * 2.0f;
 	}
@@ -876,6 +889,7 @@ namespace ui {
 			float weight = 0.0f;
 			float minHeight = 0.0f;
 			float maxHeight = 0.0f;
+			Align align = Align::Stretch;
 		};
 		std::vector<Item> items;
 		items.reserve(children_.size());
@@ -892,6 +906,7 @@ namespace ui {
 				item.weight = child.facade->Stretch();
 				item.minHeight = child.facade->MinHeight();
 				item.maxHeight = child.facade->MaxHeight();
+				item.align = child.facade->align;
 				if (child.facade->Stretch() <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
 					item.width = (std::min)(child.facade->PreferredWidth(), inner.right - inner.left);
 				}
@@ -931,10 +946,18 @@ namespace ui {
 		}
 		float y = inner.top - scrollOffset;
 		for (const Item& item : items) {
-			const float childRight = item.width > 0.0f
-				? (std::min)(inner.right, inner.left + item.width)
-				: inner.right;
-			const D2D1_RECT_F childRect = D2D1::RectF(inner.left, y, childRight, y + item.height);
+			const float available = (std::max)(1.0f, inner.right - inner.left);
+			const float width = item.width > 0.0f
+				? (std::min)(item.width, available)
+				: available;
+			float x = inner.left;
+			if (item.align == Align::Center) {
+				x = inner.left + (available - width) * 0.5f;
+			}
+			else if (item.align == Align::Right) {
+				x = inner.right - width;
+			}
+			const D2D1_RECT_F childRect = D2D1::RectF(x, y, x + width, y + item.height);
 			if (item.child->facade) {
 				if (auto* component = item.child->facade->Component()) {
 					if (clipOwner != nullptr) {
@@ -1077,15 +1100,28 @@ namespace ui {
 		float y = rect.top + padY - offset;
 		for (const Child* child : visible) {
 			const float height = (std::max)(1.0f, ChildMeasureHeight(*child, width));
-			// 与 Column 一致：显式 preferredWidth 的项不拉满整行（基线 Reset 按钮等）。
-			float childRight = right;
-			if (child->facade && child->facade->Stretch() <= 0.0f && child->facade->PreferredWidth() > 0.0f) {
-				childRight = (std::min)(right, left + child->facade->PreferredWidth());
+			// 与 Column 一致：显式 preferredWidth 的项不拉满整行（基线 Reset 按钮等），
+			// 再按 ui::Align 决定左/中/右落点。
+			const float available = (std::max)(1.0f, right - left);
+			float childWidth = available;
+			Align childAlign = Align::Stretch;
+			if (child->facade) {
+				childAlign = child->facade->align;
+				if (child->facade->Stretch() <= 0.0f && child->facade->PreferredWidth() > 0.0f) {
+					childWidth = (std::min)(available, child->facade->PreferredWidth());
+				}
 			}
 			else if (child->container && child->container->Stretch() <= 0.0f && child->container->PreferredWidth() > 0.0f) {
-				childRight = (std::min)(right, left + child->container->PreferredWidth());
+				childWidth = (std::min)(available, child->container->PreferredWidth());
 			}
-			const D2D1_RECT_F childRect = D2D1::RectF(left, y, childRight, y + height);
+			float childLeft = left;
+			if (childAlign == Align::Center) {
+				childLeft = left + (available - childWidth) * 0.5f;
+			}
+			else if (childAlign == Align::Right) {
+				childLeft = right - childWidth;
+			}
+			const D2D1_RECT_F childRect = D2D1::RectF(childLeft, y, childLeft + childWidth, y + height);
 			if (child->facade) {
 				if (auto* component = child->facade->Component()) {
 					// 子项裁到 ScrollView 的视口里（host 的 componentClipOwners_ 依据 parent）。

@@ -129,6 +129,13 @@ std::atomic<bool> g_InjectedAltDown{ false };
 // 这里仅用于决定窗口过程是否把键盘消息交回 DefWindowProc（IME 需要）。
 bool g_TextInputImeFocused = false;
 
+// 左侧原生面板的底色：v1（0cb699c）的真实窗口截图实测为 RGB(240,240,240)
+// （COLOR_BTNFACE），不是白色。5f-1 把类背景改成 COLOR_WINDOW 后整块变白，
+// 属于 R33 附则二查出的迁移差异；这里按 v1 取色恢复，并让 STATIC/BUTTON/
+// TRACKBAR 等子控件走同一块底色（v1 的 WM_CTLCOLOR 默认路径也是 240）。
+constexpr COLORREF kPanelBackground = RGB(240, 240, 240);
+HBRUSH g_panelBackgroundBrush = nullptr;
+
 // R30：DWM 调用已经收进 platform/dwm.hpp；这里只经平台公开查询拿三键矩形，
 // 供自绘标题栏（GPU 标题栏 / 命中带判定）使用。
 RECT GetCaptionButtonBounds(HWND hwnd) {
@@ -1079,6 +1086,17 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		if (pt.y <= g_CaptionHeight.load()) return HTTRANSPARENT;
 		break;
 	}
+	// v1 面板底色 240：类刷负责擦除，STATIC/BUTTON/TRACKBAR 的背景
+	// 通过 WM_CTLCOLOR 走同一块刷子，避免它们各自把父窗口刷成白色。
+	case WM_CTLCOLORSTATIC:
+	case WM_CTLCOLORBTN: {
+		HDC hdc = (HDC)wParam;
+		SetBkColor(hdc, kPanelBackground);
+		if (g_panelBackgroundBrush) {
+			return (LRESULT)g_panelBackgroundBrush;
+		}
+		break;
+	}
 	case WM_SETCURSOR: { SetCursor(LoadCursor(NULL, IDC_ARROW)); return TRUE; }
 	}
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -1709,7 +1727,7 @@ int main() {
 	CalculateMenuWidths();
 
 	HINSTANCE hInstance = GetModuleHandle(NULL);
-	WNDCLASSW wcPanel = { 0 }; wcPanel.lpfnWndProc = PanelWndProc; wcPanel.hInstance = hInstance; wcPanel.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wcPanel.lpszClassName = L"PanelClass"; RegisterClassW(&wcPanel);
+	WNDCLASSW wcPanel = { 0 }; wcPanel.lpfnWndProc = PanelWndProc; wcPanel.hInstance = hInstance; wcPanel.hbrBackground = g_panelBackgroundBrush = CreateSolidBrush(kPanelBackground); wcPanel.lpszClassName = L"PanelClass"; RegisterClassW(&wcPanel);
 
 	uiwin::UiWindowConfig config;
 	config.title = L"Modern C++20 Win32 究极大满贯";
@@ -1787,6 +1805,10 @@ int main() {
 	});
 
 	const int code = app.Run();
+	if (g_panelBackgroundBrush) {
+		DeleteObject(g_panelBackgroundBrush);
+		g_panelBackgroundBrush = nullptr;
+	}
 	if (g_hFont) DeleteObject(g_hFont);
 	return code;
 }

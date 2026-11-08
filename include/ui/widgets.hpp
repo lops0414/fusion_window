@@ -94,6 +94,17 @@ namespace ui {
 
 	} // namespace detail
 
+	// 控件在父容器（Column / ScrollView）里的水平落点（R29 属性 `align`）。
+	//   Stretch：默认——有 preferredWidth 就按它、左对齐；没有就撑满可用宽度。
+	//   Left / Center / Right：按控件自身宽度（preferredWidth，缺省=可用宽度）摆放。
+	// 迁移自 v1 VerticalStackLayout 的 LayoutHorizontalAlign；只在父布局里生效。
+	enum class Align {
+		Stretch,
+		Left,
+		Center,
+		Right,
+	};
+
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
 	class WidgetFacade {
 	public:
@@ -220,6 +231,16 @@ namespace ui {
 				}
 			});
 
+		// 水平对齐（见文件头的 ui::Align）；父布局在 Arrange 时读它。
+		Property<Align> align = Property<Align>(
+			[this] { return alignValue_; },
+			[this](Align value) {
+				alignValue_ = value;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
 		// 宿主销毁后由 ShadowHost 回调：切断 raw 指针，避免外部线程仍在写属性时 UAF。
 		virtual void OnHostDestroyed() {
 			component_ = nullptr;
@@ -280,6 +301,7 @@ namespace ui {
 		float maxHeightValue_ = 0.0f;
 		D2D1_RECT_F explicitBoundsValue_{};
 		bool explicitBounds_ = false;
+		Align alignValue_ = Align::Stretch;
 		std::function<void()> requestRedraw_;
 		Signal<bool> focusChanged_;
 	};

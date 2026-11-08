@@ -12,3 +12,18 @@ artifacts/dist/
 # 证据只保留 artifacts/selftest（脚本/测试/日志），其余全部不入库
 /artifacts/*
 !/artifacts/selftest/
+
+# R12: selftest 只允许文本/脚本，禁止图片与视频
+/artifacts/selftest/**/*.png
+/artifacts/selftest/**/*.jpg
+/artifacts/selftest/**/*.jpeg
+/artifacts/selftest/**/*.bmp
+/artifacts/selftest/**/*.gif
+/artifacts/selftest/**/*.webp
+/artifacts/selftest/**/*.ico
+/artifacts/selftest/**/*.svg
+/artifacts/selftest/**/*.mp4
+/artifacts/selftest/**/*.avi
+/artifacts/selftest/**/*.webm
+/artifacts/selftest/**/*.mkv
+/artifacts/selftest/**/*.mov

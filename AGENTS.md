@@ -136,3 +136,31 @@
   备份改动后删除工作区、从远端重新克隆即恢复。排查记录见 `docs/BLOCKER_SECURITY_WARNING.md`。
 - 结论（2026-11-08）：删除并从远端重新克隆后，`build` 里 exe 双击**可直接打开**；
   根因是原工作区文件夹对象携带的不可见状态，与 exe/签名/ACL/MOTW 无关。
+
+## R12 — artifacts 只追踪 `selftest`，且 selftest 里**只允许文本/脚本**
+
+- **追踪范围**：`artifacts/` 下只有 `artifacts/selftest/` 允许进 git；其余目录（`m1_visual`、
+  `m2`、`canvas`、`frames_*`、`step8*` 等）一律 `gitignore`，证据留在磁盘、不进仓库。
+  `.gitignore` 必须包含：
+  ```
+  /artifacts/*
+  !/artifacts/selftest/
+  ```
+- **文件类型**：`artifacts/selftest/` 里**禁止任何图片与视频**（png/jpg/jpeg/gif/bmp/webp/ico/svg 位图、
+  mp4/avi/mov/webm/mkv），只允许**文本与代码**：`.ps1 .py .md .txt .json .jsonl .log .csv .yaml .yml .gitignore`。
+  截图/录屏证据放 `artifacts/<其它目录>`（已忽略）或仓库外，**不得**塞进 selftest。
+- `.gitignore` 里必须显式拦掉二进制后缀（防止误 `git add -f`）：
+  ```
+  /artifacts/selftest/**/*.png
+  /artifacts/selftest/**/*.jpg
+  /artifacts/selftest/**/*.jpeg
+  /artifacts/selftest/**/*.bmp
+  /artifacts/selftest/**/*.gif
+  /artifacts/selftest/**/*.webp
+  /artifacts/selftest/**/*.mp4
+  /artifacts/selftest/**/*.avi
+  /artifacts/selftest/**/*.webm
+  /artifacts/selftest/**/*.mkv
+  ```
+- 验收：`git ls-files artifacts | grep -v '^artifacts/selftest/'` 必须为空；
+  `git ls-files artifacts/selftest` 里不得出现上述二进制后缀；`git status --ignored` 里能看到被忽略的证据目录。

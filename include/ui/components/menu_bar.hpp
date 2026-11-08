@@ -213,6 +213,11 @@ namespace fusion::ui {
 				EnsureMetrics();
 				const int index = TopItemIndexAt(point);
 				if (index < 0) {
+					// R39⑤/R40e：点在 band 空白（弹层外）→ 收起已展开的菜单；没有展开则无动作。
+					if (open_ >= 0) {
+						Close();
+						MarkDirty();
+					}
 					return;
 				}
 				// R40：点击是 toggle——点已展开的同一项就收起，点别的项才切换/展开。

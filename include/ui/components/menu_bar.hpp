@@ -73,6 +73,12 @@ namespace fusion::ui {
 
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"menuAlpha", 0.0f);
+				RegisterAnimationSlot(L"flyoutAlpha", 1.0f);
+			}
+
+			// R42⑤：离开“父行 ∪ flyout”后延时收起；只在这段时间里要帧 tick。
+			bool WantsFrameTick() const override {
+				return flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0;
 			}
 
 			[[nodiscard]] float MenuAlpha() const {
@@ -157,7 +163,8 @@ namespace fusion::ui {
 				}
 				// 鏁存潯鑿滃崟甯﹂兘鍙懡涓細闈欐鏃舵爣绛句笉鍙锛屼絾榧犳爣杩涘叆浠绘剰浣嶇疆閮芥縺娲昏彍鍗?
 				//锛坴1 鐨勮涓猴級锛涘叿浣撶偣鍑讳粛鐢?TopItemIndexAt/RowIndexAt 鍐冲畾銆?
-				return PointInRect(bounds_, point) || RowIndexAt(point) >= 0;
+				return PointInRect(bounds_, point) || RowIndexAt(point) >= 0
+					|| PointInRect(FlyoutRect(), point);
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -219,7 +226,11 @@ namespace fusion::ui {
 			}
 
 			void OnPointerHover(D2D1_POINT_2F point) override {
-				if (!PointInRect(bounds_, point) && RowIndexAt(point) < 0) {
+				if (!PointInRect(bounds_, point) && RowIndexAt(point) < 0 && FlyoutIndexAt(point) < 0) {
+					// R42⑤：指针在“父行 ∪ flyout”之外 → 120ms 后依次收起。
+					if (open_ >= 0) {
+						flyoutCloseAtMs_.store(GetTickCount64() + 120, std::memory_order_relaxed);
+					}
 					if (open_ < 0 && active_) {
 						active_ = false;
 						hoverTop_ = -1;
@@ -228,6 +239,7 @@ namespace fusion::ui {
 					}
 					return;
 				}
+				flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
 				if (open_ < 0 && !active_) {
 					active_ = true;
 					AnimateSlot(L"menuAlpha", 1.0f, 0.18);
@@ -253,6 +265,7 @@ namespace fusion::ui {
 				if (row >= 0 && rows_[static_cast<size_t>(row)].hasChildren) {
 					if (openChild_ != row) {
 						openChild_ = row;
+						AnimateSlot(L"flyoutAlpha", 1.0f, 0.10);
 						dirty = true;
 					}
 				}
@@ -279,6 +292,12 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				if (!hovered && open_ >= 0) {
+					flyoutCloseAtMs_.store(GetTickCount64() + 120, std::memory_order_relaxed);
+				}
+				else if (hovered) {
+					flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
+				}
 				if (!hovered && open_ < 0 && (hoverTop_ != -1 || active_)) {
 					hoverTop_ = -1;
 					active_ = false;
@@ -396,7 +415,7 @@ namespace fusion::ui {
 				}
 				if (open_ >= 0) {
 					RenderPopup(context, menuAlpha);
-					RenderFlyout(context, menuAlpha);
+					RenderFlyout(context, AnimationSlotValue(L"flyoutAlpha", 1.0f));
 				}
 			}
 
@@ -767,6 +786,7 @@ namespace fusion::ui {
 			TriggeredCallback onTriggered_;
 
 			mutable bool metricsValid_ = false;
+			mutable std::atomic<int64_t> flyoutCloseAtMs_{0};
 			mutable std::vector<float> topLefts_;
 			mutable std::vector<float> topWidths_;
 			std::vector<Row> rows_;

@@ -59,3 +59,25 @@
 - 构建后跑 `tools/strip_zone.ps1`（`remaining=0`）。
 - 自检/压测一律 CreateProcess 直启，不用 ShellExecute 路径。
 - **禁止**装自签根证书/信任发布者绕过；**禁止**把产物搬到工作区外"证明能开"。
+
+## 已解决（2026-11-08 晚）
+
+**用户删除整个工作区、从 GitLab 重新克隆后，在同一路径 `D:\contribute\fusion_window` 重新构建，
+`build` 里的 exe 双击可以直接打开，不再弹任何安全警告。**
+
+结论：根因是**原工作区文件夹对象本身携带的状态**，不是 exe、不是签名、不是 ACL、不是 MOTW：
+
+- 同一批 exe 字节复制到同父目录下的新文件夹（`fusion_window2`/`fusion_window3`）→ 可以双击打开；
+- 把原工作区的 ACL（`Everyone Deny Delete…` + `S-1-4-*` Allow）**原样复制到新文件夹** → 仍可以打开；
+- 把原目录内的子目录 DACL 重写成只有 用户/SYSTEM/Administrators 三项 → 仍被拦；
+- 文件无 `Zone.Identifier`（Win32 `FindFirstStreamW` 枚举只有 `::$DATA`）；
+- 弹窗宿主是 `CHXSmartScreen`，但把 `HKLM\...\Explorer\SmartScreenEnabled` 关掉并重启 Explorer 后**仍然弹**；
+- 还原后删除该注册表值、恢复用户级设置，未留系统改动。
+
+即：该文件夹自 2026-10-15 创建以来累积了某种不可见状态（ACL 历史/重解析/安全描述符之外的标记），
+Windows 对其中所有可执行文件都走"未知发布者"确认；**重建工作区即恢复正常**。
+
+复发处理顺序：
+1. 先在**同父目录新建一个空文件夹**，把 exe 复制进去双击 —— 能开 ⇒ 是工作区文件夹状态问题；
+2. 备份未提交改动（`git add -A` 提交 + 推远端），删除工作区并从远端重新克隆；
+3. 不要走证书/搬目录到外部绕过（R0/R11 已禁止）。

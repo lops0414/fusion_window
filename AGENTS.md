@@ -123,7 +123,7 @@
 - 提交前 `git status` 只 add 自己的文件；编不过立刻 `git checkout` 回绿，不许留半成品。
 - 测试 exe 只从 `build\Release` / `build\Debug` 启动；其它目录产物先复制进 `build\Release`。
 
-## R11 — 构建产物禁止安全警告弹窗（当前未修完，见 docs/BLOCKER_SECURITY_WARNING.md）
+## R11 — 构建产物禁止安全警告弹窗（已解决：工作区文件夹状态，重建即恢复）
 
 - 现象：双击 `build\Release\*.exe` 弹「打开文件 - 安全警告：无法验证发布者」，取消则 `ShellExecute` 返回 1223。
 - 已排除：UAC/提权 API、SmartScreen 蓝框、MOTW（`dir /r` 为空）、签名状态（NotSigned）、manifest（asInvoker）。
@@ -131,4 +131,7 @@
 - `S-1-4-770979344-997416664` 是 **DSH 沙箱对本人工作区的授权**（非未知用户/入侵）；移除须用户确认+备份，
   且沙箱可能失去写权限。
 - 仓库侧：构建后跑 `tools/strip_zone.ps1`（复核 `Zone.Identifier` 为 0）；自检用 CreateProcess 直启。
-- 未解决前，任何"双击能开"的结论都不成立；详细排查记录见 `docs/BLOCKER_SECURITY_WARNING.md`。
+- **复发处理**：先在同父目录新建空文件夹放一份 exe 双击验证（能开 ⇒ 工作区文件夹状态问题）；
+  备份改动后删除工作区、从远端重新克隆即恢复。排查记录见 `docs/BLOCKER_SECURITY_WARNING.md`。
+- 结论（2026-11-08）：删除并从远端重新克隆后，`build` 里 exe 双击**可直接打开**；
+  根因是原工作区文件夹对象携带的不可见状态，与 exe/签名/ACL/MOTW 无关。

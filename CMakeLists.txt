@@ -51,6 +51,10 @@ target_link_libraries(fusion_window PRIVATE fusion_ui)
 # ==================== 控件画廊（仿 WinUI Gallery） ====================
 add_executable(ui_gallery WIN32 "${FUSION_SRC_DIR}/gallery.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_gallery PRIVATE fusion_ui)
+# gallery/catalog.hpp 把 17 页的控件工厂都放进 gallery.cpp 这一个 TU，
+# Debug 下每个控件的 COMDAT 节叠加会超过对象文件格式上限（C1128），
+# 只对 ui_gallery 放开 /bigobj（Release 也一致，避免两配置行为分叉）。
+target_compile_options(ui_gallery PRIVATE "/bigobj")
 target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 

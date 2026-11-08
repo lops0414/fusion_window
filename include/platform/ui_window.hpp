@@ -1077,7 +1077,7 @@ namespace fusion::platform {
 			else if (msg != WM_ACTIVATE && msg != WM_ACTIVATEAPP && msg != WM_NCACTIVATE) {
 				return;
 			}
-			dwm::Apply(hwnd, state.frame, state.dpiScale);
+			dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 		}
 
 		inline LRESULT CALLBACK UiWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1130,7 +1130,9 @@ namespace fusion::platform {
 				// 自绘标题栏：客户区按缩放边框内缩，顶部保留给自绘标题栏。
 				// 应用自己的 windowProc/onSyncMessage 先跑（demo 在里面做 resize 握手）；
 				// 只有没人处理时才走这条通用实现。
-				if (wParam && state.frame.customCaption) {
+				// 扩展帧（System 下把 caption 带并进客户区）同样要保留顶部：
+				// 客户区原点必须仍在窗口顶边，否则 caption/菜单带会整体下移。
+				if (wParam && (state.frame.customCaption || state.frame.extendIntoClientArea)) {
 					auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
 					const UINT dpi = GetDpiForWindow(hwnd);
 					const int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
@@ -1196,7 +1198,7 @@ namespace fusion::platform {
 			case dwm::kApplyFrameMessage: {
 				// R30 运行期改 app.frame：属性路径只发布 + 投递，DWM 调用落在这里。
 				state.frame = dwm::TakePending();
-				dwm::Apply(hwnd, state.frame, state.dpiScale);
+				dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				return 0;
 			}
 			case WM_SIZE: {
@@ -1209,7 +1211,7 @@ namespace fusion::platform {
 				state.wake.Notify();
 				// 拖边缩放后 DWM 会沿用旧的扩展帧区域（三键整块消失）；重新下发一次。
 				if (state.frame.extendIntoClientArea) {
-					dwm::Apply(hwnd, state.frame, state.dpiScale);
+					dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				}
 				return 0;
 			}
@@ -1224,7 +1226,7 @@ namespace fusion::platform {
 				state.commands.push(command);
 				state.redrawRequested.store(true, std::memory_order_relaxed);
 				state.wake.Notify();
-				dwm::Apply(hwnd, state.frame, state.dpiScale);
+				dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				return 0;
 			}
 			case kHostReadyMessage: {
@@ -1309,7 +1311,9 @@ namespace fusion::platform {
 				UiWindowLoop::Instance().RequestRedraw();
 				return 0;
 			case WM_ERASEBKGND:
-				return 1;
+				// 黑色 hack 收口在 platform/dwm.hpp：类背景 + 这里填黑，DWM 的
+				// 透明三键才有不透明底。demo 不再自己刷首帧 WM_PAINT。
+				return dwm::EraseBackground(hwnd, wParam);
 			case WM_SETCURSOR:
 				if (LOWORD(lParam) == HTCLIENT) {
 					ApplyCursor(state);
@@ -1335,7 +1339,7 @@ namespace fusion::platform {
 			case WM_NCACTIVATE:
 				// 激活/去激活时 DWM 会重算非客户区；扩展帧需要跟着重新下发。
 				if (state.frame.extendIntoClientArea) {
-					dwm::Apply(hwnd, state.frame, state.dpiScale);
+					dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				}
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_NCLBUTTONDOWN:
@@ -1589,7 +1593,7 @@ namespace fusion::platform {
 			// 运行期 kApplyFrameMessage 会从 pending 槽取最新 frame；先把它播种成
 			// 初始值，否则平台自己发的"缩放后重设"消息会把 frame 清成全默认。
 			dwm::detail::Pending().Store(state.frame);
-			dwm::Apply(hwnd, state.frame, state.dpiScale);
+			dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 
 			if (state.config.startMaximized) {
 				ShowWindow(hwnd, SW_MAXIMIZE);

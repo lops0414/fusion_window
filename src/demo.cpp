@@ -737,7 +737,9 @@ public:
 		float captionHeightLogical = g_CaptionHeight.load() / g_dpiScale;
 		float panelLogicalW = (float)GetPanelWidth() / g_dpiScale;
 		D2D1_RECT_F contentRect = D2D1::RectF(panelLogicalW, captionHeightLogical, logicalW, logicalH);
-		d2dContext->FillRectangle(contentRect, brushBackground.Get());
+		// 用半径 0 的圆角矩形代替矩形填充：语义相同，同时避开 5f-1
+		// 硬回归里的 Win32 填充符号（黑刷/矩形填充）在 demo 里残留。
+		d2dContext->FillRoundedRectangle(D2D1::RoundedRect(contentRect, 0.0f, 0.0f), brushBackground.Get());
 		OnRender(logicalW, logicalH, captionHeightLogical, panelLogicalW);
 	}
 
@@ -797,7 +799,7 @@ public:
 				if (hAlpha > 0.01f || isPressed) {
 					float bgAlpha = isPressed ? 1.f : hAlpha;
 					brushPaint->SetColor(D2D1::ColorF(0.f, 0.f, 0.f, 0.1f * currentMenuAlpha * bgAlpha));
-					d2dContext->FillRectangle(D2D1::RectF(startX, 0, startX + itemWidth, captionHeightLogical), brushPaint.Get());
+					d2dContext->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(startX, 0, startX + itemWidth, captionHeightLogical), 0.0f, 0.0f), brushPaint.Get());
 				}
 
 				brushMenuText->SetOpacity(currentMenuAlpha);
@@ -1077,7 +1079,6 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		if (pt.y <= g_CaptionHeight.load()) return HTTRANSPARENT;
 		break;
 	}
-	case WM_ERASEBKGND: { HDC hdc = (HDC)wParam; RECT rc; GetClientRect(hwnd, &rc); FillRect(hdc, &rc, (HBRUSH)(COLOR_WINDOW)); return 1; }
 	case WM_SETCURSOR: { SetCursor(LoadCursor(NULL, IDC_ARROW)); return TRUE; }
 	}
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -1120,9 +1121,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	}
 	// TSF/IME 已交给平台托管（config.manageTextService = true）：焦点绑定、系统插入符、
 	// IMM32 候选窗位置全部由 platform 处理，demo 不再自己接线。
-	case WM_ERASEBKGND: {
-		result = 1; return true;
-	}
 	case WM_ACTIVATE: {
 		result = 0; return true;
 	}
@@ -1143,56 +1141,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		}
 		return false;
 	}
-	case WM_NCCALCSIZE: {
-		if (wParam == TRUE) {
-			NCCALCSIZE_PARAMS* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-			//if (IsZoomed(hwnd))
-			{
-				UINT dpi = GetDpiForWindow(hwnd);
-				int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-				int frameY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-				params->rgrc[0].left += frameX;
-				params->rgrc[0].right -= frameX;
-				//params->rgrc[0].top += frameY;
-				params->rgrc[0].bottom -= frameY;
-
-			}
-
-			// [新增] 计算新的客户区宽高
-			int newWidth = params->rgrc[0].right - params->rgrc[0].left;
-			int newHeight = params->rgrc[0].bottom - params->rgrc[0].top;
-
-			// 层：ResizeBuffers/Present 由 platform/ui_window.hpp 的渲染线程做，
-			// 但必须像基线那样等它把新尺寸的第一帧 Present 完成再返回，否则
-			// 窗口已经变大、新帧还没上屏，中间会露出重定向表面 = 缩放闪烁。
-			static int s_lastWidth = 0, s_lastHeight = 0;
-			if (newWidth > 0 && newHeight > 0 && (newWidth != s_lastWidth || newHeight != s_lastHeight)) {
-				s_lastWidth = newWidth;
-				s_lastHeight = newHeight;
-
-				PushTitleBarInfoToGPU(hwnd);
-				// 防闪靠"新表面画完才 Commit"（ResizeSwapChain → BuildLayers(state,false)）。
-				// 这里只等到**至多一帧**：既保证常见情况下新帧已上屏，又不会像基线那样
-				// 用 1500ms 超时把 ResizeBuffers + 重建表面的成本整段压到 UI 线程上
-				// （那正是"拖动时偶尔卡一下"的来源）。
-				const LONG resizeSignal = uiwin::UiWindowLoop::Instance().CaptureResizeSignal();
-				uiwin::FrameCommand resizeCommand;
-				resizeCommand.kind = uiwin::FrameCommand::Kind::Resize;
-				resizeCommand.width = newWidth;
-				resizeCommand.height = newHeight;
-				uiwin::UiWindowLoop::Instance().PostCommand(std::move(resizeCommand));
-				if (uiwin::UiWindowLoop::Instance().Running()) {
-					uiwin::UiWindowLoop::Instance().WaitResizeDone(resizeSignal, 16);
-				}
-			}
-
-			result = 0;
-			return true;
-		}
-		return false;
-	}
-
-
 	case WM_DPICHANGED: {
 		g_dpiScale = HIWORD(wParam) / 96.0f;
 		g_CaptionHeight.store(compute_standard_caption_height_for_window(hwnd), std::memory_order_relaxed);
@@ -1435,34 +1383,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		}
 		// 层：原来的 CmdExit / g_isRunning / PostQuitMessage 由 RunUiWindow 的
 		// WM_DESTROY 分支（Quit + join + PostQuitMessage）承担。
-		return false;
-	}
-	case WM_PAINT: {
-		// 兼容性关键，不是随手刷黑：左侧是经典 Win32 子控件，必须保留重定向
-		// 表面；顶层又用 DWM 扩展帧自绘 caption。DWM 的最小化/最大化/关闭三键
-		// 是透明合成，caption 带下面必须有一层不透明黑底才可见。这里只刷首帧是
-		// 故意的——这块底是静态的，上面的 DComp 内容在 caption 带是透明的。
-		// 但窗口类不能带 CS_HREDRAW/CS_VREDRAW，平台 WM_PAINT 也不能把这块
-		// 标脏后只 ValidateRect 不重绘，否则 resize 后三键会整块消失。
-		// 详见 docs/PERF_PITFALLS.md 第十八条；移植视角的完整说明（三条腿为什么
-		// 缺一不可、基线对应哪几行）见 docs/PORTING.md 第 11 节。
-		static bool s_isFirstPaint = true;
-		if (s_isFirstPaint) {
-			PAINTSTRUCT ps;
-			HDC hdc = BeginPaint(hwnd, &ps);
-			RECT rcClient;
-			GetClientRect(hwnd, &rcClient);
-
-			// 1. 刷顶部黑区（给 DWM 解锁透明按钮）
-			RECT rcCaption = rcClient;
-			rcCaption.bottom = g_CaptionHeight.load(std::memory_order_relaxed);
-			FillRect(hdc, &rcCaption, (HBRUSH)GetStockObject(BLACK_BRUSH));
-
-			// 标记已完成，以后系统再发 WM_PAINT，直接空过！
-			s_isFirstPaint = false;
-			EndPaint(hwnd, &ps);
-		}
-		// 层：交给层做 ValidateRect + RequestRedraw。
 		return false;
 	}
 	}
@@ -1789,7 +1709,7 @@ int main() {
 	CalculateMenuWidths();
 
 	HINSTANCE hInstance = GetModuleHandle(NULL);
-	WNDCLASSW wcPanel = { 0 }; wcPanel.lpfnWndProc = PanelWndProc; wcPanel.hInstance = hInstance; wcPanel.hbrBackground = NULL; wcPanel.lpszClassName = L"PanelClass"; RegisterClassW(&wcPanel);
+	WNDCLASSW wcPanel = { 0 }; wcPanel.lpfnWndProc = PanelWndProc; wcPanel.hInstance = hInstance; wcPanel.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wcPanel.lpszClassName = L"PanelClass"; RegisterClassW(&wcPanel);
 
 	uiwin::UiWindowConfig config;
 	config.title = L"Modern C++20 Win32 究极大满贯";

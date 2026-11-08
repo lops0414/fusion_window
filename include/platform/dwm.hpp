@@ -16,10 +16,15 @@
 
 #include <d2d1.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <windows.h>
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
+
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 namespace fusion::platform::dwm {
 
@@ -103,17 +108,91 @@ namespace fusion::platform::dwm {
 		return RGB(channel(color.r), channel(color.g), channel(color.b));
 	}
 
-	// 窗口线程：把 FrameSpec 落到 DWM。extend 用 caption 高度做上边距；
-	// 没有 extend 时**不调** DwmExtendFrameIntoClientArea（调用本身会改变 DWM
-	// 对该窗口的合成路径，System 窗口应保持系统默认）。颜色只在 alpha != 0 时设置。
-	inline void Apply(HWND hwnd, const FrameSpec& spec, float dpiScale) {
+	namespace detail {
+		// 每窗口一次性的黑色 hack 状态：类背景刷黑 + 关掉非客户区主题绘制。
+		// 只允许窗口线程访问（ApplyFrameStyle 的线程契约见文件头）。
+		struct FrameCacheEntry {
+			HWND hwnd = nullptr;
+			FrameSpec spec{};
+			float dpiScale = 0.0f;
+			bool blackHackInstalled = false;
+		};
+
+		inline std::vector<FrameCacheEntry>& FrameCache() {
+			static std::vector<FrameCacheEntry> entries;
+			return entries;
+		}
+
+		inline bool SameSpec(const FrameSpec& a, const FrameSpec& b) {
+			return a.frameless == b.frameless
+				&& a.extendIntoClientArea == b.extendIntoClientArea
+				&& a.customCaption == b.customCaption
+				&& a.darkMode == b.darkMode
+				&& a.captionHeightLogical == b.captionHeightLogical
+				&& a.captionColor.r == b.captionColor.r
+				&& a.captionColor.g == b.captionColor.g
+				&& a.captionColor.b == b.captionColor.b
+				&& a.captionColor.a == b.captionColor.a
+				&& a.borderColor.r == b.borderColor.r
+				&& a.borderColor.g == b.borderColor.g
+				&& a.borderColor.b == b.borderColor.b
+				&& a.borderColor.a == b.borderColor.a;
+		}
+
+		inline FrameCacheEntry& CacheFor(HWND hwnd) {
+			auto& entries = FrameCache();
+			for (FrameCacheEntry& entry : entries) {
+				if (entry.hwnd == hwnd) {
+					return entry;
+				}
+			}
+			entries.push_back(FrameCacheEntry{ .hwnd = hwnd });
+			return entries.back();
+		}
+
+		// 黑色 hack 的三条腿之一：类背景刷黑。DWM 的三键是透明合成，
+		// caption 带下面必须有不透明黑底；平台不再靠 demo 的首帧 WM_PAINT。
+		inline void InstallBlackHack(HWND hwnd, FrameCacheEntry& entry, const FrameSpec& spec) {
+			if (entry.blackHackInstalled) {
+				return;
+			}
+			SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND,
+				reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
+			// 关掉非客户区主题绘制（Win10/11 的浅色主题会在扩展帧上刷白雾）。
+			// 只在自绘标题栏（customCaption）时关；System + 扩展帧还要靠 DWM
+			// 画三键，关掉主题会让经典标题栏整条露出来。
+			if (spec.customCaption) {
+				SetWindowTheme(hwnd, L"", L"");
+			}
+			entry.blackHackInstalled = true;
+		}
+	} // namespace detail
+
+	// 窗口线程：把 FrameSpec 落到窗口 + DWM。这是黑色 hack 的唯一入口（R30）：
+	//   - 每窗口一次：类背景 BLACK_BRUSH、SetWindowTheme(hwnd, L"", L"")；
+	//   - 每次 spec 变化：DwmExtendFrameIntoClientArea / 深色 / 标题栏 / 边框色；
+	//   - **幂等**：目标 FrameSpec + dpi 没变就直接返回，不重复调 DWM。
+	// System（frameless=false）的 WM_NCCALCSIZE/WM_NCACTIVATE 由平台透传；
+	// NCHITTEST 由平台先用 DwmDefWindowProc 兜底（见 ui_window.hpp）。
+	inline void ApplyFrameStyle(HWND hwnd, const FrameSpec& spec, float dpiScale) {
 		if (!hwnd) {
 			return;
 		}
+		const float scale = dpiScale > 0.0f ? dpiScale : 1.0f;
+		detail::FrameCacheEntry& entry = detail::CacheFor(hwnd);
+		if (entry.blackHackInstalled && entry.dpiScale == scale && detail::SameSpec(entry.spec, spec)) {
+			return;
+		}
+		detail::InstallBlackHack(hwnd, entry, spec);
+
 		if (spec.extendIntoClientArea) {
 			MARGINS margins{};
-			const float scale = dpiScale > 0.0f ? dpiScale : 1.0f;
 			margins.cyTopHeight = static_cast<int>(spec.captionHeightLogical * scale);
+			DwmExtendFrameIntoClientArea(hwnd, &margins);
+		}
+		else if (entry.spec.extendIntoClientArea) {
+			// 从扩展帧切回 System：必须显式清零，否则老的负边距会留在 DWM 里。
+			MARGINS margins{};
 			DwmExtendFrameIntoClientArea(hwnd, &margins);
 		}
 
@@ -127,6 +206,22 @@ namespace fusion::platform::dwm {
 			const COLORREF color = ToColorRef(spec.borderColor);
 			DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &color, sizeof(color));
 		}
+
+		entry.spec = spec;
+		entry.dpiScale = scale;
+	}
+
+	// 窗口线程：WM_ERASEBKGND 的唯一实现。黑色 hack 的"填黑"就在这里，
+	// 不再散落在 demo 的 WM_PAINT/ERASEBKGND 里。返回 1 表示已擦除。
+	inline LRESULT EraseBackground(HWND hwnd, WPARAM wParam) {
+		HDC dc = reinterpret_cast<HDC>(wParam);
+		if (!hwnd || !dc) {
+			return 1;
+		}
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		FillRect(dc, &client, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+		return 1;
 	}
 
 	// 窗口线程：DWM 自己维护的系统标题栏按钮矩形（client 坐标）。

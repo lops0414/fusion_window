@@ -519,6 +519,11 @@ namespace ui {
 				return height_;
 			}
 
+			// 层内内容在窗口坐标里的原点（bounds + Canvas::Options 的 origin）。
+			[[nodiscard]] D2D1_POINT_2F LayerOrigin() const {
+				return D2D1::Point2F(Bounds().left + originX_, Bounds().top + originY_);
+			}
+
 			[[nodiscard]] bool HasCommands() const {
 				return !commands_.empty() || ctx.HasPendingCommands();
 			}
@@ -1380,12 +1385,12 @@ namespace ui {
 			return geometry;
 		}
 
-		inline bool CanvasComponent::EnsureScratch(ID2D1DeviceContext* context) {
+		inline inline bool CanvasComponent::EnsureScratch(ID2D1DeviceContext* context) {
 			compositeList_.Reset();
 			return SUCCEEDED(context->CreateCommandList(&compositeList_)) && compositeList_ != nullptr;
 		}
 
-		bool CanvasComponent::NeedsOffscreen() const {
+		inline bool CanvasComponent::NeedsOffscreen() const {
 			for (const auto& command : commands_) {
 				if (!command.style.composite.empty() && command.style.composite != L"source-over") {
 					switch (command.op) {
@@ -1407,7 +1412,7 @@ namespace ui {
 
 		// 合成模式需要"每条绘制独立合成"：直接用命令列表当临时表面（仅真目标上
 		// 可用；嵌套在宿主命令列表里会 WRONG_STATE，因此这类画布不缓存）。
-		bool CanvasComponent::EnsureOffscreen(ID2D1DeviceContext* context) {
+		inline bool CanvasComponent::EnsureOffscreen(ID2D1DeviceContext* context) {
 			if (!context || context == offscreenContext_.Get()) {
 				return false;
 			}
@@ -1442,7 +1447,7 @@ namespace ui {
 			return true;
 		}
 
-		inline void CanvasComponent::DrawImageCommand(ID2D1DeviceContext* context, const CanvasCommand& command) {
+		inline inline void CanvasComponent::DrawImageCommand(ID2D1DeviceContext* context, const CanvasCommand& command) {
 			if (!command.image || command.image->width == 0 || command.image->height == 0 || command.image->pixels.empty()) {
 				return;
 			}
@@ -1462,7 +1467,7 @@ namespace ui {
 				D2D1_INTERPOLATION_MODE_LINEAR, &source);
 		}
 
-		inline void CanvasComponent::RenderCommands(ID2D1DeviceContext* context, D2D1_POINT_2F origin) {
+		inline inline void CanvasComponent::RenderCommands(ID2D1DeviceContext* context, D2D1_POINT_2F origin) {
 			if (!context) {
 				return;
 			}
@@ -1760,25 +1765,36 @@ namespace ui {
 			context->SetTransform(base);
 		}
 
-		inline void CanvasComponent::Render(ID2D1DeviceContext* context) {
+		inline inline void CanvasComponent::Render(ID2D1DeviceContext* context) {
+			// Swapchain 模式的内容由层自己的 context 画；主层这里**不能**取走命令
+			// （否则 warmup 阶段主层先把命令排空，层就只剩控件了）。
+			if (mode == CanvasMode::Swapchain) {
+				return;
+			}
 			DrainPendingCommands();
 			static int renderTraceCount = 0;
 			if (renderTraceCount < 40) {
 				++renderTraceCount;
 				if (std::ostream* stream = CanvasRenderTrace()) {
-					utils::console(*stream, "canvas render: mode={} bounds=({:.1f},{:.1f},{:.1f},{:.1f}) commands={} size={:.0f}x{:.0f}\n",
+					utils::console(*stream, "canvas render: mode={} bounds=({:.1f},{:.1f},{:.1f},{:.1f}) commands={} size={:.0f}x{:.0f} origin=({:.1f},{:.1f})\n",
 						static_cast<int>(mode), Bounds().left, Bounds().top, Bounds().right, Bounds().bottom,
-						commands_.size(), width_, height_);
+						commands_.size(), width_, height_, originX_, originY_);
 				}
-			}
-			if (mode == CanvasMode::Swapchain) {
-				return;
 			}
 			RenderCommands(context, D2D1::Point2F(Bounds().left + originX_, Bounds().top + originY_));
 		}
 
-		inline void CanvasComponent::RenderLayerContent(ID2D1DeviceContext* context) {
-			DrainPendingCommands();
+		inline inline void CanvasComponent::RenderLayerContent(ID2D1DeviceContext* context) {
+			const size_t before = commands_.size();
+			const bool drained = DrainPendingCommands();
+			static int layerTraceCount = 0;
+			if (layerTraceCount < 4) {
+				++layerTraceCount;
+				if (std::ostream* stream = CanvasRenderTrace()) {
+					utils::console(*stream, "layer canvas: before={} after={} drained={} mode={}\n",
+						before, commands_.size(), drained ? 1 : 0, static_cast<int>(mode));
+				}
+			}
 			RenderCommands(context, D2D1::Point2F(0.0f, 0.0f));
 		}
 

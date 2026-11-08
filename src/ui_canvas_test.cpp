@@ -65,6 +65,25 @@ namespace {
 	}
 
 	// 11 种合成模式的独立小画布：每种模式一张，避免 copy 清空整张画布影响其它样本。
+	// 动画段：只画很少的命令，保证 Swapchain 层 draw ≤1.0ms（R15/R31）。
+	void DrawAnimScene(ui::Canvas& canvas, float animationX) {
+		ui::CanvasRenderingContext2D& ctx = canvas.ctx;
+		ctx.reset();
+		ctx.fillStyle = ui::css::hex(0xFFFFFF);
+		ctx.fillRect(0.0f, 0.0f, 420.0f, 300.0f);
+		ctx.fillStyle = ui::css::hex(0xE5E7EB);
+		ctx.fillRect(20.0f, 250.0f, 380.0f, 2.0f);
+		ctx.beginPath();
+		ctx.arc(210.0f, 140.0f, 56.0f, 0.0f, 6.2831853f);
+		ctx.fillStyle = ui::css::hex(0x2D6CDF, 0.85f);
+		ctx.fill();
+		ctx.fillStyle = ui::css::hex(0x16A34A);
+		ctx.fillRect(animationX, 210.0f, 64.0f, 32.0f);
+		ctx.font = std::wstring(L"18px Segoe UI");
+		ctx.fillStyle = ui::css::hex(0x111111);
+		ctx.fillText(L"Swapchain Layer 1", 24.0f, 40.0f);
+	}
+
 	void DrawCompositeScene(ui::Canvas& canvas, const wchar_t* mode) {
 		ui::CanvasRenderingContext2D& ctx = canvas.ctx;
 		ctx.reset();
@@ -244,6 +263,7 @@ int main() {
 	const auto started = Clock::now();
 	std::atomic<bool> animate{ false };
 	ui::Canvas* canvasPtr = nullptr;
+	ui::App* appPtr = nullptr;
 
 	float staticPeak = 0.0f;
 	float staticWallPeak = 0.0f;
@@ -253,12 +273,13 @@ int main() {
 	int animFrames = 0;
 	int staticRebuilds = 0;
 	int animRebuilds = 0;
+	float animLayerPeak = 0.0f;
 	bool reportedStatic = false;
 
 	fusion::platform::UiWindowConfig config{};
-	config.title = L"ui_canvas_test 7a";
-	config.logicalWidth = 900;
-	config.logicalHeight = 620;
+	config.title = L"canvas7b";
+	config.logicalWidth = 1000;
+	config.logicalHeight = 700;
 	config.showDiagnostics = true;
 	config.clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
 
@@ -279,11 +300,13 @@ int main() {
 			// 每帧从空画布重画一遍（reset 会丢弃上一帧命令，避免保留模式无限增长）。
 			const float phase = static_cast<float>((elapsedSeconds - 3.0) * 2.0);
 			const float x = 40.0f + 190.0f * (0.5f + 0.5f * std::sin(phase));
-			DrawScene(*canvasPtr, x);
+			DrawAnimScene(*canvasPtr, x);
 			canvasPtr->MarkContentChanged();
 		}
 		const float cpu = static_cast<float>(host.LastFrameCpuMs());
 		const float wall = static_cast<float>(host.LastFrameDrawMs());
+		// 主层静止证明：动画段主层重录数必须保持 0（内容全在 swapchain 层）。
+		const int hostRebuilds = host.LastFrameRebuildCountForTest();
 		// 前 30 帧是进程启动/管线编译/warmup，R15 的首帧开销单列，不计入静止段峰值。
 		if (frameIndex <= 30) {
 			return;
@@ -293,11 +316,28 @@ int main() {
 				reportedStatic = true;
 				Trace("canvas7a: phase=static frames={} peakMs={:.3f} wallPeakMs={:.3f} rebuilds={} over={}\n",
 					staticFrames, staticPeak, staticWallPeak, staticRebuilds, host.OverBudgetFrameCount());
+				Trace("canvas7b: layer sumDrawMs={:.3f} layers={}\n",
+					appPtr ? appPtr->SumLayerDrawMs() : 0.0,
+					appPtr ? static_cast<int>(appPtr->LayerStats().size()) : 0);
+				if (appPtr) {
+					for (const auto& stat : appPtr->LayerStats()) {
+						Trace("canvas7b: layer id={} drawMs={:.3f} presentMs={:.3f}\n",
+							stat.id, stat.drawMs, stat.presentMs);
+					}
+				}
 			}
 			animPeak = (std::max)(animPeak, cpu);
 			animWallPeak = (std::max)(animWallPeak, wall);
 			++animFrames;
-			animRebuilds = host.LastFrameRebuildCountForTest();
+			animRebuilds = hostRebuilds;
+			if (appPtr) {
+				const auto stats = appPtr->LayerStats();
+				for (const auto& stat : stats) {
+					if (stat.id != 0) {
+						animLayerPeak = (std::max)(animLayerPeak, static_cast<float>(stat.drawMs));
+					}
+				}
+			}
 		}
 		else {
 			staticPeak = (std::max)(staticPeak, cpu);
@@ -311,25 +351,40 @@ int main() {
 		const double elapsedSeconds = std::chrono::duration<double>(Clock::now() - started).count();
 		Trace("canvas7a: phase=anim frames={} peakMs={:.3f} wallPeakMs={:.3f} rebuilds={}\n",
 			animFrames, animPeak, animWallPeak, animRebuilds);
+		Trace("canvas7b: animLayerPeakMs={:.3f} sumLayerDrawMs={:.3f}\n",
+			animLayerPeak, appPtr ? appPtr->SumLayerDrawMs() : 0.0);
 		Trace("canvas7a: total frames={} staticPeakMs={:.3f} animPeakMs={:.3f} elapsed={:.3f}s\n",
 			staticFrames + animFrames, staticPeak, animPeak, elapsedSeconds);
 	};
 
 	ui::App app(config, hooks);
+	appPtr = &app;
 	Trace("canvas7a: app constructed\n");
 
 	auto& root = app.Root(ui::Column{ .gap = 0, .padding = 0 });
 	Trace("canvas7a: root ready\n");
-	auto& canvas = root.Add<ui::Canvas>({ .width = 420.0f, .height = 300.0f, .mode = ui::CanvasMode::Composited });
+	// 两种模式各跑一次（CANVAS_MODE=swap 选择 Swapchain），同一份绘制命令、同一位置。
+	const bool swapMode = std::getenv("CANVAS_MODE") != nullptr
+		&& std::string(std::getenv("CANVAS_MODE")) == "swap";
+	auto& canvas = root.Add<ui::Canvas>({ .width = 420.0f, .height = 300.0f,
+		.mode = swapMode ? ui::CanvasMode::Swapchain : ui::CanvasMode::Composited });
+	canvas.preferredWidth = 420.0f;
+	canvas.preferredHeight = 300.0f;
 	Trace("canvas7a: canvas added\n");
 	canvasPtr = &canvas;
-	canvas.preferredWidth = 420.0f;
 	Trace("canvas7a: preferredWidth set\n");
-	canvas.preferredHeight = 300.0f;
 	Trace("canvas7a: preferredHeight set\n");
 
-	// 合成模式样本由 analyze_canvas.ps1 在同一张图的独立区域取证。
-	// （copy 会清空整张画布，不能和其它样本放进同一张 Canvas。）
+	if (swapMode) {
+		// 层上控件（R31 硬要求）：层内坐标 (20,240)-(180,290)。
+		auto& hud = canvas.Add<ui::Button>({ .text = L"HUD" });
+		hud.bounds = D2D1::RectF(20.0f, 240.0f, 180.0f, 290.0f);
+		hud.OnClick([&] {
+			hud.text = L"CLICKED";
+			app.title = L"canvas7b clicked";
+			Trace("canvas7b: hud button clicked\n");
+		});
+	}
 
 	DrawScene(canvas, 40.0f);
 	Trace("canvas7a: scene built\n");

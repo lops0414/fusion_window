@@ -40,7 +40,9 @@
 #include "platform/dwm.hpp"
 #include "platform/ui_window.hpp"
 
+#include "ui/canvas_layer.hpp"
 #include "ui/events.hpp"
+#include "ui/layer.hpp"
 #include "ui/layout.hpp"
 #include "ui/menu_bar.hpp"
 #include "ui/property.hpp"
@@ -160,6 +162,8 @@ namespace ui {
 			ui::Container* container = nullptr;
 			float height = 0.0f;
 			bool focusable = false;
+			// R31：控件所属 Layer（0 = 窗口主层）。
+			int layer = 0;
 		};
 
 		// 把递归布局交给 facade 树：host 只认这一层。
@@ -189,13 +193,14 @@ namespace ui {
 			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
 				std::vector<SceneEntry> entries, ui::Container* root,
 				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme,
-				bool showDiagnostics)
+				bool showDiagnostics, ui::detail::LayerHost* layerHost)
 				: fusion::ui::UiHost(std::move(graphics), std::move(callbacks)),
 				  theme_(std::move(theme)),
 				  root_(root),
 				  facades_(std::move(facades)),
 				  layoutRequested_(layoutRequested),
-				  showDiagnostics_(showDiagnostics) {
+				  showDiagnostics_(showDiagnostics),
+				  layerHost_(layerHost) {
 				InitializeScene();
 				Build(std::move(entries));
 			}
@@ -215,6 +220,23 @@ namespace ui {
 					if (facade) {
 						facade->CommitFrame();
 					}
+				}
+				// R31：widget.layer 运行期迁移（帧边界生效）。
+				if (layerHost_) {
+					for (WidgetFacade* facade : facades_) {
+						if (!facade) {
+							continue;
+						}
+						auto* component = facade->Component();
+						if (!component) {
+							continue;
+						}
+						const int wanted = facade->LayerIndex();
+						if (layerHost_->ComponentLayer(component) != wanted) {
+							layerHost_->MoveComponent(component, wanted);
+						}
+					}
+					layerHost_->Sync();
 				}
 				// ScrollView 的滚轮改了 offset：下一帧必须重排，子项 bounds 才会跟着滚。
 				// 不在这里比较的话，滚动只改了 ScrollArea 自己，子控件原地不动。
@@ -301,10 +323,17 @@ namespace ui {
 					if (popup) {
 						component->zIndex = 2000;   // R36：在诊断浮层（1000）之上
 					}
+					auto* rawComponent = component.get();
 					AddSceneComponent(entry.id, std::move(component),
 						popup ? fusion::ui::SceneGraph::Lane::Popup
 							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard),
 						entry.focusable);
+					if (entry.layer > 0 && layerHost_ && rawComponent) {
+						const D2D1_RECT_F local = (entry.facade && entry.facade->HasExplicitBounds())
+							? entry.facade->ExplicitBounds()
+							: D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+						layerHost_->AttachComponent(entry.layer, rawComponent, local);
+					}
 				}
 			}
 
@@ -314,11 +343,12 @@ namespace ui {
 			std::atomic<bool>* layoutRequested_ = nullptr;
 			fusion::ui::UIComponent* lastFocused_ = nullptr;
 			bool showDiagnostics_ = false;
+			ui::detail::LayerHost* layerHost_ = nullptr;
 		};
 
 	} // namespace detail
 
-	class App {
+	class App : private LayerSceneSink {
 	public:
 		explicit App(AppOptions options = {});
 
@@ -364,6 +394,19 @@ namespace ui {
 		// 阻塞跑消息循环；返回即退出（窗口关闭或 Quit）。只能调用一次。
 		int Run();
 
+		// R31：Layer API（CreateLayer 是动作；layers 只读）。
+		LayerCollection layers;
+		Layer& CreateLayer(LayerOptions options = {});
+
+		// 诊断：所有可见层 draw/present 的实测总和（R15 分层记账）。
+		[[nodiscard]] double SumLayerDrawMs() const {
+			return layerHost_ ? layerHost_->SumDrawMs() : 0.0;
+		}
+
+		[[nodiscard]] std::vector<detail::LayerHost::LayerStats> LayerStats() const {
+			return layerHost_ ? layerHost_->Stats() : std::vector<detail::LayerHost::LayerStats>{};
+		}
+
 	private:
 		template <typename T>
 		T& AddWidget(typename T::Options options, Container& parent);
@@ -384,6 +427,13 @@ namespace ui {
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
+		// R31：Layer 基础设施（必须在 Canvas 构造前就绪）。
+		void InitLayerInfra();
+		void EnsureCompositionLayers();
+		Layer* CreateCanvasLayer(detail::CanvasComponent* canvas, float width, float height, CanvasMode mode);
+		Layer* MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas);
+		void AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) override;
+
 		AppOptions options_{};
 		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
 		bool ownsScene_ = true;
@@ -395,6 +445,9 @@ namespace ui {
 		Theme theme_{};
 		FrameStyle frame_{};
 		detail::WidgetContext widgetContext_{};
+		std::unique_ptr<detail::LayerHost> layerHost_;
+		std::unique_ptr<Layer> hostLayer_;
+		std::vector<std::unique_ptr<Layer>> ownedLayers_;
 		std::unique_ptr<Container> root_;
 		// 所有子容器都由 App 持有（根容器单独在 root_）；Container 之间只存裸指针。
 		std::vector<std::unique_ptr<Container>> containers_;
@@ -450,6 +503,7 @@ namespace ui {
 		aver::verify(options_.size.w >= 1.0f && options_.size.h >= 1.0f,
 			"App 初始尺寸必须为正：逻辑宽高会直接乘 DPI 缩放去建窗口");
 
+		InitLayerInfra();
 		Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
 		const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
 			__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
@@ -484,9 +538,20 @@ namespace ui {
 		hooks_.hostViewport = [this]() { return RootViewport(); };
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
-		hooks_.onFrame = [](fusion::ui::UiHost& host) {
+		hooks_.onFrame = [this](fusion::ui::UiHost& host) {
+			if (layerHost_) {
+				layerHost_->Sync();
+				layerHost_->Render();
+			}
 			static_cast<detail::ShadowHost&>(host).CommitFrame();
 		};
+		hooks_.wantsFrame = [this] { return layerHost_ && layerHost_->WantsFrame(); };
+		hooks_.onShutdown = [this] {
+			if (layerHost_) {
+				layerHost_->DestroyAll();
+			}
+		};
+		EnsureCompositionLayers();
 
 		ownerThread_ = std::this_thread::get_id();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
@@ -520,6 +585,7 @@ namespace ui {
 		aver::verify(config.logicalWidth >= 1 && config.logicalHeight >= 1,
 			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
 
+		InitLayerInfra();
 		config_ = config;
 		frame_ = detail::ToFrameStyle(config.frame);
 		showDiagnostics_ = config.showDiagnostics;
@@ -546,11 +612,28 @@ namespace ui {
 			};
 			hooks_.appOwnsScene = true;
 			std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
+			std::function<bool()> userWantsFrame = std::move(hooks_.wantsFrame);
+			std::function<void()> userOnShutdown = std::move(hooks_.onShutdown);
 			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
 				if (userOnFrame) {
 					userOnFrame(host);
 				}
+				if (layerHost_) {
+					layerHost_->Sync();
+					layerHost_->Render();
+				}
 				static_cast<detail::ShadowHost&>(host).CommitFrame();
+			};
+			hooks_.wantsFrame = [this, userWantsFrame = std::move(userWantsFrame)] {
+				return (userWantsFrame && userWantsFrame()) || (layerHost_ && layerHost_->WantsFrame());
+			};
+			hooks_.onShutdown = [this, userOnShutdown = std::move(userOnShutdown)] {
+				if (layerHost_) {
+					layerHost_->DestroyAll();
+				}
+				if (userOnShutdown) {
+					userOnShutdown();
+				}
 			};
 			if (!hooks_.hostViewport) {
 				hooks_.hostViewport = [this]() { return RootViewport(); };
@@ -572,6 +655,7 @@ namespace ui {
 		};
 
 		ownerThread_ = std::this_thread::get_id();
+		EnsureCompositionLayers();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
 		aver::verify(created != nullptr,
 			"App(config, hooks) 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
@@ -693,6 +777,77 @@ namespace ui {
 		}
 	}
 
+	// ------------------------------------------------------------------
+	// R31：Layer 基础设施
+	// ------------------------------------------------------------------
+	inline void App::InitLayerInfra() {
+		layerHost_ = std::make_unique<detail::LayerHost>();
+		hostLayer_ = std::make_unique<Layer>(static_cast<LayerSceneSink*>(this), &widgetContext_, 0, false);
+		widgetContext_.layerHost = layerHost_.get();
+		widgetContext_.hostLayer = hostLayer_.get();
+		widgetContext_.createCanvasLayer = [this](detail::CanvasComponent* canvas, float width, float height, CanvasMode mode) -> Layer* {
+			if (mode == CanvasMode::Composited) {
+				return hostLayer_.get();
+			}
+			return MakeLayerRecord(LayerOptions{ .width = width, .height = height, .z = 10 }, canvas);
+		};
+	}
+
+	// DComp visual 只有"窗口交换链本身也走合成"时才挂得上：App 拥有场景时
+	// 默认给两个平台层（Host 主层 + 一个空的 Composition 层），这样 rootVisual
+	// 存在，Swapchain Canvas 的 visual 才有地方挂。
+	inline void App::EnsureCompositionLayers() {
+		if (!ownsScene_ || !config_.layers.empty()) {
+			return;
+		}
+		fusion::platform::UiWindowLayer host{};
+		host.surface = fusion::platform::UiWindowLayer::Surface::SwapChain;
+		host.role = fusion::platform::UiWindowLayer::Role::Host;
+		fusion::platform::UiWindowLayer composition{};
+		composition.surface = fusion::platform::UiWindowLayer::Surface::Composition;
+		composition.role = fusion::platform::UiWindowLayer::Role::App;
+		config_.layers.push_back(host);
+		config_.layers.push_back(composition);
+	}
+
+	inline Layer* App::MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"App::CreateLayer 只能在 App::Run() 之前调用：层表是结构变更");
+		const int id = layerHost_->Allocate(options.width, options.height, options.z, canvas);
+		auto owned = std::make_unique<Layer>(static_cast<LayerSceneSink*>(this), &widgetContext_, id, canvas != nullptr);
+		Layer* layer = owned.get();
+		layer->BindHostCallbacks(
+			[this, id](int z) { layerHost_->SetZ(id, z); },
+			[this, id](bool visible) { layerHost_->SetVisible(id, visible); },
+			[this, id] { layerHost_->MarkDirty(id); });
+		layer->z = options.z;
+		ownedLayers_.push_back(std::move(owned));
+		layers.items_.push_back(layer);
+		return layer;
+	}
+
+	inline Layer& App::CreateLayer(LayerOptions options) {
+		return *MakeLayerRecord(options, nullptr);
+	}
+
+	inline void App::AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"Layer::Add/Canvas::Add 只能在 App::Run() 之前调用");
+		aver::verify(facade != nullptr, "Layer::Add 失败：控件 facade 为空");
+		WidgetFacade* rawFacade = facade.get();
+		rawFacade->SetLayerIndex(layerId);
+		fusion::ui::UIComponent* component = rawFacade->Component();
+
+		detail::SceneEntry entry;
+		entry.id = "ui.app.layer.widget." + std::to_string(sceneCounter_++);
+		entry.facade = rawFacade;
+		entry.height = rawFacade->PreferredHeight();
+		entry.focusable = component != nullptr && component->IsFocusable();
+		entry.layer = layerId;
+		scene_.push_back(std::move(entry));
+		facades_.push_back(std::move(facade));
+	}
+
 	inline void App::CreateWidgetFactories() {
 		if (!widgetContext_.dwriteFactory) {
 			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
@@ -749,7 +904,7 @@ namespace ui {
 		}
 		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
 			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme,
-			showDiagnostics_);
+			showDiagnostics_, layerHost_.get());
 		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		return host;
 	}

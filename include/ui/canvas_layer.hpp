@@ -172,14 +172,28 @@ namespace ui::detail {
 			}
 		}
 
+		// 控件当前所在层（0 = 主层）；用于帧首判断 widget.layer 是否变化。
+		[[nodiscard]] int ComponentLayer(const fusion::ui::UIComponent* component) const {
+			if (!component) {
+				return 0;
+			}
+			for (const auto& record : records_) {
+				for (const auto& entry : record->entries) {
+					if (entry.component == component) {
+						return record->id;
+					}
+				}
+			}
+			return 0;
+		}
+
 		// 帧首（layout 之前）：按 canvas bounds 把层内控件的层内坐标换算成
 		// 窗口坐标（宿主命中测试仍走同一棵场景树），并同步 z 序。
 		void Sync() {
 			for (auto& record : records_) {
 				D2D1_POINT_2F origin = D2D1::Point2F(0.0f, 0.0f);
 				if (record->canvas) {
-					const D2D1_RECT_F bounds = record->canvas->Bounds();
-					origin = D2D1::Point2F(bounds.left, bounds.top);
+					origin = record->canvas->LayerOrigin();
 				}
 				const bool originChanged = !record->originInit
 					|| std::fabs(record->origin.x - origin.x) > 0.01f
@@ -255,17 +269,20 @@ namespace ui::detail {
 			for (Record* record : ordered) {
 				RenderRecord(*record);
 			}
-			if (orderDirty_) {
+			if (orderDirty_.exchange(false)) {
 				ComPtr<IDCompositionVisual> previous;
 				for (Record* record : ordered) {
 					if (!record->visual) {
 						continue;
 					}
-					record->visual->SetOpacity(record->visible ? 1.0f : 0.0f);
+					if (!record->visible.load(std::memory_order_acquire)) {
+						// 隐藏层：detach visual，不再参与合成；资源保留以便恢复显示。
+						gpu_.rootVisual->AddVisual(record->visual.Get(), FALSE, nullptr);
+						continue;
+					}
 					gpu_.rootVisual->AddVisual(record->visual.Get(), TRUE, previous.Get());
 					previous = record->visual;
 				}
-				orderDirty_ = false;
 			}
 			if (gpu_.dcompDevice) {
 				gpu_.dcompDevice->Commit();
@@ -429,7 +446,7 @@ namespace ui::detail {
 					return false;
 				}
 				record.visual->SetContent(record.swapchain.Get());
-				record.visual->SetOffset(record.origin.x, record.origin.y);
+				record.visual->SetOffsetX(record.origin.x); record.visual->SetOffsetY(record.origin.y);
 				LayerTrace("layer: id={} swapchain create {}x{} visual offset=({:.1f},{:.1f})\n",
 					record.id, desc.Width, desc.Height, record.origin.x, record.origin.y);
 			}
@@ -441,7 +458,7 @@ namespace ui::detail {
 			}
 			// visual 的偏移是 DIP：canvas 的 bounds 本来就是 DIP。
 			if (record.visual) {
-				record.visual->SetOffset(record.origin.x, record.origin.y);
+				record.visual->SetOffsetX(record.origin.x); record.visual->SetOffsetY(record.origin.y);
 			}
 			return record.context != nullptr;
 		}
@@ -449,7 +466,7 @@ namespace ui::detail {
 		void RenderRecord(Record& record) {
 			if (!record.visible) {
 				if (record.visual) {
-					record.visual->SetOpacity(0.0f);
+					
 				}
 				record.dirty = false;
 				return;
@@ -467,7 +484,7 @@ namespace ui::detail {
 			if (!record.dirty && !anyComponentDirty && record.renderedOnce) {
 				return;
 			}
-			record.visual->SetOpacity(1.0f);
+			
 
 			ComPtr<IDXGISurface> surface;
 			if (FAILED(record.swapchain->GetBuffer(0, IID_PPV_ARGS(&surface)))) {

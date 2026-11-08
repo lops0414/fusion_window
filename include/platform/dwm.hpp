@@ -584,7 +584,21 @@ namespace fusion::platform::dwm {
 			return HTCLIENT;
 		}
 
-		// System + 扩展帧：三键由 DWM 自己画，先让 DwmDefWindowProc 回答。
+		// System + 扩展帧（R14）：三键由 DWM 自己画，但**命中由我们返回**——
+		// 扩展帧把 caption 变成客户区后，DefWindowProc 对整条带都只给 HTCLIENT，
+		// 若这里再返回 HTCAPTION，DWM 三键的点击就会被吃成拖拽。
+		// 三键宽度用系统度量（SM_CXSIZE），从客户区右缘往左排：close/max/min。
+		{
+			const UINT dpi = hwnd != nullptr ? GetDpiForWindow(hwnd) : USER_DEFAULT_SCREEN_DPI;
+			const float buttonDip = static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZE, dpi)) / scale;
+			const float captionDip = static_cast<float>(fallbackCaptionHeightPx) / scale;
+			const float rightDip = static_cast<float>(client.right) / scale;
+			if (captionDip > 0.0f && ly < captionDip && buttonDip > 0.0f) {
+				if (lx >= rightDip - buttonDip) return HTCLOSE;
+				if (lx >= rightDip - 2.0f * buttonDip) return HTMAXBUTTON;
+				if (lx >= rightDip - 3.0f * buttonDip) return HTMINBUTTON;
+			}
+		}
 		LRESULT dwmHit = 0;
 		if (msg == WM_NCHITTEST && DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
 			return dwmHit;

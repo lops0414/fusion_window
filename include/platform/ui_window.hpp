@@ -1340,6 +1340,28 @@ namespace fusion::platform {
 				RECT client{};
 				GetClientRect(hwnd, &client);
 				// 应用优先：菜单条热区、标题栏拖动带（demo 的私有几何）。
+				// R14：System（非 Frameless）先由平台判定三键/标题带/边框 ——
+				// DWM 三键点击必须返回 HTMINBUTTON/HTMAXBUTTON/HTCLOSE，
+				// 否则会被 band 的 HTCAPTION 吃成拖拽。菜单命中区优先走场景命中。
+				if (!state.frame.customCaption) {
+					const float sysDpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					const auto& menuBand = state.frame.captionContentRect;
+					const float mlx = static_cast<float>(pt.x) / sysDpi;
+					const float mly = static_cast<float>(pt.y) / sysDpi;
+					const bool inMenuBand = menuBand.right > menuBand.left
+						&& mlx >= menuBand.left && mlx < menuBand.right
+						&& mly >= menuBand.top && mly < menuBand.bottom;
+					if (!inMenuBand) {
+						const LRESULT sysHit = dwm::HitTest(hwnd, state.frame, pt, client, sysDpi,
+							static_cast<int>(state.config.captionHeight * sysDpi),
+							static_cast<int>(state.config.captionButtonsWidth * sysDpi),
+							msg, wParam, lParam);
+						if (sysHit != -1) {
+							return sysHit;
+						}
+						break;
+					}
+				}
 				if (state.hooks.onHitTest) {
 					const LRESULT hit = state.hooks.onHitTest(hwnd, pt, client);
 					if (hit != -1) {
@@ -1415,6 +1437,13 @@ namespace fusion::platform {
 				}
 				// R13：三键（HTMINBUTTON/HTMAXBUTTON/HTCLOSE）由 TitleBar 的控件执行
 				// hover/press 与 OnClick，窗口动作仍是 app.minimize()/maximize()/close()。
+				// R14：System（非 Frameless）的三键由 DWM 画、由系统处理，必须交回
+				// DefWindowProc；以前这里无条件把三键点击路由给 TitleBar 控件，System 下
+				// 根本没有这些控件，结果就是"点了没反应"。
+				if ((wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE)
+					&& !state.frame.customCaption) {
+					break;
+				}
 				if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) {
 					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 					ScreenToClient(hwnd, &pt);

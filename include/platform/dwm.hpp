@@ -15,6 +15,8 @@
 // 在窗口线程的消息里执行，绝不在属性路径上。
 
 #include <d2d1.h>
+
+#include <string>
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <windows.h>
@@ -46,6 +48,35 @@ namespace fusion::platform::dwm {
 		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 	};
+
+	// 5f-2d（R35）：caption 字体度量。随 DPI/系统主题变化，调用方必须在窗口创建
+	// 与 WM_DPICHANGED 时重新取，不要把结果缓存成常量。
+	struct CaptionFontMetrics {
+		std::wstring face = L"Segoe UI";
+		float fontSize = 12.0f;   // DIP（96dpi 基准）
+		int weight = 400;
+		bool italic = false;
+	};
+
+	inline CaptionFontMetrics QueryCaptionFontMetrics(HWND hwnd) {
+		CaptionFontMetrics metrics;
+		if (hwnd == nullptr) {
+			return metrics;
+		}
+		const UINT dpi = GetDpiForWindow(hwnd);
+		NONCLIENTMETRICSW ncm{ sizeof(ncm) };
+		if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi)) {
+			return metrics;
+		}
+		metrics.face = ncm.lfCaptionFont.lfFaceName;
+		metrics.weight = ncm.lfCaptionFont.lfWeight;
+		metrics.italic = ncm.lfCaptionFont.lfItalic != FALSE;
+		metrics.fontSize = static_cast<float>(std::abs(ncm.lfCaptionFont.lfHeight)) * 96.0f / static_cast<float>(dpi);
+		if (metrics.fontSize < 8.0f) {
+			metrics.fontSize = 12.0f;
+		}
+		return metrics;
+	}
 
 	// App 的属性 setter 用：任意线程发布一帧 FrameSpec 并要求窗口线程应用。
 	inline constexpr UINT kApplyFrameMessage = WM_APP + 0x7C;

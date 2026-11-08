@@ -73,13 +73,16 @@ namespace ui {
 			DWRITE_FONT_WEIGHT weight,
 			DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
 			DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING,
-			DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP) {
+			DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP,
+			const wchar_t* fontFamily = L"Segoe UI",
+			bool italic = false) {
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
 			if (!factory) {
 				return format;
 			}
-			if (FAILED(factory->CreateTextFormat(L"Segoe UI", nullptr, weight,
-				DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"zh-cn", &format))) {
+			if (FAILED(factory->CreateTextFormat(fontFamily != nullptr && fontFamily[0] != L'\0' ? fontFamily : L"Segoe UI",
+				nullptr, weight, italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+				DWRITE_FONT_STRETCH_NORMAL, fontSize, L"zh-cn", &format))) {
 				return format;
 			}
 			format->SetTextAlignment(textAlignment);
@@ -319,6 +322,12 @@ namespace ui {
 			std::wstring text;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
 			bool bold = false;
+			// 5f-2d（R35）：标题要用 caption 字体，不能硬编码 Segoe UI。
+			std::wstring fontFamily;
+			bool italic = false;
+			// 垂直对齐（Top/Center/Bottom）与行距（0 = DWrite 默认）。
+			DWRITE_PARAGRAPH_ALIGNMENT verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
+			float lineSpacing = 0.0f;
 			// 局部样式（与 detail::TextBlock::styledRanges 同形）：M1 视觉基线里
 			// 副标题的 "Radix / shadcn inspired" 加粗、"tokens" 斜体+下划线靠它。
 			std::vector<fusion::ui::StyledTextRange> styledRanges;
@@ -326,14 +335,23 @@ namespace ui {
 
 		TextBlock(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
+			  textFormat_([&context, this] {
+				  auto format = detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
+					  detail::ResolveFontSize(context, options_.fontSize),
+					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+					  options_.verticalAlign, DWRITE_TEXT_ALIGNMENT_LEADING,
+					  DWRITE_WORD_WRAPPING_WRAP,
+					  options_.fontFamily.empty() ? L"Segoe UI" : options_.fontFamily.c_str(),
+					  options_.italic);
+				  if (format && options_.lineSpacing > 0.0f) {
+					  format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, options_.lineSpacing, options_.lineSpacing * 0.8f);
+				  }
+				  return format;
+			  }()),
 			  widget_(std::make_unique<fusion::ui::detail::TextBlock>(
 				  options_.text,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
-					  DWRITE_WORD_WRAPPING_WRAP),
+				  textFormat_,
 				  context.theme.textColor)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
@@ -388,6 +406,7 @@ namespace ui {
 		}
 
 		Options options_;
+		Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat_;
 		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
 		WidgetCell<std::wstring> textCell_;
 		WidgetCell<D2D1_COLOR_F> accentCell_;

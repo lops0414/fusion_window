@@ -18,10 +18,12 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "ui/native_ui.hpp"
+#include "ui/widgets.hpp"
 
 namespace gallery {
 	namespace catalog {
@@ -73,6 +75,30 @@ namespace gallery {
 			void AddRow(const wchar_t* id, float height, bool focusable, ComponentPtr component) {
 				rows.push_back(Row{ id, height, focusable, std::move(component) });
 			}
+
+			// ---- M2-b：facade 构造 ----
+			// 页面里能用 facade 表达的控件一律走 ui::Xxx(Options{...})；控件本体
+			// （facade 对象）由页面登记的 facades 持有，组件所有权经 AddRow 交给宿主。
+			// 未迁移的控件继续用上面的 dwriteFactory / titleFormat 这套细节依赖。
+			ui::detail::WidgetContext widgetContext;
+			std::vector<std::unique_ptr<ui::WidgetFacade>> facades;
+
+			// 建一个 facade 控件并返回引用（R29：属性/事件都写在返回的引用上）。
+			// 用法：auto& btn = deps.Add<ui::Button>({ .text = L"Primary", .primary = true });
+			template <class T>
+			T& Add(typename T::Options options) {
+				static_assert(std::is_base_of_v<ui::WidgetFacade, T>,
+					"CatalogDeps::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类");
+				auto facade = std::make_unique<T>(widgetContext, std::move(options));
+				T& handle = *facade;
+				facades.push_back(std::move(facade));
+				return handle;
+			}
+
+			// facade 版 AddRow：第一次登记时把底层组件交给宿主（ReleaseComponent 只允许一次）。
+			void AddRow(const wchar_t* id, float height, bool focusable, ui::WidgetFacade& widget) {
+				rows.push_back(Row{ id, height, focusable, widget.ReleaseComponent() });
+			}
 		};
 
 		// 17 页的工厂。函数名按页面分类命名，顺序与 Pages() 一致；
@@ -81,84 +107,195 @@ namespace gallery {
 			inline ComponentPtr MakeHome(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"t";
-				auto first = std::make_unique<gd::TextBlock>(L"TextBlock：分段样式、对齐、自动换行。", deps.dwriteFactory, deps.bodyFormat, deps.textColor);
+				auto& text = deps.Add<ui::TextBlock>({ .text = L"TextBlock：分段样式、对齐、自动换行。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER });
+				// Badge / Avatar / Table 的 facade 固定了字体（SEMI_BOLD / bodyFontSize 13pt），
+				// 与画廊基线（NORMAL / caption 11.5pt）不同，先保留旧实现（见提交说明）。
 				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"New", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
-				deps.AddRow(L"sep1", 26.0f, false, std::make_unique<gd::Separator>(deps.dwriteFactory, deps.captionFormat, deps.outlineColor, deps.mutedTextColor, L"基础控件"));
-				deps.AddRow(L"btn1", 44.0f, true, std::make_unique<gd::Button>(L"Primary", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceAltColor, deps.outlineColor, deps.surfaceColor, [note]() { note(L"primary clicked"); }, true));
-				deps.AddRow(L"btn2", 44.0f, true, std::make_unique<gd::Button>(L"Secondary", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceAltColor, deps.outlineColor, deps.textColor, [note]() { note(L"secondary clicked"); }, false));
-				deps.AddRow(L"toggle", 40.0f, true, std::make_unique<gd::ToggleButton>(L"ToggleButton", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, false, [note](bool v) { note(v ? L"toggle on" : L"toggle off"); }));
-				deps.AddRow(L"ib", 44.0f, true, std::make_unique<gd::ImageButton>(L"ImageButton", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note]() { note(L"image button clicked"); }));
-				deps.AddRow(L"cb", 34.0f, true, std::make_unique<gd::Checkbox>(L"Checkbox", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool v) { note(v ? L"checkbox on" : L"checkbox off"); }));
-				auto shared = std::make_shared<fusion::ui::Property<int>>(0);
-				deps.AddRow(L"r0", 34.0f, true, std::make_unique<gd::RadioButton>(L"RadioButton A", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, shared, 0, [note](int) { note(L"radio A"); }));
-				deps.AddRow(L"r1", 34.0f, true, std::make_unique<gd::RadioButton>(L"RadioButton B", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, shared, 1, [note](int) { note(L"radio B"); }));
-				deps.AddRow(L"switch", 34.0f, true, std::make_unique<gd::Switch>(L"Switch", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool v) { note(v ? L"switch on" : L"switch off"); }));
-				deps.AddRow(L"slider", 52.0f, true, std::make_unique<gd::Slider>(L"Slider", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.outlineColor, 0.4f, [note](float) { note(L"slider"); }));
-				deps.AddRow(L"knob", 92.0f, true, std::make_unique<gd::Knob>(L"Knob", deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, 0.5f, [note](float) { note(L"knob"); }));
+				deps.AddRow(L"sep1", 26.0f, false, deps.Add<ui::Separator>({ .label = L"基础控件" }));
 				{
-					auto staticBar = std::make_unique<gd::ProgressBar>(L"ProgressBar（静态 42%）", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, nullptr);
-					staticBar->SetValue(0.42f);
-					deps.AddRow(L"progress_static", 50.0f, false, std::move(staticBar));
+					auto& primary = deps.Add<ui::Button>({ .text = L"Primary", .primary = true });
+					primary.OnClick([note]() { note(L"primary clicked"); });
+					deps.AddRow(L"btn1", 44.0f, true, primary);
 				}
+				{
+					auto& secondary = deps.Add<ui::Button>({ .text = L"Secondary" });
+					secondary.OnClick([note]() { note(L"secondary clicked"); });
+					deps.AddRow(L"btn2", 44.0f, true, secondary);
+				}
+				{
+					auto& toggle = deps.Add<ui::ToggleButton>({ .text = L"ToggleButton", .pressed = false });
+					toggle.OnInput([note](bool v) { note(v ? L"toggle on" : L"toggle off"); });
+					deps.AddRow(L"toggle", 40.0f, true, toggle);
+				}
+				{
+					auto& imageButton = deps.Add<ui::ImageButton>({ .text = L"ImageButton" });
+					imageButton.OnClick([note]() { note(L"image button clicked"); });
+					deps.AddRow(L"ib", 44.0f, true, imageButton);
+				}
+				{
+					auto& checkbox = deps.Add<ui::Checkbox>({ .text = L"Checkbox", .checked = true });
+					checkbox.OnChanged([note](bool v) { note(v ? L"checkbox on" : L"checkbox off"); });
+					deps.AddRow(L"cb", 34.0f, true, checkbox);
+				}
+				auto shared = std::make_shared<fusion::ui::Property<int>>(0);
+				{
+					auto& radioA = deps.Add<ui::RadioButton>({ .text = L"RadioButton A", .value = 0, .group = shared });
+					radioA.OnInput([note](int) { note(L"radio A"); });
+					deps.AddRow(L"r0", 34.0f, true, radioA);
+				}
+				{
+					auto& radioB = deps.Add<ui::RadioButton>({ .text = L"RadioButton B", .value = 1, .group = shared });
+					radioB.OnInput([note](int) { note(L"radio B"); });
+					deps.AddRow(L"r1", 34.0f, true, radioB);
+				}
+				{
+					auto& toggleSwitch = deps.Add<ui::Switch>({ .text = L"Switch", .checked = true });
+					toggleSwitch.OnChanged([note](bool v) { note(v ? L"switch on" : L"switch off"); });
+					deps.AddRow(L"switch", 34.0f, true, toggleSwitch);
+				}
+				{
+					auto& slider = deps.Add<ui::Slider>({ .label = L"Slider", .value = 0.4f });
+					slider.OnInput([note](float) { note(L"slider"); });
+					deps.AddRow(L"slider", 52.0f, true, slider);
+				}
+				{
+					auto& knob = deps.Add<ui::Knob>({ .label = L"Knob", .value = 0.5f });
+					knob.OnInput([note](float) { note(L"knob"); });
+					deps.AddRow(L"knob", 92.0f, true, knob);
+				}
+				{
+					auto& progressStatic = deps.Add<ui::ProgressBar>({ .label = L"ProgressBar（静态 42%）" });
+					progressStatic.value = 0.42f;
+					deps.AddRow(L"progress_static", 50.0f, false, progressStatic);
+				}
+				// 动态进度条要外部 UIAnimation 时钟（facade 的 Options 还没有这个能力），保留旧实现。
 				deps.AddRow(L"progress", 50.0f, false, std::make_unique<gd::ProgressBar>(L"ProgressBar（动态动画）", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.progressAnimation));
-				deps.AddRow(L"spinner", 36.0f, false, std::make_unique<gd::Spinner>(deps.d2dFactory, deps.accentColor, deps.outlineColor));
-				deps.AddRow(L"sep2", 26.0f, false, std::make_unique<gd::Separator>(deps.dwriteFactory, deps.captionFormat, deps.outlineColor, deps.mutedTextColor, L"输入与集合"));
-				deps.AddRow(L"input", 60.0f, true, std::make_unique<gd::TextInput>(L"TextInput", L"单行输入…", L"Hello Fusion", deps.dwriteFactory, deps.fieldFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, deps.accentColor, false, [note](std::wstring_view) { note(L"text input"); }));
-				deps.AddRow(L"memo", 132.0f, true, std::make_unique<gd::TextInput>(L"多行 TextInput", L"支持换行…", L"第一行\n第二行", deps.dwriteFactory, deps.fieldFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, deps.accentColor, true, [note](std::wstring_view) { note(L"memo"); }));
-				deps.AddRow(L"combo", 42.0f, true, std::make_unique<gd::ComboBox>(std::vector<std::wstring>{L"ComboBox 一", L"ComboBox 二", L"ComboBox 三"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"combo"); }));
-				deps.AddRow(L"list", 112.0f, true, std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"ListBox / Alpha", L"ListBox / Beta", L"ListBox / Gamma"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"listbox"); }));
-				deps.AddRow(L"chips", 68.0f, false, std::make_unique<gd::ChipStrip>(L"ChipStrip", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, std::vector<std::wstring>{L"C++20", L"Direct2D", L"Win32", L"TSF"}));
-				deps.AddRow(L"tabs", 42.0f, true, std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"Tabs A", L"Tabs B", L"Tabs C"}, deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, 0, [note](int) { note(L"tab changed"); }));
+				deps.AddRow(L"spinner", 36.0f, false, deps.Add<ui::Spinner>({}));
+				deps.AddRow(L"sep2", 26.0f, false, deps.Add<ui::Separator>({ .label = L"输入与集合" }));
+				{
+					auto& input = deps.Add<ui::TextInput>({ .label = L"TextInput", .placeholder = L"单行输入…", .text = L"Hello Fusion", .multiline = false });
+					input.OnTextChanged([note](const fusion::ui::TextChange&) { note(L"text input"); });
+					deps.AddRow(L"input", 60.0f, true, input);
+				}
+				{
+					auto& memo = deps.Add<ui::TextInput>({ .label = L"多行 TextInput", .placeholder = L"支持换行…", .text = L"第一行\n第二行", .multiline = true });
+					memo.OnTextChanged([note](const fusion::ui::TextChange&) { note(L"memo"); });
+					deps.AddRow(L"memo", 132.0f, true, memo);
+				}
+				{
+					auto& combo = deps.Add<ui::ComboBox>({ .items = { L"ComboBox 一", L"ComboBox 二", L"ComboBox 三" } });
+					combo.OnInput([note](std::wstring_view) { note(L"combo"); });
+					deps.AddRow(L"combo", 42.0f, true, combo);
+				}
+				{
+					auto& list = deps.Add<ui::ListBox>({ .items = { L"ListBox / Alpha", L"ListBox / Beta", L"ListBox / Gamma" } });
+					list.OnSelectionChanged([note](std::wstring_view) { note(L"listbox"); });
+					deps.AddRow(L"list", 112.0f, true, list);
+				}
+				deps.AddRow(L"chips", 68.0f, false, deps.Add<ui::ChipStrip>({ .label = L"ChipStrip", .items = { L"C++20", L"Direct2D", L"Win32", L"TSF" } }));
+				{
+					auto& tabs = deps.Add<ui::Tabs>({ .items = { L"Tabs A", L"Tabs B", L"Tabs C" }, .selected = 0 });
+					tabs.OnInput([note](int) { note(L"tab changed"); });
+					deps.AddRow(L"tabs", 42.0f, true, tabs);
+				}
 				deps.AddRow(L"table", 128.0f, false, std::make_unique<gd::Table>(std::vector<std::wstring>{L"控件", L"类型", L"状态"}, std::vector<std::vector<std::wstring>>{{L"Button", L"按下", L"就绪"}, {L"Switch", L"开关", L"开"}, {L"Tabs", L"切换", L"选中"}}, deps.dwriteFactory, deps.captionFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
 				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"FU", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
-				deps.AddRow(L"image", 100.0f, false, std::make_unique<gd::ImageFrame>(deps.outlineColor, deps.accentColor, deps.surfaceAltColor));
-				deps.AddRow(L"note", 88.0f, true, std::make_unique<gd::ExpandableNote>(L"ExpandableNote", L"可折叠说明：点标题展开/收起正文，适合放补充信息。", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceAltColor, deps.outlineColor, deps.textColor, deps.mutedTextColor));
-				return first;
+				deps.AddRow(L"image", 100.0f, false, deps.Add<ui::ImageFrame>({}));
+				deps.AddRow(L"note", 88.0f, true, deps.Add<ui::ExpandableNote>({ .title = L"ExpandableNote", .body = L"可折叠说明：点标题展开/收起正文，适合放补充信息。" }));
+				return text.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeDesignGuidance(CatalogDeps& deps) {
 				deps.firstRowId = L"t1";
-				auto first = std::make_unique<gd::TextBlock>(L"TextBlock：正文样式，自动换行。", deps.dwriteFactory, deps.bodyFormat, deps.textColor);
-				deps.AddRow(L"t2", 32.0f, false, std::make_unique<gd::TextBlock>(L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", deps.dwriteFactory, deps.bodyFormat, deps.textColor));
+				auto& first = deps.Add<ui::TextBlock>({ .text = L"TextBlock：正文样式，自动换行。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER });
+				deps.AddRow(L"t2", 32.0f, false, deps.Add<ui::TextBlock>({ .text = L"粗体 / 斜体 / 下划线由 styledRanges 逐段控制。", .fontSize = 13.0f, .verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER }));
+				// Badge / Avatar 的 facade 固定了字体（SEMI_BOLD），基线是 NORMAL，保留旧实现。
 				deps.AddRow(L"badge", 26.0f, false, std::make_unique<gd::Badge>(L"Badge", deps.dwriteFactory, deps.captionFormat, deps.accentColor, deps.textColor));
-				deps.AddRow(L"sep", 26.0f, false, std::make_unique<gd::Separator>(deps.dwriteFactory, deps.captionFormat, deps.outlineColor, deps.mutedTextColor, L"Separator"));
+				deps.AddRow(L"sep", 26.0f, false, deps.Add<ui::Separator>({ .label = L"Separator" }));
 				deps.AddRow(L"avatar", 40.0f, false, std::make_unique<gd::Avatar>(L"UI", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceColor, deps.textColor));
-				return first;
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeAccessibility(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"cb";
-				auto first = std::make_unique<gd::Checkbox>(L"Checkbox：开关型状态", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool) { note(L"checkbox"); });
+				auto& first = deps.Add<ui::Checkbox>({ .text = L"Checkbox：开关型状态", .checked = true });
+				first.OnChanged([note](bool) { note(L"checkbox"); });
 				auto shared = std::make_shared<fusion::ui::Property<int>>(0);
-				deps.AddRow(L"r0", 34.0f, true, std::make_unique<gd::RadioButton>(L"RadioButton A", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, shared, 0, [note](int) { note(L"radio A"); }));
-				deps.AddRow(L"r1", 34.0f, true, std::make_unique<gd::RadioButton>(L"RadioButton B", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, shared, 1, [note](int) { note(L"radio B"); }));
-				deps.AddRow(L"sw", 34.0f, true, std::make_unique<gd::Switch>(L"Switch：空格键也能切", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool) { note(L"switch"); }));
-				deps.AddRow(L"tg", 40.0f, true, std::make_unique<gd::ToggleButton>(L"ToggleButton", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, false, [note](bool) { note(L"toggle"); }));
-				deps.AddRow(L"sp", 36.0f, false, std::make_unique<gd::Spinner>(deps.d2dFactory, deps.accentColor, deps.outlineColor));
-				return first;
+				{
+					auto& radioA = deps.Add<ui::RadioButton>({ .text = L"RadioButton A", .value = 0, .group = shared });
+					radioA.OnInput([note](int) { note(L"radio A"); });
+					deps.AddRow(L"r0", 34.0f, true, radioA);
+				}
+				{
+					auto& radioB = deps.Add<ui::RadioButton>({ .text = L"RadioButton B", .value = 1, .group = shared });
+					radioB.OnInput([note](int) { note(L"radio B"); });
+					deps.AddRow(L"r1", 34.0f, true, radioB);
+				}
+				{
+					auto& toggleSwitch = deps.Add<ui::Switch>({ .text = L"Switch：空格键也能切", .checked = true });
+					toggleSwitch.OnChanged([note](bool) { note(L"switch"); });
+					deps.AddRow(L"sw", 34.0f, true, toggleSwitch);
+				}
+				{
+					auto& toggle = deps.Add<ui::ToggleButton>({ .text = L"ToggleButton", .pressed = false });
+					toggle.OnInput([note](bool) { note(L"toggle"); });
+					deps.AddRow(L"tg", 40.0f, true, toggle);
+				}
+				deps.AddRow(L"sp", 36.0f, false, deps.Add<ui::Spinner>({}));
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeAllSamples(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"list";
-				auto first = std::make_unique<gd::ListBox>(std::vector<std::wstring>{L"基础输入", L"集合", L"日期时间", L"对话框", L"布局", L"媒体", L"动效", L"导航", L"滚动", L"状态", L"样式", L"系统"}, deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note](std::wstring_view) { note(L"sample list"); });
-				deps.AddRow(L"chips", 68.0f, false, std::make_unique<gd::ChipStrip>(L"分类", deps.dwriteFactory, deps.bodyFormat, deps.captionFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, std::vector<std::wstring>{L"输入", L"集合", L"反馈", L"布局", L"媒体"}));
-				deps.AddRow(L"tabs", 42.0f, true, std::make_unique<gd::Tabs>(std::vector<std::wstring>{L"全部", L"最近", L"收藏"}, deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, 0, [note](int) { note(L"tab"); }));
-				return first;
+				auto& first = deps.Add<ui::ListBox>({ .items = { L"基础输入", L"集合", L"日期时间", L"对话框", L"布局", L"媒体", L"动效", L"导航", L"滚动", L"状态", L"样式", L"系统" } });
+				first.OnSelectionChanged([note](std::wstring_view) { note(L"sample list"); });
+				deps.AddRow(L"chips", 68.0f, false, deps.Add<ui::ChipStrip>({ .label = L"分类", .items = { L"输入", L"集合", L"反馈", L"布局", L"媒体" } }));
+				{
+					auto& tabs = deps.Add<ui::Tabs>({ .items = { L"全部", L"最近", L"收藏" }, .selected = 0 });
+					tabs.OnInput([note](int) { note(L"tab"); });
+					deps.AddRow(L"tabs", 42.0f, true, tabs);
+				}
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeBasicInput(CatalogDeps& deps) {
 				auto note = deps.note;
 				deps.firstRowId = L"b1";
-				auto first = std::make_unique<gd::Button>(L"Primary", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceAltColor, deps.outlineColor, deps.surfaceColor, [note]() { note(L"primary"); }, true);
-				deps.AddRow(L"b2", 44.0f, true, std::make_unique<gd::Button>(L"Secondary", deps.dwriteFactory, deps.bodyFormat, deps.accentColor, deps.surfaceAltColor, deps.outlineColor, deps.textColor, [note]() { note(L"secondary"); }, false));
-				deps.AddRow(L"ib", 44.0f, true, std::make_unique<gd::ImageButton>(L"ImageButton", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.outlineColor, deps.textColor, [note]() { note(L"image button"); }));
-				deps.AddRow(L"cb", 34.0f, true, std::make_unique<gd::Checkbox>(L"Checkbox", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, true, [note](bool) { note(L"checkbox"); }));
-				deps.AddRow(L"sw", 34.0f, true, std::make_unique<gd::Switch>(L"Switch", deps.dwriteFactory, deps.bodyFormat, deps.surfaceColor, deps.accentColor, deps.textColor, deps.outlineColor, false, [note](bool) { note(L"switch"); }));
-				deps.AddRow(L"sl", 52.0f, true, std::make_unique<gd::Slider>(L"Slider", deps.dwriteFactory, deps.captionFormat, deps.surfaceAltColor, deps.accentColor, deps.textColor, deps.outlineColor, 0.35f, [note](float) { note(L"slider"); }));
-				deps.AddRow(L"ti", 60.0f, true, std::make_unique<gd::TextInput>(L"TextInput", L"在这里输入…", L"Hello Fusion", deps.dwriteFactory, deps.fieldFormat, deps.surfaceColor, deps.outlineColor, deps.textColor, deps.mutedTextColor, deps.accentColor, false, [note](std::wstring_view) { note(L"input"); }));
-				return first;
+				auto& first = deps.Add<ui::Button>({ .text = L"Primary", .primary = true });
+				first.OnClick([note]() { note(L"primary"); });
+				{
+					auto& secondary = deps.Add<ui::Button>({ .text = L"Secondary" });
+					secondary.OnClick([note]() { note(L"secondary"); });
+					deps.AddRow(L"b2", 44.0f, true, secondary);
+				}
+				{
+					auto& imageButton = deps.Add<ui::ImageButton>({ .text = L"ImageButton" });
+					imageButton.OnClick([note]() { note(L"image button"); });
+					deps.AddRow(L"ib", 44.0f, true, imageButton);
+				}
+				{
+					auto& checkbox = deps.Add<ui::Checkbox>({ .text = L"Checkbox", .checked = true });
+					checkbox.OnChanged([note](bool) { note(L"checkbox"); });
+					deps.AddRow(L"cb", 34.0f, true, checkbox);
+				}
+				{
+					auto& toggleSwitch = deps.Add<ui::Switch>({ .text = L"Switch", .checked = false });
+					toggleSwitch.OnChanged([note](bool) { note(L"switch"); });
+					deps.AddRow(L"sw", 34.0f, true, toggleSwitch);
+				}
+				{
+					auto& slider = deps.Add<ui::Slider>({ .label = L"Slider", .value = 0.35f });
+					slider.OnInput([note](float) { note(L"slider"); });
+					deps.AddRow(L"sl", 52.0f, true, slider);
+				}
+				{
+					auto& input = deps.Add<ui::TextInput>({ .label = L"TextInput", .placeholder = L"在这里输入…", .text = L"Hello Fusion", .multiline = false });
+					input.OnTextChanged([note](const fusion::ui::TextChange&) { note(L"input"); });
+					deps.AddRow(L"ti", 60.0f, true, input);
+				}
+				return first.ReleaseComponent();
 			}
 
 			inline ComponentPtr MakeCollections(CatalogDeps& deps) {

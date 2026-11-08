@@ -390,3 +390,9 @@ swapchain 画布只能走 `UiWindowConfig::layers[].draw`；`App` 目前也把
   现在统一为：卡片 0 / ScrollView 容器 1 / 控件 2 / Overlay 子项 3+。
 - demo_scene 的回调曾按引用捕获局部 `setStatus`（生命周期结束即悬垂）——
   demo_scene 自己的 bug，已改成 shared_ptr 持有状态行指针、回调按值捕获。
+
+> **验收口径修正（R33）**：M1 的等价性**不是**"功能可达即可"，而是
+> **功能可达 + 视觉像素级一致**。任何结构差异（控件位置/尺寸/圆角/描边/字号/行高/图标/
+> 诊断浮层/网格原点）必须 0 像素；抗锯齿级差异要逐条列出并由审阅者批准，不许自行豁免。
+> 基线是迁移前的真实窗口截图（`artifacts/frames_ime/step3_demo.png` 这一代），
+> 用默认窗口尺寸、机器 diff、按标题栏锚点对齐。

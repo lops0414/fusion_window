@@ -16,7 +16,10 @@ int main() {
 	ui::App app({ .title = L"Hello", .size = { 520, 360 } });
 
 	auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
-	form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+	auto& hint = form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+	// 第 4 步：accentColor 也走 WidgetCell（写 inbox，帧首 commit 进 TextStyle）。
+	hint.accentColor = ui::rgb(0x7A2E2E);
+	ui::TextBlock& status = form.Add<ui::TextBlock>({ .text = L"等待后台更新…", .fontSize = 12 });
 
 	ui::TextInput& name = form.Add<ui::TextInput>({ .placeholder = L"名字…" });
 	auto& ok = form.Add<ui::Button>({ .text = L"确定", .primary = true });
@@ -28,7 +31,8 @@ int main() {
 	std::atomic<bool> stop{ false };
 	std::thread worker([&] {
 		for (int i = 0; i < 5 && !stop.load(std::memory_order_acquire); ++i) {
-			name.text = std::format(L"名字 {}", i);  // 任意线程直接写属性
+			name.text = std::format(L"名字 {}", i);        // 任意线程直接写属性
+			status.text = std::format(L"后台更新 {}", i);  // TextBlock 走 WidgetCell
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));
 		}
 	});

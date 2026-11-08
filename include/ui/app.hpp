@@ -229,6 +229,16 @@ namespace ui {
 				}
 			}
 
+			// 帧首提交（第 4 步）：把每个 facade 的 WidgetCell inbox 写进底层
+			// Property。只在渲染线程的帧首调用一次，之后布局/绘制读普通引用。
+			void CommitFrame() {
+				for (WidgetFacade* facade : facades_) {
+					if (facade) {
+						facade->CommitFrame();
+					}
+				}
+			}
+
 		private:
 			void Build(std::vector<SceneEntry> entries, Column column) {
 				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
@@ -426,6 +436,11 @@ namespace ui {
 		// hostViewport 反向扩 26，让卡片内容坐标精确落在客户区 (0,0,w,h)，
 		// Column 的 bounds 才是真正的"窗口内容区"。
 		hooks_.hostViewport = [this]() { return RootViewport(); };
+		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
+		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
+		hooks_.onFrame = [](fusion::ui::UiHost& host) {
+			static_cast<detail::ShadowHost&>(host).CommitFrame();
+		};
 
 		ownerThread_ = std::this_thread::get_id();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);

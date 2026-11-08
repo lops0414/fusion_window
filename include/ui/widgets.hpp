@@ -20,6 +20,9 @@
 //     回调前不持任何 GUI 锁（TextInput 内部的 NotifyChanged 目前仍在 textMutex_ 内
 //     回调，属 R27 点名缺陷，本步不改控件内部，订阅方不要在回调里读 text 属性）。
 //   · Add<T> 是结构变更：只能在 App::Run() 之前调用。
+	//   · text/accentColor 走 WidgetCell（第 4 步）：写只进 inbox，场景线程帧首
+	//     CommitFrame() 一次提交进底层 Property；渲染线程仍读普通引用（零原子读）。
+	//     TextInput 的 text 例外：R23 规定文档文本只有一份，直写 TsfSetState。
 //
 // 高度表（Column 布局用）：
 //   Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
@@ -34,6 +37,7 @@
 #include "ui/events.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
+#include "ui/widget_cell.hpp"
 
 #include <dwrite.h>
 #include <wrl.h>
@@ -100,6 +104,11 @@ namespace ui {
 			component_ = nullptr;
 		}
 
+		// 场景线程帧首：把 WidgetCell inbox 提交进控件 Property（第 4 步）。
+		// 默认 no-op；有 cell 的 facade 覆盖它。
+		virtual void CommitFrame() {
+		}
+
 		[[nodiscard]] fusion::ui::UIComponent* Component() const {
 			return component_;
 		}
@@ -137,13 +146,32 @@ namespace ui {
 				  context.theme.textColor)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  if (auto* widget = Raw()) {
-						  widget->text = value;
-					  }
+					  textCell_.Store(value);
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
-				  }) {
+				  }),
+			  accentColor(
+				  [this]() {
+					  const auto* widget = Raw();
+					  return widget ? widget->textStyle->color : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+				  },
+				  [this, requestRedraw = context.requestRedraw](const D2D1_COLOR_F& value) {
+					  accentCell_.Store(value);
+					  if (requestRedraw) {
+						  requestRedraw();
+					  }
+				  }),
+			  textCell_([this](const std::wstring& value) {
+				  if (auto* widget = Raw()) {
+					  widget->text = value;
+				  }
+			  }),
+			  accentCell_([this](const D2D1_COLOR_F& value) {
+				  if (auto* widget = Raw()) {
+					  widget->textStyle.Mutate([&value](fusion::ui::TextStyle& style) { style.color = value; });
+				  }
+			  }) {
 			component_ = widget_.get();
 		}
 
@@ -155,7 +183,13 @@ namespace ui {
 			return 26.0f;
 		}
 
+		void CommitFrame() override {
+			textCell_.Commit();
+			accentCell_.Commit();
+		}
+
 		Property<std::wstring> text;
+		Property<D2D1_COLOR_F> accentColor;
 
 	private:
 		fusion::ui::detail::TextBlock* Raw() const {
@@ -164,6 +198,8 @@ namespace ui {
 
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
+		WidgetCell<std::wstring> textCell_;
+		WidgetCell<D2D1_COLOR_F> accentCell_;
 	};
 
 	// ------------------------------------------------------------------
@@ -194,13 +230,16 @@ namespace ui {
 				  options_.primary)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  if (auto* widget = Raw()) {
-						  widget->text = value;
-					  }
+					  textCell_.Store(value);
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
-				  }) {
+				  }),
+			  textCell_([this](const std::wstring& value) {
+				  if (auto* widget = Raw()) {
+					  widget->text = value;
+				  }
+			  }) {
 			component_ = widget_.get();
 		}
 
@@ -210,6 +249,10 @@ namespace ui {
 
 		float PreferredHeight() const override {
 			return 44.0f;
+		}
+
+		void CommitFrame() override {
+			textCell_.Commit();
 		}
 
 		Connection OnClick(std::function<void()> callback) {
@@ -226,6 +269,7 @@ namespace ui {
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::Button> widget_;
 		Signal<> onClick_;
+		WidgetCell<std::wstring> textCell_;
 	};
 
 	// ------------------------------------------------------------------
@@ -396,9 +440,7 @@ namespace ui {
 				  })),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  if (auto* widget = Raw()) {
-						  widget->text = value;
-					  }
+					  textCell_.Store(value);
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
@@ -412,7 +454,12 @@ namespace ui {
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
-				  }) {
+				  }),
+			  textCell_([this](const std::wstring& value) {
+				  if (auto* widget = Raw()) {
+					  widget->text = value;
+				  }
+			  }) {
 			component_ = widget_.get();
 		}
 
@@ -428,6 +475,10 @@ namespace ui {
 			return onChanged_.Connect(std::move(callback));
 		}
 
+		void CommitFrame() override {
+			textCell_.Commit();
+		}
+
 		Property<std::wstring> text;
 		Property<bool> checked;
 
@@ -440,6 +491,7 @@ namespace ui {
 		bool checked_ = false;
 		std::unique_ptr<fusion::ui::detail::Checkbox> widget_;
 		Signal<bool> onChanged_;
+		WidgetCell<std::wstring> textCell_;
 	};
 
 	// ------------------------------------------------------------------
@@ -473,9 +525,7 @@ namespace ui {
 				  })),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  if (auto* widget = Raw()) {
-						  widget->text = value;
-					  }
+					  textCell_.Store(value);
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
@@ -489,7 +539,12 @@ namespace ui {
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
-				  }) {
+				  }),
+			  textCell_([this](const std::wstring& value) {
+				  if (auto* widget = Raw()) {
+					  widget->text = value;
+				  }
+			  }) {
 			component_ = widget_.get();
 		}
 
@@ -505,6 +560,10 @@ namespace ui {
 			return onChanged_.Connect(std::move(callback));
 		}
 
+		void CommitFrame() override {
+			textCell_.Commit();
+		}
+
 		Property<std::wstring> text;
 		Property<bool> checked;
 
@@ -517,6 +576,7 @@ namespace ui {
 		bool checked_ = false;
 		std::unique_ptr<fusion::ui::detail::Switch> widget_;
 		Signal<bool> onChanged_;
+		WidgetCell<std::wstring> textCell_;
 	};
 
 } // namespace ui

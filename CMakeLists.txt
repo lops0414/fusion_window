@@ -1,4 +1,4 @@
-﻿# CMake最低版本要求（适配C++20）
+# CMake最低版本要求（适配C++20）
 cmake_minimum_required(VERSION 3.20)
 
 # ==================== VS工程美化配置 ====================
@@ -63,6 +63,11 @@ add_executable(ui_hello WIN32 "${FUSION_SRC_DIR}/hello_app.cpp" ${FUSION_HEADERS
 target_link_libraries(ui_hello PRIVATE fusion_ui)
 target_link_options(ui_hello PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_hello PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== 第 4 步 WidgetCell 基准（控制台工具，不是产品入口） ====================
+# 只测 inbox 的写/提交/读重试，不起窗口；输出走 utils::console。
+add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 
 # ==================== VS 专属配置 ====================
 if(WIN32)

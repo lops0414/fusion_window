@@ -40,6 +40,9 @@
 #include <windowsx.h>
 #include <wrl.h>
 
+// 8a：拖拽事件与 DragTarget 契约（facade 实现，组件只转发）。
+#include "ui/drag_event.hpp"
+
 namespace fusion::ui {
 
 
@@ -257,6 +260,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		size_t start = 0;
 		size_t length = 0;
 		TextStyle style{};
+		// 8c：非空表示这一段是链接（例如 L"https://..."），点击时触发
+		// TextBlock::OnLinkClicked。link 只保存目标标识，不复制正文（R23）。
+		std::wstring link;
 	};
 
 	enum class CursorKind {
@@ -1149,6 +1155,40 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		// 每次 WM_MOUSEMOVE 都会对当前悬停目标调用（不需要指针捕获）：
 		// MenuBar 靠它做"已展开时移到别的顶级项就切换"。
 		virtual void OnPointerHover(D2D1_POINT_2F) {}
+
+		// ---- 8a：拖拽（facade 通过 DragTarget 注入；宿主按指针 id 派发）----
+		void SetDragTarget(::ui::DragTarget* target) { dragTarget_ = target; }
+		[[nodiscard]] ::ui::DragTarget* DragTargetPtr() const { return dragTarget_; }
+		[[nodiscard]] virtual bool WantsDrag() const {
+			return dragTarget_ != nullptr && dragTarget_->WantsDrag();
+		}
+		[[nodiscard]] virtual float DragThreshold() const {
+			return dragTarget_ != nullptr ? dragTarget_->DragThreshold() : 4.0f;
+		}
+		virtual bool OnDragStart(const ::ui::DragEvent& event) {
+			return dragTarget_ != nullptr && dragTarget_->DragStart(event);
+		}
+		virtual bool OnDrag(const ::ui::DragEvent& event) {
+			return dragTarget_ != nullptr && dragTarget_->DragMove(event);
+		}
+		virtual void OnDragEnd(const ::ui::DragEvent& event) {
+			if (dragTarget_ != nullptr) {
+				dragTarget_->DragEnd(event);
+			}
+		}
+
+		// 宿主在派发一次输入前写入当前指针 id；facade 的 CapturePointer()/
+		// ReleasePointer() 只登记请求，宿主在同一次派发结束时消费（单线程、无锁）。
+		void SetActivePointerId(int id) { activePointerId_ = id; }
+		[[nodiscard]] int ActivePointerId() const { return activePointerId_; }
+		void RequestPointerCapture(bool capture) { pointerCaptureRequest_ = capture ? 1 : -1; }
+		[[nodiscard]] int ConsumePointerCaptureRequest() {
+			const int request = pointerCaptureRequest_;
+			pointerCaptureRequest_ = 0;
+			return request;
+		}
+		void SetPointerCaptured(bool captured) { pointerCaptured_ = captured; }
+		[[nodiscard]] bool IsPointerCaptured() const { return pointerCaptured_; }
 		virtual bool OnMouseWheel(int, D2D1_POINT_2F) { return false; }
 		virtual void OnKeyDown(WPARAM, const KeyModifiers&) {}
 		virtual void OnChar(wchar_t) {}
@@ -1402,6 +1442,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<bool> hovered_;
 		bool popupLayer_ = false;
 		int hostLayer_ = 0;
+		// 8a：拖拽目标（facade）与每指针捕获状态；只在输入线程与组件销毁路径读写。
+		::ui::DragTarget* dragTarget_ = nullptr;
+		int activePointerId_ = 1;
+		int pointerCaptureRequest_ = 0;
+		bool pointerCaptured_ = false;
 		Property<bool> pressed_;
 		Property<bool> focused_;
 		UIAnimationSystem* animator_ = nullptr;

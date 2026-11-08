@@ -63,7 +63,10 @@ namespace ui {
 	};
 
 	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，
-	// `BringToFront(child)` 把子项挪到末尾（= 最上层）。不做跨层搬家。
+	// `BringToFront(child)` 把子项挪到末尾（= 最上层），`SendToBack` 挪到最前；
+	// `HitTest(point)` 按层内 z 从上到下返回命中的控件（与宿主 Pick 同口径）。
+	// z 契约（8d 写进文档）：卡片 0 / 容器表面 1 / 普通控件 2 / Overlay 子项 3+ /
+	// 诊断浮层 1000 / Popup lane 2000；Overlay 只在**本层内**改序，不做跨层搬家。
 	struct Overlay {};
 
 	enum class ContainerKind { Column, Row, ScrollView, Overlay };
@@ -112,7 +115,9 @@ namespace ui {
 		}
 
 		// ---- 布局度量（父布局读，不区分控件/容器）----
-		[[nodiscard]] float PreferredHeight() const;
+		// 8b：availableWidth > 0 时，没有显式高度的子项按内容在该宽度下算高度
+		// （TextBlock 排版行数 / TextInput 多行 / ImageFrame 比例）。
+		[[nodiscard]] float PreferredHeight(float availableWidth = 0.0f) const;
 		[[nodiscard]] float PreferredWidth() const;
 		[[nodiscard]] float Stretch() const {
 			return stretchValue_;
@@ -174,6 +179,10 @@ namespace ui {
 
 		// Overlay：把子项提到最上层（vector 末尾），下一次布局生效。
 		void BringToFront(WidgetFacade& child);
+		// Overlay：把子项压到最下层（vector 开头），下一次布局生效。
+		void SendToBack(WidgetFacade& child);
+		// Overlay：按层内 z 从上到下命中（考虑可见性与显式 bounds）。未命中返回 nullptr。
+		[[nodiscard]] WidgetFacade* HitTest(D2D1_POINT_2F point);
 
 	private:
 		friend class App;

@@ -288,6 +288,50 @@ namespace fusion::ui {
 
 			bool IsMultiline() const { return multiline_; }
 
+			// 8b：内容高度变化的通知（facade 用它请求重排）。只在编辑线程调用一次
+			// 原子置位，不读文本。
+			void SetLayoutChangedSink(std::function<void()> sink) {
+				layoutChangedSink_ = std::move(sink);
+			}
+
+			// ---- 8b：多行内容驱动高度（SizeHint）----
+			// 按完整内容在给定外框宽度下排版取高度；分片上限沿用 MultilineLayoutLimit()，
+			// 只复制这一小段用于测量（R23：有界分片，不是全篇拷贝，且不持有副本）。
+			[[nodiscard]] float ContentPreferredHeight(float width) const {
+				if (!multiline_ || width <= 0.0f) {
+					return 0.0f;
+				}
+				std::wstring slice;
+				size_t version = 0;
+				{
+					std::shared_lock lk(textMutex_);
+					version = textVersion_;
+					const size_t limit = MultilineLayoutLimit();
+					const size_t count = (std::min)(text_.size(), limit);
+					slice.assign(text_.data(), count);
+				}
+				if (slice.empty()) {
+					return 0.0f;
+				}
+				// 外框 - 2*(边框 1 + 左右 padding 12) - 预留纵向滚动条槽。
+				const float contentWidth = (std::max)(24.0f, width - 26.0f - kScrollGutter);
+				if (contentHintVersion_ == version && detail::NearlyEqual(contentHintWidth_, contentWidth, 0.5f)) {
+					return contentHintHeight_;
+				}
+				auto layout = CreateStyledTextLayout(dwriteFactory_.Get(), format_.Get(), slice,
+					contentWidth, 1000000.0f, styleOverride_ ? &textStyle_.Get() : nullptr, styledRanges_);
+				if (!layout) {
+					return 0.0f;
+				}
+				layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+				DWRITE_TEXT_METRICS metrics{};
+				layout->GetMetrics(&metrics);
+				contentHintVersion_ = version;
+				contentHintWidth_ = contentWidth;
+				contentHintHeight_ = metrics.height + 14.0f;  // 上下各 1 边框 + 6 padding
+				return contentHintHeight_;
+			}
+
 			// 光标这一帧会不会被画出来（见 CaretVisibleInLayout）。
 			// 自检用它断言"滚出可视区就不画"，避免再出现"假光标贴在视口顶部"。
 			// 自检用：多行纵向滚动条此刻是否显示、可滚距离（像素）。
@@ -2915,6 +2959,11 @@ namespace fusion::ui {
 				InvalidateTextLayoutState();
 				PublishSharedTextStoreText();
 				MarkContentChanged();
+				// 8b：多行内容高度会变。这里只投递一次"请求重排"（宿主侧是原子置位 +
+				// 唤醒），不读文本、不持锁，也不在属性路径上加锁（R27）。
+				if (layoutChangedSink_) {
+					layoutChangedSink_();
+				}
 				if (onChanged_) {
 					TextChange change;
 					change.start = start;
@@ -2982,6 +3031,10 @@ namespace fusion::ui {
 			D2D1_COLOR_F mutedColor_{};
 			D2D1_COLOR_F selectionColor_{};
 			bool multiline_ = false;
+			// 8b：内容高度缓存（textVersion + 内容宽度命中才复用，避免每帧建 layout）。
+			mutable uint64_t contentHintVersion_ = 0;
+			mutable float contentHintWidth_ = -1.0f;
+			mutable float contentHintHeight_ = 0.0f;
 			mutable size_t singleLineLayoutOffset_ = 0;
 			mutable size_t multilineLayoutOffset_ = 0;
 			// 最近一次编辑/滚动时间：打字期间把多行排版窗口收窄，滚动时立刻放宽。
@@ -3015,6 +3068,7 @@ namespace fusion::ui {
 			uint64_t keyDownCount_ = 0;
 			HostEditSink hostEditSink_;
 			DetachSink detachSink_;
+			std::function<void()> layoutChangedSink_;
 			ThreadGuard undoThreadGuard_;
 			// 3c：合成合并记录的唯一实例由 store 持有（TSF 线程），控件只是借用；
 			// 没有 TSF 的纯本地控件回落到本地实例。

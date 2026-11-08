@@ -49,7 +49,7 @@
 | 绘制层次 | 一个窗口一个 swapchain | Layer = swapchain+visual；窗口=Layer 0；Canvas 可以是 Layer，层上还能放控件 |
 | Canvas | 无 | 与 Web Canvas 2D 一比一对齐；Composited / Swapchain 两模式 |
 | 事件 | 各控件自己写 `OnPointerDown` | `OnXxx` 矩阵（含拖拽/指针捕获），冒泡 + bool 消费 |
-| 布局 | 固定高度写死 | 流式 + `PreferredHeight()` → SizeHint（待第 8 步） |
+| 布局 | 固定高度写死 | 流式 + `PreferredHeight(availableWidth)` → 内容驱动 SizeHint（8b 已落地：TextBlock 行数 / TextInput 多行 / ImageFrame 比例；显式高度优先） |
 | 无头 | 无 | `headless` **能力**（导出/素材），验收仍必须真实窗口 |
 | 验收 | 抓屏 + 前台门禁 | 仍是真实窗口（R32），但入口统一后能跑两个终极 App |
 

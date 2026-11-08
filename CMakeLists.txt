@@ -113,6 +113,14 @@ target_link_libraries(ui_app_scene PRIVATE fusion_ui)
 target_link_options(ui_app_scene PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_app_scene PRIVATE "/bigobj")
 
+# ==================== v2 第 8 步：拖拽 / SizeHint / 富文本命中 / Overlay z-order ====================
+# 一个窗口覆盖 8a/8b/8c/8d 四项；真实窗口 + 真实消息路径，探针在 tools/probes/step8_probe.ps1。
+add_executable(ui_step8_test WIN32 "${FUSION_SRC_DIR}/ui_step8_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_step8_test PRIVATE fusion_ui)
+target_link_options(ui_step8_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_step8_test PRIVATE "/bigobj")
+set_property(TARGET ui_step8_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

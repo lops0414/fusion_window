@@ -845,6 +845,10 @@ namespace ui {
 		WidgetFacade* rawFacade = facade.get();
 		rawFacade->SetLayerIndex(layerId);
 		fusion::ui::UIComponent* component = rawFacade->Component();
+		// 8a：Canvas/Layer 上直接 Add 的控件同样可拖（与 Container::Add 一致）。
+		if (component != nullptr) {
+			component->SetDragTarget(static_cast<DragTarget*>(rawFacade));
+		}
 
 		detail::SceneEntry entry;
 		entry.id = "ui.app.layer.widget." + std::to_string(sceneCounter_++);
@@ -886,6 +890,8 @@ namespace ui {
 		widgetContext_.requestRedraw = [] {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		};
+		// 布局输入（bounds / align / preferred*）变了下一次帧首必须重排，不能只重绘。
+		widgetContext_.requestLayout = [this] { RequestLayout(); };
 	}
 
 	inline std::unique_ptr<fusion::ui::UiHost> App::BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
@@ -971,14 +977,14 @@ namespace ui {
 		return child.container ? child.container->PreferredWidth() : 0.0f;
 	}
 
-	inline float Container::ChildMeasureHeight(const Child& child, float) const {
+	inline float Container::ChildMeasureHeight(const Child& child, float availableWidth) const {
 		if (child.facade) {
-			return child.facade->PreferredHeight();
+			return child.facade->PreferredHeight(availableWidth);
 		}
-		return child.container ? child.container->PreferredHeight() : 0.0f;
+		return child.container ? child.container->PreferredHeight(availableWidth) : 0.0f;
 	}
 
-	inline float Container::PreferredHeight() const {
+	inline float Container::PreferredHeight(float availableWidth) const {
 		if (preferredHeightValue_ > 0.0f) {
 			return preferredHeightValue_;
 		}
@@ -988,11 +994,15 @@ namespace ui {
 		const float gap = kind_ == ContainerKind::Row ? row_.gap
 			: kind_ == ContainerKind::ScrollView ? scroll_.gap
 			: kind_ == ContainerKind::Column ? column_.gap : 0.0f;
+		// 子项可用宽度：父级没给就用本容器的 preferredWidth（仍未知则 0 = 按内容自身宽度）。
+		const float contentWidth = availableWidth > 0.0f
+			? (std::max)(1.0f, availableWidth - padding * 2.0f)
+			: 0.0f;
 		if (kind_ == ContainerKind::Row || kind_ == ContainerKind::Overlay) {
 			float best = 0.0f;
 			for (const Child& child : children_) {
 				if (ChildVisible(child)) {
-					best = (std::max)(best, ChildMeasureHeight(child, 0.0f));
+					best = (std::max)(best, ChildMeasureHeight(child, contentWidth));
 				}
 			}
 			return best + padding * 2.0f;
@@ -1007,7 +1017,7 @@ namespace ui {
 				sum += gap;
 			}
 			first = false;
-			sum += ChildMeasureHeight(child, 0.0f);
+			sum += ChildMeasureHeight(child, contentWidth);
 		}
 		return sum + padding * 2.0f;
 	}
@@ -1458,6 +1468,36 @@ namespace ui {
 		}
 	}
 
+	inline void Container::SendToBack(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == &child) {
+				Child moved = *it;
+				children_.erase(it);
+				children_.insert(children_.begin(), moved);
+				RequestRedraw();
+				return;
+			}
+		}
+	}
+
+	inline WidgetFacade* Container::HitTest(D2D1_POINT_2F point) {
+		// 与 OverlayArrange 一致：vector 末尾 z 最高，所以从后往前找。
+		for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
+			if (it->facade) {
+				const auto* component = it->facade->Component();
+				if (component != nullptr && component->Visible() && fusion::ui::UIComponent::PointInRect(component->Bounds(), point)) {
+					return it->facade;
+				}
+			}
+			else if (it->container) {
+				if (WidgetFacade* nested = it->container->HitTest(point)) {
+					return nested;
+				}
+			}
+		}
+		return nullptr;
+	}
+
 	inline Container& Container::Add(Column options) {
 		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
 		return owner_->CreateContainer(*this, ContainerKind::Column, options, row_, scroll_);
@@ -1510,6 +1550,10 @@ namespace ui {
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
 		fusion::ui::UIComponent* component = handle.Component();
+		// 8a：facade 是组件的拖拽委托（按钮/卡片不需要额外代码就能拖）。
+		if (component != nullptr) {
+			component->SetDragTarget(static_cast<DragTarget*>(&handle));
+		}
 
 		detail::SceneEntry entry;
 		entry.id = "ui.app.widget." + std::to_string(sceneCounter_++);

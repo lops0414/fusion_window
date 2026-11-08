@@ -83,6 +83,24 @@ Pointer Events + `setPointerCapture`。我们采用**后者**（更适合游戏/
   `OnDragEnd{ cancelled=true }`；
 - 拖拽不产生隐式重排：`OnDrag` 里改属性/位置只置脏，帧边界统一生效（R27）。
 
+> **实现状态（v2 第 8 步 8a）**：`WidgetFacade` 已提供 `CapturePointer()/ReleasePointer()`、
+> `OnDragStart/OnDrag/OnDragEnd`、`dragThreshold`、只读 `pointerCaptured`；
+> 宿主 `UiHost` 用 3 个独立槽位（左/右/中，`pointerId = 1/2/3`）路由，槽位互不打断。
+> `DragEvent` 字段与上文一致；`pointerId` 明确写出，`offset` 相对组件 `bounds`。
+> 事件顺序：`WM_LBUTTONDOWN` → 阈值后 `OnDragStart` → 每次 move `OnDrag` →
+> `WM_LBUTTONUP` 时 `OnDragEnd`（在 `OnPointerUp` 之前）；`Esc` 取消 = `OnDragEnd{cancelled=true}`。
+> 验收：`src/ui_step8_test.cpp` + `tools/probes/step8_probe.ps1`（8 条 drag 断言全绿）。
+
+### 富文本 run 命中与链接（v2 第 8 步 8c）
+
+| 能力 | API | 说明 |
+| --- | --- | --- |
+| 命中 | `TextBlock.HitTestText(point)` → `TextHitResult{runIndex, charOffset}` | 客户端 DIP；`runIndex` 是 `styledRanges` 下标，-1 = 不在任何 run 内 |
+| 区间矩形 | `TextBlock.RunRect(runIndex)` / `RunRect(start, length)` | 返回客户端坐标外接矩形（多行取并集），链接下划线/命中标记/选区都用它 |
+| 链接 | `TextBlock.OnLinkClicked(cb(link, charOffset))` | `styledRanges` 里 `link` 非空的区间可点击；按 3 DIP 手抖容错 |
+
+实现只做 `IDWriteTextLayout::HitTestPoint` / `HitTestTextRange` + 区间查表，**不复制正文**（R23）。
+
 
 
 | Web | 这里 | 参数 | 说明 |

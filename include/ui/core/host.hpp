@@ -210,7 +210,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			};
 
 			D2D1_POINT_2F point = D2D1::Point2F();
-			const bool hasMousePoint = msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL;
+			const bool hasMousePoint = msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP
+				|| msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP
+				|| msg == WM_MOUSEWHEEL;
 			if (msg == WM_MOUSEWHEEL) {
 				POINT screenPoint{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 				ScreenToClient(hwnd, &screenPoint);
@@ -225,8 +227,38 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					host.VisibleUiBounds().left, host.VisibleUiBounds().top, host.VisibleUiBounds().right, host.VisibleUiBounds().bottom);
 			}
 
+			// 8a：DragEvent 的修饰键快照。不能用 GetKeyState——输入在渲染线程消费，
+			// 该线程没有消息队列，取到恒为 0；GetAsyncKeyState 是进程级状态。
+			auto currentModifiers = [] {
+				KeyModifiers modifiers;
+				modifiers.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+				modifiers.shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+				modifiers.alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+				return modifiers;
+			};
+			auto pointerButtonDown = [](int pointerId, WPARAM state) {
+				switch (pointerId) {
+				case 1: return (state & MK_LBUTTON) != 0;
+				case 2: return (state & MK_RBUTTON) != 0;
+				case 3: return (state & MK_MBUTTON) != 0;
+				default: return false;
+				}
+			};
+
 			switch (msg) {
 			case WM_MOUSEMOVE: {
+				// 8a：拖拽先于"在不在视口内"处理——移出窗口/视口仍必须发给捕获者。
+				const KeyModifiers dragModifiers = currentModifiers();
+				for (int pointerId = 1; pointerId <= 3; ++pointerId) {
+					if (pointerButtonDown(pointerId, wParam)) {
+						host.MovePointerDrag(pointerId, point, dragModifiers);
+					}
+					else if (host.pointerDrags_[static_cast<std::size_t>(pointerId - 1)].active) {
+						// 抬起消息丢了（例如捕获被系统抢走）：按取消收尾，不留悬挂拖拽。
+						host.EndPointerDrag(pointerId, point, pointerId == 2 ? 2 : (pointerId == 3 ? 1 : 0),
+							dragModifiers, true, false);
+					}
+				}
 				if (!host.PointInViewport(point)) {
 					updateCardHoverState(point, nullptr);
 					host.ClearHover();
@@ -291,6 +323,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				host.captured_ = target;
 				if (target) {
 					target->OnPointerDown(point);
+					// 8a：按下即"预拖"（还没到阈值）；WantsDrag() 为 false 时槽位不激活。
+					host.BeginPointerDrag(1, target, point, 0);
 					HostInputTrace("input: after down target={} pressed={}\n",
 						target->DebugId().c_str(), target->PressedForTest() ? 1 : 0);
 					target->MarkDirty();
@@ -302,6 +336,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				HostInputTrace("input: up captured={} point=({:.1f},{:.1f}) pressed={}\n",
 					host.captured_ ? host.captured_->DebugId().c_str() : "null", point.x, point.y,
 					host.captured_ && host.captured_->PressedForTest() ? 1 : 0);
+				// 8a：OnDragEnd 在 OnPointerUp 之前派发（拖拽生命周期先结束）。
+				host.EndPointerDrag(1, point, 0, currentModifiers(), false, false);
 				if (host.captured_) {
 					const float previousScrollOffset = host.ScrollOffsetForCard(host.captured_);
 					host.captured_->OnPointerUp(point);
@@ -329,6 +365,24 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				host.ClearHover();
 				host.currentCursor_ = CursorKind::None;
 				host.dynamicDirty_ = true;
+				return;
+			}
+			case WM_RBUTTONDOWN:
+			case WM_MBUTTONDOWN: {
+				// 8a：右键/中键是独立指针（docs/EVENTS.md：捕获按指针 id 独立）。
+				// 这里只走拖拽路由，不改左键的 click/焦点语义。
+				if (!host.PointInViewport(point)) {
+					return;
+				}
+				const bool middle = msg == WM_MBUTTONDOWN;
+				UIComponent* target = resolvePointerTarget(point, true);
+				host.BeginPointerDrag(middle ? 3 : 2, target, point, middle ? 1 : 2);
+				return;
+			}
+			case WM_RBUTTONUP:
+			case WM_MBUTTONUP: {
+				const bool middle = msg == WM_MBUTTONUP;
+				host.EndPointerDrag(middle ? 3 : 2, point, middle ? 1 : 2, currentModifiers(), false, false);
 				return;
 			}
 			case WM_MOUSEWHEEL: {
@@ -410,6 +464,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		bool HandleKeyDown(THost& host, WPARAM key, const KeyModifiers& modifiers) const {
+			// 8a：Esc 取消进行中的拖拽（OnDragEnd{cancelled=true}）。放在焦点/菜单
+			// 路由之前：拖拽可能发生在不可聚焦的卡片上，那时 focused_ 是空的。
+			if (key == VK_ESCAPE && host.HasActivePointerDrag()) {
+				host.CancelAllPointerDrags(false);
+				return true;
+			}
 			if (host.focusOrder_.empty()) {
 				return false;
 			}
@@ -1441,6 +1501,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			for (auto removed = it; removed != components_.end(); ++removed) {
 				CancelFrameAt(removed->get());
 			}
+			// 8a：控件销毁时必须补一次 OnDragEnd{cancelled=true}（EVENTS.md §2.5）。
+			CancelPointerDragsFor(target);
 			components_.erase(it, components_.end());
 			sceneGraph_.RemoveById(id);
 			SyncOrdersFromSceneGraph();
@@ -2447,6 +2509,202 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 		}
 
+		// ---- 8a：按指针 id 的拖拽路由（捕获者优先）----
+		// 槽位下标 = 指针 id - 1：0=左键、1=右键、2=中键。每槽独立维护起点/上次位置，
+		// 所以左键拖拽中右键按下不会打断（docs/EVENTS.md §2.5）。
+		struct PointerDragSlot {
+			UIComponent* target = nullptr;
+			bool active = false;
+			bool dragging = false;
+			bool startDispatched = false;
+			bool captured = false;
+			D2D1_POINT_2F start{};
+			D2D1_POINT_2F last{};
+			int button = 0;
+		};
+
+		static ::ui::DragEvent MakeDragEvent(int pointerId, const PointerDragSlot& slot, D2D1_POINT_2F point,
+			const KeyModifiers& modifiers, bool cancelled, bool captureLost) {
+			::ui::DragEvent event;
+			event.pointerId = pointerId;
+			event.clientX = point.x;
+			event.clientY = point.y;
+			event.startX = slot.start.x;
+			event.startY = slot.start.y;
+			event.deltaX = point.x - slot.last.x;
+			event.deltaY = point.y - slot.last.y;
+			event.totalX = point.x - slot.start.x;
+			event.totalY = point.y - slot.start.y;
+			event.button = slot.button;
+			event.buttons = slot.button == 0 ? 1 : (slot.button == 1 ? 4 : 2);
+			event.ctrlKey = modifiers.ctrl;
+			event.shiftKey = modifiers.shift;
+			event.altKey = modifiers.alt;
+			event.cancelled = cancelled;
+			event.captureLost = captureLost;
+			if (slot.target != nullptr) {
+				const D2D1_RECT_F bounds = slot.target->Bounds();
+				event.offsetX = point.x - bounds.left;
+				event.offsetY = point.y - bounds.top;
+			}
+			return event;
+		}
+
+		void ApplyPointerCaptureRequest(PointerDragSlot& slot, int pointerId) {
+			if (slot.target == nullptr) {
+				return;
+			}
+			const int request = slot.target->ConsumePointerCaptureRequest();
+			if (request > 0) {
+				slot.captured = true;
+				slot.target->SetPointerCaptured(true);
+			}
+			else if (request < 0) {
+				if (slot.captured) {
+					slot.captured = false;
+					slot.target->SetPointerCaptured(false);
+				}
+				if (slot.dragging) {
+					// ReleasePointer() 在拖拽中途被调用：按"取消"结束本次拖拽。
+					EndPointerDrag(pointerId, slot.last, slot.button, KeyModifiers{}, true, false);
+				}
+			}
+		}
+
+		void BeginPointerDrag(int pointerId, UIComponent* target, D2D1_POINT_2F point, int button) {
+			if (pointerId < 1 || pointerId > static_cast<int>(pointerDrags_.size())) {
+				return;
+			}
+			PointerDragSlot& slot = pointerDrags_[static_cast<std::size_t>(pointerId - 1)];
+			if (slot.active) {
+				EndPointerDrag(pointerId, point, button, KeyModifiers{}, true, false);
+			}
+			slot = PointerDragSlot{};
+			if (target == nullptr || !target->Visible() || !target->WantsDrag()) {
+				return;
+			}
+			slot.target = target;
+			slot.active = true;
+			slot.start = point;
+			slot.last = point;
+			slot.button = button;
+		}
+
+		void MovePointerDrag(int pointerId, D2D1_POINT_2F point, const KeyModifiers& modifiers) {
+			if (pointerId < 1 || pointerId > static_cast<int>(pointerDrags_.size())) {
+				return;
+			}
+			PointerDragSlot& slot = pointerDrags_[static_cast<std::size_t>(pointerId - 1)];
+			if (!slot.active || slot.target == nullptr) {
+				return;
+			}
+			if (!slot.target->Visible()) {
+				EndPointerDrag(pointerId, point, slot.button, modifiers, true, true);
+				return;
+			}
+			slot.target->SetActivePointerId(pointerId);
+			if (!slot.dragging) {
+				const float dx = point.x - slot.start.x;
+				const float dy = point.y - slot.start.y;
+				const float threshold = (std::max)(0.0f, slot.target->DragThreshold());
+				if (!slot.startDispatched && std::sqrt(dx * dx + dy * dy) >= threshold) {
+					slot.startDispatched = true;
+					const ::ui::DragEvent event = MakeDragEvent(pointerId, slot, point, modifiers, false, false);
+					const bool accepted = slot.target->OnDragStart(event);
+					if (!accepted) {
+						// 返回 false 取消本次拖拽：不派发 OnDrag/OnDragEnd。
+						slot = PointerDragSlot{};
+						return;
+					}
+					slot.dragging = true;
+					slot.last = point;
+					slot.target->MarkDirty();
+					dynamicDirty_ = true;
+					ApplyPointerCaptureRequest(slot, pointerId);
+					if (!slot.dragging) {
+						return;
+					}
+				}
+				return;
+			}
+			const ::ui::DragEvent event = MakeDragEvent(pointerId, slot, point, modifiers, false, false);
+			slot.last = point;
+			slot.target->OnDrag(event);
+			slot.target->MarkDirty();
+			dynamicDirty_ = true;
+			ApplyPointerCaptureRequest(slot, pointerId);
+		}
+
+		void EndPointerDrag(int pointerId, D2D1_POINT_2F point, int button,
+			const KeyModifiers& modifiers, bool cancelled, bool captureLost) {
+			if (pointerId < 1 || pointerId > static_cast<int>(pointerDrags_.size())) {
+				return;
+			}
+			PointerDragSlot& slot = pointerDrags_[static_cast<std::size_t>(pointerId - 1)];
+			UIComponent* target = slot.target;
+			if (target == nullptr) {
+				slot = PointerDragSlot{};
+				return;
+			}
+			// 用户没有按下过这个指针（右键盘事件等）：只清理，不派发。
+			if (slot.active) {
+				target->SetActivePointerId(pointerId);
+				if (slot.dragging) {
+					const ::ui::DragEvent event = MakeDragEvent(pointerId, slot, point, modifiers, cancelled, captureLost);
+					slot.last = point;
+					target->OnDragEnd(event);
+					target->MarkDirty();
+					dynamicDirty_ = true;
+				}
+				ApplyPointerCaptureRequest(slot, pointerId);
+			}
+			if (slot.captured) {
+				target->SetPointerCaptured(false);
+			}
+			slot = PointerDragSlot{};
+			(void)button;
+		}
+
+		[[nodiscard]] bool HasActivePointerDrag() const {
+			for (const PointerDragSlot& slot : pointerDrags_) {
+				if (slot.active) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		void CancelAllPointerDrags(bool captureLost) {
+			for (std::size_t index = 0; index < pointerDrags_.size(); ++index) {
+				PointerDragSlot& slot = pointerDrags_[index];
+				if (!slot.active) {
+					continue;
+				}
+				EndPointerDrag(static_cast<int>(index) + 1, slot.last, slot.button, KeyModifiers{}, true, captureLost);
+			}
+		}
+
+		// 控件销毁：先给一次 OnDragEnd{cancelled=true, captureLost=true} 再摘槽。
+		void CancelPointerDragsFor(UIComponent* component) {
+			if (component == nullptr) {
+				return;
+			}
+			for (std::size_t index = 0; index < pointerDrags_.size(); ++index) {
+				PointerDragSlot& slot = pointerDrags_[index];
+				if (slot.target != component) {
+					continue;
+				}
+				const int pointerId = static_cast<int>(index) + 1;
+				if (slot.dragging) {
+					EndPointerDrag(pointerId, slot.last, slot.button, KeyModifiers{}, true, true);
+				}
+				else {
+					slot = PointerDragSlot{};
+				}
+				component->SetPointerCaptured(false);
+			}
+		}
+
 		UIComponent* Pick(D2D1_POINT_2F point) {
 			if (auto* modal = eventDispatcher_.ResolveModalComponent(components_, point, false)) {
 				return modal;
@@ -2598,6 +2856,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		UIComponent* hovered_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;
+		// 8a：每指针拖拽路由状态（下标 = 指针 id - 1）。
+		std::array<PointerDragSlot, 3> pointerDrags_{};
 		MenuBarHost* menuBar_ = nullptr;
 		UIAnimation progressAnimation_;
 		UIAnimationSystem animationSystem_;

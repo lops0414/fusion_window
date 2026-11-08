@@ -289,8 +289,9 @@ namespace ui {
 	class ImageFrame final : public WidgetFacade {
 	public:
 		struct Options {
-			float contentWidth = 1.0f;
-			float contentHeight = 1.0f;
+			// 0 = 未指定比例（不参与 SizeHint，沿用默认高度）；>0 时按比例算高度。
+			float contentWidth = 0.0f;
+			float contentHeight = 0.0f;
 		};
 
 		ImageFrame(const detail::WidgetContext& context, Options options)
@@ -302,6 +303,26 @@ namespace ui {
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+
+		// 8b：按图片比例算高度（宽度已知时）。旧 API 显式 preferredHeight 仍优先。
+		[[nodiscard]] float ContentHeight(float availableWidth) const override {
+			if (options_.contentWidth <= 0.0f || options_.contentHeight <= 0.0f) {
+				return 0.0f;
+			}
+			float width = availableWidth;
+			// 显式 preferredWidth 时按它算比例（Column 给的可用宽度可能更宽）。
+			if (PreferredWidth() > 0.0f) {
+				width = PreferredWidth();
+			}
+			if (width <= 0.0f && widget_) {
+				const D2D1_RECT_F bounds = widget_->Bounds();
+				width = bounds.right - bounds.left;
+			}
+			if (width <= 1.0f) {
+				return 0.0f;
+			}
+			return width * options_.contentHeight / options_.contentWidth;
+		}
 
 		Property<float> scrollX = Property<float>(
 			[this] { const auto* widget = Raw(); return widget ? widget->scrollX.Get() : 0.0f; },

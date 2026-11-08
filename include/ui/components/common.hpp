@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // detail 的公共设施：主题常量、颜色辅助、文本样式比较、brush/layout 工厂。
 
@@ -44,7 +44,7 @@ namespace fusion::ui {
 				return false;
 			}
 			for (size_t index = 0; index < lhs.size(); ++index) {
-				if (lhs[index].start != rhs[index].start || lhs[index].length != rhs[index].length || !TextStyleEqual(lhs[index].style, rhs[index].style)) {
+				if (lhs[index].start != rhs[index].start || lhs[index].length != rhs[index].length || lhs[index].link != rhs[index].link || !TextStyleEqual(lhs[index].style, rhs[index].style)) {
 					return false;
 				}
 			}

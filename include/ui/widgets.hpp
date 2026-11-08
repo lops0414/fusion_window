@@ -33,6 +33,7 @@
 #include "ui/components/switch_toggle.hpp"
 #include "ui/components/text_block.hpp"
 #include "ui/components/text_input.hpp"
+#include "ui/drag_event.hpp"
 #include "ui/events.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
@@ -43,6 +44,7 @@
 #include <wrl.h>
 
 #include <cstdlib>
+#include <atomic>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -74,6 +76,9 @@ namespace ui {
 			Theme theme{};
 			// App 注入：属性写后叫醒渲染线程，保证"任意线程写、下一帧生效"真的有一帧。
 			std::function<void()> requestRedraw;
+			// 8a/8d：布局输入变了（bounds / align / preferred*）时请求**重排**，
+			// 不只是重绘——Overlay 的显式 bounds 在 Arrange 里消费，只重绘会画在旧位置。
+			std::function<void()> requestLayout;
 			// R31：App 拥有的 LayerHost 与 Layer 0 句柄。Canvas 构造时用它们
 			// 申请自己的 swapchain 层；普通控件用 layer 属性迁移。
 			LayerHost* layerHost = nullptr;
@@ -143,7 +148,7 @@ namespace ui {
 	};
 
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
-	class WidgetFacade {
+	class WidgetFacade : public DragTarget {
 	public:
 		virtual ~WidgetFacade() = default;
 
@@ -153,8 +158,35 @@ namespace ui {
 
 		// 布局 pass（帧首 commit 之后、Arrange 之前）实时读取，所以 Add 之后再改
 		// preferredHeight，下一帧布局就会跟着变；setter 会 RequestRedraw。
+		//
+		// 8b SizeHint：没有显式设过高度时由**内容**算（TextBlock 按排版行数、
+		// TextInput 多行按内容、ImageFrame 按图片比例）；显式值永远优先（旧 API 不变）。
+		// 容器调用带 width 的重载，让"按宽度换行"的内容拿到真实可用宽度。
 		[[nodiscard]] float PreferredHeight() const {
-			return preferredHeightValue_;
+			return PreferredHeight(0.0f);
+		}
+
+		[[nodiscard]] float PreferredHeight(float availableWidth) const {
+			if (preferredHeightValue_ > 0.0f) {
+				return preferredHeightValue_;
+			}
+			const float hint = ContentHeight(availableWidth);
+			if (hint > 0.0f) {
+				return hint;
+			}
+			return defaultHeightValue_;
+		}
+
+		// 内容驱动高度（SizeHint 的扩展点）：返回 0 = 该控件没有内容高度，
+		// 回退到构造时登记的默认高度。availableWidth <= 0 表示"未知宽度"。
+		[[nodiscard]] virtual float ContentHeight(float availableWidth) const {
+			(void)availableWidth;
+			return 0.0f;
+		}
+
+		// 是否显式设过 preferredHeight（0 = 没设过，走内容/默认值）。
+		[[nodiscard]] bool HasExplicitHeight() const {
+			return preferredHeightValue_ > 0.0f;
 		}
 
 		// SizeHint 落点：用户直接写属性（R29），不是 SetXxx()。
@@ -162,9 +194,7 @@ namespace ui {
 			[this] { return preferredHeightValue_; },
 			[this](float value) {
 				preferredHeightValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		// ---- 容器布局度量（5c）：父布局只读这些值，不关心控件类型 ----
@@ -198,54 +228,42 @@ namespace ui {
 			[this] { return preferredWidthValue_; },
 			[this](float value) {
 				preferredWidthValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		Property<float> stretch = Property<float>(
 			[this] { return stretchValue_; },
 			[this](float value) {
 				stretchValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		Property<float> minWidth = Property<float>(
 			[this] { return minWidthValue_; },
 			[this](float value) {
 				minWidthValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		Property<float> maxWidth = Property<float>(
 			[this] { return maxWidthValue_; },
 			[this](float value) {
 				maxWidthValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		Property<float> minHeight = Property<float>(
 			[this] { return minHeightValue_; },
 			[this](float value) {
 				minHeightValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		Property<float> maxHeight = Property<float>(
 			[this] { return maxHeightValue_; },
 			[this](float value) {
 				maxHeightValue_ = value > 0.0f ? value : 0.0f;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		// 5f-2c：是否放到 Floating lane（不参与卡片裁剪）。标题/菜单这类 caption 带
@@ -288,9 +306,7 @@ namespace ui {
 			[this](const D2D1_RECT_F& value) {
 				explicitBoundsValue_ = value;
 				explicitBounds_ = true;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		// 水平对齐（见文件头的 ui::Align）；父布局在 Arrange 时读它。
@@ -298,13 +314,24 @@ namespace ui {
 			[this] { return alignValue_; },
 			[this](Align value) {
 				alignValue_ = value;
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+				RequestLayoutAfterPropertyChange();
 			});
 
 		// 宿主销毁后由 ShadowHost 回调：切断 raw 指针，避免外部线程仍在写属性时 UAF。
+		// 8a：控件销毁时若拖拽还活着，补一次 OnDragEnd{cancelled=true, captureLost=true}
+		// （docs/EVENTS.md §2.5）。
 		virtual void OnHostDestroyed() {
+			if (dragActive_) {
+				dragActive_ = false;
+				DragEvent event;
+				event.cancelled = true;
+				event.captureLost = true;
+				dragEnd_.Emit(event);
+			}
+			if (component_ != nullptr) {
+				component_->SetDragTarget(nullptr);
+				component_->SetPointerCaptured(false);
+			}
 			component_ = nullptr;
 		}
 
@@ -335,15 +362,105 @@ namespace ui {
 			focusChanged_.Emit(focused);
 		}
 
+		// ---- 8a：拖拽事件（docs/EVENTS.md §2.5）----
+		// 订阅任意一个 drag 回调后，本控件就成为可拖拽目标（WantsDrag()=true）。
+		// 按下后位移超过 dragThreshold（DIP）才触发 OnDragStart；返回 false 取消本次拖拽。
+		// 回调在输入线程同步执行，不持任何锁（R27）。
+		Connection OnDragStart(std::function<bool(const DragEvent&)> callback) {
+			return dragStart_.Connect([callback = std::move(callback)](const DragEvent& event, bool& accepted) {
+				if (callback && !callback(event)) {
+					accepted = false;
+				}
+			});
+		}
+
+		Connection OnDrag(std::function<bool(const DragEvent&)> callback) {
+			return drag_.Connect([callback = std::move(callback)](const DragEvent& event, bool&) {
+				if (callback) {
+					callback(event);
+				}
+			});
+		}
+
+		Connection OnDragEnd(std::function<void(const DragEvent&)> callback) {
+			return dragEnd_.Connect(std::move(callback));
+		}
+
+		// 动作（R29 的边界：触发行为，保留括号）。捕获/释放当前指针；
+		// 宿主在同一次输入派发结束时消费请求，之后的 move/up 优先发给捕获者。
+		void CapturePointer() {
+			if (component_ != nullptr) {
+				component_->RequestPointerCapture(true);
+			}
+		}
+
+		void ReleasePointer() {
+			if (component_ != nullptr) {
+				component_->RequestPointerCapture(false);
+			}
+		}
+
+		// 只读状态（与 ListBox.selected 同型）：当前是否持有指针捕获。
+		Property<bool> pointerCaptured = Property<bool>([this] {
+			return component_ != nullptr && component_->IsPointerCaptured();
+		});
+
+		// 拖拽阈值（DIP，默认 4）。原子读/写：任意线程可写，输入线程无锁读（R27）。
+		Property<float> dragThreshold = Property<float>(
+			[this] { return dragThresholdValue_.load(std::memory_order_acquire); },
+			[this](float value) {
+				dragThresholdValue_.store(value > 0.0f ? value : 0.0f, std::memory_order_release);
+			});
+
+		// ---- DragTarget（组件层转发到这里）----
+		[[nodiscard]] bool WantsDrag() const override {
+			return dragStart_.SlotCount() > 0 || drag_.SlotCount() > 0 || dragEnd_.SlotCount() > 0;
+		}
+
+		[[nodiscard]] float DragThreshold() const override {
+			return dragThresholdValue_.load(std::memory_order_acquire);
+		}
+
+		bool DragStart(const DragEvent& event) override {
+			bool accepted = true;
+			dragStart_.Emit(event, accepted);
+			dragActive_ = accepted;
+			return accepted;
+		}
+
+		bool DragMove(const DragEvent& event) override {
+			bool handled = true;
+			drag_.Emit(event, handled);
+			return handled;
+		}
+
+		void DragEnd(const DragEvent& event) override {
+			dragActive_ = false;
+			dragEnd_.Emit(event);
+		}
+
 		[[nodiscard]] fusion::ui::UIComponent* Component() const {
 			return component_;
 		}
 
 	protected:
 		// 子类构造时调用：写入默认高度并接上 requestRedraw（属性 setter 用）。
+		// 8b：默认高度只是"内容高度算不出来时"的兜底；preferredHeight 属性只存
+		// 用户显式写下的值（0 = 未指定），这样"不设高度由内容算"才成立。
 		void InitPreferredHeight(const detail::WidgetContext& context, float value) {
-			preferredHeightValue_ = value > 0.0f ? value : 0.0f;
+			defaultHeightValue_ = value > 0.0f ? value : 0.0f;
 			requestRedraw_ = context.requestRedraw;
+			requestLayout_ = context.requestLayout;
+		}
+
+		// 布局输入变了：优先请求重排（App::RequestLayout 内部也会叫醒渲染线程）。
+		void RequestLayoutAfterPropertyChange() const {
+			if (requestLayout_) {
+				requestLayout_();
+			}
+			else if (requestRedraw_) {
+				requestRedraw_();
+			}
 		}
 
 		template <typename T>
@@ -354,7 +471,9 @@ namespace ui {
 		fusion::ui::UIComponent* component_ = nullptr;
 
 	private:
+		// 8b：用户显式值（0 = 未指定）与构造时登记的兜底高度分开存。
 		float preferredHeightValue_ = 0.0f;
+		float defaultHeightValue_ = 0.0f;
 		float preferredWidthValue_ = 0.0f;
 		float stretchValue_ = 0.0f;
 		float minWidthValue_ = 0.0f;
@@ -366,7 +485,14 @@ namespace ui {
 		bool explicitBounds_ = false;
 		Align alignValue_ = Align::Stretch;
 		std::function<void()> requestRedraw_;
+		std::function<void()> requestLayout_;
 		Signal<bool> focusChanged_;
+		// 8a：拖拽订阅与每指针状态。
+		Signal<const DragEvent&, bool&> dragStart_;
+		Signal<const DragEvent&, bool&> drag_;
+		Signal<const DragEvent&> dragEnd_;
+		std::atomic<float> dragThresholdValue_{ 4.0f };
+		bool dragActive_ = false;
 	};
 
 	// ------------------------------------------------------------------
@@ -432,6 +558,9 @@ namespace ui {
 			  textCell_([this](const std::wstring& value) {
 				  if (auto* widget = Raw()) {
 					  widget->text = value;
+					  // 8b：TextBlock 的高度由排版行数决定，内容换了必须重排，
+					  // 只重绘会让 bounds 停在旧行数上（多行内容被裁掉）。
+					  RequestLayoutAfterPropertyChange();
 				  }
 			  }),
 			  accentCell_([this](const D2D1_COLOR_F& value) {
@@ -450,6 +579,10 @@ namespace ui {
 				? fusion::ui::VerticalAlign::Center
 				: (options_.verticalAlign == DWRITE_PARAGRAPH_ALIGNMENT_FAR ? fusion::ui::VerticalAlign::Bottom : fusion::ui::VerticalAlign::Top);
 			widget_->textStyle.Mutate([vertical](fusion::ui::TextStyle& style) { style.verticalAlign = vertical; });
+			// 8c：链接点击回调由组件在命中带 link 的 run 时触发。
+			widget_->SetLinkClickedSink([this](const std::wstring& link, std::size_t charOffset) {
+				onLinkClicked_.Emit(link, charOffset);
+			});
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -459,6 +592,54 @@ namespace ui {
 		void CommitFrame() override {
 			textCell_.Commit();
 			accentCell_.Commit();
+		}
+
+		// ---- 8b：内容驱动高度（没有显式 preferredHeight 时按排版行数）----
+		[[nodiscard]] float ContentHeight(float availableWidth) const override {
+			const auto* widget = Raw();
+			if (widget == nullptr) {
+				return 0.0f;
+			}
+			float width = availableWidth;
+			// 显式 preferredWidth 时它就是排版宽度（列里也可能只占一部分）。
+			if (PreferredWidth() > 0.0f) {
+				width = PreferredWidth();
+			}
+			if (width <= 0.0f) {
+				const D2D1_RECT_F bounds = widget->Bounds();
+				width = bounds.right - bounds.left;
+			}
+			return widget->MeasureContentHeight(width);
+		}
+
+		// ---- 8c：富文本 run 命中（链接点击/选择用）----
+		// 坐标是客户端 DIP；runIndex 是 styledRanges 下标（-1 = 不在任何 run 内）。
+		[[nodiscard]] TextHitResult HitTestText(D2D1_POINT_2F point) const {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->HitTestText(point) : TextHitResult{};
+		}
+
+		// 第 runIndex 个 styledRange 的客户端矩形（多行取并集）。
+		[[nodiscard]] D2D1_RECT_F RunRect(std::size_t runIndex) const {
+			const auto* widget = Raw();
+			if (widget == nullptr) {
+				return D2D1::RectF();
+			}
+			const auto& ranges = widget->styledRanges.Get();
+			if (runIndex >= ranges.size()) {
+				return D2D1::RectF();
+			}
+			return widget->RunRect(ranges[runIndex].start, ranges[runIndex].length);
+		}
+
+		[[nodiscard]] D2D1_RECT_F RunRect(std::size_t start, std::size_t length) const {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->RunRect(start, length) : D2D1::RectF();
+		}
+
+		// 链接点击：仅在 styledRanges 里带 link 的区间上按下+抬起才触发。
+		Connection OnLinkClicked(std::function<void(const std::wstring& link, std::size_t charOffset)> callback) {
+			return onLinkClicked_.Connect(std::move(callback));
 		}
 
 		Property<std::wstring> text;
@@ -474,6 +655,7 @@ namespace ui {
 		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
 		WidgetCell<std::wstring> textCell_;
 		WidgetCell<D2D1_COLOR_F> accentCell_;
+		Signal<std::wstring, std::size_t> onLinkClicked_;
 	};
 
 	// ------------------------------------------------------------------
@@ -592,14 +774,30 @@ namespace ui {
 					   if (requestRedraw) {
 						   requestRedraw();
 					   }
+					   // 8b：多行输入的高度由内容决定，文本变了要重排。
+					   if (options_.multiline) {
+						   RequestLayoutAfterPropertyChange();
+					   }
 				   }),
 			  multiline([this] { return options_.multiline; }) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options_.multiline ? 132.0f : 60.0f);
+			// 8b：多行输入在任意线程编辑后请求重排（宿主侧原子置位，不阻塞）。
+			widget_->SetLayoutChangedSink([this, requestLayout = context.requestLayout] {
+				if (options_.multiline && requestLayout) {
+					requestLayout();
+				}
+			});
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
+		}
+
+		// 8b：多行输入按内容算高度（单行走默认 60，不随内容跳变）。
+		[[nodiscard]] float ContentHeight(float availableWidth) const override {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->ContentPreferredHeight(availableWidth) : 0.0f;
 		}
 
 		// 订阅文本变化（触发线程：TSF 线程；回调在 textMutex_ 之外执行）。

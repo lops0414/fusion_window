@@ -78,6 +78,12 @@ overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z
 规则（R29：尺寸/权重也是属性，不是 `SetXxx`）：
 
 - `preferredWidth` / `preferredHeight`：期望尺寸；`0` = 不指定。
+- **SizeHint（v2 第 8 步）**：没有显式写 `preferredHeight` 时，高度由内容算：
+  `TextBlock` 按排版行数（`DWRITE_TEXT_METRICS.height`）、`TextInput` 多行按内容排版高度、
+  `ImageFrame` 按 `contentWidth:contentHeight`（0 = 未指定，沿用默认高度）。
+  显式 `preferredHeight` 永远优先；`Column/Row/ScrollView` 调 `PreferredHeight(availableWidth)`
+  时把可用宽度传下去，换行类内容按真实宽度排版。内容变化（含运行期改 `text`、TSF 编辑）
+  只投递一次"请求重排"，在帧首合并。
 - `stretch`：>0 参与父容器剩余空间按权重分配（Column 分高度、Row 分宽度）。
   ScrollView 建议配合 `stretch` 使用，否则它会按内容高度撑开。
 - `minWidth` / `maxWidth` / `minHeight` / `maxHeight`：约束；`0` = 该方向不限制。
@@ -85,8 +91,14 @@ overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z
   滚轮仍由内部 `ScrollArea` 的 `OnMouseWheel` 处理。
 - `Spacer`：`form.Add<ui::Spacer>({ .height = 8, .width = 0, .grow = 0 })`，
   没有底层组件，只占布局空间。
-- `Overlay`：子项写 `bounds` 绝对定位；不写则填满层；`BringToFront` 只在本层内改 z，
+- `Overlay`：子项写 `bounds` 绝对定位；不写则填满层。
+  z 序 = 子项加入顺序（vector 末尾最高）；`BringToFront(child)` 挪到末尾、`SendToBack(child)`
+  挪到开头、`HitTest(point)` 按层内 z 从上到下命中（与宿主 `Pick()` 同口径）。
+  写 `bounds` 会请求**重排**（不只是重绘），所以拖拽中逐帧改 `bounds` 能跟手。
   不做跨层搬家。
+- **z 契约（层内）**：卡片表面 0 / 容器表面 1 / 普通控件 2 / Overlay 子项 3 起 /
+  诊断浮层 1000 / Popup lane 2000（菜单弹层必须压过诊断）。宿主按 `zIndex` 从上到下派发
+  命中，第一个消费即止；跨层再由 Layer 的 `z` 决定合成顺序（见 `docs/LAYERS.md`）。
 
 ### 窗口边框与系统外观是 `App` 的职责，不是各 app 的
 

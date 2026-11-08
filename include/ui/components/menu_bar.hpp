@@ -99,6 +99,48 @@ namespace fusion::ui {
 			[[nodiscard]] bool IsActive() const { return active_ || open_ >= 0; }
 			bool CapturePointerOutsidePopup() const override { return true; }
 
+			[[nodiscard]] D2D1_RECT_F FlyoutRect() const {
+				if (openChild_ < 0 || openChild_ >= static_cast<int>(rows_.size())) {
+					return D2D1::RectF();
+				}
+				const Row& parent = rows_[static_cast<size_t>(openChild_)];
+				if (!parent.hasChildren) {
+					return D2D1::RectF();
+				}
+				const D2D1_RECT_F popup = PopupRect();
+				float rowTop = popup.top + kPopupPadding;
+				for (int index = 0; index < openChild_; ++index) {
+					rowTop += rows_[static_cast<size_t>(index)].separator ? kSeparatorHeight : kRowHeight;
+				}
+				float flyWidth = 200.0f;
+				float flyHeight = kPopupPadding * 2.0f;
+				for (const Entry& child : parent.children) {
+					flyWidth = (std::max)(flyWidth, MeasureTextWidth(dwriteFactory_.Get(), topFormat_.Get(), child.text) + 48.0f);
+					flyHeight += child.separator ? kSeparatorHeight : kRowHeight;
+				}
+				return D2D1::RectF(popup.right - 2.0f, rowTop, popup.right - 2.0f + flyWidth, rowTop + flyHeight);
+			}
+
+			[[nodiscard]] int FlyoutIndexAt(D2D1_POINT_2F point) const {
+				if (openChild_ < 0 || openChild_ >= static_cast<int>(rows_.size())) {
+					return -1;
+				}
+				const D2D1_RECT_F fly = FlyoutRect();
+				if (fly.right <= fly.left || !PointInRect(fly, point)) {
+					return -1;
+				}
+				float y = fly.top + kPopupPadding;
+				const auto& children = rows_[static_cast<size_t>(openChild_)].children;
+				for (size_t index = 0; index < children.size(); ++index) {
+					const float height = children[index].separator ? kSeparatorHeight : kRowHeight;
+					if (!children[index].separator && point.y >= y && point.y < y + height) {
+						return static_cast<int>(index);
+					}
+					y += height;
+				}
+				return -1;
+			}
+
 			bool PopupHitTest(D2D1_POINT_2F point) const override {
 				if (open_ < 0) {
 					return false;
@@ -106,7 +148,7 @@ namespace fusion::ui {
 				if (TopItemIndexAt(point) >= 0) {
 					return true;
 				}
-				return RowIndexAt(point) >= 0;
+				return RowIndexAt(point) >= 0 || PointInRect(FlyoutRect(), point);
 			}
 
 			bool HitTest(ID2D1Factory1*, D2D1_POINT_2F point) const override {
@@ -130,7 +172,18 @@ namespace fusion::ui {
 					return;
 				}
 				if (open_ >= 0) {
+					const int flyRow = FlyoutIndexAt(point);
+					if (flyRow >= 0) {
+						pressedFlyoutRow_ = flyRow;
+						return;
+					}
 					pressedRow_ = RowIndexAt(point);
+					if (pressedRow_ >= 0 && rows_[static_cast<size_t>(pressedRow_)].hasChildren) {
+						openChild_ = openChild_ == pressedRow_ ? -1 : pressedRow_;   // 父行点击切换
+						pressedRow_ = -1;
+						MarkDirty();
+						return;
+					}
 					if (pressedRow_ < 0) {
 						Close();
 					}
@@ -138,6 +191,22 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
+				if (open_ >= 0 && pressedFlyoutRow_ >= 0) {
+					const int flyRow = FlyoutIndexAt(point);
+					if (flyRow == pressedFlyoutRow_ && openChild_ >= 0) {
+						const auto& children = rows_[static_cast<size_t>(openChild_)].children;
+						if (flyRow < static_cast<int>(children.size()) && children[static_cast<size_t>(flyRow)].enabled) {
+							const int command = children[static_cast<size_t>(flyRow)].command;
+							const std::wstring text = children[static_cast<size_t>(flyRow)].text;
+							Close();
+							if (command != 0 && onTriggered_) {
+								onTriggered_(command, text);
+							}
+						}
+					}
+					pressedFlyoutRow_ = -1;
+					return;
+				}
 				if (open_ >= 0 && pressedRow_ >= 0) {
 					const int row = RowIndexAt(point);
 					if (row == pressedRow_) {
@@ -179,6 +248,21 @@ namespace fusion::ui {
 				}
 				else if (open_ < 0 && hoverTop_ != -1) {
 					hoverTop_ = -1;
+					dirty = true;
+				}
+				if (row >= 0 && rows_[static_cast<size_t>(row)].hasChildren) {
+					if (openChild_ != row) {
+						openChild_ = row;
+						dirty = true;
+					}
+				}
+				else if (row >= 0 && openChild_ >= 0) {
+					openChild_ = -1;
+					dirty = true;
+				}
+				const int flyRow = FlyoutIndexAt(point);
+				if (flyRow >= 0 && flyRow != flyoutHover_) {
+					flyoutHover_ = flyRow;
 					dirty = true;
 				}
 				if (row != hoverRow_) {
@@ -233,6 +317,11 @@ namespace fusion::ui {
 			bool HandleKey(WPARAM key, const KeyModifiers&) {
 				if (open_ < 0) {
 					return false;
+				}
+				if (key == VK_ESCAPE && openChild_ >= 0) {
+					openChild_ = -1;
+					MarkDirty();
+					return true;
 				}
 				switch (key) {
 				case VK_ESCAPE:
@@ -555,9 +644,6 @@ namespace fusion::ui {
 				keyboardRow_ = -1;
 				BuildRows();
 				openChild_ = -1;
-				for (size_t rowIndex = 0; rowIndex < rows_.size(); ++rowIndex) {
-					if (rows_[rowIndex].hasChildren) { openChild_ = static_cast<int>(rowIndex); break; }
-				}
 				if (previous >= 0 && previous != index && onClosed_) {
 					onClosed_(previous);
 				}
@@ -686,6 +772,7 @@ namespace fusion::ui {
 			std::vector<Row> rows_;
 			int openChild_ = -1;    // R38：当前展开的父行（rows_ 下标）
 			int flyoutHover_ = -1;
+			int pressedFlyoutRow_ = -1;
 			float popupWidth_ = 160.0f;
 
 			bool active_ = false;

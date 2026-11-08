@@ -475,7 +475,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			size_t visibleCount = 0;
 			for (const auto& component : host.components_) {
-				if (component && component->Visible()) {
+				if (component && component->Visible() && !component->IsPopupLayer()) {
 					++visibleCount;
 				}
 			}
@@ -637,7 +637,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			host.sortedComponents_.clear();
 			host.sortedComponents_.reserve(host.components_.size());
 			for (const auto& component : host.components_) {
-				if (component && component->Visible()) {
+				if (component && component->Visible() && !component->IsPopupLayer()) {
 					host.sortedComponents_.push_back(component.get());
 				}
 			}
@@ -1185,6 +1185,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				return false;
 			}
 			UIComponent* raw = component.get();
+			if (lane == SceneGraph::Lane::Popup) {
+				raw->SetPopupLayer(true);
+			}
 			raw->SetDebugId(id);
 			raw->AttachAnimationSystem(&animationSystem_);
 			raw->AttachFrameScheduler(this);
@@ -1285,6 +1288,13 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		// 宿主级 Alt 路由：App 在装好场景后把当前 MenuBar 交给宿主；之后 WM_SYSKEYDOWN/
 		// WM_KEYDOWN 都先过它，再由焦点控件消费。传 nullptr 注销。
 		void SetMenuBar(MenuBarHost* menuBar) { menuBar_ = menuBar; }
+		// R37.1：窗口 proc 在“band 内按下未移动”时投递这个点，由 MenuBar 打开对应项。
+		void OpenMenuAt(D2D1_POINT_2F point) {
+			if (menuBar_ != nullptr) {
+				menuBar_->OpenMenuAt(point);
+				dynamicDirty_ = true;
+			}
+		}
 		MenuBarHost* MenuBarInterface() const { return menuBar_; }
 
 		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
@@ -1576,6 +1586,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			const auto afterEngine = std::chrono::steady_clock::now();
 			if (showCacheDiagnostics_) {
 				RenderCacheDiagnostics(targetContext);
+			}
+			// R37.2：Popup lane 在诊断 pass 之后单独绘制（顺序由 pass 保证）。
+			for (const auto& component : components_) {
+				if (component && component->Visible() && component->IsPopupLayer()) {
+					component->Render(targetContext);
+				}
 			}
 			const auto afterDiagnostics = std::chrono::steady_clock::now();
 			// 分阶段记账：超预算那一帧要能说清楚时间花在哪个阶段，

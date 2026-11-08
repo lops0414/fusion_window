@@ -209,6 +209,14 @@ namespace fusion::ui {
 			bool HandleMenuAccelerator(WPARAM key, const KeyModifiers& modifiers) override {
 				return HandleAccelerator(key, modifiers);
 			}
+			void OpenMenuAt(D2D1_POINT_2F point) override {
+				EnsureMetrics();
+				const int index = TopItemIndexAt(point);
+				if (index >= 0) {
+					Open(index);
+					MarkDirty();
+				}
+			}
 
 			bool HandleKey(WPARAM key, const KeyModifiers&) {
 				if (open_ < 0) {

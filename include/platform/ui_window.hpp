@@ -210,7 +210,21 @@ namespace fusion::platform {
 		return dwm::CaptionButtonBounds(hwnd);
 	}
 
+
+	// R37 诊断：只读 NC 拖动/点击状态机。
+	inline std::ostream* NcTrace() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+			if (const char* path = std::getenv("FUSION_NC_TRACE")) {
+				file.open(path, std::ios::app);
+			}
+			return file;
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
 	namespace detail {
+		// R37.1：整条 band 按下未移动 → 交宿主打开菜单项。
+		inline constexpr UINT kMenuOpenMessage = WM_APP + 0x7D;
 
 		using Microsoft::WRL::ComPtr;
 
@@ -277,6 +291,13 @@ namespace fusion::platform {
 			std::atomic<bool> ctrlDown{ false };
 			std::atomic<bool> shiftDown{ false };
 			std::atomic<bool> altDown{ false };
+			// R37.1：整行拖动的按下状态（只在窗口线程读写）。
+			POINT captionPressClient{ 0, 0 };
+			RECT captionPressRect{ 0, 0, 0, 0 };
+			bool captionPressInBand = false;
+			bool captionPressMoved = false;
+			bool captionPressCaptured = false;   // R37.1：band 内按下后自己捕获，阈值后才走系统移动
+			bool captionSystemMove = false;
 			std::thread renderThread;
 
 			// IME 插入符：渲染线程发布，UI 线程执行系统调用（CreateCaret 是窗口线程专属）。
@@ -838,6 +859,16 @@ namespace fusion::platform {
 		inline void DispatchCommand(WindowState& state, const FrameCommand& command) {
 			switch (command.kind) {
 			case FrameCommand::Kind::Win32Message:
+				if (state.host && command.msg == kMenuOpenMessage) {
+					if (std::ostream* stream = NcTrace()) {
+						utils::console(*stream, "nc open-menu point=({},{})\n", GET_X_LPARAM(command.lParam), GET_Y_LPARAM(command.lParam));
+					}
+					// 坐标已经是客户区逻辑坐标（窗口线程按 DPI 换算过）。
+					state.host->OpenMenuAt(D2D1::Point2F(
+						static_cast<float>(GET_X_LPARAM(command.lParam)),
+						static_cast<float>(GET_Y_LPARAM(command.lParam))));
+					break;
+				}
 				if (state.host) {
 					if (command.msg == WM_KEYDOWN || command.msg == WM_SYSKEYDOWN) {
 						// 键盘必须真的送到控件。以前这一层少了这一步：打字能进去
@@ -1104,6 +1135,43 @@ namespace fusion::platform {
 				else if (wParam == VK_MENU) state.altDown.store(false, std::memory_order_relaxed);
 			}
 
+			// R37.1：band 内按下后由平台自己捕获。移动超过 3 DIP 才把消息交给
+			// DefWindowProc 的系统移动循环；原地松开则打开按下的菜单项。
+			if (state.captionPressCaptured && msg == WM_MOUSEMOVE) {
+				const POINT clientPt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+				const int tolerance = static_cast<int>(3.0f * dpi);
+				if (std::abs(clientPt.x - state.captionPressClient.x) > tolerance
+					|| std::abs(clientPt.y - state.captionPressClient.y) > tolerance) {
+					state.captionPressCaptured = false;
+					state.captionPressMoved = true;
+					ReleaseCapture();
+					POINT screen = state.captionPressClient;
+					ClientToScreen(hwnd, &screen);
+					state.captionSystemMove = true;
+					SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(screen.x, screen.y));
+					return 0;
+				}
+				return 0;
+			}
+			if (state.captionPressCaptured && msg == WM_LBUTTONUP) {
+				state.captionPressCaptured = false;
+				ReleaseCapture();
+				if (!state.captionPressMoved) {
+					FrameCommand command;
+					command.kind = FrameCommand::Kind::Win32Message;
+					command.hwnd = hwnd;
+					command.msg = kMenuOpenMessage;
+					command.wParam = 0;
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
+					state.commands.push(command);
+					state.wake.Notify();
+					state.redrawRequested.store(true, std::memory_order_relaxed);
+				}
+				return 0;
+			}
+
 			// 0) 应用优先：整套自家窗口过程挂在这里。返回 true 表示它已经给出答案，
 			//    层连自己的逻辑都不再走（demo 的标题栏拖动/边框缩放/原生菜单都在那）。
 			if (state.hooks.windowProc) {
@@ -1159,7 +1227,7 @@ namespace fusion::platform {
 				// 其余 caption 带保持 HTCAPTION；三键区仍由 DWM/DefWindowProc 回答。
 				{
 					const auto& content = state.frame.captionContentRect;
-					if (content.right > content.left) {
+					if (state.frame.customCaption && state.frame.uiCaptionButtons && content.right > content.left) {
 						const float dpiScaleNow = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 						const float lx = static_cast<float>(pt.x) / dpiScaleNow;
 						const float ly = static_cast<float>(pt.y) / dpiScaleNow;
@@ -1221,6 +1289,108 @@ namespace fusion::platform {
 				// R30 运行期改 app.frame：属性路径只发布 + 投递，DWM 调用落在这里。
 				state.frame = dwm::TakePending();
 				dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
+				return 0;
+			}
+			// R37.1：整条 caption 带 HTCAPTION。记录按下点/窗口起始 rect；松开时若没移动
+			// 且按在 band 内，就把点交给宿主打开对应菜单项；移动过则不打开（拖动优先）。
+			case WM_NCLBUTTONDOWN:
+			case WM_NCLBUTTONDBLCLK: {
+				if (msg == WM_NCLBUTTONDBLCLK) {
+					break;   // R37.1：双击仍交 DefWindowProc（最大化/还原）
+				}
+				if (state.captionSystemMove) {
+					state.captionSystemMove = false;
+					break;   // 阈值到了：交 DefWindowProc 走系统移动循环
+				}
+				if (wParam == HTCAPTION) {
+					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+					ScreenToClient(hwnd, &pt);
+					state.captionPressClient = pt;
+					GetWindowRect(hwnd, &state.captionPressRect);
+					state.captionPressMoved = false;
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					state.captionPressInBand = pt.y >= 0
+						&& static_cast<float>(pt.y) < state.config.captionHeight * dpi;
+					if (state.captionPressInBand) {
+						state.captionPressCaptured = true;
+						SetCapture(hwnd);
+						return 0;
+					}
+				}
+				break;   // 交 DefWindowProc：系统移动循环 / 双击最大化
+			}
+			case WM_NCLBUTTONUP: {
+				// R37.1：原地点击（未移动）→ 打开按下的菜单项。拖动时 moved=true，不打开。
+				if (wParam == HTCAPTION && state.captionPressInBand && !state.captionPressMoved) {
+					FrameCommand command;
+					command.kind = FrameCommand::Kind::Win32Message;
+					command.hwnd = hwnd;
+					command.msg = kMenuOpenMessage;
+					command.wParam = 0;
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
+					state.commands.push(command);
+					state.wake.Notify();
+					state.redrawRequested.store(true, std::memory_order_relaxed);
+				}
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "nc up band={} moved={}\n", state.captionPressInBand, state.captionPressMoved);
+				}
+				state.captionPressInBand = false;
+				state.captionPressMoved = false;
+				break;   // 交 DefWindowProc
+			}
+			case WM_MOVING: {
+				// R37.1：只有窗口 rect 真的动了（>3 DIP）才算拖动；原地点击也会收到
+				// WM_MOVING（rect 不变），不能因此判成拖动。
+				const auto* proposed = reinterpret_cast<const RECT*>(lParam);
+				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+				const int tolerance = static_cast<int>(3.0f * dpi);
+				if (proposed != nullptr && (std::abs(proposed->left - state.captionPressRect.left) > tolerance
+					|| std::abs(proposed->top - state.captionPressRect.top) > tolerance)) {
+					state.captionPressMoved = true;
+				}
+				break;
+			}
+			case WM_NCMOUSEMOVE: {
+				// band 是 HTCAPTION，客户端收不到 WM_MOUSEMOVE；这里补一条给宿主做 hover。
+				if (wParam == HTCAPTION) {
+					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+					ScreenToClient(hwnd, &pt);
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					if (pt.y >= 0 && static_cast<float>(pt.y) < state.config.captionHeight * dpi) {
+						FrameCommand command;
+						command.kind = FrameCommand::Kind::Win32Message;
+						command.hwnd = hwnd;
+						command.msg = WM_MOUSEMOVE;
+						command.wParam = 0;
+						command.lParam = MAKELPARAM(pt.x, pt.y);
+						state.commands.push(command);
+						state.wake.Notify();
+						state.redrawRequested.store(true, std::memory_order_relaxed);
+						return 0;
+					}
+				}
+				break;
+			}
+			case WM_EXITSIZEMOVE: {
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "nc exitsizemove band={} moved={}\n", state.captionPressInBand, state.captionPressMoved);
+				}
+				if (state.captionPressInBand && !state.captionPressMoved) {
+					FrameCommand command;
+					command.kind = FrameCommand::Kind::Win32Message;
+					command.hwnd = hwnd;
+					command.msg = kMenuOpenMessage;
+					command.wParam = 0;
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
+					state.commands.push(command);
+					state.wake.Notify();
+					state.redrawRequested.store(true, std::memory_order_relaxed);
+				}
+				state.captionPressInBand = false;
+				state.captionPressMoved = false;
 				return 0;
 			}
 			case WM_SIZE: {
@@ -1364,16 +1534,12 @@ namespace fusion::platform {
 					dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				}
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
-			case WM_NCLBUTTONDOWN:
-			case WM_NCLBUTTONUP:
-			case WM_NCLBUTTONDBLCLK:
 			case WM_NCRBUTTONDOWN:
 			case WM_NCRBUTTONUP:
 			case WM_NCRBUTTONDBLCLK:
 			case WM_NCMBUTTONDOWN:
 			case WM_NCMBUTTONUP:
 			case WM_NCMBUTTONDBLCLK:
-			case WM_NCMOUSEMOVE:
 			case WM_NCMOUSELEAVE:
 				// 这些是窗口/非客户区语义，不属于宿主的客户区输入。
 				// 钩子不处理时必须原样交回系统，尤其 WM_NCLBUTTONDOWN=

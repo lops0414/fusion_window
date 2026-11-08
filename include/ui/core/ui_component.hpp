@@ -202,6 +202,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		virtual bool HandleMenuKey(WPARAM key, const KeyModifiers& modifiers) = 0;
 		// Alt+字母（WM_SYSKEYDOWN）。
 		virtual bool HandleMenuAccelerator(WPARAM key, const KeyModifiers& modifiers) = 0;
+		// R37.1：整条 band 是 HTCAPTION；窗口 proc 在“按下未移动”时按这个点打开菜单。
+		virtual void OpenMenuAt(D2D1_POINT_2F point) = 0;
 	};
 
 	enum class HorizontalAlign {
@@ -882,6 +884,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return zIndex_;
 		}
 
+		// R37.2：Popup lane 的控件不参与普通绘制列表，宿主在诊断 pass 之后单独画，
+		// 保证弹层真正压过诊断浮层（z 排序不够，诊断是独立 pass）。
+		void SetPopupLayer(bool value) { popupLayer_ = value; }
+		[[nodiscard]] bool IsPopupLayer() const { return popupLayer_; }
+
 		bool Visible() const {
 			// 两个来源取与：布局驱动的 visible_（比如单列模式下隐藏左卡）
 			// 和宿主驱动的 ownerHidden_（比如画廊把非当前页整页藏起来）。
@@ -1381,6 +1388,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<bool> visible_;
 		Property<bool> enabled_;
 		Property<bool> hovered_;
+		bool popupLayer_ = false;
 		Property<bool> pressed_;
 		Property<bool> focused_;
 		UIAnimationSystem* animator_ = nullptr;

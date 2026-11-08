@@ -1,0 +1,545 @@
+#pragma once
+
+// LayerHost —— R31 的运行时实现：每个 Layer 拥有自己的 flip swapchain、
+// 自己的 D2D device context 和挂在窗口 root visual 下的 DComp visual。
+//
+// 只在**渲染线程**使用：App 的帧回调里 Sync() + Render()，关窗时 DestroyAll()。
+// GPU 资源从 platform 的 WindowState 取（同一 D3D/D2D/DComp 设备，避免跨设备
+// 共享纹理；这也是 D2DERR_WRONG_FACTORY 的唯一安全做法）。
+//
+// 预算：每层 BeginDraw→EndDraw 用 QueryThreadCycleTime 记 CPU 时间；
+// Present 单独记账。sum(drawMs) 由 App/测试读 LayerHost::SumDrawMs()。
+//
+// 销毁顺序（R31）：visible=false → detach visual（日志 "layer detach"）→
+// 释放 swapchain/D2D target（日志 "swapchain release"）→ 层内控件随宿主销毁。
+// 最后才拆窗口自己的 Layer 0（由 platform 负责）。
+
+#include "ui/canvas.hpp"
+#include "platform/ui_window.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace ui::detail {
+
+	using Microsoft::WRL::ComPtr;
+
+	inline std::ostream* LayerTraceStream() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+			if (const char* path = std::getenv("FUSION_LAYER_TRACE")) {
+				file.open(path, std::ios::binary | std::ios::trunc);
+			}
+			return file;
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	template <typename... Args>
+	inline void LayerTrace(const utils::log_format& fmt, Args&&... args) {
+		if (std::ostream* stream = LayerTraceStream()) {
+			utils::console(*stream, fmt, std::forward<Args>(args)...);
+		}
+	}
+
+	class LayerHost {
+	public:
+		struct LayerStats {
+			int id = 0;
+			bool visible = false;
+			double drawMs = 0.0;
+			double presentMs = 0.0;
+		};
+
+		~LayerHost() = default;
+
+		// 分配一个层记录（不创建 GPU 资源；渲染线程第一次画时创建）。
+		int Allocate(float width, float height, int z, CanvasComponent* canvas) {
+			auto record = std::make_unique<Record>();
+			record->id = nextId_++;
+			record->width = (std::max)(1.0f, width);
+			record->height = (std::max)(1.0f, height);
+			record->z = z;
+			record->canvas = canvas;
+			const int id = record->id;
+			records_.push_back(std::move(record));
+			orderDirty_ = true;
+			LayerTrace("layer: id={} allocate mode={} z={} size={}x{}\n", id,
+				canvas ? "swapchain" : "controls-only", z, record->width, record->height);
+			return id;
+		}
+
+		void SetZ(int id, int z) {
+			if (Record* record = Find(id)) {
+				if (record->z != z) {
+					record->z = z;
+					orderDirty_ = true;
+					record->componentDirty = true;
+					MarkDirty(id);
+				}
+			}
+		}
+
+		void SetVisible(int id, bool visible) {
+			Record* record = Find(id);
+			if (!record || record->visible == visible) {
+				return;
+			}
+			record->visible = visible;
+			record->componentDirty = true;
+			record->dirty = true;
+			orderDirty_ = true;
+			LayerTrace("layer: id={} visible={}\n", id, visible);
+		}
+
+		void AttachComponent(int layerId, fusion::ui::UIComponent* component, D2D1_RECT_F localBounds) {
+			Record* record = Find(layerId);
+			if (!record || !component) {
+				return;
+			}
+			for (auto& entry : record->entries) {
+				if (entry.component == component) {
+					entry.local = localBounds;
+					record->componentDirty = true;
+					MarkDirty(layerId);
+					return;
+				}
+			}
+			record->entries.push_back(Entry{ component, localBounds });
+			record->componentDirty = true;
+			MarkDirty(layerId);
+			LayerTrace("layer: id={} attach component bounds=({:.1f},{:.1f},{:.1f},{:.1f})\n",
+				layerId, localBounds.left, localBounds.top, localBounds.right, localBounds.bottom);
+		}
+
+		void SetComponentLocalBounds(fusion::ui::UIComponent* component, const D2D1_RECT_F& local) {
+			for (auto& record : records_) {
+				for (auto& entry : record->entries) {
+					if (entry.component == component) {
+						entry.local = local;
+						record->componentDirty = true;
+						MarkDirty(record->id);
+						return;
+					}
+				}
+			}
+		}
+
+		// widget.layer 运行期迁移：从旧层摘除，挂到新层（帧边界执行）。
+		void MoveComponent(fusion::ui::UIComponent* component, int layerId) {
+			if (!component) {
+				return;
+			}
+			int oldLayer = 0;
+			for (auto& record : records_) {
+				auto& entries = record->entries;
+				for (auto it = entries.begin(); it != entries.end(); ++it) {
+					if (it->component == component) {
+						oldLayer = record->id;
+						entries.erase(it);
+						record->componentDirty = true;
+						MarkDirty(record->id);
+						break;
+					}
+				}
+				if (oldLayer != 0) {
+					break;
+				}
+			}
+			if (layerId <= 0) {
+				return;
+			}
+			Record* record = Find(layerId);
+			if (!record) {
+				return;
+			}
+			const D2D1_RECT_F local = component->Bounds();
+			record->entries.push_back(Entry{ component, local });
+			record->componentDirty = true;
+			MarkDirty(record->id);
+			LayerTrace("layer: id={} move component from={} bounds=({:.1f},{:.1f})\n",
+				layerId, oldLayer, local.left, local.top);
+		}
+
+		void MarkDirty(int id) {
+			if (Record* record = Find(id)) {
+				record->dirty = true;
+			}
+		}
+
+		// 帧首（layout 之前）：按 canvas bounds 把层内控件的层内坐标换算成
+		// 窗口坐标（宿主命中测试仍走同一棵场景树），并同步 z 序。
+		void Sync() {
+			for (auto& record : records_) {
+				D2D1_POINT_2F origin = D2D1::Point2F(0.0f, 0.0f);
+				if (record->canvas) {
+					const D2D1_RECT_F bounds = record->canvas->Bounds();
+					origin = D2D1::Point2F(bounds.left, bounds.top);
+				}
+				const bool originChanged = !record->originInit
+					|| std::fabs(record->origin.x - origin.x) > 0.01f
+					|| std::fabs(record->origin.y - origin.y) > 0.01f;
+				if (originChanged) {
+					record->origin = origin;
+					record->originInit = true;
+					record->componentDirty = true;
+					record->dirty = true;
+				}
+				if (!record->componentDirty) {
+					continue;
+				}
+				record->componentDirty = false;
+				int index = 0;
+				for (auto& entry : record->entries) {
+					if (!entry.component) {
+						continue;
+					}
+					const D2D1_RECT_F windowBounds = D2D1::RectF(
+						entry.local.left + origin.x,
+						entry.local.top + origin.y,
+						entry.local.right + origin.x,
+						entry.local.bottom + origin.y);
+					entry.component->bounds = windowBounds;
+					// 跨层命中按 z 从上到下：层内控件的 z 必须高于主层（含 2000 的弹层）。
+					entry.component->zIndex = 10000 + (record->z + 1) * 1000 + index;
+					entry.component->SetOwnerHidden(!record->visible);
+					++index;
+				}
+				orderDirty_ = true;
+			}
+		}
+
+		[[nodiscard]] bool WantsFrame() const {
+			for (const auto& record : records_) {
+				if (!record->visible) {
+					continue;
+				}
+				if (record->dirty || !record->renderedOnce) {
+					return true;
+				}
+				if (record->canvas && record->canvas->HasCommands()) {
+					return true;
+				}
+				for (const auto& entry : record->entries) {
+					if (entry.component && (entry.component->NeedsRedraw() || entry.component->WantsFrameTick())) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// 渲染线程：把所有可见层画到自己的 swapchain 并 Present。
+		// 调用点：App 的帧回调（主层 Render 之前）。
+		void Render() {
+			if (records_.empty()) {
+				return;
+			}
+			RefreshGpu();
+			if (!gpu_.dcompDevice || !gpu_.d3dDevice || !gpu_.rootVisual || !gpu_.d2dDevice) {
+				return;
+			}
+			std::vector<Record*> ordered;
+			ordered.reserve(records_.size());
+			for (auto& record : records_) {
+				ordered.push_back(record.get());
+			}
+			std::stable_sort(ordered.begin(), ordered.end(), [](const Record* lhs, const Record* rhs) {
+				return lhs->z < rhs->z;
+			});
+			for (Record* record : ordered) {
+				RenderRecord(*record);
+			}
+			if (orderDirty_) {
+				ComPtr<IDCompositionVisual> previous;
+				for (Record* record : ordered) {
+					if (!record->visual) {
+						continue;
+					}
+					record->visual->SetOpacity(record->visible ? 1.0f : 0.0f);
+					gpu_.rootVisual->AddVisual(record->visual.Get(), TRUE, previous.Get());
+					previous = record->visual;
+				}
+				orderDirty_ = false;
+			}
+			if (gpu_.dcompDevice) {
+				gpu_.dcompDevice->Commit();
+			}
+		}
+
+		void DestroyAll() {
+			// R31 §5：从 z 最高的层开始拆，最后才是窗口 Layer 0（platform 负责）。
+			std::vector<Record*> ordered;
+			for (auto& record : records_) {
+				ordered.push_back(record.get());
+			}
+			std::stable_sort(ordered.begin(), ordered.end(), [](const Record* lhs, const Record* rhs) {
+				return lhs->z > rhs->z;
+			});
+			for (Record* record : ordered) {
+				record->visible = false;
+				for (auto& entry : record->entries) {
+					if (entry.component) {
+						entry.component->SetOwnerHidden(true);
+					}
+				}
+				record->entries.clear();
+				if (record->visual && gpu_.rootVisual) {
+					gpu_.rootVisual->AddVisual(record->visual.Get(), FALSE, nullptr);
+					LayerTrace("layer detach id={}\n", record->id);
+				}
+				record->target.Reset();
+				record->context.Reset();
+				record->swapchain.Reset();
+				LayerTrace("swapchain release id={}\n", record->id);
+			}
+			records_.clear();
+			if (gpu_.dcompDevice) {
+				gpu_.dcompDevice->Commit();
+			}
+		}
+
+		[[nodiscard]] size_t Count() const {
+			return records_.size();
+		}
+
+		[[nodiscard]] double SumDrawMs() const {
+			return sumDrawMs_;
+		}
+
+		[[nodiscard]] double SumPresentMs() const {
+			return sumPresentMs_;
+		}
+
+		[[nodiscard]] double LastDrawMs(int id) const {
+			if (const Record* record = Find(id)) {
+				return record->drawMs;
+			}
+			return 0.0;
+		}
+
+		[[nodiscard]] std::vector<LayerStats> Stats() const {
+			std::vector<LayerStats> result;
+			for (const auto& record : records_) {
+				result.push_back(LayerStats{ record->id, record->visible, record->drawMs, record->presentMs });
+			}
+			return result;
+		}
+
+	private:
+		struct Entry {
+			fusion::ui::UIComponent* component = nullptr;
+			D2D1_RECT_F local{};
+		};
+
+		struct Record {
+			int id = 0;
+			float width = 320.0f;
+			float height = 200.0f;
+			std::atomic<int> z{ 1 };
+			std::atomic<bool> visible{ true };
+			std::atomic<bool> dirty{ true };
+			bool renderedOnce = false;
+			bool originInit = false;
+			bool componentDirty = true;
+			D2D1_POINT_2F origin{};
+			CanvasComponent* canvas = nullptr;
+			std::vector<Entry> entries;
+			ComPtr<IDXGISwapChain1> swapchain;
+			ComPtr<IDCompositionVisual> visual;
+			ComPtr<ID2D1DeviceContext> context;
+			ComPtr<ID2D1Bitmap1> target;
+			double drawMs = 0.0;
+			double presentMs = 0.0;
+		};
+
+		struct Gpu {
+			ID3D11Device* d3dDevice = nullptr;
+			IDCompositionDevice* dcompDevice = nullptr;
+			IDCompositionVisual* rootVisual = nullptr;
+			ID2D1Factory1* d2dFactory = nullptr;
+			ID2D1Device* d2dDevice = nullptr;
+			float dpiScale = 1.0f;
+		};
+
+		Record* Find(int id) {
+			for (auto& record : records_) {
+				if (record->id == id) {
+					return record.get();
+				}
+			}
+			return nullptr;
+		}
+
+		const Record* Find(int id) const {
+			for (const auto& record : records_) {
+				if (record->id == id) {
+					return record.get();
+				}
+			}
+			return nullptr;
+		}
+
+		void RefreshGpu() {
+			auto& state = fusion::platform::detail::State();
+			gpu_.d3dDevice = state.d3dDevice.Get();
+			gpu_.dcompDevice = state.dcompDevice.Get();
+			gpu_.rootVisual = state.rootVisual.Get();
+			gpu_.d2dFactory = state.d2dFactory.Get();
+			gpu_.d2dDevice = state.d2dDevice.Get();
+			gpu_.dpiScale = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+		}
+
+		bool EnsureResources(Record& record) {
+			if (!record.swapchain) {
+				ComPtr<IDXGIDevice> dxgiDevice;
+				if (FAILED(gpu_.d3dDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice)))) {
+					return false;
+				}
+				ComPtr<IDXGIAdapter> adapter;
+				if (FAILED(dxgiDevice->GetAdapter(&adapter))) {
+					return false;
+				}
+				ComPtr<IDXGIFactory2> factory;
+				if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
+					return false;
+				}
+				DXGI_SWAP_CHAIN_DESC1 desc{};
+				desc.Width = static_cast<UINT>(std::lround(record.width * gpu_.dpiScale));
+				desc.Height = static_cast<UINT>(std::lround(record.height * gpu_.dpiScale));
+				desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+				desc.SampleDesc.Count = 1;
+				desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+				desc.BufferCount = 2;
+				desc.Scaling = DXGI_SCALING_STRETCH;
+				desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+				desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+				desc.Width = (std::max)(desc.Width, 1u);
+				desc.Height = (std::max)(desc.Height, 1u);
+				if (FAILED(factory->CreateSwapChainForComposition(gpu_.d3dDevice, &desc, nullptr, &record.swapchain))) {
+					LayerTrace("layer: id={} CreateSwapChainForComposition FAILED\n", record.id);
+					return false;
+				}
+				if (FAILED(gpu_.dcompDevice->CreateVisual(&record.visual))) {
+					return false;
+				}
+				record.visual->SetContent(record.swapchain.Get());
+				record.visual->SetOffset(record.origin.x, record.origin.y);
+				LayerTrace("layer: id={} swapchain create {}x{} visual offset=({:.1f},{:.1f})\n",
+					record.id, desc.Width, desc.Height, record.origin.x, record.origin.y);
+			}
+			if (!record.context) {
+				if (FAILED(gpu_.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &record.context))) {
+					return false;
+				}
+				record.context->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+			}
+			// visual 的偏移是 DIP：canvas 的 bounds 本来就是 DIP。
+			if (record.visual) {
+				record.visual->SetOffset(record.origin.x, record.origin.y);
+			}
+			return record.context != nullptr;
+		}
+
+		void RenderRecord(Record& record) {
+			if (!record.visible) {
+				if (record.visual) {
+					record.visual->SetOpacity(0.0f);
+				}
+				record.dirty = false;
+				return;
+			}
+			if (!EnsureResources(record)) {
+				return;
+			}
+			bool anyComponentDirty = !record.renderedOnce;
+			for (const auto& entry : record.entries) {
+				if (entry.component && (entry.component->NeedsRedraw() || entry.component->WantsFrameTick())) {
+					anyComponentDirty = true;
+					break;
+				}
+			}
+			if (!record.dirty && !anyComponentDirty && record.renderedOnce) {
+				return;
+			}
+			record.visual->SetOpacity(1.0f);
+
+			ComPtr<IDXGISurface> surface;
+			if (FAILED(record.swapchain->GetBuffer(0, IID_PPV_ARGS(&surface)))) {
+				return;
+			}
+			const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+				D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+				D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+			record.target.Reset();
+			if (FAILED(record.context->CreateBitmapFromDxgiSurface(surface.Get(), &props, &record.target)) || !record.target) {
+				return;
+			}
+			record.context->SetTarget(record.target.Get());
+			record.context->SetDpi(96.0f * gpu_.dpiScale, 96.0f * gpu_.dpiScale);
+			record.context->SetTransform(D2D1::Matrix3x2F::Identity());
+
+			const double drawStart = fusion::platform::detail::ThreadCpuMs();
+			record.context->BeginDraw();
+			record.context->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+			if (record.canvas) {
+				record.canvas->RenderLayerContent(record.context.Get());
+			}
+			// 层内控件：bounds 是窗口坐标，层上下文先平移 -origin 变回层内坐标。
+			record.context->SetTransform(D2D1::Matrix3x2F::Translation(-record.origin.x, -record.origin.y));
+			std::vector<fusion::ui::UIComponent*> orderedComponents;
+			for (const auto& entry : record.entries) {
+				if (entry.component && entry.component->Visible()) {
+					orderedComponents.push_back(entry.component);
+				}
+			}
+			std::stable_sort(orderedComponents.begin(), orderedComponents.end(), [](const fusion::ui::UIComponent* lhs, const fusion::ui::UIComponent* rhs) {
+				return lhs->ZIndex() < rhs->ZIndex();
+			});
+			for (fusion::ui::UIComponent* component : orderedComponents) {
+				component->RenderCached(record.context.Get());
+			}
+			const HRESULT hr = record.context->EndDraw();
+			record.drawMs = fusion::platform::detail::ThreadCpuMs() - drawStart;
+			record.context->SetTarget(nullptr);
+			record.target.Reset();
+			if (hr == D2DERR_RECREATE_TARGET) {
+				record.context.Reset();
+				record.swapchain.Reset();
+				record.visual.Reset();
+				record.dirty = true;
+				return;
+			}
+
+			const double presentStart = fusion::platform::detail::ThreadCpuMs();
+			const HRESULT presentResult = record.swapchain->Present(0, 0);
+			record.presentMs = fusion::platform::detail::ThreadCpuMs() - presentStart;
+			if (FAILED(presentResult)) {
+				LayerTrace("layer: id={} Present hr=0x{:08X}\n", record.id, static_cast<unsigned>(presentResult));
+			}
+			record.dirty = false;
+			record.renderedOnce = true;
+			sumDrawMs_ = 0.0;
+			sumPresentMs_ = 0.0;
+			for (const auto& other : records_) {
+				sumDrawMs_ += other->drawMs;
+				sumPresentMs_ += other->presentMs;
+			}
+			LayerTrace("layer: id={} mode={} draw={:.3f}ms present={:.3f}ms\n",
+				record.id, record.canvas ? "swapchain" : "controls-only", record.drawMs, record.presentMs);
+		}
+
+		std::vector<std::unique_ptr<Record>> records_;
+		Gpu gpu_{};
+		int nextId_ = 1;
+		std::atomic<bool> orderDirty_{ true };
+		double sumDrawMs_ = 0.0;
+		double sumPresentMs_ = 0.0;
+	};
+
+} // namespace ui::detail

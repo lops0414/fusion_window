@@ -88,6 +88,14 @@ target_link_libraries(ui_menu_test PRIVATE fusion_ui)
 target_link_options(ui_menu_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_menu_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== 第 7a/7b/7c 步：Canvas 控件 + Layer 分层 ====================
+# 独立窗口、真实 DComp/swapchain；两种 Canvas 模式与 Layer API 的验收都在这里。
+add_executable(ui_canvas_test WIN32 "${FUSION_SRC_DIR}/ui_canvas_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_canvas_test PRIVATE fusion_ui)
+target_link_options(ui_canvas_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_canvas_test PRIVATE "/bigobj")
+set_property(TARGET ui_canvas_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== 第 5c 步静态段最小复现（A/B/Spinner/C/D） ====================
 add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_seg_repro PRIVATE fusion_ui)

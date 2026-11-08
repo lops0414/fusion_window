@@ -56,7 +56,13 @@ namespace ui {
 	// 一次文本变更的有界描述（component 层定义；回调里不携带全文，R23）。
 	using fusion::ui::TextChange;
 
+	enum class CanvasMode;
+	class Layer;
+
 	namespace detail {
+
+		class CanvasComponent;
+		class LayerHost;
 
 		// App 在构造时创建 DirectWrite 工厂，之后每个 facade 用它建文本格式。
 		// WidgetContext 只在 App::Run() 之前的构建阶段被读；Host 建好后不再修改。
@@ -68,6 +74,11 @@ namespace ui {
 			Theme theme{};
 			// App 注入：属性写后叫醒渲染线程，保证"任意线程写、下一帧生效"真的有一帧。
 			std::function<void()> requestRedraw;
+			// R31：App 拥有的 LayerHost 与 Layer 0 句柄。Canvas 构造时用它们
+			// 申请自己的 swapchain 层；普通控件用 layer 属性迁移。
+			LayerHost* layerHost = nullptr;
+			Layer* hostLayer = nullptr;
+			std::function<Layer*(CanvasComponent*, float, float, CanvasMode)> createCanvasLayer;
 		};
 
 		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> CreateWidgetTextFormat(
@@ -243,6 +254,25 @@ namespace ui {
 		// R36：弹层控件（菜单）进 Popup lane，z 高于诊断浮层（1000）。
 		bool popupLane = false;
 
+		// R31：控件所属 Layer（0 = 窗口主层）。运行期可写，帧边界由宿主生效。
+		[[nodiscard]] int LayerIndex() const {
+			return layerValue_;
+		}
+
+		// 宿主内部：建立场景时写入（不触发一次多余的 requestRedraw）。
+		void SetLayerIndex(int layer) {
+			layerValue_ = layer;
+		}
+
+		Property<int> layer = Property<int>(
+			[this] { return layerValue_; },
+			[this](int value) {
+				layerValue_ = value;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
 		// Overlay 的绝对定位：显式写 bounds 后，Overlay 布局不再把它拉伸填满。
 		// 其余布局忽略这个值（仍按流式排版）。
 		[[nodiscard]] bool HasExplicitBounds() const {
@@ -331,6 +361,7 @@ namespace ui {
 		float maxWidthValue_ = 0.0f;
 		float minHeightValue_ = 0.0f;
 		float maxHeightValue_ = 0.0f;
+		int layerValue_ = 0;
 		D2D1_RECT_F explicitBoundsValue_{};
 		bool explicitBounds_ = false;
 		Align alignValue_ = Align::Stretch;

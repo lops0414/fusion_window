@@ -1370,6 +1370,19 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return lastFrameSegmentRebuilds_;
 		}
 
+		// 诊断浮层同款读数（R15 取证）：本帧重录控件数 / 本帧渲染控件数。
+		int LastFrameRebuildCountForTest() const {
+			return lastFrameCacheRebuildCount_;
+		}
+
+		int LastFrameRenderedCountForTest() const {
+			return lastFrameRenderedComponentCount_;
+		}
+
+		int LastFrameSegmentRebuildCountForTest() const {
+			return lastFrameSegmentRebuilds_;
+		}
+
 		bool MoveSceneComponent(UIComponent* component, SceneGraph::Lane lane) {
 			if (!sceneGraph_.MoveNode(component, lane)) {
 				return false;

@@ -676,13 +676,7 @@ public:
 		// 默认外观）；悬停/展开时菜单出现，标题淡出（与 v1 的 menuAlpha 同语义）。
 		const bool menuActive = g_demoScene.menu != nullptr && static_cast<bool>(g_demoScene.menu->active);
 		drawTitleAndCaptionButtons(menuActive ? 0.0f : 1.0f, captionHeightLogical, logicalW);
-		// R35：菜单控件与标题同处 caption 带。宿主层的绘制目标从 caption 下沿开始，
-		// 带内的顶级项由标题层（同一设备上下文、带内坐标）补画；下拉仍在宿主层。
-		if (menuActive && g_demoScene.menu != nullptr) {
-			if (auto* menu = g_demoScene.menu->Component()) {
-				menu->Render(d2dContext.Get());
-			}
-		}
+
 	}
 
 private:

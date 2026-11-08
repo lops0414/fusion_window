@@ -293,7 +293,13 @@ namespace ui {
 					// 容器自带的表面（ScrollView 的 ScrollArea）必须画在子项**下面**，
 					// 且命中索引要求 z>0 才可命中：容器 1、控件 2，Overlay 子项从 3 起。
 					component->zIndex = entry.container ? 1 : 2;
-					AddSceneComponent(entry.id, std::move(component), fusion::ui::SceneGraph::Lane::RightCard, entry.focusable);
+					// 5f-2c：菜单/标题栏控件不属于卡片，放 Floating lane，避免被卡片
+					// 裁剪掉 caption 带内的部分（R35 的单次渲染前提）。
+					const bool floating = (entry.facade && entry.facade->floatingLane)
+						|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
+					AddSceneComponent(entry.id, std::move(component),
+						floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard,
+						entry.focusable);
 				}
 			}
 

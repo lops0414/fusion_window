@@ -211,6 +211,10 @@ namespace ui {
 				}
 			});
 
+		// 5f-2c：是否放到 Floating lane（不参与卡片裁剪）。标题/菜单这类 caption 带
+		// 控件必须置 true，否则会被卡片的 y>=caption 裁剪掉。
+		bool floatingLane = false;
+
 		// Overlay 的绝对定位：显式写 bounds 后，Overlay 布局不再把它拉伸填满。
 		// 其余布局忽略这个值（仍按流式排版）。
 		[[nodiscard]] bool HasExplicitBounds() const {

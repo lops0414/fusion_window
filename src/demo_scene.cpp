@@ -100,6 +100,7 @@ namespace demo {
 			// （左上角 = 窗口顶端），不参与根容器的 26px 卡片内缩。
 			const float caption = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
 			menu.bounds = D2D1::RectF(208.0f, 0.0f, 508.0f, caption);
+			menu.floatingLane = true;
 			menu.preferredWidth = 300.0f;
 			menuHandles.menu = &menu;
 			if (callbacks.menuCommand) {

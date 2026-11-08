@@ -329,6 +329,7 @@ namespace ui {
 							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard),
 						entry.focusable);
 					if (entry.layer > 0 && layerHost_ && rawComponent) {
+						rawComponent->SetHostLayer(entry.layer);
 						const D2D1_RECT_F local = (entry.facade && entry.facade->HasExplicitBounds())
 							? entry.facade->ExplicitBounds()
 							: D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);

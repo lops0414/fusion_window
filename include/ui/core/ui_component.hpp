@@ -891,6 +891,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		void SetPopupLayer(bool value) { popupLayer_ = value; }
 		[[nodiscard]] bool IsPopupLayer() const { return popupLayer_; }
 
+		// R31：控件所属 Layer（0 = 窗口主层）。主层渲染必须跳过非 0 层控件，
+		// 否则 HUD 之类会被画两遍（主层一遍、层 context 一遍）。
+		void SetHostLayer(int layer) { hostLayer_ = layer; }
+		[[nodiscard]] int HostLayer() const { return hostLayer_; }
+
 		bool Visible() const {
 			// 两个来源取与：布局驱动的 visible_（比如单列模式下隐藏左卡）
 			// 和宿主驱动的 ownerHidden_（比如画廊把非当前页整页藏起来）。
@@ -1391,6 +1396,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<bool> enabled_;
 		Property<bool> hovered_;
 		bool popupLayer_ = false;
+		int hostLayer_ = 0;
 		Property<bool> pressed_;
 		Property<bool> focused_;
 		UIAnimationSystem* animator_ = nullptr;

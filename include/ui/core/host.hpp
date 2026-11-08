@@ -475,7 +475,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			size_t visibleCount = 0;
 			for (const auto& component : host.components_) {
-				if (component && component->Visible() && !component->IsPopupLayer()) {
+				if (component && component->Visible() && !component->IsPopupLayer() && component->HostLayer() == 0) {
 					++visibleCount;
 				}
 			}
@@ -637,7 +637,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			host.sortedComponents_.clear();
 			host.sortedComponents_.reserve(host.components_.size());
 			for (const auto& component : host.components_) {
-				if (component && component->Visible() && !component->IsPopupLayer()) {
+				if (component && component->Visible() && !component->IsPopupLayer() && component->HostLayer() == 0) {
 					host.sortedComponents_.push_back(component.get());
 				}
 			}

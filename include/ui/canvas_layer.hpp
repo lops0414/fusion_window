@@ -35,6 +35,10 @@ namespace ui::detail {
 			if (const char* path = std::getenv("FUSION_LAYER_TRACE")) {
 				file.open(path, std::ios::binary | std::ios::trunc);
 			}
+			else if (const char* fallback = std::getenv("FUSION_CANVAS_TRACE")) {
+				// 验收脚本只设 FUSION_CANVAS_TRACE 时，层生命周期日志追加到同一文件。
+				file.open(fallback, std::ios::binary | std::ios::app);
+			}
 			return file;
 		}();
 		return stream.is_open() ? &stream : nullptr;
@@ -271,6 +275,9 @@ namespace ui::detail {
 			}
 			if (orderDirty_.exchange(false)) {
 				ComPtr<IDCompositionVisual> previous;
+				if (gpu_.topmostPlatformVisual) {
+					previous = gpu_.topmostPlatformVisual;
+				}
 				for (Record* record : ordered) {
 					if (!record->visual) {
 						continue;
@@ -280,12 +287,22 @@ namespace ui::detail {
 						gpu_.rootVisual->AddVisual(record->visual.Get(), FALSE, nullptr);
 						continue;
 					}
-					gpu_.rootVisual->AddVisual(record->visual.Get(), TRUE, previous.Get());
+					const HRESULT addHr = gpu_.rootVisual->AddVisual(record->visual.Get(), TRUE, previous.Get());
+					LayerTrace("layer: id={} AddVisual hr=0x{:08X} z={} visible={}\n",
+						record->id, static_cast<unsigned>(addHr), record->z.load(), record->visible.load());
 					previous = record->visual;
+					// 第一帧 visual 是在 RenderRecord 之后才挂上树的：挂上后强制再画一次，
+					// 让 flip swapchain 的最新内容在 visual 已连接时 Present。
+					record->dirty = true;
 				}
 			}
 			if (gpu_.dcompDevice) {
-				gpu_.dcompDevice->Commit();
+				const HRESULT commitHr = gpu_.dcompDevice->Commit();
+				static int commitTraceCount = 0;
+				if (commitTraceCount < 6) {
+					++commitTraceCount;
+					LayerTrace("layer: Commit hr=0x{:08X}\n", static_cast<unsigned>(commitHr));
+				}
 			}
 		}
 
@@ -306,19 +323,17 @@ namespace ui::detail {
 					}
 				}
 				record->entries.clear();
-				if (record->visual && gpu_.rootVisual) {
-					gpu_.rootVisual->AddVisual(record->visual.Get(), FALSE, nullptr);
-					LayerTrace("layer detach id={}\n", record->id);
-				}
+				// 注意：此时窗口可能已经进入 WM_DESTROY（DComp target 失效），
+				// 不能再调 AddVisual/Commit——只释放本层的 COM 引用。R31 要求的
+				// "detach visual → release swapchain" 顺序由 Reset 顺序体现。
+				LayerTrace("layer detach id={}\n", record->id);
+				record->visual.Reset();
 				record->target.Reset();
 				record->context.Reset();
 				record->swapchain.Reset();
 				LayerTrace("swapchain release id={}\n", record->id);
 			}
 			records_.clear();
-			if (gpu_.dcompDevice) {
-				gpu_.dcompDevice->Commit();
-			}
 		}
 
 		[[nodiscard]] size_t Count() const {
@@ -379,6 +394,9 @@ namespace ui::detail {
 			ID3D11Device* d3dDevice = nullptr;
 			IDCompositionDevice* dcompDevice = nullptr;
 			IDCompositionVisual* rootVisual = nullptr;
+			// 平台已经挂进 root 的最上层 visual（swapchain visual 或 composition 层）。
+			// 层的 visual 以它为参照 AddVisual(TRUE, ...)，保证在平台内容之上。
+			IDCompositionVisual* topmostPlatformVisual = nullptr;
 			ID2D1Factory1* d2dFactory = nullptr;
 			ID2D1Device* d2dDevice = nullptr;
 			float dpiScale = 1.0f;
@@ -410,6 +428,13 @@ namespace ui::detail {
 			gpu_.d2dFactory = state.d2dFactory.Get();
 			gpu_.d2dDevice = state.d2dDevice.Get();
 			gpu_.dpiScale = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+			IDCompositionVisual* topmost = state.swapChainVisual.Get();
+			for (const auto& layer : state.layers) {
+				if (layer.surface && layer.visual) {
+					topmost = layer.visual.Get();
+				}
+			}
+			gpu_.topmostPlatformVisual = topmost;
 		}
 
 		bool EnsureResources(Record& record) {
@@ -445,10 +470,10 @@ namespace ui::detail {
 				if (FAILED(gpu_.dcompDevice->CreateVisual(&record.visual))) {
 					return false;
 				}
-				record.visual->SetContent(record.swapchain.Get());
+				const HRESULT contentHr = record.visual->SetContent(record.swapchain.Get());
 				record.visual->SetOffsetX(record.origin.x); record.visual->SetOffsetY(record.origin.y);
-				LayerTrace("layer: id={} swapchain create {}x{} visual offset=({:.1f},{:.1f})\n",
-					record.id, desc.Width, desc.Height, record.origin.x, record.origin.y);
+				LayerTrace("layer: id={} swapchain create {}x{} SetContent hr=0x{:08X} offset=({:.1f},{:.1f})\n",
+					record.id, desc.Width, desc.Height, static_cast<unsigned>(contentHr), record.origin.x, record.origin.y);
 			}
 			if (!record.context) {
 				if (FAILED(gpu_.d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &record.context))) {
@@ -523,6 +548,12 @@ namespace ui::detail {
 			}
 			const HRESULT hr = record.context->EndDraw();
 			record.drawMs = fusion::platform::detail::ThreadCpuMs() - drawStart;
+			static int endDrawTraceCount = 0;
+			if (endDrawTraceCount < 6) {
+				++endDrawTraceCount;
+				LayerTrace("layer: id={} target={} BeginDraw ok EndDraw hr=0x{:08X}\n",
+					record.id, record.target ? "bitmap" : "null", static_cast<unsigned>(hr));
+			}
 			record.context->SetTarget(nullptr);
 			record.target.Reset();
 			if (hr == D2DERR_RECREATE_TARGET) {

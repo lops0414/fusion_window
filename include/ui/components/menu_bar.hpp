@@ -340,6 +340,14 @@ namespace fusion::ui {
 					const int row = keyboardRow_ >= 0 ? keyboardRow_ : hoverRow_;
 					if (row >= 0 && row < static_cast<int>(rows_.size()) && rows_[static_cast<size_t>(row)].hasChildren) {
 						openChild_ = row;
+						keyboardFlyoutRow_ = -1;
+						const auto& children = rows_[static_cast<size_t>(row)].children;
+						for (size_t childIndex = 0; childIndex < children.size(); ++childIndex) {
+							if (!children[childIndex].separator && children[childIndex].enabled) {
+								keyboardFlyoutRow_ = static_cast<int>(childIndex);
+								break;
+							}
+						}
 						AnimateSlot(L"flyoutAlpha", 1.0f, 0.10);
 						MarkDirty();
 						return true;
@@ -347,8 +355,39 @@ namespace fusion::ui {
 				}
 				if ((key == VK_ESCAPE || key == VK_LEFT) && openChild_ >= 0) {
 					openChild_ = -1;   // R42：←/Esc 先逐级关 flyout
+					keyboardFlyoutRow_ = -1;
 					MarkDirty();
 					return true;
+				}
+				// R43⑤：键盘焦点在 flyout 子项内时，↑↓ 只在子项间移动、Enter 触发、← 回父行。
+				if (openChild_ >= 0 && keyboardFlyoutRow_ >= 0) {
+					const auto& children = rows_[static_cast<size_t>(openChild_)].children;
+					if (key == VK_DOWN || key == VK_UP) {
+						int index = keyboardFlyoutRow_;
+						for (size_t step = 0; step < children.size(); ++step) {
+							index += key == VK_DOWN ? 1 : -1;
+							if (index < 0) { index = static_cast<int>(children.size()) - 1; }
+							if (index >= static_cast<int>(children.size())) { index = 0; }
+							if (!children[static_cast<size_t>(index)].separator && children[static_cast<size_t>(index)].enabled) {
+								keyboardFlyoutRow_ = index;
+								MarkDirty();
+								return true;
+							}
+						}
+						return true;
+					}
+					if (key == VK_RETURN && keyboardFlyoutRow_ < static_cast<int>(children.size())) {
+						const auto& child = children[static_cast<size_t>(keyboardFlyoutRow_)];
+						if (child.enabled) {
+							const int command = child.command;
+							const std::wstring text = child.text;
+							Close();
+							if (command != 0 && onTriggered_) {
+								onTriggered_(command, text);
+							}
+						}
+						return true;
+					}
 				}
 				switch (key) {
 				case VK_ESCAPE:
@@ -657,7 +696,7 @@ namespace fusion::ui {
 					}
 					else {
 						const int childIndex = static_cast<int>(&child - parent.children.data());
-						if (childIndex == flyoutHover_) {
+						if (childIndex == flyoutHover_ || childIndex == keyboardFlyoutRow_) {
 							context->FillRoundedRectangle(
 								D2D1::RoundedRect(D2D1::RectF(fly.left + 4.0f, y + 2.0f, fly.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
 								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_, 0.10f));
@@ -701,6 +740,7 @@ namespace fusion::ui {
 				keyboardRow_ = -1;
 				BuildRows();
 				openChild_ = -1;
+				keyboardFlyoutRow_ = -1;
 				if (previous >= 0 && previous != index && onClosed_) {
 					onClosed_(previous);
 				}
@@ -717,6 +757,7 @@ namespace fusion::ui {
 				const int previous = open_;
 				open_ = -1;
 				openChild_ = -1;
+				keyboardFlyoutRow_ = -1;
 				active_ = false;
 				AnimateSlot(L"menuAlpha", 0.0f, 0.18);
 				hoverTop_ = -1;
@@ -831,6 +872,7 @@ namespace fusion::ui {
 			int openChild_ = -1;    // R38：当前展开的父行（rows_ 下标）
 			int flyoutHover_ = -1;
 			int pressedFlyoutRow_ = -1;
+			int keyboardFlyoutRow_ = -1;   // R43⑤：键盘焦点在 flyout 子项时 >=0
 			float popupWidth_ = 160.0f;
 
 			bool active_ = false;

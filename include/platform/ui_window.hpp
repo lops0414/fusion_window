@@ -1398,87 +1398,99 @@ namespace fusion::platform {
 		return state.resizeDone.HybridWait(expected, 1500, timeoutMs);
 	}
 
-	inline int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {
-		auto& state = detail::State();
-		state.config = config;
-		state.hooks = std::move(hooks);
-		if (state.config.layers.empty()) {
-			UiWindowLayer host{};
-			host.surface = UiWindowLayer::Surface::SwapChain;
-			host.role = UiWindowLayer::Role::Host;
-			state.config.layers.push_back(host);
+	namespace detail {
+
+		// 建窗 + 跑 onCreated + 起渲染线程：只做到「窗口就绪」，不跑消息循环。
+		// 窗口在哪个线程创建，消息循环就必须在哪个线程跑（Win32 的线程亲和）；
+		// ui::App 在调用线程上 Begin，Run() 时再在**同一条线程**上跑 RunUiWindowLoop。
+		// 成功返回窗口句柄；类注册或 CreateWindowEx 失败返回 nullptr。
+		inline HWND BeginUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {
+			auto& state = State();
+			state.config = config;
+			state.hooks = std::move(hooks);
+			if (state.config.layers.empty()) {
+				UiWindowLayer host{};
+				host.surface = UiWindowLayer::Surface::SwapChain;
+				host.role = UiWindowLayer::Role::Host;
+				state.config.layers.push_back(host);
+			}
+
+			const HINSTANCE instance = GetModuleHandleW(nullptr);
+			WNDCLASSEXW wc{};
+			wc.cbSize = sizeof(wc);
+			// 不能带 CS_HREDRAW/CS_VREDRAW（基线窗口类就是 0）：这两个标志让系统在
+			// 每次改宽高时把整个客户区标脏，平台又在 WM_PAINT 里只 ValidateRect 不重绘，
+			// 顶部 caption 带（demo 首帧刷的黑底，DWM 靠它合成透明三键）被作废。
+			// 结果就是拖顶边/改尺寸后 caption 三键整块消失，且 DWM 属性仍报正常。
+			// 平台的内容重绘由 WM_SIZE → Resize 命令 → Present 驱动，不需要类级重绘。
+			wc.style = 0;
+			wc.lpfnWndProc = detail::UiWindowProc;
+			wc.hInstance = instance;
+			wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+			wc.hbrBackground = nullptr;
+			wc.lpszClassName = state.config.className;
+			if (!RegisterClassExW(&wc)) {
+				return nullptr;
+			}
+
+			// 必须与 demo 一致：Per-Monitor V2。少了这一句，进程在 200% 屏上被 DWM
+			// 当位图整体拉伸，整个界面都会糊（文字边缘发虚，一眼就能看出来）。
+			SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+			state.dpiScale = static_cast<float>(GetDpiForSystem()) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
+
+			DWORD style = WS_OVERLAPPEDWINDOW;
+			if (state.config.customCaption) {
+				style = WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+			}
+			// 有子窗口（demo 的面板）时必须裁剪子窗口区域，否则父窗口一擦背景
+			// 就会盖在子窗口上。对没有子窗口的窗口无副作用。
+			if (state.config.clipChildren) {
+				style |= WS_CLIPCHILDREN;
+			}
+			if (!state.config.resizable) {
+				style &= ~WS_THICKFRAME;
+			}
+			const int width = static_cast<int>(static_cast<float>(state.config.logicalWidth) * state.dpiScale);
+			const int height = static_cast<int>(static_cast<float>(state.config.logicalHeight) * state.dpiScale);
+			RECT rect{ 0, 0, width, height };
+			AdjustWindowRectExForDpi(&rect, style, FALSE, 0, GetDpiForSystem());
+			// 默认去掉重定向位图：纯自绘窗口不需要它。需要原生子控件的窗口（demo）
+			// 在 config 里关掉——否则老式控件没有可画的表面，直接不可见。
+			const DWORD exStyle = state.config.noRedirectionBitmap ? WS_EX_NOREDIRECTIONBITMAP : 0;
+			detail::Trace("create window: exStyle=0x{:08X} noRedirectionBitmap={}\n",
+				static_cast<unsigned>(exStyle), state.config.noRedirectionBitmap);
+			const HWND hwnd = CreateWindowExW(exStyle, state.config.className, state.config.title, style,
+				CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
+				nullptr, nullptr, instance, nullptr);
+			if (!hwnd) {
+				return nullptr;
+			}
+			state.hwnd = hwnd;
+			state.dpiScale = detail::QueryDpiScale(hwnd);
+
+			if (state.config.startMaximized) {
+				ShowWindow(hwnd, SW_MAXIMIZE);
+			}
+			else {
+				ShowWindow(hwnd, SW_SHOW);
+			}
+			UpdateWindow(hwnd);
+
+			// 先让应用把子窗口建出来（demo 的 DComp 目标就是画布子窗口），
+			// 再起渲染线程：否则渲染线程会拿着还没创建的 HWND 去建交换链。
+			if (state.hooks.onCreated) {
+				state.hooks.onCreated(hwnd);
+			}
+
+			// 渲染线程要在窗口可见且子窗口就绪之后再起：swapchain 绑定的客户区尺寸才稳定。
+			state.renderThread = std::thread(RenderThreadMain);
+			return hwnd;
 		}
 
-		const HINSTANCE instance = GetModuleHandleW(nullptr);
-		WNDCLASSEXW wc{};
-		wc.cbSize = sizeof(wc);
-		// 不能带 CS_HREDRAW/CS_VREDRAW（基线窗口类就是 0）：这两个标志让系统在
-		// 每次改宽高时把整个客户区标脏，平台又在 WM_PAINT 里只 ValidateRect 不重绘，
-		// 顶部 caption 带（demo 首帧刷的黑底，DWM 靠它合成透明三键）被作废。
-		// 结果就是拖顶边/改尺寸后 caption 三键整块消失，且 DWM 属性仍报正常。
-		// 平台的内容重绘由 WM_SIZE → Resize 命令 → Present 驱动，不需要类级重绘。
-		wc.style = 0;
-		wc.lpfnWndProc = detail::UiWindowProc;
-		wc.hInstance = instance;
-		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-		wc.hbrBackground = nullptr;
-		wc.lpszClassName = state.config.className;
-		if (!RegisterClassExW(&wc)) {
-			return -1;
-		}
-
-		// 必须与 demo 一致：Per-Monitor V2。少了这一句，进程在 200% 屏上被 DWM
-		// 当位图整体拉伸，整个界面都会糊（文字边缘发虚，一眼就能看出来）。
-		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-		state.dpiScale = static_cast<float>(GetDpiForSystem()) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
-
-		DWORD style = WS_OVERLAPPEDWINDOW;
-		if (state.config.customCaption) {
-			style = WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
-		}
-		// 有子窗口（demo 的面板）时必须裁剪子窗口区域，否则父窗口一擦背景
-		// 就会盖在子窗口上。对没有子窗口的窗口无副作用。
-		if (state.config.clipChildren) {
-			style |= WS_CLIPCHILDREN;
-		}
-		if (!state.config.resizable) {
-			style &= ~WS_THICKFRAME;
-		}
-		const int width = static_cast<int>(static_cast<float>(state.config.logicalWidth) * state.dpiScale);
-		const int height = static_cast<int>(static_cast<float>(state.config.logicalHeight) * state.dpiScale);
-		RECT rect{ 0, 0, width, height };
-		AdjustWindowRectExForDpi(&rect, style, FALSE, 0, GetDpiForSystem());
-		// 默认去掉重定向位图：纯自绘窗口不需要它。需要原生子控件的窗口（demo）
-		// 在 config 里关掉——否则老式控件没有可画的表面，直接不可见。
-		const DWORD exStyle = state.config.noRedirectionBitmap ? WS_EX_NOREDIRECTIONBITMAP : 0;
-		detail::Trace("create window: exStyle=0x{:08X} noRedirectionBitmap={}\n",
-			static_cast<unsigned>(exStyle), state.config.noRedirectionBitmap);
-		const HWND hwnd = CreateWindowExW(exStyle, state.config.className, state.config.title, style,
-			CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
-			nullptr, nullptr, instance, nullptr);
-		if (!hwnd) {
-			return -1;
-		}
-		state.hwnd = hwnd;
-		state.dpiScale = detail::QueryDpiScale(hwnd);
-
-		if (state.config.startMaximized) {
-			ShowWindow(hwnd, SW_MAXIMIZE);
-		}
-		else {
-			ShowWindow(hwnd, SW_SHOW);
-		}
-		UpdateWindow(hwnd);
-
-		// 先让应用把子窗口建出来（demo 的 DComp 目标就是画布子窗口），
-		// 再起渲染线程：否则渲染线程会拿着还没创建的 HWND 去建交换链。
-		if (state.hooks.onCreated) {
-			state.hooks.onCreated(hwnd);
-		}
-
-		// 渲染线程要在窗口可见且子窗口就绪之后再起：swapchain 绑定的客户区尺寸才稳定。
-		state.renderThread = std::thread(detail::RenderThreadMain);
-
+		// 在当前线程（必须是 BeginUiWindow 的调用线程）上跑消息循环，
+		// join 渲染线程后返回退出码。只能在 BeginUiWindow 成功之后调用。
+		inline int RunUiWindowLoop() {
+		auto& state = State();
 		MSG msg{};
 		while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
 			TranslateMessage(&msg);
@@ -1491,6 +1503,17 @@ namespace fusion::platform {
 			state.renderThread.join();
 		}
 		return static_cast<int>(msg.wParam);
+		}
+
+	} // namespace detail
+
+	// 兼容入口：建窗后在**当前线程**上把消息循环跑完。新代码（ui::App）用
+	// detail::BeginUiWindow + detail::RunUiWindowLoop 把两段放到同一条线程的不同时刻。
+	inline int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks) {
+		if (!detail::BeginUiWindow(config, std::move(hooks))) {
+			return -1;
+		}
+		return detail::RunUiWindowLoop();
 	}
 
 } // namespace fusion::platform

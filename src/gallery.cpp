@@ -24,6 +24,7 @@
 
 #include "gallery/gallery_scene.hpp"
 #include "platform/ui_window.hpp"
+#include "ui/app.hpp"
 #include "utils/console.hpp"
 #include "utils/aver.hpp"
 
@@ -1167,7 +1168,7 @@ int main() {
 		SendMessageW(hwnd, WM_KEYDOWN, VK_TAB, keyLParam);
 		SendMessageW(hwnd, WM_KEYUP, VK_TAB, keyLParam | 0xC0000000);
 		const bool tabHit = waitFor([&] { return gallery->FocusedComponent() != focusBeforeKey; }, 300);
-		
+
 		bool caretChecked = false;
 		bool caretHit = true;
 		if (auto* textInput = dynamic_cast<fusion::ui::detail::TextInput*>(gallery->FocusedComponent())) {
@@ -1388,7 +1389,10 @@ int main() {
 		return true;
 	};
 
-	const int code = fusion::platform::RunUiWindow(config, std::move(hooks));
+	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；
+	// 配置与 hooks 原样下传，hooks 里的宿主构建、自检定时器与切页消息不变。
+	ui::App app(config, std::move(hooks));
+	const int code = app.Run();
 	log("gallery: loop exit code={}\n", code);
 	log("gallery: main returning\n");
 	return code;

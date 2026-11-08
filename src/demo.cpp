@@ -31,14 +31,17 @@
 // 层：窗口创建/设备/交换链/DComp/Present/渲染线程循环/DPI/消息泵全部改用
 // platform/ui_window.hpp 的 RunUiWindow + RenderThreadMain；demo 只留业务。
 #include "platform/ui_window.hpp"
+// v2 第 3 步：入口经 ui::App 门面建窗；配置与 hooks 仍由本文件给，
+// App 只接管窗口创建/消息循环/生命周期。
+#include "ui/app.hpp"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <imm.h>
 #include <textstor.h>
-#include <uxtheme.h> 
+#include <uxtheme.h>
 #include <vssym32.h>
-#include <avrt.h> 
+#include <avrt.h>
 #include <iostream>
 #include <thread>
 #include <atomic>
@@ -55,7 +58,7 @@
 #include <dwrite.h>
 #include <dcomp.h>
 #include <wrl.h>
-#include <uianimation.h> 
+#include <uianimation.h>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "user32.lib")
@@ -1040,7 +1043,7 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 }
 
 // =========================================================
-// UI 线程：原生 Win32 右键菜单生成器 
+// UI 线程：原生 Win32 右键菜单生成器
 // =========================================================
 LRESULT CALLBACK MenuMsgFilterHook(int code, WPARAM wParam, LPARAM lParam) {
 	if (code == MSGF_MENU) {
@@ -1348,7 +1351,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	case WM_NCCALCSIZE: {
 		if (wParam == TRUE) {
 			NCCALCSIZE_PARAMS* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-			//if (IsZoomed(hwnd)) 
+			//if (IsZoomed(hwnd))
 			{
 				UINT dpi = GetDpiForWindow(hwnd);
 				int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -1506,13 +1509,13 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		ScreenToClient(hwnd, &currMousePt);  // 转为窗口客户区坐标
 		g_bMouseInCanvas.store(false, std::memory_order_relaxed);
 		if (!IsInMenuBarBand(currMousePt) && g_MenuVisibleState && !g_IsMenuPopupActive.load()) {
-			g_MenuVisibleState = false; 
+			g_MenuVisibleState = false;
 			g_PressedMenuIndexForRender.store(-1, std::memory_order_release);
 			PlayAnimation(g_VarMenuAlpha, 0.0, 0.2);
 		}
-		if (g_HoveredMenuIndex != -1) { 
-			PlayAnimation(g_VarHoverAlpha[g_HoveredMenuIndex], 0.0, 0.15); 
-			g_HoveredMenuIndex = -1; 
+		if (g_HoveredMenuIndex != -1) {
+			PlayAnimation(g_VarHoverAlpha[g_HoveredMenuIndex], 0.0, 0.15);
+			g_HoveredMenuIndex = -1;
 		}
 		RequestRedraw(); result = 0; return true;
 	}
@@ -2132,7 +2135,10 @@ int main() {
 	};
 	config.layers.push_back(hostLayer);
 
-	const int code = uiwin::RunUiWindow(config, BuildHooks());
+	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；config 与
+	// BuildHooks() 原样下传（三层绘制、原生面板、TSF 托管开关都不变）。
+	ui::App app(config, BuildHooks());
+	const int code = app.Run();
 	if (g_hFont) DeleteObject(g_hFont);
 	return code;
 }

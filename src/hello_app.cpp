@@ -10,6 +10,8 @@
 // v2 第 1 步的验收示例：docs/API_DESIGN.md §1 的骨架。
 // 这里额外加了一个「退出」按钮，用来验证 App::Quit() 的关闭路径；
 // 后台线程只写 5 次属性（任意线程写、下一帧生效），保证关窗时不会拖长退出时间。
+// v2 第 3 步：对外状态一律是属性（R29）——app.title / name.text 直接赋值与读取，
+// 并在 std::format 里直接格式化 Property<std::wstring>（formatter 特化的编译验证）。
 int main() {
 	ui::App app({ .title = L"Hello", .size = { 520, 360 } });
 
@@ -20,7 +22,7 @@ int main() {
 	auto& ok = form.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = form.Add<ui::Button>({ .text = L"退出" });
 
-	ok.OnClick([&] { app.SetTitle(std::format(L"你好，{}", name.Text())); });
+	ok.OnClick([&] { app.title = std::format(L"你好，{}", name.text); });
 	quit.OnClick([&] { app.Quit(); });
 
 	std::atomic<bool> stop{ false };

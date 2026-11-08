@@ -5,19 +5,31 @@
 // 这一版是「影子层」：不重写渲染，内部仍然是 fusion::platform::detail::RunUiWindow +
 // 现有的 fusion::ui::UiHost / Component / Layout 体系；对外只暴露 App/Container/Widgets/Events。
 //
+// 两种构造方式：
+//   1) App(AppOptions)：内置影子场景。App 自己建 DirectWrite 工厂、在 Run() 时
+//      组装 detail::ShadowHost，Root()/Add<T>() 可用（hello_app 走这条路）；
+//   2) App(const platform::UiWindowConfig&, platform::UiWindowHooks)：外部接管宿主。
+//      配置与 hooks 原样交给 platform 层，host 构建仍走用户给的 hooks.buildHost；
+//      App 只负责「建窗 + 消息循环 + 生命周期」，并把自己的 hwnd 记录链在用户
+//      onCreated 之后执行（用户 hook 先跑，行为与直接调用 RunUiWindow 时一致）。
+//      这种模式没有内置场景，Root() 会 aver::verify 断言（gallery/demo 走这条路）。
+//
 // 生命周期：
-//   · 构造：建 DirectWrite 工厂 → 起 UI 线程跑 RunUiWindow → 等到窗口真正创建
-//     后返回（所以构造完成时 HWND、消息循环、渲染线程都已经就绪）；
-//   · 构建场景：构造返回后、Run() 之前调用 Root()/Add<T>()。Add 只把 facade 与
-//     底层 detail::Xxx 建出来，真正的 fusion::ui::UiHost 在 Run() 时由渲染线程组装；
-//   · Run()：提交场景并阻塞，直到窗口关闭 / Quit()；返回后可以安全析构；
+//   · 构造：在**调用线程**上建窗（platform::detail::BeginUiWindow）并等到窗口
+//     真正创建（onCreated 跑完）后返回；此时 HWND 与渲染线程都已就绪；
+//   · 构建场景：构造返回后、Run() 之前调用 Root()/Add<T>()（仅内置场景模式）。
+//     Add 只把 facade 与底层 detail::Xxx 建出来，真正的 fusion::ui::UiHost
+//     在 Run() 时由渲染线程组装；
+//   · Run()：在**构造线程**上跑消息循环（platform::detail::RunUiWindowLoop），
+//     阻塞到窗口关闭 / Quit()；返回后可以安全析构；
 //   · Quit()：任意线程可调用，向窗口投 WM_CLOSE（走平台的正常关闭序列）。
 //
 // 线程契约（R27）：
 //   | 操作                    | 允许线程 | 同步机制            | 最坏阻塞 |
-//   | SetTitle / Quit         | 任意     | SetWindowTextW / 投递 | 一次窗口消息 |
+//   | title 属性 / Quit       | 任意     | SetWindowTextW / 投递 | 一次窗口消息 |
 //   | 属性写（widget.text…）  | 任意     | 第 1 步直写底层 Property | 一次赋值 |
-//   | Root()/Add<T>()         | 调用线程（Run 之前） | 第 4 步改为帧边界投递 | 本步同步建对象 |
+//   | Root()/Add<T>()         | 构造线程（Run 之前） | 第 4 步改为帧边界投递 | 本步同步建对象 |
+//   | Run() / 析构            | 构造线程 | 同一线程泵消息（Win32 线程亲和） | 到窗口关闭 |
 //   | 订阅/退订               | 任意     | 原子取消标志        | 一次原子操作 |
 //   | 回调                    | 触发线程 | 不持 GUI 锁         | 0 |
 //
@@ -28,6 +40,7 @@
 
 #include "ui/events.hpp"
 #include "ui/layout.hpp"
+#include "ui/property.hpp"
 #include "ui/theme.hpp"
 #include "ui/widgets.hpp"
 
@@ -39,9 +52,9 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <mutex>
-#include <semaphore>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -52,6 +65,9 @@
 
 namespace ui {
 
+	// 内置影子场景的参数（App(AppOptions) 构造）。要用自己的 UiWindowConfig /
+	// UiWindowHooks（原生子控件、自绘层、TSF 托管开关……）时用下面的
+	// App(config, hooks) 构造：这时 AppOptions 不参与，配置与 hooks 原样下传。
 	struct AppOptions {
 		std::wstring title = L"Fusion App";
 		struct {
@@ -217,6 +233,14 @@ namespace ui {
 	class App {
 	public:
 		explicit App(AppOptions options = {});
+
+		// 外部接管宿主：配置与 hooks 原样交给 platform 层，App 只做建窗/消息循环/
+		// 生命周期。hooks.buildHost 是唯一的宿主来源（App 不装默认 SceneHost）；
+		// hooks 里其余的 onCreated/onMessage/windowProc/onFrame/onAfterPresent/
+		// onShutdown/wantsFrame/hostViewport/... 全部按原语义透传。
+		// 本构造不读 AppOptions，也不创建 DirectWrite 工厂（宿主自己要负责排版）；
+		// Root()/Add<T>() 在此模式下没有内置场景，Root() 会断言。
+		explicit App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks = {});
 		~App();
 
 		App(const App&) = delete;
@@ -224,17 +248,18 @@ namespace ui {
 		App(App&&) = delete;
 		App& operator=(App&&) = delete;
 
-		// 根容器。Column 参数只在第一次 Add 之前生效。
+		// 根容器（仅 AppOptions 构造可用）。Column 参数只在第一次 Add 之前生效。
+		// 外部 hooks 模式下没有内置场景：调用即 aver::verify 失败并终止。
 		Container& Root(Column options = {});
 
-		// 主题：建议在 Root()/Add() 之前调用；运行期替换只影响之后创建的控件与根背景。
-		void SetTheme(Theme theme);
-		[[nodiscard]] const Theme& GetTheme() const {
-			return theme_;
-		}
-
-		// 任意线程：改窗口标题。窗口未就绪时忽略（构造返回后一定已就绪）。
-		void SetTitle(std::wstring_view title);
+		// 窗口标题 / 主题：对外是属性（R29），不是 Set 前缀的括号存取器。写法：
+		//   app.title = std::format(L"你好，{}", name.text);
+		//   ui::Theme t = app.theme;  app.theme = t;
+		// 线程契约：任意线程可读写；写标题 = 一次 SetWindowTextW，写主题 = 一次值拷贝。
+		Property<std::wstring> title;
+		// 主题：建议在 Root()/Add() 之前写；运行期替换只影响之后创建的控件与根背景。
+		// 外部 hooks 模式下外部宿主自己管主题，这里只更新属性值本身。
+		Property<Theme> theme;
 
 		// 任意线程：正常关闭（投 WM_CLOSE，走平台的 DestroyWindow → join 渲染线程）。
 		void Quit();
@@ -248,13 +273,18 @@ namespace ui {
 
 		friend class Container;
 
-		void RunUiThread();
+		void ApplyTitle(const std::wstring& value);
 		void OnWindowCreated(HWND hwnd);
 		void AbortPendingScene();
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
 		AppOptions options_{};
+		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
+		bool ownsScene_ = true;
+		// 窗口标题的当前值（title 属性的存储）；UiWindowConfig 里只放它的 c_str()。
+		std::wstring titleText_;
+		std::wstring ownedClassName_;
 		Theme theme_{};
 		detail::WidgetContext widgetContext_{};
 		std::unique_ptr<Container> root_;
@@ -267,9 +297,8 @@ namespace ui {
 		std::atomic<bool> quitRequested_{ false };
 		std::atomic<bool> ran_{ false };
 		std::atomic<HWND> hwnd_{ nullptr };
-		std::atomic<bool> windowSignaled_{ false };
-		std::binary_semaphore windowReady_{ 0 };
-		std::thread uiThread_;
+		// 建窗线程：Run()/析构必须回到这条线程上跑消息循环（Win32 线程亲和）。
+		std::thread::id ownerThread_{};
 
 		fusion::platform::UiWindowConfig config_{};
 		fusion::platform::UiWindowHooks hooks_{};
@@ -286,7 +315,16 @@ namespace ui {
 	// ------------------------------------------------------------------
 
 	inline App::App(AppOptions options)
-		: options_(std::move(options)) {
+		: title([this] { return titleText_; },
+			[this](const std::wstring& value) { ApplyTitle(value); }),
+		  theme([this] { return theme_; },
+			[this](const Theme& value) {
+				// 与旧的 SetTheme 语义一致：只影响之后创建的控件与根背景，
+				// 已创建控件在构造时已经取走颜色/字号（主题是不追溯的值类型）。
+				theme_ = value;
+				widgetContext_.theme = value;
+			}),
+		  options_(std::move(options)) {
 		aver::verify(!options_.title.empty(), "App 标题不能为空：窗口标题是用户唯一能看到的身份");
 		aver::verify(options_.size.w >= 1.0f && options_.size.h >= 1.0f,
 			"App 初始尺寸必须为正：逻辑宽高会直接乘 DPI 缩放去建窗口");
@@ -305,7 +343,8 @@ namespace ui {
 
 		root_ = std::make_unique<Container>(this);
 
-		config_.title = options_.title.c_str();
+		titleText_ = options_.title;
+		config_.title = titleText_.c_str();
 		config_.logicalWidth = (std::max)(1, static_cast<int>(std::lround(options_.size.w)));
 		config_.logicalHeight = (std::max)(1, static_cast<int>(std::lround(options_.size.h)));
 		config_.resizable = options_.resizable;
@@ -320,24 +359,74 @@ namespace ui {
 		// Column 的 bounds 才是真正的"窗口内容区"。
 		hooks_.hostViewport = [this]() { return RootViewport(); };
 
-		uiThread_ = std::thread([this]() { RunUiThread(); });
-		windowReady_.acquire();
-		aver::verify(hwnd_.load(std::memory_order_acquire) != nullptr,
-			"App 构造失败：窗口没有创建出来（CreateWindowEx 失败或 RunUiWindow 提前退出）");
+		ownerThread_ = std::this_thread::get_id();
+		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
+		aver::verify(created != nullptr,
+			"App 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
+	}
+
+	// 外部接管宿主：只建窗 + 跑消息循环，宿主完全由 hooks.buildHost 提供。
+	// 与直接调 RunUiWindow(config, hooks) 的区别：建窗在构造时完成、消息循环推迟到
+	// Run()（仍在构造线程），App 顺带记录 hwnd 供 Quit/title 属性/析构使用。
+	inline App::App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks)
+		: title([this] { return titleText_; },
+			[this](const std::wstring& value) { ApplyTitle(value); }),
+		  theme([this] { return theme_; },
+			[this](const Theme& value) {
+				theme_ = value;
+				widgetContext_.theme = value;
+			}),
+		  ownsScene_(false) {
+		aver::verify(config.title != nullptr && config.title[0] != L'\0',
+			"App(config, hooks) 失败：窗口标题为空，任务栏与 Alt-Tab 都无法识别这个窗口");
+		aver::verify(config.logicalWidth >= 1 && config.logicalHeight >= 1,
+			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
+
+		config_ = config;
+		// title/className 是裸指针：复制进 App 自己的成员再指回去，调用方传临时
+		// std::wstring 时窗口过程也不会读到悬垂内存。
+		titleText_ = config.title;
+		config_.title = titleText_.c_str();
+		ownedClassName_ = (config.className != nullptr && config.className[0] != L'\0')
+			? config.className
+			: L"FusionUiWindowClass";
+		config_.className = ownedClassName_.c_str();
+
+		hooks_ = std::move(hooks);
+		std::function<void(HWND)> userOnCreated = std::move(hooks_.onCreated);
+		hooks_.onCreated = [this, userOnCreated = std::move(userOnCreated)](HWND hwnd) {
+			// 用户的 onCreated 保持原样先跑（建子窗口、挂 TSF、要焦点都在里面）。
+			if (userOnCreated) {
+				userOnCreated(hwnd);
+			}
+			OnWindowCreated(hwnd);
+		};
+
+		ownerThread_ = std::this_thread::get_id();
+		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
+		aver::verify(created != nullptr,
+			"App(config, hooks) 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
 	}
 
 	inline App::~App() {
-		// Run() 正常返回后 uiThread_ 已经 join；没调用 Run() 就析构时在这里收口。
-		if (uiThread_.joinable()) {
-			AbortPendingScene();
-			if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
-				PostMessageW(hwnd, WM_CLOSE, 0, 0);
-			}
-			uiThread_.join();
+		// Run() 已经把消息循环跑完并 join 过渲染线程：这里没有收尾动作。
+		if (ran_.load(std::memory_order_acquire)) {
+			return;
+		}
+		// 没调用 Run() 就析构：窗口还开着、没人泵消息。先放行等场景的渲染线程，
+		// 再投 WM_CLOSE，并在**构造线程**上把销毁消息泵完（Win32 线程亲和）。
+		aver::verify(ownerThread_ == std::this_thread::get_id(),
+			"App 析构必须在构造线程上：窗口与消息循环属于建窗线程，换线程析构会让渲染线程等不到 join");
+		AbortPendingScene();
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			PostMessageW(hwnd, WM_CLOSE, 0, 0);
+			fusion::platform::detail::RunUiWindowLoop();
 		}
 	}
 
 	inline Container& App::Root(Column options) {
+		aver::verify(ownsScene_,
+			"App::Root 不可用：窗口由外部 hooks 接管（App(config, hooks)），没有内置场景；场景请由 hooks.buildHost 自己创建");
 		// 单线程约束：结构/布局参数在 Run() 之前设置（第 4 步再谈帧边界投递）。
 		if (scene_.empty()) {
 			column_ = options;
@@ -346,15 +435,10 @@ namespace ui {
 		return *root_;
 	}
 
-	inline void App::SetTheme(Theme theme) {
-		theme_ = theme;
-		widgetContext_.theme = theme;
-	}
-
-	inline void App::SetTitle(std::wstring_view title) {
-		std::wstring copy(title);
+	inline void App::ApplyTitle(const std::wstring& value) {
+		titleText_ = value;
 		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
-			SetWindowTextW(hwnd, copy.c_str());
+			SetWindowTextW(hwnd, titleText_.c_str());
 		}
 	}
 
@@ -371,36 +455,22 @@ namespace ui {
 	inline int App::Run() {
 		bool alreadyRan = ran_.exchange(true, std::memory_order_acq_rel);
 		aver::verify(!alreadyRan, "App::Run 只能调用一次：第二次调用没有可运行的消息循环");
+		aver::verify(ownerThread_ == std::this_thread::get_id(),
+			"App::Run 必须在构造线程上调用：Win32 窗口的消息循环只能跑在建窗线程上");
 		sceneCommitted_.store(true, std::memory_order_release);
 		{
 			std::lock_guard<std::mutex> lock(sceneMutex_);
 			sceneReady_ = true;
 		}
 		sceneCv_.notify_all();
-		if (uiThread_.joinable()) {
-			uiThread_.join();
-		}
+		exitCode_ = fusion::platform::detail::RunUiWindowLoop();
 		return exitCode_;
-	}
-
-	inline void App::RunUiThread() {
-		exitCode_ = fusion::platform::RunUiWindow(config_, hooks_);
-		bool expected = false;
-		if (windowSignaled_.compare_exchange_strong(expected, true)) {
-			// RunUiWindow 没走到 onCreated 就退出了（创建失败）：放行构造函数，
-			// 由那里的 aver::verify 报出真正原因。
-			windowReady_.release();
-		}
 	}
 
 	inline void App::OnWindowCreated(HWND hwnd) {
 		hwnd_.store(hwnd, std::memory_order_release);
 		if (quitRequested_.load(std::memory_order_acquire)) {
 			PostMessageW(hwnd, WM_CLOSE, 0, 0);
-		}
-		bool expected = false;
-		if (windowSignaled_.compare_exchange_strong(expected, true)) {
-			windowReady_.release();
 		}
 	}
 

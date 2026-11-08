@@ -1,9 +1,13 @@
-﻿#pragma once
+#pragma once
 
 // 六个控件门面：TextBlock / Button / TextInput / ListBox / Checkbox / Switch。
 //
 // 这一层只做**组合**：每个 facade 内部持有一个现有 detail::Xxx，转交构造参数、
 // 暴露最少属性与订阅入口。不改 ui/components/* 的内部实现。
+//
+// 对外状态一律是 ui::Property 成员（AGENTS.md R29）：
+//   widget.text = L"x" / std::wstring s = widget.text / widget.text == L"x" /
+//   std::format(L"{}", widget.text)；**没有** Text/SetText/Checked/SetChecked 这类存取器。
 //
 // 线程契约（R27，第 1 步）：
 //   · 属性写（text / checked）
@@ -14,7 +18,7 @@
 //     第 4 步用 WidgetCell + 帧首 commit 修掉；接口不变。
 //   · 事件订阅/回调：触发线程执行（Click 在输入线程、TextChanged 在 TSF 线程），
 //     回调前不持任何 GUI 锁（TextInput 内部的 NotifyChanged 目前仍在 textMutex_ 内
-//     回调，属 R27 点名缺陷，本步不改控件内部，订阅方不要在回调里读 Text()）。
+//     回调，属 R27 点名缺陷，本步不改控件内部，订阅方不要在回调里读 text 属性）。
 //   · Add<T> 是结构变更：只能在 App::Run() 之前调用。
 //
 // 高度表（Column 布局用）：
@@ -28,6 +32,7 @@
 #include "ui/components/text_block.hpp"
 #include "ui/components/text_input.hpp"
 #include "ui/events.hpp"
+#include "ui/property.hpp"
 #include "ui/theme.hpp"
 
 #include <dwrite.h>
@@ -80,46 +85,6 @@ namespace ui {
 
 	} // namespace detail
 
-	// 一个带 getter/setter 的文本值。`widget.text = L"..."` 这种"直接成员"写法
-	// 可用，但真正落地到控件属性，且控件释放后（host 已销毁）安全地变成空操作。
-	class TextValue {
-	public:
-		using Getter = std::function<std::wstring()>;
-		using Setter = std::function<void(std::wstring_view)>;
-
-		TextValue() = default;
-		TextValue(Getter getter, Setter setter)
-			: getter_(std::move(getter)), setter_(std::move(setter)) {
-		}
-
-		TextValue& operator=(std::wstring_view value) {
-			if (setter_) {
-				setter_(value);
-			}
-			return *this;
-		}
-
-		TextValue& operator=(const std::wstring& value) {
-			return operator=(std::wstring_view(value));
-		}
-
-		TextValue& operator=(const wchar_t* value) {
-			return operator=(std::wstring_view(value ? value : L""));
-		}
-
-		[[nodiscard]] std::wstring Get() const {
-			return getter_ ? getter_() : std::wstring{};
-		}
-
-		operator std::wstring() const {
-			return Get();
-		}
-
-	private:
-		Getter getter_;
-		Setter setter_;
-	};
-
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
 	class WidgetFacade {
 	public:
@@ -171,19 +136,15 @@ namespace ui {
 					  DWRITE_WORD_WRAPPING_WRAP),
 				  context.theme.textColor)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](std::wstring_view value) {
+				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  if (auto* widget = Raw()) {
-						  widget->text = std::wstring(value);
+						  widget->text = value;
 					  }
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
 				  }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::TextBlock* Raw() const {
-			return static_cast<fusion::ui::detail::TextBlock*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -194,13 +155,13 @@ namespace ui {
 			return 26.0f;
 		}
 
-		[[nodiscard]] std::wstring Text() const {
-			return text.Get();
-		}
-
-		TextValue text;
+		Property<std::wstring> text;
 
 	private:
+		fusion::ui::detail::TextBlock* Raw() const {
+			return static_cast<fusion::ui::detail::TextBlock*>(component_);
+		}
+
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
 	};
@@ -232,19 +193,15 @@ namespace ui {
 				  [this]() { onClick_.Emit(); },
 				  options_.primary)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](std::wstring_view value) {
+				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  if (auto* widget = Raw()) {
-						  widget->text = std::wstring(value);
+						  widget->text = value;
 					  }
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
 				  }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::Button* Raw() const {
-			return static_cast<fusion::ui::detail::Button*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -259,13 +216,13 @@ namespace ui {
 			return onClick_.Connect(std::move(callback));
 		}
 
-		[[nodiscard]] std::wstring Text() const {
-			return text.Get();
-		}
-
-		TextValue text;
+		Property<std::wstring> text;
 
 	private:
+		fusion::ui::detail::Button* Raw() const {
+			return static_cast<fusion::ui::detail::Button*>(component_);
+		}
+
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::Button> widget_;
 		Signal<> onClick_;
@@ -310,7 +267,7 @@ namespace ui {
 					   auto read = widget->LockRead();
 					   return std::wstring(read.Text());
 				   },
-				   [this, requestRedraw = context.requestRedraw](std::wstring_view value) {
+				   [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					   auto* widget = Raw();
 					   if (!widget) {
 						   return;
@@ -320,12 +277,9 @@ namespace ui {
 					   if (requestRedraw) {
 						   requestRedraw();
 					   }
-				   }) {
+				   }),
+			  multiline([this] { return options_.multiline; }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::TextInput* Raw() const {
-			return static_cast<fusion::ui::detail::TextInput*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -336,22 +290,20 @@ namespace ui {
 			return options_.multiline ? 132.0f : 60.0f;
 		}
 
-		// 订阅文本变化（触发线程：TSF 线程；不要在回调里调用 Text()，见文件头）。
+		// 订阅文本变化（触发线程：TSF 线程；不要在回调里读 text 属性，见文件头）。
 		Connection OnTextChanged(std::function<void(std::wstring_view)> callback) {
 			return onTextChanged_.Connect(std::move(callback));
 		}
 
-		[[nodiscard]] std::wstring Text() const {
-			return text.Get();
-		}
-
-		bool IsMultiline() const {
-			return options_.multiline;
-		}
-
-		TextValue text;
+		Property<std::wstring> text;
+		// 只读：构造时定下的多行标志，驱动布局高度。
+		Property<bool> multiline;
 
 	private:
+		fusion::ui::detail::TextInput* Raw() const {
+			return static_cast<fusion::ui::detail::TextInput*>(component_);
+		}
+
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::TextInput> widget_;
 		Signal<std::wstring_view> onTextChanged_;
@@ -382,12 +334,9 @@ namespace ui {
 				  [this](std::wstring_view value) {
 					  selected_.assign(value);
 					  onSelectionChanged_.Emit(value);
-				  })) {
+				  })),
+			  selected([this] { return selected_; }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::ListBox* Raw() const {
-			return static_cast<fusion::ui::detail::ListBox*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -402,11 +351,14 @@ namespace ui {
 			return onSelectionChanged_.Connect(std::move(callback));
 		}
 
-		[[nodiscard]] std::wstring SelectedText() const {
-			return selected_;
-		}
+		// 只读：选中项由用户点击驱动，赋值是 no-op。
+		Property<std::wstring> selected;
 
 	private:
+		fusion::ui::detail::ListBox* Raw() const {
+			return static_cast<fusion::ui::detail::ListBox*>(component_);
+		}
+
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::ListBox> widget_;
 		std::wstring selected_;
@@ -443,19 +395,25 @@ namespace ui {
 					  onChanged_.Emit(value);
 				  })),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](std::wstring_view value) {
+				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  if (auto* widget = Raw()) {
-						  widget->text = std::wstring(value);
+						  widget->text = value;
+					  }
+					  if (requestRedraw) {
+						  requestRedraw();
+					  }
+				  }),
+			  checked([this] { return checked_; },
+				  [this, requestRedraw = context.requestRedraw](bool value) {
+					  checked_ = value;
+					  if (auto* widget = Raw()) {
+						  widget->checked = value;
 					  }
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
 				  }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::Checkbox* Raw() const {
-			return static_cast<fusion::ui::detail::Checkbox*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -470,20 +428,14 @@ namespace ui {
 			return onChanged_.Connect(std::move(callback));
 		}
 
-		[[nodiscard]] bool Checked() const {
-			return checked_;
-		}
-
-		void SetChecked(bool value) {
-			checked_ = value;
-			if (auto* widget = Raw()) {
-				widget->checked = value;
-			}
-		}
-
-		TextValue text;
+		Property<std::wstring> text;
+		Property<bool> checked;
 
 	private:
+		fusion::ui::detail::Checkbox* Raw() const {
+			return static_cast<fusion::ui::detail::Checkbox*>(component_);
+		}
+
 		Options options_;
 		bool checked_ = false;
 		std::unique_ptr<fusion::ui::detail::Checkbox> widget_;
@@ -520,19 +472,25 @@ namespace ui {
 					  onChanged_.Emit(value);
 				  })),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](std::wstring_view value) {
+				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  if (auto* widget = Raw()) {
-						  widget->text = std::wstring(value);
+						  widget->text = value;
+					  }
+					  if (requestRedraw) {
+						  requestRedraw();
+					  }
+				  }),
+			  checked([this] { return checked_; },
+				  [this, requestRedraw = context.requestRedraw](bool value) {
+					  checked_ = value;
+					  if (auto* widget = Raw()) {
+						  widget->checked = value;
 					  }
 					  if (requestRedraw) {
 						  requestRedraw();
 					  }
 				  }) {
 			component_ = widget_.get();
-		}
-
-		fusion::ui::detail::Switch* Raw() const {
-			return static_cast<fusion::ui::detail::Switch*>(component_);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -547,20 +505,14 @@ namespace ui {
 			return onChanged_.Connect(std::move(callback));
 		}
 
-		[[nodiscard]] bool Checked() const {
-			return checked_;
-		}
-
-		void SetChecked(bool value) {
-			checked_ = value;
-			if (auto* widget = Raw()) {
-				widget->checked = value;
-			}
-		}
-
-		TextValue text;
+		Property<std::wstring> text;
+		Property<bool> checked;
 
 	private:
+		fusion::ui::detail::Switch* Raw() const {
+			return static_cast<fusion::ui::detail::Switch*>(component_);
+		}
+
 		Options options_;
 		bool checked_ = false;
 		std::unique_ptr<fusion::ui::detail::Switch> widget_;

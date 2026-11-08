@@ -307,6 +307,7 @@ namespace fusion::ui {
 				}
 				if (open_ >= 0) {
 					RenderPopup(context, menuAlpha);
+					RenderFlyout(context, menuAlpha);
 				}
 			}
 
@@ -326,6 +327,8 @@ namespace fusion::ui {
 				bool checked = false;
 				int command = 0;
 				bool child = false;
+				bool hasChildren = false;
+				std::vector<Entry> children;
 			};
 
 			void EnsureMetrics() const {
@@ -365,24 +368,9 @@ namespace fusion::ui {
 					row.checked = child.checked;
 					row.command = child.command;
 					widest = (std::max)(widest, RowWidth(row));
+					row.hasChildren = !child.children.empty();
+					row.children = child.children;
 					rows_.push_back(row);
-					for (const Entry& grandChild : child.children) {
-						if (grandChild.separator) {
-							Row sep;
-							sep.separator = true;
-							rows_.push_back(sep);
-							continue;
-						}
-						Row nested;
-						nested.text = L"    " + grandChild.text;
-						nested.shortcut = grandChild.shortcut;
-						nested.enabled = grandChild.enabled;
-						nested.checked = grandChild.checked;
-						nested.command = grandChild.command;
-						nested.child = true;
-						widest = (std::max)(widest, RowWidth(nested));
-						rows_.push_back(nested);
-					}
 				}
 				popupWidth_ = (std::max)(160.0f, widest + kPopupTextLeft + kPopupTextRight);
 			}
@@ -479,10 +467,63 @@ namespace fusion::ui {
 					const D2D1_COLOR_F color = row.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
 					DrawText(context, row.text, topFormat_.Get(),
 						D2D1::RectF(popup.left + kPopupTextLeft, y, popup.right - kPopupTextRight, y + height), color);
+					if (row.hasChildren) {
+						DrawText(context, L"\u203A", topFormat_.Get(),
+							D2D1::RectF(popup.right - 20.0f, y, popup.right - 4.0f, y + height), color);
+					}
 					if (!row.shortcut.empty()) {
 						DrawText(context, row.shortcut, shortcutFormat_.Get(),
 							D2D1::RectF(popup.left + kPopupTextLeft, y, popup.right - kPopupTextRight, y + height),
 							row.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f));
+					}
+					y += height;
+				}
+			}
+
+			void RenderFlyout(ID2D1DeviceContext* context, float alpha) {
+				if (openChild_ < 0 || openChild_ >= static_cast<int>(rows_.size())) {
+					return;
+				}
+				const Row& parent = rows_[static_cast<size_t>(openChild_)];
+				if (!parent.hasChildren) {
+					return;
+				}
+				const D2D1_RECT_F popup = PopupRect();
+				float rowTop = popup.top + kPopupPadding;
+				for (int index = 0; index < openChild_; ++index) {
+					rowTop += rows_[static_cast<size_t>(index)].separator ? kSeparatorHeight : kRowHeight;
+				}
+				float flyWidth = 200.0f;
+				float flyHeight = kPopupPadding * 2.0f;
+				for (const Entry& child : parent.children) {
+					flyWidth = (std::max)(flyWidth, MeasureTextWidth(dwriteFactory_.Get(), topFormat_.Get(), child.text) + 48.0f);
+					flyHeight += child.separator ? kSeparatorHeight : kRowHeight;
+				}
+				// 6a：先固定右侧；翻转/底部上移在 6c 用窗口可视区做。
+				float left = popup.right - 2.0f;
+				float top = rowTop;
+				const D2D1_RECT_F fly = D2D1::RectF(left, top, left + flyWidth, top + flyHeight);
+				context->FillRoundedRectangle(D2D1::RoundedRect(fly, 8.0f, 8.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, alpha));
+				context->DrawRoundedRectangle(D2D1::RoundedRect(fly, 8.0f, 8.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, alpha), 1.0f);
+				float y = fly.top + kPopupPadding;
+				for (const Entry& child : parent.children) {
+					const float height = child.separator ? kSeparatorHeight : kRowHeight;
+					if (child.separator) {
+						context->DrawLine(D2D1::Point2F(fly.left + 10.0f, y + height * 0.5f),
+							D2D1::Point2F(fly.right - 10.0f, y + height * 0.5f),
+							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f), 1.0f);
+					}
+					else {
+						const D2D1_COLOR_F color = child.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
+						DrawText(context, child.text, topFormat_.Get(),
+							D2D1::RectF(fly.left + kPopupTextLeft, y, fly.right - kPopupTextRight, y + height), color);
+						if (!child.shortcut.empty()) {
+							DrawText(context, child.shortcut, shortcutFormat_.Get(),
+								D2D1::RectF(fly.left + kPopupTextLeft, y, fly.right - kPopupTextRight, y + height),
+								child.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f));
+						}
 					}
 					y += height;
 				}
@@ -513,6 +554,10 @@ namespace fusion::ui {
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
 				BuildRows();
+				openChild_ = -1;
+				for (size_t rowIndex = 0; rowIndex < rows_.size(); ++rowIndex) {
+					if (rows_[rowIndex].hasChildren) { openChild_ = static_cast<int>(rowIndex); break; }
+				}
 				if (previous >= 0 && previous != index && onClosed_) {
 					onClosed_(previous);
 				}
@@ -528,6 +573,7 @@ namespace fusion::ui {
 				}
 				const int previous = open_;
 				open_ = -1;
+				openChild_ = -1;
 				active_ = false;
 				AnimateSlot(L"menuAlpha", 0.0f, 0.18);
 				hoverTop_ = -1;
@@ -638,6 +684,8 @@ namespace fusion::ui {
 			mutable std::vector<float> topLefts_;
 			mutable std::vector<float> topWidths_;
 			std::vector<Row> rows_;
+			int openChild_ = -1;    // R38：当前展开的父行（rows_ 下标）
+			int flyoutHover_ = -1;
 			float popupWidth_ = 160.0f;
 
 			bool active_ = false;

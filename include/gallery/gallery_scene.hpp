@@ -174,8 +174,8 @@ namespace gallery {
 		// 页面构建需要的外部依赖：catalog 只拿引用 / 回调，不持有宿主。
 		catalog::CatalogDeps MakeCatalogDeps() {
 			catalog::CatalogDeps deps{
-				dwriteFactory_, d2dFactory_, titleFormat_, bodyFormat_, captionFormat_, fieldFormat_,
-				surfaceColor_, surfaceAltColor_, outlineColor_, accentColor_, accentSoftColor_, textColor_, mutedTextColor_,
+				dwriteFactory_, bodyFormat_, captionFormat_,
+				surfaceColor_, surfaceAltColor_, outlineColor_, accentColor_, textColor_, mutedTextColor_,
 				[this](std::wstring_view text) { Note(text); },
 				host_.ProgressAnimation(),
 				[this](int index) {

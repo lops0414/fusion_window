@@ -47,17 +47,17 @@ namespace gallery {
 				ComponentPtr component;
 			};
 
+			// ---- 6a-6：旧入口只保留还没迁的 6 类控件真的需要的那部分 ----
+			// 页面里除下面这 6 类（Badge/Avatar/Table/动态 ProgressBar/TextBlock/
+			// ExpandableNote，原因见提交说明）之外全部走 facade；facade 自带字体/工厂，
+			// 所以 d2dFactory / titleFormat / fieldFormat / accentSoftColor 已无消费者，删掉。
 			Microsoft::WRL::ComPtr<IDWriteFactory>& dwriteFactory;
-			Microsoft::WRL::ComPtr<ID2D1Factory1>& d2dFactory;
-			Microsoft::WRL::ComPtr<IDWriteTextFormat>& titleFormat;
 			Microsoft::WRL::ComPtr<IDWriteTextFormat>& bodyFormat;
 			Microsoft::WRL::ComPtr<IDWriteTextFormat>& captionFormat;
-			Microsoft::WRL::ComPtr<IDWriteTextFormat>& fieldFormat;
 			const D2D1_COLOR_F& surfaceColor;
 			const D2D1_COLOR_F& surfaceAltColor;
 			const D2D1_COLOR_F& outlineColor;
 			const D2D1_COLOR_F& accentColor;
-			const D2D1_COLOR_F& accentSoftColor;
 			const D2D1_COLOR_F& textColor;
 			const D2D1_COLOR_F& mutedTextColor;
 			// Note()：控件回调里记录"最近一次交互"。回调会按值拷进控件，
@@ -79,7 +79,6 @@ namespace gallery {
 			// ---- M2-b：facade 构造 ----
 			// 页面里能用 facade 表达的控件一律走 ui::Xxx(Options{...})；控件本体
 			// （facade 对象）由页面登记的 facades 持有，组件所有权经 AddRow 交给宿主。
-			// 未迁移的控件继续用上面的 dwriteFactory / titleFormat 这套细节依赖。
 			ui::detail::WidgetContext widgetContext;
 			std::vector<std::unique_ptr<ui::WidgetFacade>> facades;
 

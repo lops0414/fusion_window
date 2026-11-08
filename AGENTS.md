@@ -334,6 +334,11 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   默认 `System`（系统标题栏 + DWM 三键）；只有显式 `Frameless` 才走自绘路径。
   判定非客户区命中（`HTCLOSE`/`HTMAXBUTTON`/`HTLEFT`…）由 platform 层按
   `app.frame.customCaption` 统一返回，不许每个 app 各写一份 `WM_NCHITTEST`。
+- **黑色 hack 必须做对**（见 `docs/WINDOW_LAYER.md`「黑色 hack」）：
+  类背景刷黑 / `WM_ERASEBKGND` 填黑、`SetWindowTheme(hwnd, L"", L"")` 关掉非客户区主题绘制、
+  `WM_NCCALCSIZE`/`WM_NCACTIVATE` 对 `WindowFrame::System` **必须透传**给 `DefWindowProc`，
+  自绘标题栏时用 `DwmDefWindowProc` 兜底；不给扩展区填浅色（浅色 + DWM 合成会出现白雾，200% DPI 更明显）。
+  这一整套只允许出现在 `platform/dwm.hpp::ApplyFrameStyle()`，`ui::App` 调用，app 层不许各写一份。
 - 运行期改 `app.frame` 必须生效：属性写是原子的，DWM 调用在窗口线程执行（帧边界提交，R27）。
 - 验收：`grep -r "DwmExtendFrameIntoClientArea|DwmSetWindowAttribute" src/ include/`
   只允许命中 `include/platform/dwm.hpp`（以及 `ui/app.hpp` 里对它的调用）；

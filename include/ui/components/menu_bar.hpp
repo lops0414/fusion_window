@@ -212,10 +212,17 @@ namespace fusion::ui {
 			void OpenMenuAt(D2D1_POINT_2F point) override {
 				EnsureMetrics();
 				const int index = TopItemIndexAt(point);
-				if (index >= 0) {
-					Open(index);
-					MarkDirty();
+				if (index < 0) {
+					return;
 				}
+				// R40：点击是 toggle——点已展开的同一项就收起，点别的项才切换/展开。
+				if (open_ == index) {
+					Close();
+				}
+				else {
+					Open(index);
+				}
+				MarkDirty();
 			}
 
 			bool HandleKey(WPARAM key, const KeyModifiers&) {

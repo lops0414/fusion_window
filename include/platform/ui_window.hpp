@@ -1296,7 +1296,28 @@ namespace fusion::platform {
 			case WM_NCLBUTTONDOWN:
 			case WM_NCLBUTTONDBLCLK: {
 				if (msg == WM_NCLBUTTONDBLCLK) {
-					break;   // R37.1：双击仍交 DefWindowProc（最大化/还原）
+					// R40：双击同一菜单项 = 再点一次（toggle），不最大化；空白/标题
+					// 双击仍交 DefWindowProc（最大化/还原）。
+					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+					ScreenToClient(hwnd, &pt);
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					const auto& content = state.frame.captionContentRect;
+					const float lx = static_cast<float>(pt.x) / dpi;
+					const float ly = static_cast<float>(pt.y) / dpi;
+					if (content.right > content.left && lx >= content.left && lx <= content.right
+						&& ly >= content.top && ly <= content.bottom) {
+						FrameCommand command;
+						command.kind = FrameCommand::Kind::Win32Message;
+						command.hwnd = hwnd;
+						command.msg = kMenuOpenMessage;
+						command.wParam = 0;
+						command.lParam = MAKELPARAM(static_cast<int>(lx), static_cast<int>(ly));
+						state.commands.push(command);
+						state.wake.Notify();
+						state.redrawRequested.store(true, std::memory_order_relaxed);
+						return 0;
+					}
+					break;   // 空白/标题：交 DefWindowProc（最大化/还原）
 				}
 				if (state.captionSystemMove) {
 					state.captionSystemMove = false;

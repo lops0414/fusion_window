@@ -1,69 +1,231 @@
 ﻿#pragma once
 
-// 布局：v2 第 1 步只落地 Column（竖向堆叠）。
+// 布局（5c）：Column / Row / ScrollView / Overlay 四种策略 + Container 树。
 //
-// Column 的参数：
-//   · gap     ：相邻控件之间的垂直间距；
-//   · padding ：内容视区四边的内边距。
+// 归属（docs/ARCHITECTURE_V2.md §13.1）：嵌套容器归 facade 树，host 只认一份
+// 扁平的绘制列表与一个 LayoutBase。布局策略只决定"每个子项拿到哪块 rect"，
+// 不碰绘制；绘制顺序 = 树的 DFS 展开（在 Add 时按树序进场景）。
 //
-// 排列规则（与 docs/API_DESIGN.md §1 一致）：
-//   y 从视区上沿 + padding 开始；Add<T> 按控件默认高度累加：
-//       bounds = { view.left + padding, y, view.right - padding, y + height }
-//   height 优先取控件自己的 PreferredHeight()，没有就查 App 侧的内置表
-//   （Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
-//     Checkbox 32 / Switch 32）。TextInput 单行取 60 而不是 44：控件内部
-//     固定预留 20px 的 label 带，44 会把文字顶部裁掉。
+// 度量（每个子项统一读这几个值，不区分"控件"还是"容器"）：
+//   preferredWidth / preferredHeight  —— 期望尺寸；0 = 不指定
+//   stretch                            —— >0 参与父容器剩余空间按权重分配
+//   minWidth / maxWidth / minHeight / maxHeight —— 约束（0 = 该方向不限制）
 //
-// 线程契约（R27）：
-//   · Root()/Add<T>() 触及场景结构：本步只允许在 App::Run() 之前调用，
-//     由 App 在帧首一次性建好；第 3 步会放开到任意线程，结构变更经 MPSC
-//     投递到帧边界（本步还没有 MPSC，所以在那之前仍必须 Run 前构建）；
-//   · 属性写（widget.text = ...）任意线程，下一帧生效（第 1 步直写底层
-//     Property；无锁 cell 与帧首 commit 是第 4 步）。
+// 线程契约（R27）：Add 与布局参数只能在 App::Run() 之前写；布局在渲染线程
+// 帧首读这些值（与现有 PreferredHeight 相同，是第 4 步要换成无锁 cell 的技术债）。
+//
+// 包含写法保持 "ui/layout.hpp"（include/ 是搜索根）。
 
+#include "ui/property.hpp"
+
+#include <d2d1.h>
+
+#include <memory>
 #include <utility>
+#include <vector>
+
+namespace fusion::ui {
+	class UIComponent;
+	class LayoutBase;
+	namespace detail {
+		class ScrollArea;
+	}
+}
 
 namespace ui {
 
 	class App;
+	class Container;
+	class WidgetFacade;
+
+	namespace detail {
+		struct WidgetContext;
+	}
 
 	struct Column {
 		float gap = 12.0f;
 		float padding = 20.0f;
 	};
 
-	// 根容器。目前是扁平的一列（Add<T> 只能加在当前 Container 上）；
-	// Row/ScrollView/嵌套容器在后续步骤按 docs/API_DESIGN.md §2 补齐。
+	struct Row {
+		float gap = 12.0f;
+		float padding = 0.0f;
+	};
+
+	// 竖向滚动容器：内容按 Column 规则堆叠，视口裁剪 + 滚轮滚动。
+	struct ScrollView {
+		float gap = 8.0f;
+		float padding = 2.0f;
+	};
+
+	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，
+	// `BringToFront(child)` 把子项挪到末尾（= 最上层）。不做跨层搬家。
+	struct Overlay {};
+
+	enum class ContainerKind { Column, Row, ScrollView, Overlay };
+
+	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add(ui::Row{...}) 创建。
 	class Container {
 	public:
 		Container() = default;
-		explicit Container(App* owner)
-			: owner_(owner) {
-		}
+		Container(App* owner, ContainerKind kind, Column options);
+		~Container();
 
-		// 创建 T（必须派生自 ui::WidgetFacade）并追加到列尾，返回 facade 引用。
-		// 引用在 App 生命周期内稳定；底层控件归宿主所有，App 析构时一起释放。
-		// 线程约束：本步只允许在 App::Run() 之前调用（结构直接进场景）；
-		// 第 3 步会放开到任意线程，结构变更改走 MPSC 入帧边界。
+		Container(const Container&) = delete;
+		Container& operator=(const Container&) = delete;
+
+		// ---- 添加子项 ----
+		// 控件：T 必须是 WidgetFacade 的派生类。
 		template <typename T>
 		T& Add(typename T::Options options);
 
-		[[nodiscard]] Column LayoutOptions() const {
-			return column_;
-		}
+		// 子容器（返回它自己的 Container，继续 Add）。
+		Container& Add(Column options);
+		Container& Add(Row options);
+		Container& Add(ScrollView options);
+		Container& Add(Overlay options);
 
-		// App::Root 使用：布局参数只在还没有控件时生效。
-		void SetLayoutOptions(Column options) {
-			column_ = options;
+		// ---- 只读信息 ----
+		[[nodiscard]] ContainerKind Kind() const {
+			return kind_;
 		}
 
 		[[nodiscard]] App* Owner() const {
 			return owner_;
 		}
 
+		[[nodiscard]] Container* Parent() const {
+			return parent_;
+		}
+
+		// 兼容旧写法：根容器的 Column 参数。
+		[[nodiscard]] Column LayoutOptions() const {
+			return column_;
+		}
+
+		void SetLayoutOptions(Column options) {
+			column_ = options;
+		}
+
+		// ---- 布局度量（父布局读，不区分控件/容器）----
+		[[nodiscard]] float PreferredHeight() const;
+		[[nodiscard]] float PreferredWidth() const;
+		[[nodiscard]] float Stretch() const {
+			return stretchValue_;
+		}
+
+		[[nodiscard]] float MinWidth() const {
+			return minWidthValue_;
+		}
+
+		[[nodiscard]] float MaxWidth() const {
+			return maxWidthValue_;
+		}
+
+		[[nodiscard]] float MinHeight() const {
+			return minHeightValue_;
+		}
+
+		[[nodiscard]] float MaxHeight() const {
+			return maxHeightValue_;
+		}
+
+		// 容器自身的布局参数（R29：属性，不是 SetXxx）。
+		Property<float> preferredHeight = Property<float>(
+			[this] { return preferredHeightValue_; },
+			[this](float value) { preferredHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> preferredWidth = Property<float>(
+			[this] { return preferredWidthValue_; },
+			[this](float value) { preferredWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> stretch = Property<float>(
+			[this] { return stretchValue_; },
+			[this](float value) { stretchValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> minWidth = Property<float>(
+			[this] { return minWidthValue_; },
+			[this](float value) { minWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> maxWidth = Property<float>(
+			[this] { return maxWidthValue_; },
+			[this](float value) { maxWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> minHeight = Property<float>(
+			[this] { return minHeightValue_; },
+			[this](float value) { minHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<float> maxHeight = Property<float>(
+			[this] { return maxHeightValue_; },
+			[this](float value) { maxHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+
+		// ScrollView 的滚动偏移（R29 属性）。读 = 当前偏移；写 = 夹到
+		// [0, maxScroll] 并请求下一帧重排。其它容器上写是 no-op。
+		Property<float> scrollOffset;
+
+		// 递归布局：给本容器分配 rect，返回内容高度（给卡片的滚动度量）。
+		float Arrange(const D2D1_RECT_F& rect, float scrollOffset = 0.0f);
+
+		// ScrollView 专用：在 App 构建场景时创建内部的 ScrollArea 组件。
+		void CreateScrollComponent(const detail::WidgetContext& context);
+		[[nodiscard]] fusion::ui::UIComponent* Component() const;
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent();
+		[[nodiscard]] float ScrollOffset() const;
+		// ScrollView 的滚动偏移变了就返回 true（ShadowHost 帧首据此重排）。
+		[[nodiscard]] bool SyncScrollState();
+
+		// Overlay：把子项提到最上层（vector 末尾），下一次布局生效。
+		void BringToFront(WidgetFacade& child);
+
 	private:
+		friend class App;
+
+		struct Child {
+			WidgetFacade* facade = nullptr;
+			Container* container = nullptr;
+		};
+
+		void AddFacade(WidgetFacade* facade);
+		void AddChildContainer(Container* child);
+		void RequestRedraw() const;
+
+		[[nodiscard]] bool ChildVisible(const Child& child) const;
+		[[nodiscard]] float ChildMeasureWidth(const Child& child) const;
+		[[nodiscard]] float ChildMeasureHeight(const Child& child, float availableWidth) const;
+		// clipOwner：ScrollView 把自己传下去，让所有后代（含嵌套容器里的控件）
+		// 的 parent 都指向它——host 现有的 componentClipOwners_ 据此裁剪。
+		float ArrangeInternal(const D2D1_RECT_F& rect, float scrollOffset, fusion::ui::UIComponent* clipOwner);
+		[[nodiscard]] float ColumnArrange(const D2D1_RECT_F& inner, float scrollOffset, fusion::ui::UIComponent* clipOwner);
+		[[nodiscard]] float RowArrange(const D2D1_RECT_F& inner, fusion::ui::UIComponent* clipOwner);
+		[[nodiscard]] float ScrollArrange(const D2D1_RECT_F& rect);
+		[[nodiscard]] float OverlayArrange(const D2D1_RECT_F& rect, fusion::ui::UIComponent* clipOwner);
+
 		App* owner_ = nullptr;
+		Container* parent_ = nullptr;
+		ContainerKind kind_ = ContainerKind::Column;
 		Column column_{};
+		Row row_{};
+		ScrollView scroll_{};
+		std::vector<Child> children_;
+		std::unique_ptr<fusion::ui::detail::ScrollArea> scrollArea_;
+		// ReleaseComponent() 之后 unique_ptr 交出去，但布局仍需读滚动状态/设 bounds，
+		// 所以保留一个裸指针（组件由 host 持有，host 析构前 Container 不会再用它）。
+		fusion::ui::detail::ScrollArea* scrollRaw_ = nullptr;
+		float lastScrollOffset_ = -1.0f;
+
+	public:
+		// 构造函数按 kind 取各自的选项：Column 参数是唯一带默认的公开入口，
+		// 其余三种由 App 在创建子容器时填。
+		void SetRowOptions(Row options) {
+			row_ = options;
+		}
+
+		void SetScrollOptions(ScrollView options) {
+			scroll_ = options;
+		}
+
+	private:
+		float preferredHeightValue_ = 0.0f;
+		float preferredWidthValue_ = 0.0f;
+		float stretchValue_ = 0.0f;
+		float minWidthValue_ = 0.0f;
+		float maxWidthValue_ = 0.0f;
+		float minHeightValue_ = 0.0f;
+		float maxHeightValue_ = 0.0f;
 	};
 
 } // namespace ui

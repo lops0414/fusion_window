@@ -306,3 +306,28 @@ v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
 
 > 这条决策同时解释了为什么第 5b 步"grep demo.cpp 找 detail::"会拿到空结果：
 > 判据本身要改成"demo 的 scene 文件里没有 `detail::` 控件构造"，而不是看 `demo.cpp`。
+
+### 13.1 补充裁定：嵌套容器归 facade 树，host 只认扁平绘制列表（2026-11-08）
+
+**问题**：`Row` 这种"容器里套控件"的结构如果让 host 知道，就会把 Column/Row/Grid 的
+布局逻辑复制进 `UiHost::ArrangeCard`，以后每加一种布局都要改 host。
+
+**裁定**：
+
+1. 引入 `Container`（facade 层）：拥有 `std::vector` 子项（控件 facade / 子容器）+ 一个
+   **布局策略**（Column / Row / ScrollView / Overlay）。`App::Root(...)` 返回根 Container，
+   子容器用 `form.Add(ui::Row{...})` 这类重载创建并返回自己的 `Container&`。
+2. `App` 只把**根 Container** 交给 `SceneHost`。`Arrange` 变成递归：
+   `container.Arrange(rect)` → 依次问子项 `PreferredHeight/PreferredWidth/stretch` →
+   给每个子项分配 rect → 子容器自己继续 `Arrange`。布局策略只决定"谁拿哪块 rect"，
+   **不碰绘制**。
+3. **绘制顺序 = facade 树的 DFS 展开**。host 里维护的仍是扁平组件列表（顺序按树序，
+   在 `Add` 时展开；结构变更只在 Run 之前），静态段/缓存模型不变。`Overlay` 的
+   `BringToFront` 通过 `zIndex`（vector 末尾 = 最高 z）生效，同样不需要 host 特判。
+4. **命中测试**仍走 host 的 hit index + z 序；容器自身不建命中几何（ScrollView 除外，
+   它的 `ScrollArea` 组件本来就有）。
+5. `ScrollView` = 容器 + `detail::ScrollArea`（裁剪/滚动条/滚轮）+ `scrollOffset`；
+   内容高度 = Σ 子项 `PreferredHeight()` + gap；子项 `parent` 指向自己的 `ScrollArea`，
+   这样 host 现有的 `componentClipOwners_` 会自动把子项裁到滚动视口里。
+6. **host 不知道 Column/Row 的区别**：只调用 `LayoutBase::Arrange` 与扁平列表。
+   以后加 Grid/GridBag 只写新的布局策略，不改 host。这是本条裁定的验收口径。

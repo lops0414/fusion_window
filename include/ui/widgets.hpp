@@ -117,6 +117,107 @@ namespace ui {
 				}
 			});
 
+		// ---- 容器布局度量（5c）：父布局只读这些值，不关心控件类型 ----
+		// preferredWidth：0 = 不指定（Row 里通常配合 stretch 用）。
+		[[nodiscard]] float PreferredWidth() const {
+			return preferredWidthValue_;
+		}
+
+		// stretch > 0：参与父容器"剩余空间"的按权重分配；Column 里分高度，Row 里分宽度。
+		[[nodiscard]] float Stretch() const {
+			return stretchValue_;
+		}
+
+		[[nodiscard]] float MinWidth() const {
+			return minWidthValue_;
+		}
+
+		[[nodiscard]] float MaxWidth() const {
+			return maxWidthValue_;
+		}
+
+		[[nodiscard]] float MinHeight() const {
+			return minHeightValue_;
+		}
+
+		[[nodiscard]] float MaxHeight() const {
+			return maxHeightValue_;
+		}
+
+		Property<float> preferredWidth = Property<float>(
+			[this] { return preferredWidthValue_; },
+			[this](float value) {
+				preferredWidthValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		Property<float> stretch = Property<float>(
+			[this] { return stretchValue_; },
+			[this](float value) {
+				stretchValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		Property<float> minWidth = Property<float>(
+			[this] { return minWidthValue_; },
+			[this](float value) {
+				minWidthValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		Property<float> maxWidth = Property<float>(
+			[this] { return maxWidthValue_; },
+			[this](float value) {
+				maxWidthValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		Property<float> minHeight = Property<float>(
+			[this] { return minHeightValue_; },
+			[this](float value) {
+				minHeightValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		Property<float> maxHeight = Property<float>(
+			[this] { return maxHeightValue_; },
+			[this](float value) {
+				maxHeightValue_ = value > 0.0f ? value : 0.0f;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
+		// Overlay 的绝对定位：显式写 bounds 后，Overlay 布局不再把它拉伸填满。
+		// 其余布局忽略这个值（仍按流式排版）。
+		[[nodiscard]] bool HasExplicitBounds() const {
+			return explicitBounds_;
+		}
+
+		[[nodiscard]] D2D1_RECT_F ExplicitBounds() const {
+			return explicitBoundsValue_;
+		}
+
+		Property<D2D1_RECT_F> bounds = Property<D2D1_RECT_F>(
+			[this] { return explicitBoundsValue_; },
+			[this](const D2D1_RECT_F& value) {
+				explicitBoundsValue_ = value;
+				explicitBounds_ = true;
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+
 		// 宿主销毁后由 ShadowHost 回调：切断 raw 指针，避免外部线程仍在写属性时 UAF。
 		virtual void OnHostDestroyed() {
 			component_ = nullptr;
@@ -169,6 +270,14 @@ namespace ui {
 
 	private:
 		float preferredHeightValue_ = 0.0f;
+		float preferredWidthValue_ = 0.0f;
+		float stretchValue_ = 0.0f;
+		float minWidthValue_ = 0.0f;
+		float maxWidthValue_ = 0.0f;
+		float minHeightValue_ = 0.0f;
+		float maxHeightValue_ = 0.0f;
+		D2D1_RECT_F explicitBoundsValue_{};
+		bool explicitBounds_ = false;
 		std::function<void()> requestRedraw_;
 		Signal<bool> focusChanged_;
 	};

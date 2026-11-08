@@ -81,6 +81,12 @@ add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp" ${FUSION_HEA
 target_link_libraries(ui_seg_repro PRIVATE fusion_ui)
 target_link_options(ui_seg_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 
+# ==================== 第 5c 步布局复现：Row + ScrollView + Spacer（顶条/左列表/右内容） ====================
+add_executable(ui_layout_repro WIN32 "${FUSION_SRC_DIR}/layout_repro.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_layout_repro PRIVATE fusion_ui)
+target_link_options(ui_layout_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_layout_repro PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

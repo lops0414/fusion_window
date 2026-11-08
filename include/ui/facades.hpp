@@ -846,4 +846,30 @@ namespace ui {
 		} };
 	};
 
+// ------------------------------------------------------------------
+	// Spacer（5c）：纯占位，没有底层组件；只参与布局。
+	//   · width / height：固定占位尺寸（Column 里用 height，Row 里用 width）；
+	//   · grow：>0 时按权重吃父容器的剩余空间（= stretch）。
+	// 用法：form.Add<ui::Spacer>({ .height = 12.0f }); 或 { .grow = 1.0f }。
+	// ------------------------------------------------------------------
+	class Spacer final : public WidgetFacade {
+	public:
+		struct Options {
+			float width = 0.0f;
+			float height = 0.0f;
+			float grow = 0.0f;
+		};
+
+		Spacer(const detail::WidgetContext& context, Options options) {
+			preferredWidth = options.width;
+			stretch = options.grow;
+			InitPreferredHeight(context, options.height);
+		}
+
+		// 没有底层组件：场景里不会多出一笔绘制，只占布局空间。
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
+			return nullptr;
+		}
+	};
+
 } // namespace ui

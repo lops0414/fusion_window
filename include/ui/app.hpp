@@ -51,6 +51,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
+#include <span>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -132,95 +134,50 @@ namespace ui {
 		}
 
 		// 场景里的一项：facade 由 App 持有，底层 fusion::ui::UIComponent 由 Host 持有。
-		// Run() 时渲染线程把 component 从 facade 手里接管（ReleaseComponent）。
+		// Run() 时渲染线程把 component 从 facade/容器手里接管（ReleaseComponent）。
 		struct SceneEntry {
 			std::string id;
 			WidgetFacade* facade = nullptr;
+			// ScrollView 这类"容器自己也带一个组件"的项：facade 为空、container 非空。
+			ui::Container* container = nullptr;
 			float height = 0.0f;
 			bool focusable = false;
 		};
 
-		// Column 的布局实现。高度来源有两级：
-		//   1) facade 的 PreferredHeight()（Add 时写进 heights_）；
-		//   2) 没有登记时按控件类型查内置表。
-		class ColumnLayout final : public fusion::ui::LayoutBase {
+		// 把递归布局交给 facade 树：host 只认这一层。
+		// Column/Row/ScrollView/Overlay 的差别全在 ui::Container 里，host 不知道
+		// （docs/ARCHITECTURE_V2.md §13.1 的验收口径：以后加 Grid 不改 host）。
+		class ContainerLayout final : public fusion::ui::LayoutBase {
 		public:
-			ColumnLayout(Column options, std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facades)
-				: options_(options), facades_(std::move(facades)) {
+			explicit ContainerLayout(ui::Container* root)
+				: root_(root) {
 			}
 
 			float Arrange(std::span<fusion::ui::UIComponent*> items, const D2D1_RECT_F& bounds, float, float scrollOffset = 0.0f) override {
-				const float left = bounds.left + options_.padding;
-				const float right = (std::max)(left + 1.0f, bounds.right - options_.padding);
-				float y = bounds.top + options_.padding - scrollOffset;
-				float contentHeight = options_.padding;
-				bool hasVisibleItem = false;
-				for (fusion::ui::UIComponent* item : items) {
-					if (!item || !item->Visible()) {
-						continue;
-					}
-					const float height = (std::max)(1.0f, HeightOf(*item));
-					item->SetLayoutManagedBounds(D2D1::RectF(left, y, right, y + height));
-					y += height + options_.gap;
-					if (hasVisibleItem) {
-						contentHeight += options_.gap;
-					}
-					contentHeight += height;
-					hasVisibleItem = true;
-				}
-				return contentHeight + options_.padding;
+				(void)items;
+				return root_ ? root_->Arrange(bounds, scrollOffset) : 0.0f;
 			}
 
 		private:
-			float HeightOf(const fusion::ui::UIComponent& component) const {
-				const auto found = facades_.find(&component);
-				if (found != facades_.end() && found->second) {
-					// 每次 Arrange 都读 facade 的实时高度：Add 之后改 preferredHeight，
-					// 下一帧布局就跟着变（setter 已 RequestRedraw）。
-					return found->second->PreferredHeight();
-				}
-				return DefaultPreferredHeight(component);
-			}
-
-			// 控件自身没有 PreferredHeight() 时的内置高度表。
-			static float DefaultPreferredHeight(const fusion::ui::UIComponent& component) {
-				if (const auto* input = dynamic_cast<const fusion::ui::detail::TextInput*>(&component); input) {
-					return input->IsMultiline() ? 132.0f : 60.0f;
-				}
-				if (dynamic_cast<const fusion::ui::detail::Button*>(&component)) {
-					return 44.0f;
-				}
-				if (dynamic_cast<const fusion::ui::detail::TextBlock*>(&component)) {
-					return 26.0f;
-				}
-				if (dynamic_cast<const fusion::ui::detail::ListBox*>(&component)) {
-					return 132.0f;
-				}
-				if (dynamic_cast<const fusion::ui::detail::Checkbox*>(&component)) {
-					return 32.0f;
-				}
-				if (dynamic_cast<const fusion::ui::detail::Switch*>(&component)) {
-					return 32.0f;
-				}
-				return 32.0f;
-			}
-
-			Column options_{};
-			std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facades_;
+			ui::Container* root_ = nullptr;
 		};
 
-		// 最小 SceneHost：复用 gallery 的卡片/滚动/命中索引通路，但只搭一列内容。
+		// 最小 SceneHost：复用 gallery 的卡片/滚动/命中索引通路；内容是一棵
+		// facade 容器树（Column/Row/ScrollView/Overlay），host 只持有根容器。
 		// 两张卡片都必须存在（fusion::ui::UiHost::Arrange 单栏分支仍会访问 leftCard_）；
 		// singleColumn 模式会隐藏左卡、只显示右卡。
 		class ShadowHost final : public fusion::ui::UiHost {
 		public:
 			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
-				std::vector<SceneEntry> entries, Column column, Theme theme)
+				std::vector<SceneEntry> entries, ui::Container* root,
+				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme)
 				: fusion::ui::UiHost(std::move(graphics), std::move(callbacks)),
 				  theme_(std::move(theme)),
-				  column_(column) {
+				  root_(root),
+				  facades_(std::move(facades)),
+				  layoutRequested_(layoutRequested) {
 				InitializeScene();
-				Build(std::move(entries), column_);
+				Build(std::move(entries));
 			}
 
 			~ShadowHost() override {
@@ -238,6 +195,15 @@ namespace ui {
 					if (facade) {
 						facade->CommitFrame();
 					}
+				}
+				// ScrollView 的滚轮改了 offset：下一帧必须重排，子项 bounds 才会跟着滚。
+				// 不在这里比较的话，滚动只改了 ScrollArea 自己，子控件原地不动。
+				if (root_ && root_->SyncScrollState()) {
+					RequestLayout();
+				}
+				// App 线程改了布局输入（容器属性 / Overlay z 序）：帧首合并成一次重排。
+				if (layoutRequested_ && layoutRequested_->exchange(false, std::memory_order_acq_rel)) {
+					RequestLayout();
 				}
 				// OnFocus/OnBlur（5b）：宿主在帧首比较焦点变化，只对发生变化的
 				// facade 派发一次；不冒泡、不阻塞帧。
@@ -258,7 +224,7 @@ namespace ui {
 			}
 
 		private:
-			void Build(std::vector<SceneEntry> entries, Column column) {
+			void Build(std::vector<SceneEntry> entries) {
 				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
 				// 滚动/命中。这样窗口边缘不会出现卡片的圆角描边。
 				const D2D1_COLOR_F transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
@@ -280,21 +246,17 @@ namespace ui {
 				SetCardSurfaces(leftRaw, rightRaw);
 				SetContentLayout(true, 0.0f);
 				SetCacheDiagnostics(false);
-
-				std::unordered_map<const fusion::ui::UIComponent*, WidgetFacade*> facadeByComponent;
-				for (const SceneEntry& entry : entries) {
-					if (entry.facade && entry.facade->Component()) {
-						facadeByComponent.emplace(entry.facade->Component(), entry.facade);
-					}
-				}
-				SetRootLayout(std::make_unique<ColumnLayout>(column, std::move(facadeByComponent)));
+				// 递归布局的唯一入口：host 不知道 Column/Row 的区别。
+				SetRootLayout(std::make_unique<ContainerLayout>(root_));
 
 				for (SceneEntry& entry : entries) {
-					if (!entry.facade) {
-						continue;
+					std::unique_ptr<fusion::ui::UIComponent> component;
+					if (entry.facade) {
+						component = entry.facade->ReleaseComponent();
 					}
-					facades_.push_back(entry.facade);
-					std::unique_ptr<fusion::ui::UIComponent> component = entry.facade->ReleaseComponent();
+					else if (entry.container) {
+						component = entry.container->ReleaseComponent();
+					}
 					if (!component) {
 						continue;
 					}
@@ -305,8 +267,9 @@ namespace ui {
 			}
 
 			Theme theme_{};
-			Column column_{};
+			ui::Container* root_ = nullptr;
 			std::vector<WidgetFacade*> facades_;
+			std::atomic<bool>* layoutRequested_ = nullptr;
 			fusion::ui::UIComponent* lastFocused_ = nullptr;
 		};
 
@@ -354,13 +317,18 @@ namespace ui {
 
 	private:
 		template <typename T>
-		T& AddWidget(typename T::Options options);
+		T& AddWidget(typename T::Options options, Container& parent);
+
+		// 创建子容器（Column/Row/ScrollView/Overlay），由父 Container::Add 调用。
+		Container& CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll);
 
 		friend class Container;
 
 		void ApplyTitle(const std::wstring& value);
 		void OnWindowCreated(HWND hwnd);
 		void AbortPendingScene();
+		// 布局输入变了（容器属性、Overlay z 序、ScrollView 滚动…）：置位 + 叫醒渲染线程。
+		void RequestLayout();
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
@@ -374,12 +342,15 @@ namespace ui {
 		FrameStyle frame_{};
 		detail::WidgetContext widgetContext_{};
 		std::unique_ptr<Container> root_;
+		// 所有子容器都由 App 持有（根容器单独在 root_）；Container 之间只存裸指针。
+		std::vector<std::unique_ptr<Container>> containers_;
 		std::vector<detail::SceneEntry> scene_;
 		std::vector<std::unique_ptr<WidgetFacade>> facades_;
 		std::size_t sceneCounter_ = 0;
 		Column column_{};
 
 		std::atomic<bool> sceneCommitted_{ false };
+		std::atomic<bool> layoutRequested_{ false };
 		std::atomic<bool> quitRequested_{ false };
 		std::atomic<bool> ran_{ false };
 		std::atomic<HWND> hwnd_{ nullptr };
@@ -447,7 +418,7 @@ namespace ui {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		};
 
-		root_ = std::make_unique<Container>(this);
+		root_ = std::make_unique<Container>(this, ContainerKind::Column, column_);
 
 		titleText_ = options_.title;
 		config_.title = titleText_.c_str();
@@ -605,9 +576,17 @@ namespace ui {
 		sceneCv_.notify_all();
 	}
 
+	inline void App::RequestLayout() {
+		layoutRequested_.store(true, std::memory_order_release);
+		if (widgetContext_.requestRedraw) {
+			widgetContext_.requestRedraw();
+		}
+	}
+
 	inline std::unique_ptr<fusion::ui::UiHost> App::BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
 		std::vector<detail::SceneEntry> entries;
-		Column column;
+		std::vector<WidgetFacade*> facades;
+		Container* root = nullptr;
 		Theme theme;
 		{
 			std::unique_lock<std::mutex> lock(sceneMutex_);
@@ -616,11 +595,16 @@ namespace ui {
 				return nullptr;  // Quit/析构发生在 Run() 之前：不建宿主，直接走关闭路径。
 			}
 			entries = std::move(scene_);
-			column = column_;
+			for (const auto& facade : facades_) {
+				if (facade) {
+					facades.push_back(facade.get());
+				}
+			}
+			root = root_.get();
 			theme = theme_;
 		}
 		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
-			std::move(callbacks), std::move(entries), column, theme);
+			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme);
 		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		return host;
 	}
@@ -640,8 +624,492 @@ namespace ui {
 		return D2D1::RectF(-kCardInset, -kCardInset, width + kCardInset, height + kCardInset);
 	}
 
+	// ------------------------------------------------------------------
+	// Container 树（布局在 facade 层递归，host 只认根容器）
+	// ------------------------------------------------------------------
+
+	inline Container::Container(App* owner, ContainerKind kind, Column options)
+		: owner_(owner), kind_(kind), column_(options) {
+		scrollOffset = Property<float>(
+			[this] { return ScrollOffset(); },
+			[this](float value) {
+				if (scrollRaw_) {
+					scrollRaw_->ApplyScrollOffset(value);
+				}
+				RequestRedraw();
+			});
+	}
+
+	inline Container::~Container() = default;
+
+	inline void Container::RequestRedraw() const {
+		if (owner_) {
+			owner_->RequestLayout();
+		}
+	}
+
+	inline bool Container::ChildVisible(const Child& child) const {
+		if (child.facade) {
+			const auto* component = child.facade->Component();
+			return component == nullptr || component->Visible();
+		}
+		return child.container != nullptr;
+	}
+
+	inline float Container::ChildMeasureWidth(const Child& child) const {
+		if (child.facade) {
+			return child.facade->PreferredWidth();
+		}
+		return child.container ? child.container->PreferredWidth() : 0.0f;
+	}
+
+	inline float Container::ChildMeasureHeight(const Child& child, float) const {
+		if (child.facade) {
+			return child.facade->PreferredHeight();
+		}
+		return child.container ? child.container->PreferredHeight() : 0.0f;
+	}
+
+	inline float Container::PreferredHeight() const {
+		if (preferredHeightValue_ > 0.0f) {
+			return preferredHeightValue_;
+		}
+		const float padding = kind_ == ContainerKind::Row ? row_.padding
+			: kind_ == ContainerKind::ScrollView ? scroll_.padding
+			: kind_ == ContainerKind::Column ? column_.padding : 0.0f;
+		const float gap = kind_ == ContainerKind::Row ? row_.gap
+			: kind_ == ContainerKind::ScrollView ? scroll_.gap
+			: kind_ == ContainerKind::Column ? column_.gap : 0.0f;
+		if (kind_ == ContainerKind::Row || kind_ == ContainerKind::Overlay) {
+			float best = 0.0f;
+			for (const Child& child : children_) {
+				if (ChildVisible(child)) {
+					best = (std::max)(best, ChildMeasureHeight(child, 0.0f));
+				}
+			}
+			return best + padding * 2.0f;
+		}
+		float sum = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (!first) {
+				sum += gap;
+			}
+			first = false;
+			sum += ChildMeasureHeight(child, 0.0f);
+		}
+		return sum + padding * 2.0f;
+	}
+
+	inline float Container::PreferredWidth() const {
+		if (preferredWidthValue_ > 0.0f) {
+			return preferredWidthValue_;
+		}
+		float best = 0.0f;
+		if (kind_ == ContainerKind::Column || kind_ == ContainerKind::Overlay
+			|| kind_ == ContainerKind::ScrollView) {
+			for (const Child& child : children_) {
+				if (ChildVisible(child)) {
+					best = (std::max)(best, ChildMeasureWidth(child));
+				}
+			}
+			const float padding = kind_ == ContainerKind::Column ? column_.padding
+				: kind_ == ContainerKind::ScrollView ? scroll_.padding : 0.0f;
+			return best + padding * 2.0f;
+		}
+		const float padding = row_.padding;
+		float sum = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (!first) {
+				sum += row_.gap;
+			}
+			first = false;
+			float width = ChildMeasureWidth(child);
+			if (child.facade && child.facade->Stretch() > 0.0f) {
+				width = (std::max)(width, child.facade->MinWidth());
+			}
+			sum += width;
+		}
+		return sum + padding * 2.0f;
+	}
+
+	inline float Container::Arrange(const D2D1_RECT_F& rect, float scrollOffset) {
+		return ArrangeInternal(rect, scrollOffset, nullptr);
+	}
+
+	inline float Container::ArrangeInternal(const D2D1_RECT_F& rect, float scrollOffset, fusion::ui::UIComponent* clipOwner) {
+		const float width = (std::max)(1.0f, rect.right - rect.left);
+		const float height = (std::max)(1.0f, rect.bottom - rect.top);
+		const D2D1_RECT_F safe = D2D1::RectF(rect.left, rect.top, rect.left + width, rect.top + height);
+		switch (kind_) {
+		case ContainerKind::Column: {
+			const D2D1_RECT_F inner = D2D1::RectF(
+				safe.left + column_.padding, safe.top + column_.padding,
+				safe.right - column_.padding, safe.bottom - column_.padding);
+			return ColumnArrange(inner, scrollOffset, clipOwner) + column_.padding * 2.0f;
+		}
+		case ContainerKind::Row: {
+			const D2D1_RECT_F inner = D2D1::RectF(
+				safe.left + row_.padding, safe.top + row_.padding,
+				safe.right - row_.padding, safe.bottom - row_.padding);
+			return RowArrange(inner, clipOwner);
+		}
+		case ContainerKind::ScrollView:
+			return ScrollArrange(safe);
+		case ContainerKind::Overlay:
+			return OverlayArrange(safe, clipOwner);
+		}
+		return 0.0f;
+	}
+
+	inline float Container::ColumnArrange(const D2D1_RECT_F& inner, float scrollOffset, fusion::ui::UIComponent* clipOwner) {
+		struct Item {
+			const Child* child = nullptr;
+			float height = 0.0f;
+			float weight = 0.0f;
+			float minHeight = 0.0f;
+			float maxHeight = 0.0f;
+		};
+		std::vector<Item> items;
+		items.reserve(children_.size());
+		float used = 0.0f;
+		float weightTotal = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			Item item;
+			item.child = &child;
+			if (child.facade) {
+				item.weight = child.facade->Stretch();
+				item.minHeight = child.facade->MinHeight();
+				item.maxHeight = child.facade->MaxHeight();
+			}
+			else if (child.container) {
+				item.weight = child.container->Stretch();
+				item.minHeight = child.container->MinHeight();
+				item.maxHeight = child.container->MaxHeight();
+			}
+			// stretch 子项的基准是 minHeight（不是内容自然高度）：它要的是
+			// "父容器剩下的空间"，内容超出就由子容器自己滚动/裁剪。
+			item.height = item.weight > 0.0f
+				? (std::max)(1.0f, item.minHeight)
+				: (std::max)(1.0f, ChildMeasureHeight(child, inner.right - inner.left));
+			if (!first) {
+				used += column_.gap;
+			}
+			first = false;
+			used += item.height;
+			weightTotal += item.weight;
+			items.push_back(item);
+		}
+		const float extra = (inner.bottom - inner.top) - used;
+		if (extra > 0.0f && weightTotal > 0.0f) {
+			for (Item& item : items) {
+				if (item.weight <= 0.0f) {
+					continue;
+				}
+				const float share = extra * item.weight / weightTotal;
+				const float minHeight = item.minHeight > 0.0f ? item.minHeight : item.height;
+				const float maxHeight = item.maxHeight > 0.0f ? item.maxHeight : (std::numeric_limits<float>::max)();
+				item.height = (std::clamp)(item.height + share, minHeight, maxHeight);
+			}
+		}
+		float y = inner.top - scrollOffset;
+		for (const Item& item : items) {
+			const D2D1_RECT_F childRect = D2D1::RectF(inner.left, y, inner.right, y + item.height);
+			if (item.child->facade) {
+				if (auto* component = item.child->facade->Component()) {
+					if (clipOwner != nullptr) {
+						component->parent = clipOwner;
+					}
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (item.child->container) {
+				item.child->container->ArrangeInternal(childRect, 0.0f, clipOwner);
+			}
+			y += item.height + column_.gap;
+		}
+		if (weightTotal > 0.0f) {
+			// 有 stretch 子项时，整列的高度由父容器分配（已经吃掉剩余空间）；
+			// 再把自然内容高度报给卡片，会让外层卡片多出一条不需要的滚动条。
+			return (inner.bottom - inner.top);
+		}
+		return used;
+	}
+
+	inline float Container::RowArrange(const D2D1_RECT_F& inner, fusion::ui::UIComponent* clipOwner) {
+		struct Item {
+			const Child* child = nullptr;
+			float width = 0.0f;
+			float weight = 0.0f;
+			float minWidth = 0.0f;
+			float maxWidth = 0.0f;
+		};
+		std::vector<Item> items;
+		items.reserve(children_.size());
+		float used = 0.0f;
+		float weightTotal = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			Item item;
+			item.child = &child;
+			item.width = (std::max)(0.0f, ChildMeasureWidth(child));
+			if (child.facade) {
+				item.weight = child.facade->Stretch();
+				item.minWidth = child.facade->MinWidth();
+				item.maxWidth = child.facade->MaxWidth();
+			}
+			else if (child.container) {
+				item.weight = child.container->Stretch();
+				item.minWidth = child.container->MinWidth();
+				item.maxWidth = child.container->MaxWidth();
+			}
+			if (item.weight > 0.0f) {
+				item.width = (std::max)(item.width, item.minWidth);
+			}
+			if (!first) {
+				used += row_.gap;
+			}
+			first = false;
+			used += item.width;
+			weightTotal += item.weight;
+			items.push_back(item);
+		}
+		const float extra = (inner.right - inner.left) - used;
+		if (extra > 0.0f && weightTotal > 0.0f) {
+			for (Item& item : items) {
+				if (item.weight <= 0.0f) {
+					continue;
+				}
+				const float share = extra * item.weight / weightTotal;
+				const float minWidth = item.minWidth > 0.0f ? item.minWidth : item.width;
+				const float maxWidth = item.maxWidth > 0.0f ? item.maxWidth : (std::numeric_limits<float>::max)();
+				item.width = (std::clamp)(item.width + share, minWidth, maxWidth);
+			}
+		}
+		float x = inner.left;
+		for (const Item& item : items) {
+			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + item.width, inner.bottom);
+			if (item.child->facade) {
+				if (auto* component = item.child->facade->Component()) {
+					if (clipOwner != nullptr) {
+						component->parent = clipOwner;
+					}
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (item.child->container) {
+				item.child->container->ArrangeInternal(childRect, 0.0f, clipOwner);
+			}
+			x += item.width + row_.gap;
+		}
+		return inner.bottom - inner.top;
+	}
+
+	inline float Container::ScrollArrange(const D2D1_RECT_F& rect) {
+		if (!scrollRaw_) {
+			return 0.0f;
+		}
+		scrollRaw_->SetLayoutManagedBounds(rect);
+		const float left = rect.left + scroll_.padding;
+		const float right = rect.right - scroll_.padding;
+		const float width = (std::max)(1.0f, right - left);
+		std::vector<const Child*> visible;
+		visible.reserve(children_.size());
+		float contentHeight = scroll_.padding * 2.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (!first) {
+				contentHeight += scroll_.gap;
+			}
+			first = false;
+			contentHeight += (std::max)(1.0f, ChildMeasureHeight(child, width));
+			visible.push_back(&child);
+		}
+		// 先发布内容高度（滚动条/上限都读它），再按当前 offset 夹一次。
+		scrollRaw_->contentHeight = contentHeight;
+		scrollRaw_->ApplyScrollOffset(scrollRaw_->ScrollOffset());
+		const float offset = scrollRaw_->ScrollOffset();
+		float y = rect.top + scroll_.padding - offset;
+		for (const Child* child : visible) {
+			const float height = (std::max)(1.0f, ChildMeasureHeight(*child, width));
+			const D2D1_RECT_F childRect = D2D1::RectF(left, y, right, y + height);
+			if (child->facade) {
+				if (auto* component = child->facade->Component()) {
+					// 子项裁到 ScrollView 的视口里（host 的 componentClipOwners_ 依据 parent）。
+					component->parent = scrollRaw_;
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (child->container) {
+				child->container->ArrangeInternal(childRect, 0.0f, scrollRaw_);
+			}
+			y += height + scroll_.gap;
+		}
+		lastScrollOffset_ = offset;
+		return contentHeight;
+	}
+
+	inline float Container::OverlayArrange(const D2D1_RECT_F& rect, fusion::ui::UIComponent* clipOwner) {
+		int z = 1;
+		float contentHeight = 0.0f;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (child.facade) {
+				auto* component = child.facade->Component();
+				if (!component) {
+					continue;
+				}
+				if (clipOwner != nullptr) {
+					component->parent = clipOwner;
+				}
+				const D2D1_RECT_F childRect = child.facade->HasExplicitBounds() ? child.facade->ExplicitBounds() : rect;
+				component->SetLayoutManagedBounds(childRect);
+				if (component->ZIndex() != z) {
+					component->zIndex = z;
+				}
+				++z;
+				contentHeight = (std::max)(contentHeight, childRect.bottom - rect.top);
+			}
+			else if (child.container) {
+				contentHeight = (std::max)(contentHeight, child.container->ArrangeInternal(rect, 0.0f, clipOwner));
+			}
+		}
+		return contentHeight;
+	}
+
+	inline void Container::CreateScrollComponent(const detail::WidgetContext& context) {
+		if (kind_ != ContainerKind::ScrollView || scrollArea_) {
+			return;
+		}
+		D2D1_COLOR_F accentSoft = context.theme.accentColor;
+		accentSoft.a = 0.14f;
+		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollArea>(
+			context.theme.surfaceColor, context.theme.outlineColor,
+			context.theme.accentColor, accentSoft);
+		scrollRaw_ = scrollArea_.get();
+		scrollArea_->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+	}
+
+	inline fusion::ui::UIComponent* Container::Component() const {
+		return scrollArea_ ? static_cast<fusion::ui::UIComponent*>(scrollArea_.get())
+			: static_cast<fusion::ui::UIComponent*>(scrollRaw_);
+	}
+
+	inline std::unique_ptr<fusion::ui::UIComponent> Container::ReleaseComponent() {
+		scrollRaw_ = scrollArea_.get();
+		return std::move(scrollArea_);
+	}
+
+	inline float Container::ScrollOffset() const {
+		return scrollRaw_ ? scrollRaw_->ScrollOffset() : 0.0f;
+	}
+
+	inline bool Container::SyncScrollState() {
+		bool changed = false;
+		if (scrollRaw_ && std::fabs(scrollRaw_->ScrollOffset() - lastScrollOffset_) > 0.01f) {
+			changed = true;
+		}
+		for (const Child& child : children_) {
+			if (child.container && child.container->SyncScrollState()) {
+				changed = true;
+			}
+		}
+		return changed;
+	}
+
+	inline void Container::AddFacade(WidgetFacade* facade) {
+		if (!facade) {
+			return;
+		}
+		Child child;
+		child.facade = facade;
+		children_.push_back(child);
+	}
+
+	inline void Container::AddChildContainer(Container* child) {
+		if (!child) {
+			return;
+		}
+		Child entry;
+		entry.container = child;
+		children_.push_back(entry);
+	}
+
+	inline void Container::BringToFront(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == &child) {
+				Child moved = *it;
+				children_.erase(it);
+				children_.push_back(moved);
+				RequestRedraw();
+				return;
+			}
+		}
+	}
+
+	inline Container& Container::Add(Column options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::Column, options, row_, scroll_);
+	}
+
+	inline Container& Container::Add(Row options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::Row, column_, options, scroll_);
+	}
+
+	inline Container& Container::Add(ScrollView options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::ScrollView, column_, row_, options);
+	}
+
+	inline Container& Container::Add(Overlay options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		(void)options;
+		return owner_->CreateContainer(*this, ContainerKind::Overlay, column_, row_, scroll_);
+	}
+
+	inline Container& App::CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"容器只能在 App::Run() 之前添加：结构变更投递到帧边界要到第 4 步");
+		auto owned = std::make_unique<Container>(this, kind, column);
+		Container* raw = owned.get();
+		raw->parent_ = &parent;
+		raw->SetRowOptions(row);
+		raw->SetScrollOptions(scroll);
+		if (kind == ContainerKind::ScrollView) {
+			raw->CreateScrollComponent(widgetContext_);
+			detail::SceneEntry entry;
+			entry.id = "ui.app.scroll." + std::to_string(sceneCounter_++);
+			entry.container = raw;
+			entry.height = 200.0f;
+			scene_.push_back(std::move(entry));
+		}
+		containers_.push_back(std::move(owned));
+		parent.AddChildContainer(raw);
+		return *raw;
+	}
+
 	template <typename T>
-	T& App::AddWidget(typename T::Options options) {
+	T& App::AddWidget(typename T::Options options, Container& parent) {
 		static_assert(std::is_base_of_v<WidgetFacade, T>,
 			"Container::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类（ui::TextBlock/Button/...）");
 		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
@@ -650,13 +1118,13 @@ namespace ui {
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
 		fusion::ui::UIComponent* component = handle.Component();
-		aver::verify(component != nullptr, "控件 facade 没有创建出底层 fusion::ui::UIComponent，场景无法组装");
 
 		detail::SceneEntry entry;
 		entry.id = "ui.app.widget." + std::to_string(sceneCounter_++);
 		entry.facade = facade.get();
 		entry.height = handle.PreferredHeight();
-		entry.focusable = component->IsFocusable();
+		entry.focusable = component != nullptr && component->IsFocusable();
+		parent.AddFacade(&handle);
 		facades_.push_back(std::move(facade));
 		scene_.push_back(std::move(entry));
 		return handle;
@@ -666,7 +1134,7 @@ namespace ui {
 	T& Container::Add(typename T::Options options) {
 		aver::verify(owner_ != nullptr,
 			"Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
-		return owner_->AddWidget<T>(std::move(options));
+		return owner_->AddWidget<T>(std::move(options), *this);
 	}
 
 } // namespace ui

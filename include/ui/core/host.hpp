@@ -1767,6 +1767,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		virtual void FinishWarmup() {
 		}
 
+		// 布局树的输入在帧外变了（ScrollView 滚动、PreferredHeight 等）时，
+		// 由宿主或 ShadowHost 调用：下一帧重排一次。热路径不做结构比较。
+		void RequestLayout() {
+			MarkLayoutDirty(kLayoutDirtyAll);
+		}
+
 	private:
 
 		using TextBlock = detail::TextBlock;

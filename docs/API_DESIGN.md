@@ -48,6 +48,46 @@ int main() {
 | `ui::Post<E>` | 显式跨线程投递（默认投到帧线程），不逼用户 `PostMessage` |
 | `ui::ScopedConnection` | 需要"作用域结束自动断开"时用它（`Connection` 的 RAII 版），两者可互相转换 |
 
+### 布局容器（5c 落地：Column / Row / ScrollView / Overlay / Spacer）
+
+嵌套容器归 facade 树，`App` 只把**根 Container** 交给宿主；host 不知道 Column/Row 的区别
+（裁定见 `docs/ARCHITECTURE_V2.md` §13.1）。子容器用 `form.Add(ui::Row{...})` 这类重载创建，
+返回它自己的 `Container&`；控件仍然是 `Add<ui::TextBlock>(...)`。
+
+```cpp
+auto& root = app.Root(ui::Column{ .gap = 12, .padding = 16 });
+
+auto& top = root.Add(ui::Row{ .gap = 12 });   // 顶条
+top.preferredHeight = 48.0f;
+top.Add<ui::TextBlock>({ .text = L"标题" }).stretch = 1.0f;   // 吃掉剩余宽度
+top.Add<ui::Button>({ .text = L"运行" }).preferredWidth = 96.0f;
+
+auto& body = root.Add(ui::Row{ .gap = 16 });
+body.stretch = 1.0f;                          // 吃掉剩余高度
+auto& list = body.Add(ui::ScrollView{ .gap = 6 });
+list.stretch = 1.0f;  list.minWidth = 200.0f; // 左列表：滚轮滚动、内容裁剪
+auto& content = body.Add(ui::ScrollView{ .gap = 10 });
+content.stretch = 2.0f;                       // 右内容：权重 2
+
+auto& overlay = root.Add(ui::Overlay{});      // 层内绝对定位 + BringToFront
+auto& toast = overlay.Add<ui::Button>({ .text = L"浮层" });
+toast.bounds = D2D1::RectF(560, 440, 760, 486);
+overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z
+```
+
+规则（R29：尺寸/权重也是属性，不是 `SetXxx`）：
+
+- `preferredWidth` / `preferredHeight`：期望尺寸；`0` = 不指定。
+- `stretch`：>0 参与父容器剩余空间按权重分配（Column 分高度、Row 分宽度）。
+  ScrollView 建议配合 `stretch` 使用，否则它会按内容高度撑开。
+- `minWidth` / `maxWidth` / `minHeight` / `maxHeight`：约束；`0` = 该方向不限制。
+- `ScrollView.scrollOffset`：可读可写（写会被夹到 `[0, 内容高度 - 视口]`）；
+  滚轮仍由内部 `ScrollArea` 的 `OnMouseWheel` 处理。
+- `Spacer`：`form.Add<ui::Spacer>({ .height = 8, .width = 0, .grow = 0 })`，
+  没有底层组件，只占布局空间。
+- `Overlay`：子项写 `bounds` 绝对定位；不写则填满层；`BringToFront` 只在本层内改 z，
+  不做跨层搬家。
+
 ### 窗口边框与系统外观是 `App` 的职责，不是各 app 的
 
 `DwmExtendFrameIntoClientArea` / 深色模式 / 标题栏与边框颜色，全部由 `ui::App` 统一处理，

@@ -371,10 +371,16 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   （差 ≤2/255）。
 - **虚拟时钟**：动画/caret/滚动的时间来源必须走 `app.now` / `app.timeStep`，由 `app.Advance(frames)` 推进；
   **禁止**控件内部直接取墙钟，否则无头截图不可复现。
-- **验收不再依赖窗口**：像素级回归（截图比对）一律优先用无头出图，
-  逐步替换 `artifacts/` 里"抓屏 + 要求窗口前台"的断言（R26 的根因就是窗口抓屏）。
+- **验收必须用真实窗口，不许拿无头代替**（用户明确要求）：
+  自检、压测、探针、像素比对、交互测试**一律跑真实 HWND + 真实 DComp/swapchain + 真实输入路径**。
+  理由：很多 bug 只在真实窗口下出现——DWM 合成/边框/DPI 切换、输入法与 TSF 线程、
+  焦点与前台门禁、Present 与垂直同步、窗口销毁顺序、`WM_NCHITTEST` 命中……
+  无头模式**渲染路径不同**，会把这类 bug 全部掩盖掉。
+  无头只作为**产品能力**（导出图片、无桌面环境生成素材）使用，**永远不能作为唯一证据**。
+  允许的唯一用法是"真实窗口已经证明过的同一画面上，额外用无头产出一份素材"，
+  且报告里必须写清"证据来自真实窗口运行"。
 - 无头模式照样计入 R15：`peakMs`/`wallPeakMs`/`over` 都要报；不许因为"不 Present"就不记账。
-- 验收：`ui_hello --headless --out x.png` 与有窗口版本 pixel-diff ≤2/255；
+- 无头自身验收：`ui_hello --headless --out x.png` 与有窗口版本 pixel-diff ≤2/255；
   `gallery --headless --pages all` 出 17 张图；`app.Advance(60)` 与有窗口 1 秒 diff ≤2/255；
-  日志断言无 HWND/DComp/swapchain 创建。
+  日志断言无 HWND/DComp/swapchain 创建。**这些只是无头功能的自测，不替代任何窗口验收。**
 - 依据：`docs/HEADLESS.md`。

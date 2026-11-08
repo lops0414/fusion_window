@@ -33,6 +33,7 @@
 //   | Run() / 析构            | 构造线程 | 同一线程泵消息（Win32 线程亲和） | 到窗口关闭 |
 //   | 订阅/退订               | 任意     | 原子取消标志        | 一次原子操作 |
 //   | 回调                    | 触发线程 | 不持 GUI 锁         | 0 |
+//   | WindowHandle()          | 任意     | 原子读 hwnd_        | 0 |
 //
 // 本步明确没做的：Add/Remove 的帧边界投递（第 4 步）、属性无锁 cell（第 4 步）、
 // 订阅表无锁化（第 5 步）、全部 24 控件与 Row/ScrollView（第 5/6 步）。
@@ -394,6 +395,12 @@ namespace ui {
 
 		// 阻塞跑消息循环；返回即退出（窗口关闭或 Quit）。只能调用一次。
 		int Run();
+
+		// 只读窗口句柄（平台胶水/诊断用，例如 TitleBar 取系统图标与 DPI 度量）。
+		// 窗口在 App 构造返回后就已创建；Run() 之前也可用。
+		[[nodiscard]] HWND WindowHandle() const {
+			return hwnd_.load(std::memory_order_acquire);
+		}
 
 		// R31：Layer API（CreateLayer 是动作；layers 只读）。
 		LayerCollection layers;

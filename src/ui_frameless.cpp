@@ -1,19 +1,29 @@
-// ui_frameless —— 5f-3 示例：WindowFrame::Frameless + ui::TitleBar + app 动作。
+// ui_frameless —— 5f-4/6：WindowFrame::Frameless + Win11 原生风格 ui::TitleBar。
 //
 // 真实窗口（DComp + swapchain + 输入路径）：
-//   · 三键 = TitleBar 里的三个 ImageButton，点击调用 app.minimize()/maximize()/close()；
-//   · 拖动/双击最大化/边缘 resize 由 platform/dwm.hpp 的 NCHITTEST 统一返回
-//     （caption 带 HTCAPTION、边缘 HTLEFT…），平台在 customCaption + uiCaptionButtons
-//     下把 caption 右侧按钮区返回 HTCLIENT，让 ImageButton 收到点击。
+//   · 三键 = TitleBar 里的 CaptionButton（Segoe Fluent Icons 字体图标，R13）；
+//   · 命中 = platform/dwm.hpp 的 NCHITTEST 分区：App 图标 HTSYSMENU、三键
+//     HTMINBUTTON/HTMAXBUTTON/HTCLOSE、标题带 HTCAPTION、四边四角 HTLEFT…；
+//   · 平台把非客户区鼠标消息转成客户端消息，控件的 hover/press 用 UIAnimation
+//     120ms/100ms 渐变；点击仍调 app.minimize()/maximize()/close()。
 //
 // 运行：
 //   ui_frameless                 正常启动（Release/Debug 的 build\ 目录，R34）
 //   ui_frameless --system-titlebar
 //       在 System 窗口上构造 ui::TitleBar → aver::verify 失败（R30 的证据）。
+//
+// 取证环境变量：
+//   FUSION_CAPTION_TRACE=<path>       TitleBar 发布给平台的 icon/三键 bounds（DIP）
+//   FUSION_CAPTION_ANIM_TRACE=<path>  hover/press 的 UIAnimation 中间值（R6）
 
 #include "ui/title_bar.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <format>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -26,19 +36,71 @@ namespace {
 		config.logicalHeight = 420;
 		config.resizable = true;
 		config.clearColor = D2D1::ColorF(0.953f, 0.953f, 0.957f, 1.0f);
-		// R30：Frameless 必须同时 customCaption；三键由 TitleBar 的 ImageButton 拥有。
+		// R30：Frameless 必须同时 customCaption；三键由 TitleBar 的控件拥有。
 		config.frame.frameless = true;
 		config.frame.customCaption = true;
 		config.frame.uiCaptionButtons = true;
+		// 以下两个值只是 TitleBar 首帧发布前的兜底；真实几何来自控件 bounds。
 		config.captionHeight = 32.0f;
-		config.captionButtonsWidth = 138.0f;  // 3 × 46：与 TitleBar 三键总宽一致
+		config.captionButtonsWidth = 138.0f;
 
-		ui::App app(config, {});
+		// R13：标题栏必须从客户区 (0,0) 起、右缘贴客户区右缘。App 默认的
+		// RootViewport 为了抵消 UiHost 卡片内缩会再偏 (-2,-2)，标题栏就会整体
+		// 上/左移 2 DIP（三键区压到 y=-2..30）。示例用自己的 hostViewport 把
+		// 卡片内容精确摆回客户区，不改平台的共享布局（避免影响 demo/gallery）。
+		std::atomic<HWND> appWindow{ nullptr };
+		fusion::platform::UiWindowHooks hooks;
+		// R1：绘制耗时自报（设了 FUSION_FRAMELESS_PERF 才写文件；函数内静态流，
+		// 不 new 流对象、不在渲染路径上做同步 IO 之外的额外工作）。
+		hooks.onFrame = [](fusion::ui::UiHost& host) {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const wchar_t* path = _wgetenv(L"FUSION_FRAMELESS_PERF")) {
+					if (path[0] != L'\0') {
+						file.open(path, std::ios::binary | std::ios::out | std::ios::trunc);
+					}
+				}
+				return file;
+			}();
+			if (!stream.is_open()) {
+				return;
+			}
+			static auto lastWrite = std::chrono::steady_clock::now();
+			const auto now = std::chrono::steady_clock::now();
+			if (now - lastWrite < std::chrono::milliseconds(200)) {
+				return;
+			}
+			lastWrite = now;
+			stream << std::format(
+				"perf frames={} firstCpuMs={:.3f} lastCpuMs={:.3f} lastWallMs={:.3f} "
+				"maxCpuMs={:.3f} maxWallMs={:.3f} over={}\n",
+				host.RenderedFrameCount(), host.FirstFrameCpuMs(), host.LastFrameCpuMs(),
+				host.LastFrameDrawMs(), host.MaxFrameDrawMs(), host.MaxFrameWallMs(),
+				host.OverBudgetFrameCount());
+			stream.flush();
+		};
+		hooks.onCreated = [&appWindow](HWND hwnd) { appWindow.store(hwnd, std::memory_order_release); };
+		hooks.hostViewport = [&appWindow]() -> D2D1_RECT_F {
+			const HWND hwnd = appWindow.load(std::memory_order_acquire);
+			if (hwnd == nullptr) {
+				return D2D1::RectF();
+			}
+			RECT client{};
+			GetClientRect(hwnd, &client);
+			const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+			const float width = static_cast<float>(client.right - client.left) / scale;
+			const float height = static_cast<float>(client.bottom - client.top) / scale;
+			constexpr float kHostInset = 24.0f;
+			return D2D1::RectF(-kHostInset, -kHostInset, width + kHostInset, height + kHostInset);
+		};
+
+		ui::App app(config, std::move(hooks));
 		ui::App& appRef = app;
 		auto& root = app.Root(ui::Column{ .gap = 0.0f, .padding = 0.0f });
 
-		// 标题栏占满整宽：三键落在 caption 带最右侧，与 NCHITTEST 的按钮区对齐。
-		ui::TitleBar bar(appRef, root, ui::TitleBar::Options{ .title = L"ui_frameless", .height = 32.0f, .buttonWidth = 46.0f });
+		// 标题栏占满整宽：icon 在左、三键贴客户区右缘（宽 = SM_CXSIZE）。
+		ui::TitleBar bar(appRef, root, ui::TitleBar::Options{
+			.title = L"ui_frameless", .height = 32.0f, .buttonWidth = 0.0f });
 		bar.minimizeButton->OnClick([&appRef] { appRef.minimize(); });
 		bar.maximizeButton->OnClick([&appRef] { appRef.maximize(); });
 		bar.closeButton->OnClick([&appRef] { appRef.close(); });
@@ -47,7 +109,7 @@ namespace {
 		body.stretch = 1.0f;
 		body.Add<ui::TextBlock>({ .text = L"Frameless window + ui::TitleBar", .fontSize = 18.0f, .bold = true })
 			.preferredHeight = 30.0f;
-		body.Add<ui::TextBlock>({ .text = L"Caption buttons are ImageButtons; drag/double-click/resize come from platform NCHITTEST.", .fontSize = 12.0f })
+		body.Add<ui::TextBlock>({ .text = L"Caption buttons are font icons (Segoe Fluent Icons); NCHITTEST returns HTSYSMENU/HTMINBUTTON/HTMAXBUTTON/HTCLOSE.", .fontSize = 12.0f })
 			.preferredHeight = 24.0f;
 		body.Add<ui::Button>({ .text = L"Body button (proves the client area is live)", .primary = true })
 			.preferredHeight = 40.0f;

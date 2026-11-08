@@ -9,6 +9,10 @@
 //   | Apply（本文件内部）      | 窗口线程 | 无（DWM 调用必须同线程）  | 一次 DWM 调用 |
 //   | RequestApply             | 任意     | seqlock 发布 + 投递消息   | 一次原子写 + PostMessage |
 //   | TakePending（窗口线程）  | 窗口线程 | seqlock 读（单写者）      | ≤2 次重试 |
+//   | ExtendedFrameBounds      | 任意     | 无（只读 DWM 查询）       | 一次 DWM 调用 |
+//   | EnsureCaptionLayout      | 窗口线程（Run 之前） | 无（只追加一次）| 一次 push_back |
+//   | PublishCaptionLayout     | 渲染线程 | seqlock 写（单写者）      | 0 |
+//   | PublishedCaptionLayout / HitTest | 窗口线程 | seqlock 读        | ≤2 次重试 |
 //
 // “运行期改 app.frame 也生效”的实现：属性 setter 只做 seqlock 发布 + 投递
 // kApplyFrameMessage；真正的 DwmSetWindowAttribute/DwmExtendFrameIntoClientArea
@@ -21,12 +25,24 @@
 #include <uxtheme.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <memory>
 #include <vector>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
+#endif
 
 namespace fusion::platform::dwm {
 
@@ -195,6 +211,13 @@ namespace fusion::platform::dwm {
 			if (entry.blackHackInstalled) {
 				return;
 			}
+			// R13.6：Frameless 下整窗都是客户区，没有需要"垫黑"的 nc band；
+			// 而且 SetWindowTheme(hwnd, L"", L"") 会关掉 DWM 的非客户区渲染
+			// （实测 DWMWA_NCRENDERING_ENABLED=0，连阴影都没了）。Frameless 跳过。
+			if (spec.frameless) {
+				entry.blackHackInstalled = true;
+				return;
+			}
 			SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND,
 				reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
 			// 关掉非客户区主题绘制（Win10/11 的浅色主题会在扩展帧上刷白雾）。
@@ -224,12 +247,19 @@ namespace fusion::platform::dwm {
 		}
 		detail::InstallBlackHack(hwnd, entry, spec);
 
-		if (spec.extendIntoClientArea) {
+		if (spec.extendIntoClientArea || spec.frameless) {
 			MARGINS margins{};
-			margins.cyTopHeight = static_cast<int>(spec.captionHeightLogical * scale);
+			if (spec.frameless) {
+				// R13.7：Frameless 下用 1px 扩展帧把 DWM 的阴影/圆角/缩放动画留在
+				// 窗口边缘（不是整条 caption 并进客户区）。
+				margins = MARGINS{ 1, 1, 1, 1 };
+			}
+			else {
+				margins.cyTopHeight = static_cast<int>(spec.captionHeightLogical * scale);
+			}
 			DwmExtendFrameIntoClientArea(hwnd, &margins);
 		}
-		else if (entry.spec.extendIntoClientArea) {
+		else if (entry.spec.extendIntoClientArea || entry.spec.frameless) {
 			// 从扩展帧切回 System：必须显式清零，否则老的负边距会留在 DWM 里。
 			MARGINS margins{};
 			DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -237,6 +267,19 @@ namespace fusion::platform::dwm {
 
 		const BOOL dark = spec.darkMode ? TRUE : FALSE;
 		DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+		if (spec.frameless) {
+			// Win11 圆角；Win10 上该属性不存在，失败即忽略。
+			const int corner = DWMWCP_ROUND;
+			DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+		}
+
+		// 窗口创建时的第一条 WM_NCCALCSIZE 早于 state.frame 落地（那时还是 System），
+		// 系统按默认 WS_CAPTION 算出了 caption 高的非客户区。这里强制重算一次，
+		// 否则 Frameless 的客户区顶部会残留一条 58px 的"空标题栏"。
+		if (spec.customCaption || entry.spec.customCaption || spec.frameless != entry.spec.frameless) {
+			SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+				SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
 		if (spec.captionColor.a > 0.0f) {
 			const COLORREF color = ToColorRef(spec.captionColor);
 			DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &color, sizeof(color));
@@ -272,10 +315,271 @@ namespace fusion::platform::dwm {
 		return bounds;
 	}
 
+	// R13.7：取窗口的真实可见边界（屏幕物理像素，不含 DWM 阴影）。
+	// 抓图/边界检查必须用它，不能再用 GetWindowRect（后者含阴影留白）。
+	[[nodiscard]] inline RECT ExtendedFrameBounds(HWND hwnd) {
+		RECT bounds{ 0, 0, 0, 0 };
+		if (hwnd == nullptr) {
+			return bounds;
+		}
+		if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)))) {
+			GetWindowRect(hwnd, &bounds);
+		}
+		return bounds;
+	}
+
 	// 窗口线程：让 DWM 先回答 NCHITTEST（HTCLOSE/HTMAXBUTTON/…）。
 	// 返回 true 表示 result 有效。
 	inline bool DefWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
 		return DwmDefWindowProc(hwnd, msg, wParam, lParam, &result) != FALSE;
+	}
+
+	// ------------------------------------------------------------------
+	// R13：TitleBar 把 icon/三键的**实际控件 bounds**发布到这里，NCHITTEST 只读它。
+	// 单位是客户区逻辑坐标（DIP）；平台按窗口 DPI 换算成物理像素再判命中。
+	// ------------------------------------------------------------------
+	struct CaptionRect {
+		float left = 0.0f;
+		float top = 0.0f;
+		float right = 0.0f;
+		float bottom = 0.0f;
+
+		[[nodiscard]] bool Valid() const { return right > left && bottom > top; }
+		[[nodiscard]] bool Contains(float x, float y) const {
+			return x >= left && x < right && y >= top && y < bottom;
+		}
+		[[nodiscard]] bool SameAs(const CaptionRect& other) const {
+			return left == other.left && top == other.top && right == other.right && bottom == other.bottom;
+		}
+	};
+
+	struct CaptionLayout {
+		CaptionRect icon{};
+		CaptionRect minimize{};
+		CaptionRect maximize{};
+		CaptionRect close{};
+		// 标题带高度（DIP）：来自 TitleBar 行的真实高度。
+		float captionHeight = 0.0f;
+		bool valid = false;
+
+		[[nodiscard]] bool SameAs(const CaptionLayout& other) const {
+			return valid == other.valid && captionHeight == other.captionHeight
+				&& icon.SameAs(other.icon) && minimize.SameAs(other.minimize)
+				&& maximize.SameAs(other.maximize) && close.SameAs(other.close);
+		}
+	};
+
+	namespace detail {
+		// 单写者（渲染线程：TitleBar 布局后）/ 单读者（窗口线程：NCHITTEST）seqlock。
+		class CaptionLayoutSlot {
+		public:
+			void Store(const CaptionLayout& value) {
+				std::uint64_t seq = seq_.load(std::memory_order_relaxed);
+				while (true) {
+					if ((seq & 1u) == 0) {
+						if (seq_.compare_exchange_weak(seq, seq + 1, std::memory_order_acquire, std::memory_order_relaxed)) {
+							break;
+						}
+					}
+					else {
+						seq = seq_.load(std::memory_order_relaxed);
+					}
+				}
+				slots_[((seq >> 1) + 1) & 1u] = value;
+				seq_.store(seq + 2, std::memory_order_release);
+			}
+
+			[[nodiscard]] CaptionLayout Load() const {
+				for (int attempt = 0; attempt < 3; ++attempt) {
+					const std::uint64_t before = seq_.load(std::memory_order_acquire);
+					if ((before & 1u) != 0) {
+						continue;
+					}
+					const CaptionLayout copy = slots_[(before >> 1) & 1u];
+					if (seq_.load(std::memory_order_acquire) == before) {
+						return copy;
+					}
+				}
+				return slots_[(seq_.load(std::memory_order_acquire) >> 1) & 1u];
+			}
+
+		private:
+			std::atomic<std::uint64_t> seq_{ 0 };
+			CaptionLayout slots_[2]{};
+		};
+
+		struct CaptionLayoutEntry {
+			HWND hwnd = nullptr;
+			CaptionLayoutSlot slot;
+			CaptionLayout last{};
+			bool hasLast = false;
+		};
+
+		// 条目只在 TitleBar 构造（Run 之前）时追加；之后 Publish/Load 只查找，不改容器。
+		// 用 unique_ptr 是因为条目里有 atomic（seqlock），不可移动、不能直接进 vector。
+		inline std::vector<std::unique_ptr<CaptionLayoutEntry>>& CaptionLayoutEntries() {
+			static std::vector<std::unique_ptr<CaptionLayoutEntry>> entries;
+			return entries;
+		}
+
+		inline CaptionLayoutEntry* FindCaptionEntry(HWND hwnd) {
+			if (hwnd == nullptr) {
+				return nullptr;
+			}
+			for (const std::unique_ptr<CaptionLayoutEntry>& entry : CaptionLayoutEntries()) {
+				if (entry != nullptr && entry->hwnd == hwnd) {
+					return entry.get();
+				}
+			}
+			return nullptr;
+		}
+
+		// 几何 trace（R13 取证）：只有设了 FUSION_CAPTION_TRACE 才写文件。
+		inline std::ofstream* CaptionTraceStream() {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const wchar_t* path = _wgetenv(L"FUSION_CAPTION_TRACE")) {
+					if (path[0] != L'\0') {
+						file.open(path, std::ios::binary | std::ios::out | std::ios::trunc);
+					}
+				}
+				return file;
+			}();
+			return stream.is_open() ? &stream : nullptr;
+		}
+
+		inline void TraceCaptionLayout(HWND hwnd, const CaptionLayout& layout) {
+			if (std::ofstream* stream = CaptionTraceStream()) {
+				*stream << std::format(
+					"layout hwnd={} caption={:.2f} icon=({:.2f},{:.2f},{:.2f},{:.2f}) "
+					"min=({:.2f},{:.2f},{:.2f},{:.2f}) max=({:.2f},{:.2f},{:.2f},{:.2f}) "
+					"close=({:.2f},{:.2f},{:.2f},{:.2f})\n",
+					static_cast<const void*>(hwnd), layout.captionHeight,
+					layout.icon.left, layout.icon.top, layout.icon.right, layout.icon.bottom,
+					layout.minimize.left, layout.minimize.top, layout.minimize.right, layout.minimize.bottom,
+					layout.maximize.left, layout.maximize.top, layout.maximize.right, layout.maximize.bottom,
+					layout.close.left, layout.close.top, layout.close.right, layout.close.bottom);
+				stream->flush();
+			}
+		}
+	} // namespace detail
+
+	// TitleBar 构造时（窗口线程，Run 之前）先登记条目：之后渲染线程只写、窗口线程只读。
+	inline void EnsureCaptionLayout(HWND hwnd) {
+		if (hwnd != nullptr && detail::FindCaptionEntry(hwnd) == nullptr) {
+			auto entry = std::make_unique<detail::CaptionLayoutEntry>();
+			entry->hwnd = hwnd;
+			detail::CaptionLayoutEntries().push_back(std::move(entry));
+		}
+	}
+
+	// 渲染线程：TitleBar 每帧布局后发布控件实际 bounds（幂等：没变就不写）。
+	inline void PublishCaptionLayout(HWND hwnd, const CaptionLayout& layout) {
+		detail::CaptionLayoutEntry* entry = detail::FindCaptionEntry(hwnd);
+		if (entry == nullptr) {
+			return;
+		}
+		if (entry->hasLast && entry->last.SameAs(layout)) {
+			return;
+		}
+		entry->last = layout;
+		entry->hasLast = true;
+		entry->slot.Store(layout);
+		detail::TraceCaptionLayout(hwnd, layout);
+	}
+
+	// 窗口线程：读 TitleBar 发布的几何（没发布过时 valid=false，调用方走兜底）。
+	[[nodiscard]] inline CaptionLayout PublishedCaptionLayout(HWND hwnd) {
+		if (const detail::CaptionLayoutEntry* entry = detail::FindCaptionEntry(hwnd)) {
+			return entry->slot.Load();
+		}
+		return CaptionLayout{};
+	}
+
+	// ------------------------------------------------------------------
+	// R13.5：NCHITTEST 分区的唯一实现（app 层不得自行判断这些命中）。
+	//   App 图标 → HTSYSMENU；三键 → HTMINBUTTON/HTMAXBUTTON/HTCLOSE；
+	//   其余标题带 → HTCAPTION；四边四角 → HTLEFT/HTTOP/…；其它 → HTCLIENT。
+	// 返回 -1 表示"本层不回答"，调用方交给 DefWindowProc。
+	// 所有矩形都来自控件实际 bounds（PublishedCaptionLayout），没有写死的 138px。
+	// ------------------------------------------------------------------
+	inline LRESULT HitTest(HWND hwnd, const FrameSpec& spec, POINT clientPointToTest, const RECT& client,
+		float dpiScale, int fallbackCaptionHeightPx, int fallbackCaptionButtonsWidthPx,
+		UINT msg, WPARAM wParam, LPARAM lParam) {
+		if (!spec.customCaption && !spec.extendIntoClientArea) {
+			return -1;
+		}
+		const float scale = dpiScale > 0.0f ? dpiScale : 1.0f;
+		const float lx = static_cast<float>(clientPointToTest.x) / scale;
+		const float ly = static_cast<float>(clientPointToTest.y) / scale;
+
+		// R35：caption 带里属于其它控件的矩形（菜单条等）优先返回 HTCLIENT。
+		const D2D1_RECT_F& content = spec.captionContentRect;
+		if (spec.customCaption && spec.uiCaptionButtons && content.right > content.left
+			&& lx >= content.left && lx < content.right && ly >= content.top && ly < content.bottom) {
+			return HTCLIENT;
+		}
+
+		const bool maximized = hwnd != nullptr && IsZoomed(hwnd) != FALSE;
+
+		// 四边四角：用与 WM_NCCALCSIZE 完全相同的系统度量，保证"看起来能拉"和
+		// "实际能拉"是同一圈。最大化后没有缩放边（与原生一致）。
+		if (!maximized) {
+			const UINT dpi = hwnd != nullptr ? GetDpiForWindow(hwnd) : USER_DEFAULT_SCREEN_DPI;
+			const int borderX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+				+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+			const int borderY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+				+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+			const bool left = clientPointToTest.x < borderX;
+			const bool right = clientPointToTest.x >= client.right - borderX;
+			const bool top = clientPointToTest.y < borderY;
+			const bool bottom = clientPointToTest.y >= client.bottom - borderY;
+			if (top && left) return HTTOPLEFT;
+			if (top && right) return HTTOPRIGHT;
+			if (bottom && left) return HTBOTTOMLEFT;
+			if (bottom && right) return HTBOTTOMRIGHT;
+			if (left) return HTLEFT;
+			if (right) return HTRIGHT;
+			if (top) return HTTOP;
+			if (bottom) return HTBOTTOM;
+		}
+
+		if (spec.customCaption && spec.uiCaptionButtons) {
+			const CaptionLayout layout = PublishedCaptionLayout(hwnd);
+			if (layout.valid) {
+				if (layout.icon.Contains(lx, ly)) return HTSYSMENU;
+				if (layout.minimize.Contains(lx, ly)) return HTMINBUTTON;
+				if (layout.maximize.Contains(lx, ly)) return HTMAXBUTTON;
+				if (layout.close.Contains(lx, ly)) return HTCLOSE;
+				if (layout.captionHeight > 0.0f && ly < layout.captionHeight) return HTCAPTION;
+			}
+			else {
+				// 首帧前兜底：按配置的带高/三键总宽估算（三键贴着客户区右缘）。
+				const int captionPx = fallbackCaptionHeightPx;
+				if (captionPx > 0 && clientPointToTest.y < captionPx) {
+					const int buttons = fallbackCaptionButtonsWidthPx;
+					if (buttons > 0 && clientPointToTest.x >= client.right - buttons) {
+						const int buttonWidth = (std::max)(buttons / 3, 1);
+						const int index = (std::min)(2, (std::max)(0,
+							static_cast<int>((clientPointToTest.x - (client.right - buttons)) / buttonWidth)));
+						return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
+					}
+					return HTCAPTION;
+				}
+			}
+			return HTCLIENT;
+		}
+
+		// System + 扩展帧：三键由 DWM 自己画，先让 DwmDefWindowProc 回答。
+		LRESULT dwmHit = 0;
+		if (msg == WM_NCHITTEST && DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
+			return dwmHit;
+		}
+		const int captionPx = fallbackCaptionHeightPx;
+		if (captionPx > 0 && clientPointToTest.y < captionPx) {
+			return HTCAPTION;
+		}
+		return HTCLIENT;
 	}
 
 } // namespace fusion::platform::dwm

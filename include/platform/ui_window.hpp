@@ -312,6 +312,16 @@ namespace fusion::platform {
 			// 客户区 WM_LBUTTONUP / WM_NCLBUTTONUP / WM_EXITSIZEMOVE 中的多条，
 			// 以前每条都投一次，宿主就会"开→关"两次。按下时清零，投递后置位。
 			bool captionMenuOpenQueued = false;
+			// R13：自绘三键走非客户区命中（HTMINBUTTON/HTMAXBUTTON/HTCLOSE）。
+			// 系统因此不发客户区鼠标消息，平台负责把 NC 鼠标转成客户端消息喂给
+			// ui::TitleBar 的控件，并在按下时自己捕获/释放，保证最短路径是
+			// down → up → 控件 OnClick（窗口动作仍由 app.minimize()/close() 执行）。
+			bool ncButtonHovered = false;
+			bool ncButtonPressed = false;
+			// R13：App 图标按下只置位，弹出系统菜单放到抬起时做。按下时就 TrackPopupMenu
+			// 会把这次点击的 WM_NCLBUTTONUP 灌进菜单循环，菜单可能被自己的抬起立刻选中
+			// 并关掉（实测拿不到菜单窗口）；抬起时打开与原生"松手出菜单"一致。
+			bool ncSystemMenuArmed = false;
 			std::thread renderThread;
 
 			// IME 插入符：渲染线程发布，UI 线程执行系统调用（CreateCaret 是窗口线程专属）。
@@ -347,6 +357,24 @@ namespace fusion::platform {
 			state.commands.push(command);
 			state.wake.Notify();
 			state.redrawRequested.store(true, std::memory_order_relaxed);
+		}
+
+		// R13：把非客户区的鼠标消息转成客户端消息喂给 ui::TitleBar 的控件。
+		// 只投递、不等待；渲染线程在帧首按正常路径派发（与真实输入同一条路）。
+		inline void QueueHostInput(WindowState& state, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+			FrameCommand command;
+			command.kind = FrameCommand::Kind::Win32Message;
+			command.hwnd = hwnd;
+			command.msg = msg;
+			command.wParam = wParam;
+			command.lParam = lParam;
+			state.commands.push(command);
+			state.wake.Notify();
+			state.redrawRequested.store(true, std::memory_order_relaxed);
+		}
+
+		[[nodiscard]] inline bool IsCaptionButtonHit(LRESULT hit) {
+			return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
 		}
 
 		// 曾用 WM_APP + 0x51，与 demo 的"模拟 TSF 合成"测试消息（0x8051）撞车：
@@ -1223,6 +1251,16 @@ namespace fusion::platform {
 				}
 				return 0;
 			}
+			// R13：三键按下时平台自己 SetCapture；之后的抬起会以**客户区**
+			// WM_LBUTTONUP 到达（捕获会把非客户区输入变成客户区消息）。这里必须
+			// 释放捕获，否则窗口一直持有鼠标，后续点击不再经过 NCHITTEST，
+			// 标题栏的 HT* 命中与图标系统菜单全部失效。
+			if (state.ncButtonPressed && (msg == WM_LBUTTONUP || msg == WM_CAPTURECHANGED)) {
+				state.ncButtonPressed = false;
+				if (GetCapture() == hwnd) {
+					ReleaseCapture();
+				}
+			}
 
 			// 0) 应用优先：整套自家窗口过程挂在这里。返回 true 表示它已经给出答案，
 			//    层连自己的逻辑都不再走（demo 的标题栏拖动/边框缩放/原生菜单都在那）。
@@ -1252,7 +1290,33 @@ namespace fusion::platform {
 				// 只有没人处理时才走这条通用实现。
 				// 扩展帧（System 下把 caption 带并进客户区）同样要保留顶部：
 				// 客户区原点必须仍在窗口顶边，否则 caption/菜单带会整体下移。
-				if (wParam && (state.frame.customCaption || state.frame.extendIntoClientArea)) {
+				if (wParam && state.frame.customCaption) {
+					auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+					// R13.6：Frameless 下去掉标准标题栏，但左/右/下保留系统缩放边框：
+					// DWM 的阴影、圆角与缩放动画就挂在这圈上。顶部整条并进客户区，
+					// 客户区原点仍在窗口顶边（自绘标题栏从 y=0 开始）。
+					// 黑色 hack 在 frameless 下不装（见 dwm.hpp InstallBlackHack），
+					// 这圈由 DWM 主题绘制，不会变成黑边。
+					if (IsZoomed(hwnd)) {
+						MONITORINFO monitor{ sizeof(MONITORINFO) };
+						if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+							params->rgrc[0] = monitor.rcWork;
+							return 0;
+						}
+					}
+					const UINT dpi = GetDpiForWindow(hwnd);
+					const int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+						+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+					const int frameY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+						+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+					params->rgrc[0].left += frameX;
+					params->rgrc[0].right -= frameX;
+					params->rgrc[0].bottom -= frameY;
+					return 0;
+				}
+				if (wParam && state.frame.extendIntoClientArea) {
+					// System + 扩展帧（demo）：保留原来的左/右/下缩放边框，
+					// 顶部整条并进客户区给菜单带。
 					auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
 					const UINT dpi = GetDpiForWindow(hwnd);
 					const int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
@@ -1275,19 +1339,6 @@ namespace fusion::platform {
 				ScreenToClient(hwnd, &pt);
 				RECT client{};
 				GetClientRect(hwnd, &client);
-				// R35：caption 带内属于我们控件的矩形 → HTCLIENT（菜单/标题），
-				// 其余 caption 带保持 HTCAPTION；三键区仍由 DWM/DefWindowProc 回答。
-				{
-					const auto& content = state.frame.captionContentRect;
-					if (state.frame.customCaption && state.frame.uiCaptionButtons && content.right > content.left) {
-						const float dpiScaleNow = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
-						const float lx = static_cast<float>(pt.x) / dpiScaleNow;
-						const float ly = static_cast<float>(pt.y) / dpiScaleNow;
-						if (lx >= content.left && lx < content.right && ly >= content.top && ly < content.bottom) {
-							return HTCLIENT;
-						}
-					}
-				}
 				// 应用优先：菜单条热区、标题栏拖动带（demo 的私有几何）。
 				if (state.hooks.onHitTest) {
 					const LRESULT hit = state.hooks.onHitTest(hwnd, pt, client);
@@ -1295,47 +1346,16 @@ namespace fusion::platform {
 						return hit;
 					}
 				}
-				// 5f-3：Frameless 下由 ui::TitleBar 自己拥有三键时，平台不把 caption
-				// 右侧交给 DWM 的 HTCLOSE/HTMAXBUTTON，而是返回 HTCLIENT 让 ImageButton
-				// 收到点击；其余 caption 带仍是 HTCAPTION（拖动/双击最大化）。
-				const bool uiCaptionButtons = state.frame.customCaption && state.frame.uiCaptionButtons;
-				if (!uiCaptionButtons) {
-					// DWM 先回答它自己画的系统三键（HTCLOSE/HTMAXBUTTON/HTMINBUTTON）。
-					LRESULT dwmHit = 0;
-					if (dwm::DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
-						return dwmHit;
-					}
-				}
+				// R13.5：分区只写在 platform/dwm.hpp（icon/三键/标题/四边四角）。
 				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
-				const int border = static_cast<int>(6.0f * dpi);
-				const bool left = pt.x < border;
-				const bool right = pt.x >= client.right - border;
-				const bool top = pt.y < border;
-				const bool bottom = pt.y >= client.bottom - border;
-				if (top && left) return HTTOPLEFT;
-				if (top && right) return HTTOPRIGHT;
-				if (bottom && left) return HTBOTTOMLEFT;
-				if (bottom && right) return HTBOTTOMRIGHT;
-				if (left) return HTLEFT;
-				if (right) return HTRIGHT;
-				if (top) return HTTOP;
-				if (bottom) return HTBOTTOM;
-				if (!uiCaptionButtons) {
-					// 系统三键矩形拿不到时按等分兜底（Win10 上 DWM 不提供该属性）。
-					RECT buttons = dwm::CaptionButtonBounds(hwnd);
-					if (!IsRectEmpty(&buttons) && PtInRect(&buttons, pt)) {
-						const int width = (std::max)(static_cast<int>(buttons.right - buttons.left) / 3, 1);
-						const int index = (std::min)(2, (std::max)(0, static_cast<int>(pt.x - buttons.left) / width));
-						return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
-					}
+				const LRESULT hit = dwm::HitTest(hwnd, state.frame, pt, client, dpi,
+					static_cast<int>(state.config.captionHeight * dpi),
+					static_cast<int>(state.config.captionButtonsWidth * dpi),
+					msg, wParam, lParam);
+				if (hit != -1) {
+					return hit;
 				}
-				const int caption = static_cast<int>(state.config.captionHeight * dpi);
-				if (pt.y < caption) {
-					const int captionButtons = static_cast<int>(state.config.captionButtonsWidth * dpi);
-					// UI 三键区域：HTCLIENT 让 ImageButton 可点；其余 caption 带可拖动。
-					return pt.x >= client.right - captionButtons ? HTCLIENT : HTCAPTION;
-				}
-				return HTCLIENT;
+				break;
 			}
 			case dwm::kApplyFrameMessage: {
 				// R30 运行期改 app.frame：属性路径只发布 + 投递，DWM 调用落在这里。
@@ -1347,7 +1367,14 @@ namespace fusion::platform {
 			// 且按在 band 内，就把点交给宿主打开对应菜单项；移动过则不打开（拖动优先）。
 			case WM_NCLBUTTONDOWN:
 			case WM_NCLBUTTONDBLCLK: {
+				if (msg == WM_NCLBUTTONDOWN && wParam != HTSYSMENU) {
+					state.ncSystemMenuArmed = false;
+				}
 				if (msg == WM_NCLBUTTONDBLCLK) {
+					// R13：三键在非客户区命中，双击不重复触发（第一次单击已经执行动作）。
+					if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) {
+						return 0;
+					}
 					// R40：双击同一菜单项 = 再点一次（toggle），不最大化；空白/标题
 					// 双击仍交 DefWindowProc（最大化/还原）。
 					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -1369,6 +1396,26 @@ namespace fusion::platform {
 					state.captionSystemMove = false;
 					break;   // 阈值到了：交 DefWindowProc 走系统移动循环
 				}
+				// R13.4：App 图标单击 = 系统菜单（等价 HTSYSMENU 的原生行为）。
+				// 这里只"武装"，真正 TrackPopupMenu 放在 WM_NCLBUTTONUP（见下）。
+				if (wParam == HTSYSMENU) {
+					state.ncSystemMenuArmed = true;
+					if (std::ostream* stream = NcTrace()) {
+						utils::console(*stream, "nc sysmenu armed pt=({},{})\n",
+							GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+					}
+					return 0;
+				}
+				// R13：三键（HTMINBUTTON/HTMAXBUTTON/HTCLOSE）由 TitleBar 的控件执行
+				// hover/press 与 OnClick，窗口动作仍是 app.minimize()/maximize()/close()。
+				if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) {
+					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+					ScreenToClient(hwnd, &pt);
+					state.ncButtonPressed = true;
+					SetCapture(hwnd);
+					QueueHostInput(state, hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+					return 0;
+				}
 				if (wParam == HTCAPTION) {
 					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 					ScreenToClient(hwnd, &pt);
@@ -1389,6 +1436,39 @@ namespace fusion::platform {
 				break;   // 交 DefWindowProc：系统移动循环 / 双击最大化
 			}
 			case WM_NCLBUTTONUP: {
+				// R13.4：图标按下后在抬起时弹系统菜单（原生 HTSYSMENU 行为）。
+				if (state.ncSystemMenuArmed) {
+					state.ncSystemMenuArmed = false;
+					HMENU menu = GetSystemMenu(hwnd, FALSE);
+					if (std::ostream* stream = NcTrace()) {
+						utils::console(*stream, "nc sysmenu up hwnd={} menu={} pt=({},{})\n",
+							static_cast<const void*>(hwnd), static_cast<const void*>(menu),
+							GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+					}
+					if (menu != nullptr) {
+						POINT screen{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+						(void)SetForegroundWindow(hwnd);
+						const UINT command = TrackPopupMenu(menu,
+							TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+							screen.x, screen.y, 0, hwnd, nullptr);
+						if (std::ostream* stream = NcTrace()) {
+							utils::console(*stream, "nc sysmenu done command={}\n", command);
+						}
+						if (command != 0) {
+							PostMessageW(hwnd, WM_SYSCOMMAND, command, 0);
+						}
+					}
+					return 0;
+				}
+				// R13：三键的抬起送到控件，由控件决定是否触发 OnClick（点外不触发）。
+				if (state.ncButtonPressed) {
+					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+					ScreenToClient(hwnd, &pt);
+					state.ncButtonPressed = false;
+					ReleaseCapture();
+					QueueHostInput(state, hwnd, WM_LBUTTONUP, 0, MAKELPARAM(pt.x, pt.y));
+					return 0;
+				}
 				// R37.1：原地点击（未移动）→ 打开按下的菜单项。拖动时 moved=true，不打开。
 				// R46 #2：与客户区 WM_LBUTTONUP 共用同一个去重标志，一次按下只开一次。
 				if (wParam == HTCAPTION && state.captionPressInBand && !state.captionPressMoved) {
@@ -1414,6 +1494,32 @@ namespace fusion::platform {
 				break;
 			}
 			case WM_NCMOUSEMOVE: {
+				// R13：三键在非客户区，系统只发 WM_NCMOUSEMOVE；转成客户端
+				// WM_MOUSEMOVE 让 TitleBar 控件跑 hover 渐变（不瞬变）。
+				POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+				ScreenToClient(hwnd, &pt);
+				RECT client{};
+				GetClientRect(hwnd, &client);
+				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+				const LRESULT hit = dwm::HitTest(hwnd, state.frame, pt, client, dpi,
+					static_cast<int>(state.config.captionHeight * dpi),
+					static_cast<int>(state.config.captionButtonsWidth * dpi),
+					WM_NCHITTEST, 0, lParam);
+				if (IsCaptionButtonHit(hit)) {
+					TRACKMOUSEEVENT track{};
+					track.cbSize = sizeof(track);
+					track.dwFlags = TME_LEAVE | TME_NONCLIENT;
+					track.hwndTrack = hwnd;
+					TrackMouseEvent(&track);
+					state.ncButtonHovered = true;
+					QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+					return 0;
+				}
+				if (state.ncButtonHovered) {
+					// 从三键移到标题带/窗口其它地方：清 hover（否则高亮卡住）。
+					state.ncButtonHovered = false;
+					QueueHostInput(state, hwnd, WM_MOUSELEAVE, 0, 0);
+				}
 				// R47：band 的"指针是否还在带内"必须靠系统离窗通知兜底——
 				// 指针直接从 band 移出窗口时不会再收到 WM_MOUSEMOVE，菜单态会卡住。
 				TRACKMOUSEEVENT track{};
@@ -1426,20 +1532,9 @@ namespace fusion::platform {
 				if (state.captionPressMoved) {
 					break;
 				}
-				if (wParam == HTCAPTION) {
-					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-					ScreenToClient(hwnd, &pt);
-					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+				if (hit == HTCAPTION) {
 					if (pt.y >= 0 && static_cast<float>(pt.y) < state.config.captionHeight * dpi) {
-						FrameCommand command;
-						command.kind = FrameCommand::Kind::Win32Message;
-						command.hwnd = hwnd;
-						command.msg = WM_MOUSEMOVE;
-						command.wParam = 0;
-						command.lParam = MAKELPARAM(pt.x, pt.y);
-						state.commands.push(command);
-						state.wake.Notify();
-						state.redrawRequested.store(true, std::memory_order_relaxed);
+						QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
 						return 0;
 					}
 				}
@@ -1602,6 +1697,8 @@ namespace fusion::platform {
 				// R47：指针离开非客户区（band）→ 转成宿主认识的 WM_MOUSELEAVE，
 				// 让 MenuBar 把"指针已不在带内"落成标题态。不能交回 DefWindowProc：
 				// 系统默认处理不会通知宿主，菜单态会一直卡住。
+				// R13：三键 hover 也在这里收尾（TME_NONCLIENT 只对非客户区生效）。
+				state.ncButtonHovered = false;
 				FrameCommand command;
 				command.kind = FrameCommand::Kind::Win32Message;
 				command.hwnd = hwnd;

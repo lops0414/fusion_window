@@ -44,10 +44,13 @@ namespace fusion::ui {
 				const auto transform = D2D1::Matrix3x2F::Scale(radius, radius)
 					* D2D1::Matrix3x2F::Rotation(degrees)
 					* D2D1::Matrix3x2F::Translation(center.x, center.y);
+				D2D1_MATRIX_3X2_F previous{};
+				context->GetTransform(&previous);
 				context->SetTransform(transform);
 				// 几何被缩放了 radius 倍，线宽要按比例传回真实像素。
 				context->DrawGeometry(arc_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Secondary, accentColor_), strokeWidth_ / radius);
-				context->SetTransform(D2D1::Matrix3x2F::Identity());
+				// 必须还原宿主的环境变换：写死 Identity 会把后续兄弟控件画到错误坐标。
+				context->SetTransform(previous);
 			}
 
 		private:

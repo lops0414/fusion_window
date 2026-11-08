@@ -323,3 +323,14 @@ context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_
 - 不要依赖"每帧都会被重画"。静态段的命令列表可能整段被平移重放，
   控件自己的缓存在滚动、切页时都不会重录——内容变了必须走
   `MarkContentChanged()` / `MarkCacheDirty()`，只 `MarkDirty()` 是画不出来的。
+
+## 十、坑：Render() 里 SetTransform 后写死 Identity（第 5c 步）
+
+- 症状：某个动态控件之后的兄弟控件整体消失/错位；ColumnLayout trace 里 idx/bounds/visible 全对，卡片也没裁。
+- 根因：Spinner::Render / TextInput 的静态层回放调用 context->SetTransform(...) 后把变换写死成
+  Matrix3x2F::Identity()，覆盖了宿主为整张卡片/滚动设置的环境变换；后续兄弟控件于是按错误变换绘制。
+- 改法：先 context->GetTransform(&previous) 保存，局部变换画完再 context->SetTransform(previous)；
+  **Identity 不是“恢复”**。
+- 证据：include/ui/components/spinner.hpp、include/ui/components/text_input.hpp；smoke step5c_spinner_mid.png。
+- 待办：即使修好变换泄漏，把 Spinner 放在列表中间时后续兄弟仍然不可见（step5c_spinner_mid.png），
+  说明静态段在动态控件之后的拆分/裁剪还有第二处问题，需在 5c 继续定位（不是 Column 布局问题）。

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
@@ -930,9 +930,12 @@ namespace fusion::ui {
 
 				// 2. 内容层回放（用滚动变换映射到视口）
 				if (staticLayerCache_) {
+					D2D1_MATRIX_3X2_F previous{};
+					context->GetTransform(&previous);
 					context->SetTransform(D2D1::Matrix3x2F::Translation(origin.x, origin.y));
 					context->DrawImage(staticLayerCache_.Get());
-					context->SetTransform(D2D1::Matrix3x2F::Identity());
+					// 还原宿主的变换，不要写死 Identity（会泄漏到兄弟控件）。
+					context->SetTransform(previous);
 				}
 
 				// 3. IME 下划线 / Placeholder（在 glyph 上层）

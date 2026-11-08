@@ -56,6 +56,9 @@ int main() {
 	else {
 		auto& slider = form.Add<ui::Slider>({ .label = L"Slider", .value = 0.3f });
 		slider.OnInput([&mark](float value) { mark(std::format(L"Slider {:.2f}", value)); });
+		// 回归：Spinner 故意放在列表中间；Render 里保存/还原环境变换后，
+		// 它后面的兄弟控件必须还在正确位置。
+		form.Add<ui::Spinner>({});
 		form.Add<ui::Switch>({ .text = L"Switch" }).preferredHeight = 28.0f;
 		form.Add<ui::Table>({ .headers = { L"A", L"B" }, .rows = { { L"1", L"2" } } }).preferredHeight = 80.0f;
 		auto& tabs = form.Add<ui::Tabs>({ .items = { L"One", L"Two" }, .selected = 0 });
@@ -66,9 +69,6 @@ int main() {
 		auto& toggle = form.Add<ui::ToggleButton>({ .text = L"Toggle" });
 		toggle.preferredHeight = 36.0f;
 		toggle.OnInput([&mark](bool pressed) { mark(std::format(L"Toggle {}", pressed)); });
-		// Spinner 放在最后：它是动态控件，Render 里会 SetTransform(Identity)，
-		// 排在它后面的兄弟控件在当前宿主路径下会被画到错误坐标（5c 修宿主/控件时一起收）。
-		form.Add<ui::Spinner>({});
 	}
 
 	app.Run();

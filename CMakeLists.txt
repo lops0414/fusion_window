@@ -82,6 +82,12 @@ target_link_options(ui_widgets_smoke PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCR
 # 24 个 facade 全在一个 TU（组件构造函数/模板实例），Debug 节数超限，与 ui_gallery 同理。
 target_compile_options(ui_widgets_smoke PRIVATE "/bigobj")
 
+# ==================== 5f-2g 菜单边缘场景（6c 翻转/上移 + 禁用项） ====================
+add_executable(ui_menu_test WIN32 "${FUSION_SRC_DIR}/ui_menu_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_menu_test PRIVATE fusion_ui)
+target_link_options(ui_menu_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+set_property(TARGET ui_menu_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== 第 5c 步静态段最小复现（A/B/Spinner/C/D） ====================
 add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_seg_repro PRIVATE fusion_ui)
@@ -145,7 +151,7 @@ if(WIN32)
     if(EXISTS "${_version_git_dir}/refs/tags")
         file(GLOB _version_tag_refs CONFIGURE_DEPENDS "${_version_git_dir}/refs/tags/*")
     endif()
-    foreach(_version_target fusion_window ui_gallery ui_hello ui_frameless)
+    foreach(_version_target fusion_window ui_gallery ui_hello ui_frameless ui_menu_test)
         if(TARGET ${_version_target})
             set(_version_rc "${CMAKE_CURRENT_BINARY_DIR}/version_${_version_target}.rc")
             # 依赖项要挑"提交时真的会变"的文件：.git/HEAD 里存的是

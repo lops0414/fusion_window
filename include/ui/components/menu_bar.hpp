@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // MenuBar锛氭暟鎹┍鍔ㄧ殑鑿滃崟鏉?+ 涓嬫媺锛?f-2锛夈€?
 //
@@ -298,9 +298,20 @@ namespace fusion::ui {
 					AnimateSlot(L"flyoutAlpha", 0.0f, 0.17);
 					dirty = true;
 				}
-				const int flyRow = FlyoutIndexAt(point);
+				int flyRow = FlyoutIndexAt(point);
+				if (flyRow >= 0 && openChild_ >= 0) {
+					const auto& children = rows_[static_cast<size_t>(openChild_)].children;
+					// R43.2: a disabled row is visible but must never show the hover fill.
+					if (flyRow >= static_cast<int>(children.size()) || !children[static_cast<size_t>(flyRow)].enabled) {
+						flyRow = -1;
+					}
+				}
 				if (flyRow >= 0 && flyRow != flyoutHover_) {
 					flyoutHover_ = flyRow;
+					dirty = true;
+				}
+				else if (flyRow < 0 && flyoutHover_ >= 0) {
+					flyoutHover_ = -1;
 					dirty = true;
 				}
 				if (row != hoverRow_) {
@@ -616,8 +627,24 @@ namespace fusion::ui {
 				if (open_ < 0 || open_ >= static_cast<int>(topLefts_.size())) {
 					return D2D1::RectF();
 				}
-				const float left = bounds_.left + topLefts_[static_cast<size_t>(open_)];
-				return D2D1::RectF(left, bounds_.bottom, left + popupWidth_, bounds_.bottom + PopupHeight());
+				float left = bounds_.left + topLefts_[static_cast<size_t>(open_)];
+				float top = bounds_.bottom;
+				const float height = PopupHeight();
+				// 6c: keep the popup inside the host viewport. A menu bar placed at the
+				// bottom of the window (ui_menu_test) must open upwards; a menu near the
+				// right edge must not run off-screen horizontally.
+				const D2D1_POINT_2F host = HostLogicalSize();
+				constexpr float kEdge = 8.0f;
+				if (top + height > host.y - kEdge) {
+					// Prefer opening directly above the bar, so the popup never covers
+					// its own menu items; only clamp to the viewport when even that
+					// would leave the screen.
+					top = (std::max)(kEdge, (std::min)(bounds_.top, host.y - kEdge) - height);
+				}
+				if (left + popupWidth_ > host.x - kEdge) {
+					left = (std::max)(kEdge, host.x - kEdge - popupWidth_);
+				}
+				return D2D1::RectF(left, top, left + popupWidth_, top + height);
 			}
 
 			[[nodiscard]] int TopItemIndexAt(D2D1_POINT_2F point) const {
@@ -675,7 +702,7 @@ namespace fusion::ui {
 						y += height;
 						continue;
 					}
-					if (static_cast<int>(index) == keyboardRow_ || static_cast<int>(index) == hoverRow_) {
+					if (row.enabled && (static_cast<int>(index) == keyboardRow_ || static_cast<int>(index) == hoverRow_)) {
 						context->FillRoundedRectangle(
 							D2D1::RoundedRect(D2D1::RectF(popup.left + 4.0f, y + 2.0f, popup.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
 							PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,
@@ -730,7 +757,7 @@ namespace fusion::ui {
 					}
 					else {
 						const int childIndex = static_cast<int>(&child - parent.children.data());
-						if (childIndex == flyoutHover_ || childIndex == keyboardFlyoutRow_) {
+						if (child.enabled && (childIndex == flyoutHover_ || childIndex == keyboardFlyoutRow_)) {
 							context->FillRoundedRectangle(
 								D2D1::RoundedRect(D2D1::RectF(fly.left + 4.0f, y + 2.0f, fly.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
 								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,

@@ -1662,13 +1662,10 @@ uiwin::UiWindowHooks BuildHooks() {
 		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
 		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
 		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
-		// UiHost 的卡片布局自带 24（视口内缩）+ 2（卡片内容内缩）的固定内缩；
-		// 反向扩 26，让场景内容坐标正好落在 (panel, caption)，与 App::RootViewport 同口径。
-		// M1 视觉基线（R33）：四边反扩 18（不是 26），卡片才落在
-		// x=219 / y=52 逻辑、底边 569 逻辑，与 0cb699c 的实测一致。
-		constexpr float kCardInset = 18.0f;
-		return D2D1::RectF(panelLogicalW - kCardInset, captionHeightLogical - kCardInset,
-			logicalWidth + kCardInset, logicalHeight + kCardInset);
+		// 与 0cb699c 完全相同：UiHost 视口 = (panel, caption)..(client)。
+		// 卡片位置/宽度由 demo_scene 的 Row(padding 24, gap 24) 按旧
+		// VerticalStackLayout 的常量摆出来，不再反扩视口凑像素。
+		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
 	};
 
 	// 诊断浮层的锚点必须贴 caption（基线 y≈63），不能跟反扩后的布局视口走。

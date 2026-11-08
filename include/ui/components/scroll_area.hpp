@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ScrollArea：裁剪 + 滚动 + 滚轮。
 
@@ -281,7 +281,8 @@ namespace fusion::ui {
 			// 内容裁剪仍是固定 2px 内缩：画廊等外部按 ContentClipBounds 摆放内容，
 			// 滚动条视口与命中测试也共用它，所以不随 SurfaceStyle 变化（只迁移了绘制）。
 			D2D1_RECT_F BaseContentClipBounds() const {
-				return D2D1::RectF(bounds_.left + 2.0f, bounds_.top + 2.0f, bounds_.right - 2.0f, bounds_.bottom - 2.0f);
+				return D2D1::RectF(bounds_.left + contentClipInset_, bounds_.top + contentClipInset_,
+					bounds_.right - contentClipInset_, bounds_.bottom - contentClipInset_);
 			}
 
 			ColorProperty fillColor_;
@@ -301,8 +302,15 @@ namespace fusion::ui {
 			mutable ScrollbarState scrollBar_{ ScrollOrientation::Vertical };
 			ScrollBar embeddedBar_;
 			static constexpr float kScrollbarGutter = 18.0f;
+			// 卡片壳（App 的 ShadowHost）把内容直接画在自己的卡片表面上时，
+			// 不再需要 2px 的“壳内缩”，否则卡边会被裁掉。
+			float contentClipInset_ = 2.0f;
 
 		public:
+			void SetContentClipInset(float inset) {
+				contentClipInset_ = (std::max)(0.0f, inset);
+				MarkContentChanged();
+			}
 			// 逐边/逐角定制入口：只影响外框绘制与命中几何；内容裁剪仍按固定 2px 契约。
 			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
 			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }

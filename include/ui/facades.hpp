@@ -113,7 +113,7 @@ namespace ui {
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(), context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
 				  context.theme.outlineColor, context.theme.textColor, options_.items)) {

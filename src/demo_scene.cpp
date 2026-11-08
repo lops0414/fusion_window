@@ -62,18 +62,23 @@ namespace demo {
 				callbacks.statusChanged(std::move(text));
 			}
 		};
-		// 基线根布局：Column(24, 8)。卡片自身由 ScrollView 画（M1 视觉一致）。
-		auto& root = app.Root(ui::Column{ .gap = 8, .padding = 16 });
+		// 基线根布局：host 视口 = (panel, caption)..(client)，Row 的 padding 24
+		// 与 gap 24 就是 0cb699c 的 VerticalStackLayout(24, 8) 外框 + host 卡片间距。
+		auto& root = app.Root(ui::Column{ .gap = 0, .padding = 0 });
 
 		// 主体：左命令面板 + 右内容，各用一个可滚动卡片。
-		auto& body = root.Add(ui::Row{ .gap = 24 });
+		// host 把场景排进 rightCard 的 LayoutBounds（卡片 bounds 再内缩 2）；
+		// 这里画的是自己的卡片表面，必须把这 2px 还回来，卡边才与旧 host 卡片重合。
+		auto& body = root.Add(ui::Row{ .gap = 24, .padding = 0 });
 		body.stretch = 1.0f;
 		body.minHeight = 200.0f;
 
 		auto& left = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
-		left.preferredWidth = 338.0f;
+		// host 卡片宽度 = min(344, ((clientW-panelW)-24-24)/2)，本机为 337.5；
+		// 直接抄这个公式，不写死 338/344。
+		left.preferredWidth = 337.5f;
 		left.stretch = 0.0f;
-		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26, .paddingX = 25.5f });
+		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
 		right.stretch = 1.0f;
 
 		// ---------------- 左：Command Surface ----------------
@@ -88,11 +93,9 @@ namespace demo {
 		subtitle.preferredHeight = 32.0f;
 		subtitle.accentColor = theme.mutedTextColor;
 
-		auto& previewRow = left.Add(ui::Row{ .gap = 0 });
-		previewRow.preferredHeight = 110.0f;
-		auto& preview = previewRow.Add<ui::ImageFrame>({});
-		// 基线：ImageFrame 宽度 265.5 逻辑（0cb699c 的 VerticalStackLayout 实测），
-		// 不是卡片内容满宽；直接拉满会让内部 8 列缩略图错位。
+		auto& preview = left.Add<ui::ImageFrame>({});
+		// 旧 ImageFrame 的 intrinsic 宽度（kCardWidth-48 被 ScrollArea 可用宽度
+		// 与滚动条槽夹过之后实测 266.5），不是卡片内容满宽。
 		preview.preferredWidth = 267.5f;
 		preview.preferredHeight = 110.0f;
 
@@ -103,7 +106,6 @@ namespace demo {
 		});
 
 		auto& resetButton = left.Add<ui::Button>({ .text = L"Reset Canvas", .primary = true });
-		resetButton.preferredWidth = 264.0f;
 		resetButton.preferredHeight = 36.0f;
 		resetButton.OnClick([callbacks, setStatus] {
 			if (callbacks.resetCanvas) {
@@ -174,7 +176,7 @@ namespace demo {
 		// ---------------- 右：输入 / 集合 / 控件 ----------------
 		auto& xyBadge = right.Add<ui::TextBlock>({ .text = L"x/y + parent (clipped by parent)", .fontSize = 12 });
 		xyBadge.preferredHeight = 22.0f;
-		xyBadge.accentColor = theme.mutedTextColor;
+		xyBadge.accentColor = D2D1::ColorF(0.30f, 0.30f, 0.36f, 1.0f);
 
 		auto& singleInput = right.Add<ui::TextInput>({
 			.label = L"Single-line input",

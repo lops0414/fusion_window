@@ -253,6 +253,10 @@ namespace ui {
 				AddSceneComponent("ui.app.card.right", std::move(rightCard), fusion::ui::SceneGraph::Lane::Floating, false);
 
 				SetCardSurfaces(leftRaw, rightRaw);
+				// App 场景自己画两张卡片，宿主卡只是布局壳；去掉 2px 内容内缩，
+				// 否则卡片左右边（含圆角）会被壳裁掉。
+				leftRaw->SetContentClipInset(0.0f);
+				rightRaw->SetContentClipInset(0.0f);
 				SetContentLayout(true, 0.0f);
 				SetCacheDiagnostics(showDiagnostics_);
 				// 递归布局的唯一入口：host 不知道 Column/Row 的区别。
@@ -1028,27 +1032,44 @@ namespace ui {
 		if (!scrollRaw_) {
 			return 0.0f;
 		}
+		// 与 0cb699c 的 ScrollArea/VerticalStackLayout 同口径：内容区先按
+		// ScrollArea 的 2px 裁剪 + VerticalStackLayout padding 合计（调用方给 26），
+		// 内容溢出时右侧再让出 18px 滚动条槽。
+		constexpr float kScrollbarGutter = 18.0f;
 		const float padX = scroll_.paddingX >= 0.0f ? scroll_.paddingX : scroll_.padding;
 		const float padY = scroll_.paddingY >= 0.0f ? scroll_.paddingY : scroll_.padding;
 		scrollRaw_->SetLayoutManagedBounds(rect);
-		const float left = rect.left + padX;
-		const float right = rect.right - padX;
-		const float width = (std::max)(1.0f, right - left);
+		const float available = (std::max)(1.0f, (rect.right - rect.left) - padX * 2.0f);
+		const float viewportHeight = (std::max)(1.0f, (rect.bottom - rect.top) - padY * 2.0f);
 		std::vector<const Child*> visible;
 		visible.reserve(children_.size());
-		float contentHeight = padY * 2.0f;
-		bool first = true;
 		for (const Child& child : children_) {
-			if (!ChildVisible(child)) {
-				continue;
+			if (ChildVisible(child)) {
+				visible.push_back(&child);
 			}
-			if (!first) {
-				contentHeight += scroll_.gap;
-			}
-			first = false;
-			contentHeight += (std::max)(1.0f, ChildMeasureHeight(child, width));
-			visible.push_back(&child);
 		}
+		auto measure = [&](float width) {
+			float content = padY * 2.0f;
+			bool first = true;
+			for (const Child* child : visible) {
+				if (!first) {
+					content += scroll_.gap;
+				}
+				first = false;
+				content += (std::max)(1.0f, ChildMeasureHeight(*child, width));
+			}
+			return content;
+		};
+		bool reserveScrollbar = true;
+		float width = (std::max)(1.0f, available - kScrollbarGutter);
+		float contentHeight = measure(width);
+		if (contentHeight <= viewportHeight) {
+			reserveScrollbar = false;
+			width = available;
+			contentHeight = measure(width);
+		}
+		const float left = rect.left + padX;
+		const float right = left + width;
 		// 先发布内容高度（滚动条/上限都读它），再按当前 offset 夹一次。
 		scrollRaw_->contentHeight = contentHeight;
 		scrollRaw_->ApplyScrollOffset(scrollRaw_->ScrollOffset());
@@ -1077,6 +1098,7 @@ namespace ui {
 			}
 			y += height + scroll_.gap;
 		}
+		(void)reserveScrollbar;
 		lastScrollOffset_ = offset;
 		return contentHeight;
 	}

@@ -25,6 +25,8 @@ namespace ui {
 		struct Options {
 			std::wstring initials;
 			float fontSize = 0.0f;
+			// 6a-6b: weight. Default NORMAL = v1 gallery baseline (gallery passes NORMAL).
+			bool bold = false;
 		};
 
 		Avatar(const detail::WidgetContext& context, Options options)
@@ -34,7 +36,7 @@ namespace ui {
 				  context.dwriteFactory,
 				  detail::CreateWidgetTextFormat(context,
 					  detail::ResolveFontSize(context, options_.fontSize),
-					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.accentColor, context.theme.surfaceColor, context.theme.textColor)) {
 			component_ = widget_.get();
@@ -62,6 +64,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			float fontSize = 0.0f;
+			// 6a-6b: weight. Default NORMAL = v1 gallery baseline.
+			bool bold = false;
 		};
 
 		Badge(const detail::WidgetContext& context, Options options)
@@ -70,9 +74,9 @@ namespace ui {
 				  options_.text,
 				  context.dwriteFactory,
 				  detail::CreateWidgetTextFormat(context,
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
+					  options_.fontSize > 0.0f ? options_.fontSize : context.theme.captionFontSize,
+					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.accentColor, context.theme.textColor)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 24.0f);
@@ -113,7 +117,7 @@ namespace ui {
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
 				  context.theme.outlineColor, context.theme.textColor, options_.items)) {
@@ -181,6 +185,8 @@ namespace ui {
 		struct Options {
 			std::wstring title;
 			std::wstring body;
+			// 6a-6b: title weight. Default SEMI_BOLD = facade 原行为（demo 不变）；gallery 传 false。
+			bool boldTitle = true;
 		};
 
 		ExpandableNote(const detail::WidgetContext& context, Options options)
@@ -189,7 +195,7 @@ namespace ui {
 				  options_.title, options_.body,
 				  context.dwriteFactory,
 				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+					  options_.boldTitle ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP),
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
@@ -390,6 +396,8 @@ namespace ui {
 	public:
 		struct Options {
 			std::wstring label;
+			// 6a-6b: external animation clock (host's UIAnimation). null = internal value animation.
+			fusion::ui::UIAnimation* animation = nullptr;
 		};
 
 		ProgressBar(const detail::WidgetContext& context, Options options)
@@ -400,7 +408,7 @@ namespace ui {
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceAltColor, context.theme.accentColor,
-				  context.theme.textColor, nullptr)) {
+				  context.theme.textColor, options_.animation)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
 		}
@@ -717,6 +725,8 @@ namespace ui {
 		struct Options {
 			std::vector<std::wstring> headers;
 			std::vector<std::vector<std::wstring>> rows;
+			// 6a-6b: font size. Default 11.5 = v1 gallery baseline (caption).
+			float fontSize = 11.5f;
 		};
 
 		Table(const detail::WidgetContext& context, Options options)
@@ -724,7 +734,7 @@ namespace ui {
 			  widget_(std::make_unique<fusion::ui::detail::Table>(
 				  options_.headers, options_.rows,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				  detail::CreateWidgetTextFormat(context, options_.fontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor, context.theme.outlineColor,

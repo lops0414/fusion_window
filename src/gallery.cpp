@@ -152,6 +152,8 @@ namespace {
 	// 的时序完全一致（那也是个跨线程只读指针）。
 	std::unique_ptr<gallery::GalleryScene> g_sceneOwner;
 	gallery::GalleryScene* g_scene = nullptr;
+	// 6a-8: capture freeze mode (FUSION_CAPTURE_FREEZE) for reproducible screenshots.
+	bool g_captureFreeze = false;
 	// FUSION_GALLERY_PAGE=n：预热结束后停在第 n 页（截图/调试用）。
 	int g_startPage = -1;
 
@@ -864,6 +866,14 @@ int main() {
 	wchar_t selftestFlag[8]{};
 	g_selftest.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_SELFTEST", selftestFlag, 8) != 0;
 
+	// 6a-8: capture-freeze mode. Disables selftest + diagnostics overlay and stops
+	// self-driven frame requests, so PrintWindow can grab the same frame after a 2s settle.
+	wchar_t freezeFlag[8]{};
+	g_captureFreeze = GetEnvironmentVariableW(L"FUSION_CAPTURE_FREEZE", freezeFlag, 8) != 0;
+	if (g_captureFreeze) {
+		g_selftest.enabled = false;
+	}
+
 	// 逐帧动画探针：只在变量存在时开启。置位发生在任何线程启动之前，
 	// 渲染线程读它是无锁且安全的；关闭时钩子里只多一次 bool 判断。
 	wchar_t probeFlag[8]{};
@@ -936,7 +946,8 @@ int main() {
 			// 工厂取宿主同一份（D2D 对象必须与设备上下文同源，否则 EndDraw 会
 			// 返回 D2DERR_WRONG_FACTORY，之后录的命令列表整段失效）。
 			const auto& state = fusion::platform::detail::State();
-			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory);
+			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory,
+				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
 			g_scene = g_sceneOwner.get();
 			// 导航点击延迟到消息循环：切页会增删场景组件，不能在事件派发栈里做。
 			if (const HWND hwnd = state.hwnd) {
@@ -957,10 +968,18 @@ int main() {
 			wchar_t pageText[16]{};
 			g_startPage = GetEnvironmentVariableW(L"FUSION_GALLERY_PAGE", pageText, 16) != 0 ? _wtoi(pageText) : -1;
 			log("gallery: scene ready pages={} startPage={}\n", g_scene->PageCount(), g_startPage);
+			if (g_captureFreeze) {
+				// The diagnostics overlay changes every frame; hide it before capture.
+				g_scene->Host().SetCacheDiagnostics(false);
+				log("gallery: capture-freeze on (selftest/diagnostics off, wantsFrame=false)\n");
+			}
 		}
 		if (g_diagProbe.enabled) {
 			DiagProbeBeforeRender(host);
 		}
+		// 帧首提交 facade 的 WidgetCell（与 App 的 ShadowHost::CommitFrame 同义）：
+		// 必须早于布局/绘制，且每帧一次。
+		g_scene->CommitFrame();
 		if (!g_animProbe.enabled) {
 			return;
 		}
@@ -1003,6 +1022,9 @@ int main() {
 		}
 	};
 	hooks.wantsFrame = [] {
+		if (g_captureFreeze) {
+			return false;
+		}
 		// 探针跑的时候持续要帧：既保证 16ms 的采样节奏，也保证
 		// 渲染线程不会在两次触发之间睡回 INFINITE。
 		return (g_animProbe.enabled && AnimProbeActive()) || GeomProbeWantsFrames() || DiagProbeWantsFrames();

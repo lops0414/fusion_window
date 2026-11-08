@@ -387,6 +387,8 @@ namespace ui {
 			// 局部样式（与 detail::TextBlock::styledRanges 同形）：M1 视觉基线里
 			// 副标题的 "Radix / shadcn inspired" 加粗、"tokens" 斜体+下划线靠它。
 			std::vector<fusion::ui::StyledTextRange> styledRanges;
+			// 6a-6b: wrap mode. Default WRAP (unchanged for demo/hello); gallery needs NO_WRAP.
+			DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_WRAP;
 		};
 
 		TextBlock(const detail::WidgetContext& context, Options options)
@@ -396,7 +398,7 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
 					  options_.verticalAlign, DWRITE_TEXT_ALIGNMENT_LEADING,
-					  DWRITE_WORD_WRAPPING_WRAP,
+					  options_.wrap,
 					  options_.fontFamily.empty() ? nullptr : options_.fontFamily.c_str(),
 					  options_.italic);
 				  if (format && options_.lineSpacing > 0.0f) {

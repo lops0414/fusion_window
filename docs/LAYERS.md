@@ -80,3 +80,9 @@ over.OnClick([&] { hud.ctx.clearRect(0, 0, 640, 360); });
 3. `sum(layer.drawMs)` 记账正确：`peakMs` 仍取全局最大值，`over=0`；
 4. 跨层拖拽：从 Layer 0 拖到 Layer 1 的按钮上，`OnDropTarget` 收到目标层 id；
 5. 关窗 <2s，且按 §5 顺序拆（日志可见 `layer detach` → `swapchain release`）。
+
+## 7. 无头模式（Layer 架构的直接产物）
+
+Layer 把"渲染"和"present 到屏幕"解耦，所以可以**不建窗口**：每层渲到离屏纹理、按 z 合成成一张图。
+`AppOptions{ .headless = true, .size, .dpiScale, .timeStep }` + `app.RenderFrame()/SaveFrame()`。
+详见 `docs/HEADLESS.md`（R32）。这条同时解决"截图验收必须占用用户桌面"的老问题。

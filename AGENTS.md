@@ -360,3 +360,21 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   处理层内控件 → 最后拆 Layer 0。日志必须能看到 `layer detach` → `swapchain release`。
 - 依据与验收：`docs/LAYERS.md`（含 API 形状、5 项验收：控件能落在 Swapchain 层并被点击、
   主层静止时该层仍动、`sum(layer.drawMs)` 记账、跨层拖拽、关窗 <2s）。
+
+## R32 — 无头模式（离屏渲染）是 Layer 架构的正式能力，不许当成"测试补丁"
+
+- `ui::App` **必须支持 headless**：`AppOptions{ .headless = true, .size, .dpiScale, .timeStep }`，
+  不创建 HWND / DComp visual / swapchain，渲染到离屏目标，`app.RenderFrame()` 出帧、
+  `app.SaveFrame(path)` 存 PNG、`app.image` 取 RGBA8。
+- **Layer 语义在无头下不变**：`layer.z` 决定合成顺序，各层渲到自己的离屏纹理再合成；
+  `CanvasMode::Swapchain` 退化为"独立离屏层 + 合成"，**两种 Canvas 模式在无头下必须产出同一张图**
+  （差 ≤2/255）。
+- **虚拟时钟**：动画/caret/滚动的时间来源必须走 `app.now` / `app.timeStep`，由 `app.Advance(frames)` 推进；
+  **禁止**控件内部直接取墙钟，否则无头截图不可复现。
+- **验收不再依赖窗口**：像素级回归（截图比对）一律优先用无头出图，
+  逐步替换 `artifacts/` 里"抓屏 + 要求窗口前台"的断言（R26 的根因就是窗口抓屏）。
+- 无头模式照样计入 R15：`peakMs`/`wallPeakMs`/`over` 都要报；不许因为"不 Present"就不记账。
+- 验收：`ui_hello --headless --out x.png` 与有窗口版本 pixel-diff ≤2/255；
+  `gallery --headless --pages all` 出 17 张图；`app.Advance(60)` 与有窗口 1 秒 diff ≤2/255；
+  日志断言无 HWND/DComp/swapchain 创建。
+- 依据：`docs/HEADLESS.md`。

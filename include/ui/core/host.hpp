@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
@@ -1478,15 +1478,30 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (viewport.left != viewport_.left || viewport.top != viewport_.top || viewport.right != viewport_.right || viewport.bottom != viewport_.bottom || dpiScale != dpiScale_) {
 				const D2D1_RECT_F previousViewport = viewport_;
 				viewport_ = viewport;
+				overlayViewport_ = viewport;
 				dpiScale_ = dpiScale;
 				// 右上角浮层跟着视口走；bounds 变了才需要重建命中索引。
-				if (diagnosticsOverlay_ && diagnosticsOverlay_->SyncViewport(viewport_)) {
+				if (diagnosticsOverlay_ && diagnosticsOverlay_->SyncViewport(overlayViewport_)) {
 					hitIndexDirty_ = true;
 				}
 				MarkLayoutDirty(kLayoutDirtySize);
 				if (!hitIndex_.ContainsBounds(previousViewport) || !hitIndex_.ContainsBounds(viewport_)) {
 					hitIndexDirty_ = true;
 				}
+				zOrderDirty_ = true;
+				dynamicDirty_ = true;
+			}
+		}
+
+		// 诊断浮层单独锚点（默认跟布局视口；demo 的反扩视口不能带偏浮层）。
+		void SetOverlayViewport(const D2D1_RECT_F& overlay) {
+			if (overlay.left == overlayViewport_.left && overlay.top == overlayViewport_.top
+				&& overlay.right == overlayViewport_.right && overlay.bottom == overlayViewport_.bottom) {
+				return;
+			}
+			overlayViewport_ = overlay;
+			if (diagnosticsOverlay_ && diagnosticsOverlay_->SyncViewport(overlayViewport_)) {
+				hitIndexDirty_ = true;
 				zOrderDirty_ = true;
 				dynamicDirty_ = true;
 			}
@@ -2447,6 +2462,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		std::function<void()> frameRequest_;
 		std::function<void(fusion::ui::detail::TextInput*)> textInputFocusChanged_;
 		D2D1_RECT_F viewport_{ D2D1::RectF() };
+		// 诊断浮层锚点：默认 = 布局视口。demo 的布局视口为了卡片对齐做了反扩，
+		// 浮层必须贴 caption，所以允许单独指定（见 SetOverlayViewport）。
+		D2D1_RECT_F overlayViewport_{ D2D1::RectF() };
 		float dpiScale_ = 1.0f;
 		static constexpr unsigned kLayoutDirtyNone = 0u;
 		static constexpr unsigned kLayoutDirtyStructure = 1u << 0;

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ui::App —— v2 的唯一边界门面（docs/API_DESIGN.md §1/§2）。
 //
@@ -112,6 +112,8 @@ namespace ui {
 		// AttachTextServiceHost / 焦点绑定 / 系统插入符。只有"自己已经有一套 TSF"
 		// 的迁移期应用（demo）才显式设 false，M1 后必须删掉手工接线。
 		bool manageTextService = true;
+		// 右上角 "Dirty redraws" 诊断浮层（R15 取证）。默认关；demo 设 true。
+		bool showDiagnostics = false;
 	};
 
 	namespace detail {
@@ -175,12 +177,14 @@ namespace ui {
 		public:
 			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
 				std::vector<SceneEntry> entries, ui::Container* root,
-				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme)
+				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme,
+				bool showDiagnostics)
 				: fusion::ui::UiHost(std::move(graphics), std::move(callbacks)),
 				  theme_(std::move(theme)),
 				  root_(root),
 				  facades_(std::move(facades)),
-				  layoutRequested_(layoutRequested) {
+				  layoutRequested_(layoutRequested),
+				  showDiagnostics_(showDiagnostics) {
 				InitializeScene();
 				Build(std::move(entries));
 			}
@@ -250,7 +254,7 @@ namespace ui {
 
 				SetCardSurfaces(leftRaw, rightRaw);
 				SetContentLayout(true, 0.0f);
-				SetCacheDiagnostics(false);
+				SetCacheDiagnostics(showDiagnostics_);
 				// 递归布局的唯一入口：host 不知道 Column/Row 的区别。
 				SetRootLayout(std::make_unique<ContainerLayout>(root_));
 
@@ -278,6 +282,7 @@ namespace ui {
 			std::vector<WidgetFacade*> facades_;
 			std::atomic<bool>* layoutRequested_ = nullptr;
 			fusion::ui::UIComponent* lastFocused_ = nullptr;
+			bool showDiagnostics_ = false;
 		};
 
 	} // namespace detail
@@ -346,6 +351,8 @@ namespace ui {
 		AppOptions options_{};
 		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
 		bool ownsScene_ = true;
+		// 右上角诊断浮层（R15）：ShadowHost 建好后据此 SetCacheDiagnostics。
+		bool showDiagnostics_ = false;
 		// 窗口标题的当前值（title 属性的存储）；UiWindowConfig 里只放它的 c_str()。
 		std::wstring titleText_;
 		std::wstring ownedClassName_;
@@ -424,6 +431,8 @@ namespace ui {
 		config_.logicalWidth = (std::max)(1, static_cast<int>(std::lround(options_.size.w)));
 		config_.logicalHeight = (std::max)(1, static_cast<int>(std::lround(options_.size.h)));
 		config_.resizable = options_.resizable;
+		showDiagnostics_ = options_.showDiagnostics;
+		config_.showDiagnostics = options_.showDiagnostics;
 		// TSF 由 App/平台托管（默认 true）。自己已经有一套 TSF 的迁移期应用显式设 false。
 		config_.manageTextService = options_.manageTextService;
 		config_.clearColor = theme_.surfaceColor;
@@ -477,6 +486,7 @@ namespace ui {
 
 		config_ = config;
 		frame_ = detail::ToFrameStyle(config.frame);
+		showDiagnostics_ = config.showDiagnostics;
 		// title/className 是裸指针：复制进 App 自己的成员再指回去，调用方传临时
 		// std::wstring 时窗口过程也不会读到悬垂内存。
 		titleText_ = config.title;
@@ -592,6 +602,23 @@ namespace ui {
 	}
 
 	inline void App::OnWindowCreated(HWND hwnd) {
+		// 窗口图标：用户传给 config 的优先；否则保留 onCreated 里已经设过的图标；
+		// 再否则用系统默认 IDI_APPLICATION（R33：迁移版标题栏/任务栏不能丢图标）。
+		// 注意 WM_GETICON 只有 ICON_SMALL/BIG 两个槽，不负责释放；系统图标不能 Destroy。
+		if (config_.iconSmall != nullptr) {
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(config_.iconSmall));
+		}
+		else if (SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) == 0) {
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
+		}
+		if (config_.iconBig != nullptr) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(config_.iconBig));
+		}
+		else if (SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) == 0) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
+		}
 		hwnd_.store(hwnd, std::memory_order_release);
 		if (quitRequested_.load(std::memory_order_acquire)) {
 			PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -669,7 +696,8 @@ namespace ui {
 			theme = theme_;
 		}
 		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
-			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme);
+			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme,
+			showDiagnostics_);
 		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		return host;
 	}
@@ -838,6 +866,9 @@ namespace ui {
 		struct Item {
 			const Child* child = nullptr;
 			float height = 0.0f;
+			// 0 = 撑满列宽；>0 = 用控件自己的 preferredWidth（基线 VerticalStackLayout
+			// 对 Left/Center 对齐的子项就是这么排的）。
+			float width = 0.0f;
 			float weight = 0.0f;
 			float minHeight = 0.0f;
 			float maxHeight = 0.0f;
@@ -857,11 +888,17 @@ namespace ui {
 				item.weight = child.facade->Stretch();
 				item.minHeight = child.facade->MinHeight();
 				item.maxHeight = child.facade->MaxHeight();
+				if (child.facade->Stretch() <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
+					item.width = (std::min)(child.facade->PreferredWidth(), inner.right - inner.left);
+				}
 			}
 			else if (child.container) {
 				item.weight = child.container->Stretch();
 				item.minHeight = child.container->MinHeight();
 				item.maxHeight = child.container->MaxHeight();
+				if (child.container->Stretch() <= 0.0f && child.container->PreferredWidth() > 0.0f) {
+					item.width = (std::min)(child.container->PreferredWidth(), inner.right - inner.left);
+				}
 			}
 			// stretch 子项的基准是 minHeight（不是内容自然高度）：它要的是
 			// "父容器剩下的空间"，内容超出就由子容器自己滚动/裁剪。
@@ -890,7 +927,10 @@ namespace ui {
 		}
 		float y = inner.top - scrollOffset;
 		for (const Item& item : items) {
-			const D2D1_RECT_F childRect = D2D1::RectF(inner.left, y, inner.right, y + item.height);
+			const float childRight = item.width > 0.0f
+				? (std::min)(inner.right, inner.left + item.width)
+				: inner.right;
+			const D2D1_RECT_F childRect = D2D1::RectF(inner.left, y, childRight, y + item.height);
 			if (item.child->facade) {
 				if (auto* component = item.child->facade->Component()) {
 					if (clipOwner != nullptr) {
@@ -988,13 +1028,15 @@ namespace ui {
 		if (!scrollRaw_) {
 			return 0.0f;
 		}
+		const float padX = scroll_.paddingX >= 0.0f ? scroll_.paddingX : scroll_.padding;
+		const float padY = scroll_.paddingY >= 0.0f ? scroll_.paddingY : scroll_.padding;
 		scrollRaw_->SetLayoutManagedBounds(rect);
-		const float left = rect.left + scroll_.padding;
-		const float right = rect.right - scroll_.padding;
+		const float left = rect.left + padX;
+		const float right = rect.right - padX;
 		const float width = (std::max)(1.0f, right - left);
 		std::vector<const Child*> visible;
 		visible.reserve(children_.size());
-		float contentHeight = scroll_.padding * 2.0f;
+		float contentHeight = padY * 2.0f;
 		bool first = true;
 		for (const Child& child : children_) {
 			if (!ChildVisible(child)) {
@@ -1011,10 +1053,18 @@ namespace ui {
 		scrollRaw_->contentHeight = contentHeight;
 		scrollRaw_->ApplyScrollOffset(scrollRaw_->ScrollOffset());
 		const float offset = scrollRaw_->ScrollOffset();
-		float y = rect.top + scroll_.padding - offset;
+		float y = rect.top + padY - offset;
 		for (const Child* child : visible) {
 			const float height = (std::max)(1.0f, ChildMeasureHeight(*child, width));
-			const D2D1_RECT_F childRect = D2D1::RectF(left, y, right, y + height);
+			// 与 Column 一致：显式 preferredWidth 的项不拉满整行（基线 Reset 按钮等）。
+			float childRight = right;
+			if (child->facade && child->facade->Stretch() <= 0.0f && child->facade->PreferredWidth() > 0.0f) {
+				childRight = (std::min)(right, left + child->facade->PreferredWidth());
+			}
+			else if (child->container && child->container->Stretch() <= 0.0f && child->container->PreferredWidth() > 0.0f) {
+				childRight = (std::min)(right, left + child->container->PreferredWidth());
+			}
+			const D2D1_RECT_F childRect = D2D1::RectF(left, y, childRight, y + height);
 			if (child->facade) {
 				if (auto* component = child->facade->Component()) {
 					// 子项裁到 ScrollView 的视口里（host 的 componentClipOwners_ 依据 parent）。
@@ -1069,7 +1119,7 @@ namespace ui {
 		D2D1_COLOR_F accentSoft = context.theme.accentColor;
 		accentSoft.a = 0.14f;
 		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollArea>(
-			context.theme.surfaceColor, context.theme.outlineColor,
+			context.theme.cardColor, context.theme.cardOutlineColor,
 			context.theme.accentColor, accentSoft);
 		scrollRaw_ = scrollArea_.get();
 		scrollArea_->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);

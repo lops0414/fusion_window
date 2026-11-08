@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 可复用的 UI 窗口宿主（v2：与 demo 同一套线程模型）。
 //
@@ -110,6 +110,12 @@ namespace fusion::platform {
 		// AttachTextServiceHost / kHostReadyMessage / kTextInputFocusMessage /
 		// 焦点绑定 / ShutDownTextService / 系统插入符 全部不参与。
 		bool manageTextService = true;
+		// 窗口图标（可选）：空 = 由 App 在建窗后填系统默认 IDI_APPLICATION。
+		// 只用于 WM_SETICON，任务栏/Alt-Tab/DWM 标题栏读它；不参与自绘。
+		HICON iconSmall = nullptr;
+		HICON iconBig = nullptr;
+		// 调试用右上角 "Dirty redraws" 浮层（R15 取证）。默认关，demo 显式开。
+		bool showDiagnostics = false;
 		// 窗口外观（R30）：扩展帧 / 自绘标题栏 / 深色 / 标题栏与边框颜色。
 		// 默认全关 = 系统标题栏与系统配色；运行期由 ui::App::frame 属性重新下发。
 		dwm::FrameSpec frame;
@@ -150,6 +156,9 @@ namespace fusion::platform {
 		// 渲染线程：UiHost 的逻辑视口（默认整个客户区）。demo 的界面被左侧原生面板
 		// 和自绘标题栏夹在中间，所以这里返回那块内容矩形；画廊不设，行为不变。
 		std::function<D2D1_RECT_F()> hostViewport;
+		// 渲染线程：右上角诊断浮层的锚点（默认跟 hostViewport）。demo 的场景视口
+		// 为了卡片对齐做了反扩，但浮层必须贴在 caption 下方，所以单独给一个矩形。
+		std::function<D2D1_RECT_F()> overlayViewport;
 		// UI 线程同步：先于框架处理消息；返回 true 表示已经吃掉。
 		// 约束：只能做窗口线程该做的事，**不要碰 UiHost**。
 		std::function<bool(HWND, UINT, WPARAM, LPARAM)> onMessage;
@@ -732,6 +741,12 @@ namespace fusion::platform {
 				}
 			}
 			state.host->UpdateViewport(viewport, state.dpiScale);
+			if (state.hooks.overlayViewport) {
+				const D2D1_RECT_F overlay = state.hooks.overlayViewport();
+				if (overlay.right > overlay.left && overlay.bottom > overlay.top) {
+					state.host->SetOverlayViewport(overlay);
+				}
+			}
 
 			// 预热：把还没画过、因而还没有命令列表缓存的界面提前录一遍。只录制不 Present。
 			if (state.host->WarmupPending()) {

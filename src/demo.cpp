@@ -1593,6 +1593,12 @@ uiwin::UiWindowHooks BuildHooks() {
 			InitializeRenderThread();
 			auto& state = uiwin::detail::State();
 			g_Renderer.Initialize(state.d2dContext.Get(), state.dwriteFactory.Get());
+			// 基线首帧没有焦点控件（Reset 按钮边框是 1px，不是焦点态 2px）。
+			// Host 默认会挑第一个可聚焦控件，这里显式清掉，避免整条边框加粗。
+			host.FocusComponentForTest(nullptr);
+			// onCreated 里第一次 Push 时 d2dContext 还没建，图标 bitmap 会建不出来；
+			// 设备就绪后补一次（基线标题栏左侧图标，R33）。
+			PushTitleBarInfoToGPU(g_hMainWindow);
 			g_guiBridge = std::make_unique<ImGuiBridgeImpl>();
 			g_guiBridge->Init(g_hCanvas, nullptr, nullptr);
 			utils::console("ui host created\n");
@@ -1658,9 +1664,24 @@ uiwin::UiWindowHooks BuildHooks() {
 		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
 		// UiHost 的卡片布局自带 24（视口内缩）+ 2（卡片内容内缩）的固定内缩；
 		// 反向扩 26，让场景内容坐标正好落在 (panel, caption)，与 App::RootViewport 同口径。
-		constexpr float kCardInset = 26.0f;
+		// M1 视觉基线（R33）：四边反扩 18（不是 26），卡片才落在
+		// x=219 / y=52 逻辑、底边 569 逻辑，与 0cb699c 的实测一致。
+		constexpr float kCardInset = 18.0f;
 		return D2D1::RectF(panelLogicalW - kCardInset, captionHeightLogical - kCardInset,
 			logicalWidth + kCardInset, logicalHeight + kCardInset);
+	};
+
+	// 诊断浮层的锚点必须贴 caption（基线 y≈63），不能跟反扩后的布局视口走。
+	hooks.overlayViewport = []() -> D2D1_RECT_F {
+		auto& state = uiwin::detail::State();
+		RECT client{};
+		GetClientRect(state.hwnd, &client);
+		const float scale = g_dpiScale > 0.0f ? g_dpiScale : (state.dpiScale > 0.0f ? state.dpiScale : 1.0f);
+		const float logicalWidth = static_cast<float>((std::max)(client.right, 1L)) / scale;
+		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
+		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
+		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
+		return D2D1_RECT_F{ panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight };
 	};
 
 	hooks.onCommand = [](const uiwin::FrameCommand& command) { HandleDemoCommand(command); };
@@ -1786,10 +1807,15 @@ int main() {
 	// 扩展帧/外观交给 App 下发，demo 自己不再调任何 Dwm*。
 	config.frame.frameless = false;
 	config.frame.extendIntoClientArea = true;
+	// R33：扩展帧边距必须等于 caption 高度（56 物理 / 28 逻辑），与 0cb699c 一致；
+	// 用默认 36 逻辑会让 DWM 的三键背景区域和标题带错位。
+	config.frame.captionHeightLogical = 28.0f;
 	// 层：demo 里放原生 Win32 子控件，必须保留 DWM 重定向位图。
 	config.noRedirectionBitmap = false;
 	// 5e：TSF/IME 交给平台托管（App 负责 InitTextService/AttachTextServiceHost/焦点/插入符）。
 	config.manageTextService = true;
+	// R15/R33：诊断浮层（"Dirty redraws … draw … cpu …"）是基线视觉的一部分。
+	config.showDiagnostics = true;
 
 	// 层：三层结构与基线 DComp 视觉树一一对应（自底向上）。
 	uiwin::UiWindowLayer canvasLayer;

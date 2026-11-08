@@ -78,7 +78,7 @@ namespace ui {
 			if (!factory) {
 				return format;
 			}
-			if (FAILED(factory->CreateTextFormat(L"Microsoft YaHei UI", nullptr, weight,
+			if (FAILED(factory->CreateTextFormat(L"Segoe UI", nullptr, weight,
 				DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fontSize, L"zh-cn", &format))) {
 				return format;
 			}
@@ -293,6 +293,9 @@ namespace ui {
 			std::wstring text;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
 			bool bold = false;
+			// 局部样式（与 detail::TextBlock::styledRanges 同形）：M1 视觉基线里
+			// 副标题的 "Radix / shadcn inspired" 加粗、"tokens" 斜体+下划线靠它。
+			std::vector<fusion::ui::StyledTextRange> styledRanges;
 		};
 
 		TextBlock(const detail::WidgetContext& context, Options options)
@@ -303,7 +306,7 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context.dwriteFactory.Get(),
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_WRAP),
 				  context.theme.textColor)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
@@ -336,6 +339,9 @@ namespace ui {
 			  }) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 26.0f);
+			if (!options_.styledRanges.empty()) {
+				widget_->styledRanges = options_.styledRanges;
+			}
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
@@ -381,7 +387,7 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.accentColor,
+				  options_.primary ? context.theme.primaryColor : context.theme.accentColor,
 				  context.theme.surfaceColor,
 				  context.theme.outlineColor,
 				  options_.primary ? context.theme.surfaceColor : context.theme.textColor,

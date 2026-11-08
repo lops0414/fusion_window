@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 布局（5c）：Column / Row / ScrollView / Overlay 四种策略 + Container 树。
 //
@@ -56,6 +56,10 @@ namespace ui {
 	struct ScrollView {
 		float gap = 8.0f;
 		float padding = 2.0f;
+		// 分轴 padding：-1 = 沿用 padding。用于两栏卡片宽度/内缩相差半像素时
+		// 只调水平边距、不破坏已经对齐的纵向节奏。
+		float paddingX = -1.0f;
+		float paddingY = -1.0f;
 	};
 
 	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，

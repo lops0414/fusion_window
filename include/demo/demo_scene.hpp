@@ -22,6 +22,8 @@ namespace demo {
 		std::function<void(int)> aimStyleChanged;
 		std::function<void(float)> aimRadiusChanged;  // 逻辑像素
 		std::function<void()> resetCanvas;
+		// 状态行文字（基线在原生面板底部左对齐）。空实现 = 不显示状态。
+		std::function<void(std::wstring)> statusChanged;
 	};
 
 	struct SceneHandles {

@@ -1,6 +1,10 @@
 // 5e：DefaultUiHost 的场景用 facade 重建。
 // 全部控件都通过 ui::Container::Add<...> 创建；事件/状态一律走属性与回调，
 // 不出现 detail:: 构造（验收 grep 见提交信息）。
+//
+// M1 视觉基线（R33）：尺寸/间距/字号/局部样式全部对齐 0cb699c 的
+// DefaultUiHost —— VerticalStackLayout(24, 8)、左卡 344、标题 20、正文 14、
+// 卡片表面 0.988 灰白。不要用控件默认值凑。
 
 #include "demo/demo_scene.hpp"
 
@@ -31,40 +35,66 @@ namespace demo {
 			return std::format(L"{:.0f}", 5.0f + normalized * 75.0f);
 		}
 
+		// 基线副标题的局部样式：0..16 半粗，17..24 斜体 + 下划线。
+		std::vector<fusion::ui::StyledTextRange> SubtitleRanges(const ui::Theme& theme) {
+			fusion::ui::TextStyle strong;
+			strong.fontSize = 12.0f;
+			strong.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+			strong.color = theme.mutedTextColor;
+			fusion::ui::TextStyle italic;
+			italic.fontSize = 12.0f;
+			italic.style = DWRITE_FONT_STYLE_ITALIC;
+			italic.underline = true;
+			italic.color = theme.mutedTextColor;
+			return {
+				fusion::ui::StyledTextRange{ .start = 0, .length = 16, .style = strong },
+				fusion::ui::StyledTextRange{ .start = 17, .length = 7, .style = italic },
+			};
+		}
+
 	} // namespace
 
 	SceneHandles InstallDemoScene(ui::App& app, SceneCallbacks callbacks) {
-		auto& root = app.Root(ui::Column{ .gap = 12, .padding = 16 });
-
-		// 状态行：固定在最底部（原 DefaultUiHost 的 UpdateStatus 落到这里）。
-		// 回调会活到场景生命周期结束，捕获必须按值；指向状态行的指针放进 shared_ptr，
-		// 避免捕获局部变量的引用（InstallDemoScene 返回后就是悬垂）。
-		auto statusHolder = std::make_shared<ui::TextBlock*>(nullptr);
-		auto setStatus = [statusHolder](std::wstring text) {
-			if (*statusHolder) {
-				(*statusHolder)->text = std::move(text);
+		const ui::Theme theme = app.theme;
+		// 基线状态行在原生面板底部；场景只负责发文字，不碰窗口标题。
+		auto setStatus = [callbacks](std::wstring text) {
+			if (callbacks.statusChanged) {
+				callbacks.statusChanged(std::move(text));
 			}
 		};
+		// 基线根布局：Column(24, 8)。卡片自身由 ScrollView 画（M1 视觉一致）。
+		auto& root = app.Root(ui::Column{ .gap = 8, .padding = 16 });
 
-		// 主体：左命令面板 + 右内容，各用一个 ScrollView（原实现是两张可滚动卡片）。
-		auto& body = root.Add(ui::Row{ .gap = 12 });
+		// 主体：左命令面板 + 右内容，各用一个可滚动卡片。
+		auto& body = root.Add(ui::Row{ .gap = 24 });
 		body.stretch = 1.0f;
 		body.minHeight = 200.0f;
 
-		auto& left = body.Add(ui::ScrollView{ .gap = 8 });
-		left.preferredWidth = 340.0f;
+		auto& left = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
+		left.preferredWidth = 338.0f;
 		left.stretch = 0.0f;
-		auto& right = body.Add(ui::ScrollView{ .gap = 10 });
+		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26, .paddingX = 25.5f });
 		right.stretch = 1.0f;
 
 		// ---------------- 左：Command Surface ----------------
-		left.Add<ui::TextBlock>({ .text = L"Command Surface", .fontSize = 18, .bold = true }).preferredHeight = 30.0f;
+		auto& title = left.Add<ui::TextBlock>({ .text = L"Command Surface", .fontSize = 20, .bold = true });
+		title.preferredHeight = 34.0f;
+		title.accentColor = theme.textColor;
+
 		auto& subtitle = left.Add<ui::TextBlock>({
 			.text = L"Radix / shadcn inspired tokens, focus rings, clipped surfaces and composite widgets.",
-			.fontSize = 12 });
-		subtitle.preferredHeight = 40.0f;
+			.fontSize = 12,
+			.styledRanges = SubtitleRanges(theme) });
+		subtitle.preferredHeight = 32.0f;
+		subtitle.accentColor = theme.mutedTextColor;
 
-		left.Add<ui::ImageFrame>({}).preferredHeight = 110.0f;
+		auto& previewRow = left.Add(ui::Row{ .gap = 0 });
+		previewRow.preferredHeight = 110.0f;
+		auto& preview = previewRow.Add<ui::ImageFrame>({});
+		// 基线：ImageFrame 宽度 265.5 逻辑（0cb699c 的 VerticalStackLayout 实测），
+		// 不是卡片内容满宽；直接拉满会让内部 8 列缩略图错位。
+		preview.preferredWidth = 267.5f;
+		preview.preferredHeight = 110.0f;
 
 		auto& previewButton = left.Add<ui::ImageButton>({ .text = L"Open Preview" });
 		previewButton.preferredHeight = 46.0f;
@@ -73,7 +103,9 @@ namespace demo {
 		});
 
 		auto& resetButton = left.Add<ui::Button>({ .text = L"Reset Canvas", .primary = true });
-		resetButton.OnClick([setStatus, callbacks] {
+		resetButton.preferredWidth = 264.0f;
+		resetButton.preferredHeight = 36.0f;
+		resetButton.OnClick([callbacks, setStatus] {
 			if (callbacks.resetCanvas) {
 				callbacks.resetCanvas();
 			}
@@ -81,7 +113,8 @@ namespace demo {
 		});
 
 		auto& gridCheckbox = left.Add<ui::Checkbox>({ .text = L"Mirror show-grid state", .checked = true });
-		gridCheckbox.OnChanged([setStatus, callbacks](bool checked) {
+		gridCheckbox.preferredHeight = 36.0f;
+		gridCheckbox.OnChanged([callbacks, setStatus](bool checked) {
 			if (callbacks.gridChanged) {
 				callbacks.gridChanged(checked);
 			}
@@ -92,8 +125,8 @@ namespace demo {
 		const wchar_t* aimLabels[3] = { L"Aim style 0: ring", L"Aim style 1: dot", L"Aim style 2: triangle" };
 		for (int style = 0; style < 3; ++style) {
 			auto& radio = left.Add<ui::RadioButton>({ .text = aimLabels[style], .value = style, .group = aimGroup });
-			radio.preferredHeight = 30.0f;
-			radio.OnInput([setStatus, callbacks, style](int value) {
+			radio.preferredHeight = 36.0f;
+			radio.OnInput([callbacks, setStatus, style](int value) {
 				if (callbacks.aimStyleChanged) {
 					callbacks.aimStyleChanged(value);
 				}
@@ -105,7 +138,7 @@ namespace demo {
 
 		auto& radiusSlider = left.Add<ui::Slider>({ .label = L"Aim radius", .value = 0.2f });
 		radiusSlider.preferredHeight = 40.0f;
-		radiusSlider.OnInput([setStatus, callbacks](float value) {
+		radiusSlider.OnInput([callbacks, setStatus](float value) {
 			const float radius = 5.0f + value * 75.0f;
 			if (callbacks.aimRadiusChanged) {
 				callbacks.aimRadiusChanged(radius);
@@ -114,9 +147,14 @@ namespace demo {
 		});
 
 		auto& progress = left.Add<ui::ProgressBar>({ .label = L"UIAnimation bridge" });
-		progress.preferredHeight = 44.0f;
+		progress.preferredHeight = 40.0f;
 
-		left.Add<ui::TextBlock>({ .text = L"Layout family: left / center / right", .fontSize = 12 }).preferredHeight = 22.0f;
+		auto& layoutTitle = left.Add<ui::TextBlock>({
+			.text = L"Layout family: left / center / right + x,y,parent",
+			.fontSize = 12 });
+		layoutTitle.preferredHeight = 24.0f;
+		layoutTitle.accentColor = theme.mutedTextColor;
+
 		auto& layoutRow = left.Add(ui::Row{ .gap = 8 });
 		layoutRow.preferredHeight = 30.0f;
 		const wchar_t* alignLabels[3] = { L"Left aligned", L"Center aligned", L"Right aligned" };
@@ -132,9 +170,12 @@ namespace demo {
 				setStatus(text);
 			});
 		}
-		left.Add<ui::TextBlock>({ .text = L"x/y + parent (clipped by parent)", .fontSize = 12 }).preferredHeight = 20.0f;
 
 		// ---------------- 右：输入 / 集合 / 控件 ----------------
+		auto& xyBadge = right.Add<ui::TextBlock>({ .text = L"x/y + parent (clipped by parent)", .fontSize = 12 });
+		xyBadge.preferredHeight = 22.0f;
+		xyBadge.accentColor = theme.mutedTextColor;
+
 		auto& singleInput = right.Add<ui::TextInput>({
 			.label = L"Single-line input",
 			.placeholder = L"Type a command...",
@@ -167,7 +208,7 @@ namespace demo {
 
 		auto& comboBox = right.Add<ui::ComboBox>({
 			.items = { L"Telemetry", L"Diagnostics", L"Staging", L"Release", L"Canary", L"Recovery", L"Support", L"Archive" } });
-		comboBox.preferredHeight = 44.0f;
+		comboBox.preferredHeight = 38.0f;
 		comboBox.OnInput([setStatus](std::wstring_view value) {
 			setStatus(std::format(L"Combo box selected: {}", value));
 		});
@@ -186,14 +227,10 @@ namespace demo {
 			.title = L"Animation extension demo",
 			.body = L"This block uses the generic animation-slot API on UIComponent. Click to expand or collapse and reuse the same slot pattern in custom components." }).preferredHeight = 84.0f;
 
-		// 状态行放在最后：Column 先排固定项（这里 20）、剩余高度给 body（stretch）。
-		ui::TextBlock& status = root.Add<ui::TextBlock>({ .text = L"就绪", .fontSize = 12 });
-		status.preferredHeight = 20.0f;
-		*statusHolder = &status;
-
+		// 状态行由原生面板底部绘制（基线 x=17,y≈1165），不再占用卡片高度。
 		SceneHandles handles;
 		handles.progress = &progress;
-		handles.status = &status;
+		handles.status = nullptr;
 		return handles;
 	}
 

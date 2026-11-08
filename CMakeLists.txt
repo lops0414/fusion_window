@@ -45,7 +45,7 @@ if(MSVC)
 endif()
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
-add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" ${FUSION_HEADERS})
+add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" "${FUSION_SRC_DIR}/demo_scene.cpp" ${FUSION_HEADERS})
 target_link_libraries(fusion_window PRIVATE fusion_ui)
 
 # ==================== 控件画廊（仿 WinUI Gallery） ====================

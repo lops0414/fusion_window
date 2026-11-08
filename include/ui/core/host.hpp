@@ -1195,8 +1195,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		// 场景构建 API：给库外的宿主用。
-		// 库内不再有任何默认场景（那套 sample 场景搬去了 default_host.hpp，
-		// 只有 demo 应用 include 它）。外部宿主组装场景只走这几个入口。
+		// 库内不再有任何默认场景；demo 的 sample 场景在 src/demo_scene.cpp（5e 起
+		// 用 facade 组装，不再直接碰 components_/layout_）。外部宿主组装场景只走这几个入口。
 
 		// 切页/切标签页时优先用显隐，而不是删掉重建：
 		// 删掉重建会让所有控件丢缓存、每帧重新录一遍命令列表；
@@ -2437,9 +2437,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 		}
 
-		// 默认演示场景住在 ui/core/default_host.hpp，不在库本体里；
-		// 它需要直接组装 components_/layout_，所以单独给这一个类开放访问。
-		friend class DefaultUiHost;
+		// 5e：默认演示场景已搬出库本体（src/demo_scene.cpp，用 facade 组装）；
+		// 这里只给库内渲染引擎/事件派发开放访问。
 		template <typename> friend class EventDispatcher;
 		template <typename> friend class RenderEngine;
 

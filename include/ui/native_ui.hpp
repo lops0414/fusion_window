@@ -9,7 +9,7 @@
 //   ui/core/scene_graph.hpp    场景图与命中索引
 //   ui/core/host.hpp           宿主与渲染循环
 //
-// 注意：这里**不**包含 ui/core/default_host.hpp（默认演示场景）。
+// 注意：库聚合头不含任何演示场景（5e 起 demo 的 sample 场景在 src/demo_scene.cpp）。
 // 库本体是可复用的控件与宿主；谁要那套 sample 场景，谁自己 include。
 //
 // 新控件请放 ui/components/ 下，并在这里按依赖顺序追加一行。

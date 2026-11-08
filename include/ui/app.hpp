@@ -266,7 +266,9 @@ namespace ui {
 						continue;
 					}
 					component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
-					component->zIndex = 1;
+					// 容器自带的表面（ScrollView 的 ScrollArea）必须画在子项**下面**，
+					// 且命中索引要求 z>0 才可命中：容器 1、控件 2，Overlay 子项从 3 起。
+					component->zIndex = entry.container ? 1 : 2;
 					AddSceneComponent(entry.id, std::move(component), fusion::ui::SceneGraph::Lane::RightCard, entry.focusable);
 				}
 			}
@@ -1030,7 +1032,8 @@ namespace ui {
 	}
 
 	inline float Container::OverlayArrange(const D2D1_RECT_F& rect, fusion::ui::UIComponent* clipOwner) {
-		int z = 1;
+		// 普通控件是 z=2、ScrollView 容器是 z=1；Overlay 必须压在所有常规内容之上。
+		int z = 3;
 		float contentHeight = 0.0f;
 		for (const Child& child : children_) {
 			if (!ChildVisible(child)) {

@@ -348,3 +348,45 @@ v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
 - 顺带修掉 R27 点名的缺陷：`TextInput::NotifyChanged` 改为 `EditScope` 解锁后派发。
   回调参数是**有界**的 `TextChange{start, removedLength, insertedLength, inserted≤64}`
   （R23：不复制全文；需要全文由订阅者 `LockRead()`）。
+
+### 13.3 5e（M1）边界：什么算平台胶水，什么是库能力
+
+**5e 的交付**：`include/ui/core/default_host.hpp` **删除**；`src/demo_scene.cpp` 用
+facade（`App` + `Container` + `Add<...>` + 属性 + 事件）重建原 DefaultUiHost 的
+全部 UI 控件；`src/demo.cpp` 只剩平台胶水。**M1 的等价性是"功能可达"，不是像素一致。**
+
+`demo.cpp` **只允许**保留以下四类胶水（提交信息逐行标注）：
+
+| 类 | 内容 | 去向 |
+| --- | --- | --- |
+| a | canvas 层 `draw` 回调（网格 / 准星 / 命中标记） | **`// TODO(step7): 换成 ui::Canvas`**，第 7 步替换 |
+| b | 原生子面板（`CreateWindowEx` 子窗口 + Win32 控件 + `windowProc`/`hostViewport`） | 平台胶水，长期留在 demo |
+| c | 5f 之前的标题栏/菜单胶水（`g_MenuItems` / 自绘标题层 / `WM_NCHITTEST`） | 5f 收回 `ui::TitleBar`/`MenuBar` |
+| d | `App` 构造 + `config.manageTextService` 接线 + 跑循环 | 长期 |
+
+**canvas 与诊断是过渡胶水**：`ui::Canvas`（R31/`docs/LAYERS.md`）尚未实现，demo 的
+swapchain 画布只能走 `UiWindowConfig::layers[].draw`；`App` 目前也把
+`SetCacheDiagnostics(false)` 写死，没有 `app.diagnostics` 属性。两者都记到第 7 步，
+不在 demo_scene 里手绘控件或偷偷绕开。第 7 步替换后，a 类胶水应只剩一句
+`app.Add<ui::Canvas>(...)`。
+
+**5e 已知的等价性差异**（都属"功能可达到、外观不同"）：
+
+1. 原 demo 是左右两张 `CardSurface`；App 的 ShadowHost 只有一张卡，5e 用
+   `Row` 分左右两个 `ScrollView`（少一张卡片皮肤）。
+2. "Layout family" 的三个对齐按钮原来靠 `layoutHorizontalAlign` 演示；facade 没有
+   该属性，5e 改成同一 `Row` 里的三个等宽按钮（各自仍更新状态行，功能保留）。
+3. `Knob` 的 `fullCircle` 视觉参数未暴露给 facade（值/回调保留）。
+4. 原 `ProgressBar` 由 IUIAnimation 变量驱动；5e 在 `hooks.onFrame` 里把变量值写进
+   facade 的 `progress.value`（同一条 UIAnimation 数据源）。
+5. 状态行从 `ExpandableNote` 的 body 改成独立的 `TextBlock`（更新语义不变）。
+6. TSF 从 demo 手工接线改成 `config.manageTextService = true` 的平台托管（5d）。
+
+**5e 同时修掉的库缺陷**（不是 demo 胶水）：
+
+- `App` 场景里 ScrollView 的 `ScrollArea` 与子控件同 z（都是 1）：
+  同 z 时命中索引先选中 ScrollArea，里面的输入框点不到；而且 `IsHittable` 要求
+  `z > 0`，把容器设成 0 会让它的滚轮/拖动彻底失效。
+  现在统一为：卡片 0 / ScrollView 容器 1 / 控件 2 / Overlay 子项 3+。
+- demo_scene 的回调曾按引用捕获局部 `setStatus`（生命周期结束即悬垂）——
+  demo_scene 自己的 bug，已改成 shared_ptr 持有状态行指针、回调按值捕获。

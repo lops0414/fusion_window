@@ -82,18 +82,13 @@ namespace uiwin = fusion::platform;
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
 #endif
 
-constexpr UINT WM_APP_SET_TEXTINPUT_IME = WM_APP + 0x4A;
-constexpr UINT WM_APP_SYNC_TEXTINPUT_CARET = WM_APP + 0x4B;
-constexpr UINT WM_APP_SYNC_TEXTSTORE_STATE = WM_APP + 0x4C;
-// 测试专用：核对 TSF 合成状态机（正常上屏 / Esc 取消 / 两框隔离）。
-constexpr UINT WM_APP_SELFTEST_TSF_COMPOSITION = WM_APP + 0x55;
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
 #include "ui/native_ui.hpp"
 // 默认演示场景不在库聚合头里（库本体不依赖它），demo 自己拿。
-#include "ui/core/default_host.hpp"
+#include "demo/demo_scene.hpp"
 
-namespace ui_detail = fusion::ui::detail;
+// 5e：场景在 src/demo_scene.cpp（facade）；这里只做平台胶水。
 
 // =========================================================
 // 【架构开关】：ImGui 桥接
@@ -130,128 +125,9 @@ std::atomic<bool> g_InjectedCtrlDown{ false };
 std::atomic<bool> g_InjectedShiftDown{ false };
 std::atomic<bool> g_InjectedAltDown{ false };
 
-HIMC g_MainWindowImeContext = nullptr;
+// 只有这一个状态还归 demo：TSF/IME 现在由平台托管（manageTextService=true），
+// 这里仅用于决定窗口过程是否把键盘消息交回 DefWindowProc（IME 需要）。
 bool g_TextInputImeFocused = false;
-bool g_SystemCaretCreated = false;
-int g_SystemCaretHeight = 0;
-
-// 从可执行文件目录向上回溯到工程根目录（含 artifacts 的那一层），
-// 找不到时退回到可执行文件目录，保证任何启动方式都能落到工程内的 artifacts/log。
-std::filesystem::path ResolveArtifactsLogDirectory() {
-	std::error_code ec;
-	std::filesystem::path base;
-	wchar_t modulePath[MAX_PATH]{};
-	const DWORD moduleLength = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
-	if (moduleLength != 0 && moduleLength < MAX_PATH) {
-		base = std::filesystem::path(modulePath).parent_path();
-	}
-	if (base.empty()) {
-		base = std::filesystem::current_path(ec);
-	}
-	for (auto directory = base; !directory.empty();) {
-		if (std::filesystem::is_directory(directory / L"artifacts", ec)) {
-			return directory / L"artifacts" / L"log";
-		}
-		const auto parent = directory.parent_path();
-		if (parent == directory) {
-			break;
-		}
-		directory = parent;
-	}
-	return base / L"artifacts" / L"log";
-}
-
-void AppendImeTrace(const std::string& message) {
-	static std::mutex s_mutex;
-	std::lock_guard<std::mutex> lock(s_mutex);
-	static std::ofstream out = [] {
-		const auto directory = ResolveArtifactsLogDirectory();
-		std::error_code ec;
-		std::filesystem::create_directories(directory, ec);
-		return std::ofstream(directory / L"ime_trace.txt", std::ios::app);
-	}();
-	if (!out) {
-		return;
-	}
-	utils::console(out, "{} {}\n", utils::timestamp_prefix(), message);
-}
-
-void SyncImm32CandidatePosition(HWND hwnd);
-
-void DestroySystemImeCaret() {
-	if (g_SystemCaretCreated) {
-		DestroyCaret();
-		g_SystemCaretCreated = false;
-		g_SystemCaretHeight = 0;
-	}
-}
-
-// 插入符矩形现在由宿主实例持有（多窗口不再互相覆盖），这里只做一次转发。
-namespace {
-	// 主程序是单窗口宿主；这里只保留一个转发指针，真正的插入符矩形仍由宿主实例持有。
-	fusion::ui::UiHost* g_pUiHost = nullptr;
-}
-
-fusion::ui::ImeCaretRect ReadHostImeCaret() {
-	return g_pUiHost ? g_pUiHost->ImeCaret() : fusion::ui::ImeCaretRect{};
-}
-
-void SyncSystemImeCaretFromSharedState(HWND hwnd) {
-	if (!hwnd || !g_TextInputImeFocused) {
-		return;
-	}
-	const fusion::ui::ImeCaretRect caret = ReadHostImeCaret();
-	if (!caret.valid) {
-	}
-	const int caretX = caret.clientX;
-	const int caretY = caret.clientY;
-	const int caretH = (std::max)(1, caret.lineHeight);
-	if (!g_SystemCaretCreated || g_SystemCaretHeight != caretH) {
-		DestroySystemImeCaret();
-		if (CreateCaret(hwnd, nullptr, 1, caretH)) {
-			ShowCaret(hwnd);
-			HideCaret(hwnd);
-			g_SystemCaretCreated = true;
-			g_SystemCaretHeight = caretH;
-		}
-	}
-	if (g_SystemCaretCreated) {
-		SetCaretPos(caretX, caretY);
-	}
-	SyncImm32CandidatePosition(hwnd);
-	fusion::platform::NotifyTextServiceLayoutChanged();
-}
-
-// 同步 IMM32 候选窗位置（兼容层）
-void SyncImm32CandidatePosition(HWND hwnd) {
-	if (!hwnd || !g_TextInputImeFocused) return;
-	const fusion::ui::ImeCaretRect caret = ReadHostImeCaret();
-	if (!caret.valid) return;
-	HIMC himc = ImmGetContext(hwnd);
-	if (!himc) return;
-	const int cx = caret.clientX;
-	const int cy = caret.clientY;
-	const int h  = (std::max)(1, caret.lineHeight);
-	CANDIDATEFORM cf{};
-	cf.dwIndex          = 0;
-	cf.dwStyle          = CFS_CANDIDATEPOS;
-	cf.ptCurrentPos.x   = cx;
-	cf.ptCurrentPos.y   = cy + h + static_cast<int>(fusion::ui::detail::TextInput::CandidateWindowUnderlineSpacingPx());
-	ImmSetCandidateWindow(himc, &cf);
-	// 同时同步组合文字窗口位置
-	COMPOSITIONFORM cmpf{};
-	cmpf.dwStyle          = CFS_POINT;
-	cmpf.ptCurrentPos.x   = cx;
-	cmpf.ptCurrentPos.y   = cy;
-	ImmSetCompositionWindow(himc, &cmpf);
-	ImmReleaseContext(hwnd, himc);
-}
-
-// =========================================================
-
-namespace tsf = fusion::platform::detail;
-using fusion::platform::InitTextService;
-using fusion::platform::ShutDownTextService;
 
 // R30：DWM 调用已经收进 platform/dwm.hpp；这里只经平台公开查询拿三键矩形，
 // 供自绘标题栏（GPU 标题栏 / 命中带判定）使用。
@@ -446,6 +322,9 @@ AnimationSnapshot g_AnimationSnapshot;
 // =========================================================
 HWND g_hMainWindow = NULL, g_hCanvas = NULL, g_hPanel = NULL;
 std::atomic<bool> g_bMouseInCanvas(false);
+// 5e：场景由 App 拥有。渲染线程初始化挪到帧首一次；进度条由 UIAnimation 驱动。
+bool g_rendererInitialized = false;
+demo::SceneHandles g_demoScene{};
 std::atomic<uint64_t> g_LastMousePosPacked(0);
 std::atomic<bool> g_ImGuiWantCaptureMouse(false);
 
@@ -649,8 +528,6 @@ void InitUIAnimation() {
 	g_AnimTimer->SetTimerUpdateHandler(updateHandler.Get(), UI_ANIMATION_IDLE_BEHAVIOR_DISABLE);
 	ComPtr<CAnimationEventHandler> pEventHandler = new CAnimationEventHandler();
 	g_AnimTimer->SetTimerEventHandler(pEventHandler.Get());
-	// 初始化 TSF，让微软拼音等输入法可以查询光标屏幕位置
-	InitTextService(g_hCanvas);
 }
 
 DWORD_PTR GetPCoreMask() {
@@ -784,19 +661,7 @@ TitleBarSnapshot g_titleBarSnapshot;
 
 class FusionRenderer {
 public:
-	fusion::ui::HostCallbacks CreateUiCallbacks() {
-		return fusion::ui::HostCallbacks{
-			[this](bool show) { showGrid = show; },
-			[this](int style) { aimStyle = style; },
-			[this](float radius) { aimRadius = radius; },
-			[this]() { hitMarks.clear(); },
-			[](bool focusedTextInput) {
-				if (g_hCanvas) {
-					PostMessageW(g_hCanvas, WM_APP_SET_TEXTINPUT_IME, focusedTextInput ? 1 : 0, 0);
-				}
-			}
-		};
-	}
+	// 5e：场景回调由 demo::SceneCallbacks 直接接（见 main），这里不再产出 HostCallbacks。
 
 	// 层：设备归层所有；这里只拿层的设备上下文建基线原有的画刷与文字格式。
 	void Initialize(ID2D1DeviceContext* context, IDWriteFactory* factory) {
@@ -863,6 +728,8 @@ public:
 	}
 
 	// 层：交换链层的绘制。原来 RunLoop 里的 Clear + 背景 + OnRender 原样搬来。
+	// TODO(step7): 换成 ui::Canvas（R31 的 CanvasMode）——当前 canvas 是 platform 层
+	// 的 draw 回调（5e 允许的 a 类平台胶水，见 docs/ARCHITECTURE_V2.md §13.3）。
 	void DrawCanvas(ID2D1DeviceContext* context, const D2D1_RECT_F& bounds) {
 		if (!context) return;
 		d2dContext = context;
@@ -1244,7 +1111,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
 		//SetWindowLongPtr(hwnd, GWL_EXSTYLE, GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
 		PushTitleBarInfoToGPU(hwnd); // [新增]
-		g_MainWindowImeContext = nullptr;
 		PAINTSTRUCT ps;
 		HDC hdc = BeginPaint(hwnd, &ps);
 
@@ -1252,52 +1118,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		GetClientRect(hwnd, &rcClient);
 		result = 0; return true;
 	}
-	case WM_APP_SET_TEXTINPUT_IME: {
-		const bool focusedTextInput = wParam != 0;
-		g_TextInputImeFocused = focusedTextInput;
-		AppendImeTrace(std::format("WM_APP_SET_TEXTINPUT_IME focused={}", focusedTextInput ? 1 : 0));
-		if (focusedTextInput) {
-			ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
-			SyncSystemImeCaretFromSharedState(hwnd);
-			if (tsf::TextService::Instance().ThreadMgr() && tsf::TextService::Instance().DocMgr()) {
-				tsf::TextService::Instance().Focus();
-			}
-			// 关键修复：主动告知 TSF 选区和布局已全部就绪，微软拼音首键立即接管！
-			fusion::platform::NotifyTextServiceSelectionChanged();
-			fusion::platform::NotifyTextServiceLayoutChanged();
-		}
-		else {
-			if (HIMC himc = ImmGetContext(hwnd)) {
-				ImmNotifyIME(himc, NI_CLOSECANDIDATE, 0, 0);
-				ImmReleaseContext(hwnd, himc);
-			}
-			DestroySystemImeCaret();
-			if (tsf::TextService::Instance().ThreadMgr()) tsf::TextService::Instance().Blur();
-		}
-		result = 0; return true;
-	}
-	case WM_APP_SYNC_TEXTINPUT_CARET:
-		SyncSystemImeCaretFromSharedState(hwnd);
-		result = 0; return true;
-	case WM_SETFOCUS:
-		if (g_TextInputImeFocused && tsf::TextService::Instance().ThreadMgr() && tsf::TextService::Instance().DocMgr()) {
-			tsf::TextService::Instance().Focus();
-			SyncSystemImeCaretFromSharedState(hwnd);
-		}
-		result = 0; return true;
-	case WM_KILLFOCUS:
-		DestroySystemImeCaret();
-		if (tsf::TextService::Instance().ThreadMgr()) {
-			tsf::TextService::Instance().Blur();
-		}
-		result = 0; return true;
-	case WM_IME_SETCONTEXT:
-		// 保留系统 IME 组合窗和候选窗 UI，避免自绘输入框把微软拼音候选列表抑制掉。
-		AppendImeTrace(std::format("WM_IME_SETCONTEXT wp={} lp=0x{:X}", static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)));
-		lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
-		lParam |= ISC_SHOWUIALLCANDIDATEWINDOW;
-		//lParam |= ISC_SHOWUICOMPOSITIONWINDOW | ISC_SHOWUIALLCANDIDATEWINDOW;
-		result = DefWindowProc(hwnd, msg, wParam, lParam); return true;
+	// TSF/IME 已交给平台托管（config.manageTextService = true）：焦点绑定、系统插入符、
+	// IMM32 候选窗位置全部由 platform 处理，demo 不再自己接线。
 	case WM_ERASEBKGND: {
 		result = 1; return true;
 	}
@@ -1489,60 +1311,48 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	}
 	case WM_RBUTTONDOWN:
 	case WM_RBUTTONUP:
-	case WM_MOUSEWHEEL:
-	case WM_CHAR: {
-		if (g_TextInputImeFocused) {
-			AppendImeTrace(std::format("WM_CHAR ch=0x{:X}", static_cast<unsigned>(wParam)));
-		}
+	case WM_MOUSEWHEEL: {
 		PostWin32Message(hwnd, msg, wParam, lParam);
 		RequestRedraw();
 		result = 0; return true;
 	}
+	case WM_CHAR:
+		// 文本输入统一走平台：它会把消息转给宿主并按 TSF 规则交回 DefWindowProc。
+		// demo 不再自己转发（否则会绕过平台的锁会话调度）。
+		return false;
 	case WM_IME_NOTIFY:
 	case WM_IME_STARTCOMPOSITION:
 	case WM_IME_COMPOSITION:
-	case WM_IME_ENDCOMPOSITION: {
-		AppendImeTrace(std::format("IME-msg msg=0x{:X} wp=0x{:X} lp=0x{:X}", static_cast<unsigned>(msg), static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)));
-		PostWin32Message(hwnd, msg, wParam, lParam);
-		RequestRedraw();
-		result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-	}
-	case WM_APP_SYNC_TEXTSTORE_STATE: {
-		PostWin32Message(hwnd, msg, wParam, lParam);
-		RequestRedraw();
-		result = 0; return true;
-	}
+	case WM_IME_ENDCOMPOSITION:
+		// 同上：IME 消息归平台（DefWindowProc + 宿主转发都由平台完成）。
+		return false;
 	case WM_KEYUP:
 	case WM_SYSKEYUP: {
+		// 输入框聚焦时键盘全部交平台（宿主转发 + TSF/DefWindowProc）；demo 只做
+		// 画布快捷键，不自己转发键消息。
+		if (g_TextInputImeFocused) {
+			return false;
+		}
 		if (wParam == VK_CONTROL) {
 			g_InjectedCtrlDown.store(false, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		if (wParam == VK_SHIFT) {
 			g_InjectedShiftDown.store(false, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		if (wParam == VK_MENU) {
 			g_InjectedAltDown.store(false, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		return false;
 	}
 	case WM_SYSKEYDOWN: {
+		if (g_TextInputImeFocused) {
+			return false;
+		}
 		if (wParam == VK_MENU) {
 			g_InjectedAltDown.store(true, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		if (wParam == 'F') { ShowCustomWin32Menu(hwnd, 0); result = 0; return true; }
@@ -1551,66 +1361,28 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (wParam == 'H') { ShowCustomWin32Menu(hwnd, 3); result = 0; return true; }
 		return false;
 	}
-	case WM_APP + 0x51: {
-		// 测试专用：模拟一次 TSF 合成（逐段拼音 → 上屏）。没有输入法的机器上，
-		// 只有靠它才能覆盖「合成只留一条撤销记录」。仅在设置 FUSION_UI_TEST_DUMP 时可用。
-		wchar_t probePath[MAX_PATH] = {};
-		if (GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", probePath, MAX_PATH) == 0) {
-			result = 0; return true;
-		}
-		if (tsf::TextService::Instance().Store()) {
-			tsf::TextService::Instance().Store()->SimulateComposition();
-		}
-		result = 0; return true;
-	}
-	case WM_APP_SELFTEST_TSF_COMPOSITION: {
-		// 测试专用：核对合成状态机。和 0x51 一样，只有设置了探针环境变量才可用。
-		wchar_t probePath[MAX_PATH] = {};
-		if (GetEnvironmentVariableW(L"FUSION_UI_TEST_DUMP", probePath, MAX_PATH) == 0) {
-			result = 0; return true;
-		}
-		if (tsf::TextService::Instance().Store()) {
-			tsf::TextService::Instance().Store()->SelftestCompositionState();
-		}
-		result = 0; return true;
-	}
 	case WM_KEYDOWN: {
+		if (g_TextInputImeFocused) {
+			return false;
+		}
 		if (wParam == VK_CONTROL) {
 			g_InjectedCtrlDown.store(true, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		if (wParam == VK_SHIFT) {
 			g_InjectedShiftDown.store(true, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		if (wParam == VK_MENU) {
 			g_InjectedAltDown.store(true, std::memory_order_relaxed);
-			if (g_TextInputImeFocused) {
-				result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-			}
 			result = 0; return true;
 		}
 		const bool ctrlDown = ((GetKeyState(VK_CONTROL) & 0x8000) != 0) || g_InjectedCtrlDown.load(std::memory_order_relaxed);
 		const bool shiftDown = ((GetKeyState(VK_SHIFT) & 0x8000) != 0) || g_InjectedShiftDown.load(std::memory_order_relaxed);
 		const bool altDown = ((GetKeyState(VK_MENU) & 0x8000) != 0) || g_InjectedAltDown.load(std::memory_order_relaxed);
-		if (g_TextInputImeFocused) {
-			AppendImeTrace(std::format("WM_KEYDOWN vk=0x{:X} ctrl={} shift={} alt={}", static_cast<unsigned>(wParam), ctrlDown ? 1 : 0, shiftDown ? 1 : 0, altDown ? 1 : 0));
-		}
-		if (g_TextInputImeFocused && ctrlDown && !shiftDown && !altDown && wParam == VK_SPACE) {
-			result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-		}
 		if ((wParam == 'C' || wParam == 'c') && !ctrlDown) { PostDemoCommand(WM_APP_DEMO_RESET_CANVAS); RequestRedraw(); result = 0; return true; }
 		PostDemoCommand(WM_APP_DEMO_KEYDOWN, wParam, (ctrlDown ? 1 : 0) | (shiftDown ? 2 : 0) | (altDown ? 4 : 0));
 		RequestRedraw();
-		if (g_TextInputImeFocused) {
-			result = DefWindowProcW(hwnd, msg, wParam, lParam); return true;
-		}
 		result = 0; return true;
 	}
 	case WM_SIZE: {
@@ -1657,9 +1429,7 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 			utils::console(*stream, "demo destroy enter\n");
 		}
 		g_TextInputImeFocused = false;
-		DestroySystemImeCaret();
-		g_MainWindowImeContext = nullptr;
-		ShutDownTextService();
+		// TSF 关停由平台负责（config.manageTextService = true）。
 		if (std::ostream* stream = CaptionProbeStream()) {
 			utils::console(*stream, "demo destroy after tsf\n");
 		}
@@ -1708,10 +1478,6 @@ void HandleDemoCommand(const uiwin::FrameCommand& command) {
 	}
 	if (command.msg == WM_APP_DEMO_WIN32) {
 		const UINT msg = static_cast<UINT>(command.width);
-		// 同步消息即将被消费，先放开去重标志，避免本轮处理期间产生的新通知被吞掉。
-		if (msg == WM_APP_SYNC_TEXTSTORE_STATE && tsf::TextService::Instance().Store()) {
-			tsf::TextService::Instance().Store()->MarkSyncConsumed();
-		}
 		if (g_guiBridge) {
 			g_guiBridge->HandleWin32Message(command.hwnd, msg, command.wParam, command.lParam);
 		}
@@ -1818,29 +1584,29 @@ void LogFrameDrawStats() {
 uiwin::UiWindowHooks BuildHooks() {
 	uiwin::UiWindowHooks hooks;
 
-	hooks.buildHost = [](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) -> std::unique_ptr<fusion::ui::UiHost> {
-		(void)callbacks;
-		// 层：基线 InitializeThread 的亲和性/AVRT 在层起的渲染线程里执行。
-		InitializeRenderThread();
-		g_Renderer.Initialize(graphics.d2dContext.Get(), graphics.dwriteFactory.Get());
-
-		g_guiBridge = std::make_unique<ImGuiBridgeImpl>();
-		g_guiBridge->Init(g_hCanvas, nullptr, nullptr);
-
-		auto uiHost = std::make_unique<fusion::ui::DefaultUiHost>(graphics, g_Renderer.CreateUiCallbacks());
-		// TSF 的插入符位置接到本宿主实例上：多窗口时不再共用一份全局状态。
-		g_pUiHost = uiHost.get();
-		g_Renderer.uiHost = uiHost.get();
-		fusion::platform::AttachTextServiceHost(uiHost.get());
-		if (uiHost) {
-			uiHost->SetTextInputFocusChangedCallback([](ui_detail::TextInput* ti) {
-				if (tsf::TextService::Instance().Store()) {
-					tsf::TextService::Instance().Store()->BindTextInput(ti);
-				}
-			});
+	// 5e：场景由 App 拥有（App(config, hooks) 不设 buildHost）。渲染线程需要的
+// 一次性初始化放到帧首（第一次 onFrame 时设备上下文/宿主都已就绪）。
+	hooks.onFrame = [](fusion::ui::UiHost& host) {
+		if (!g_rendererInitialized) {
+			g_rendererInitialized = true;
+			g_Renderer.uiHost = &host;
+			InitializeRenderThread();
+			auto& state = uiwin::detail::State();
+			g_Renderer.Initialize(state.d2dContext.Get(), state.dwriteFactory.Get());
+			g_guiBridge = std::make_unique<ImGuiBridgeImpl>();
+			g_guiBridge->Init(g_hCanvas, nullptr, nullptr);
+			utils::console("ui host created\n");
 		}
-		utils::console("ui host created\n");
-		return uiHost;
+		// 焦点是否落在 TextInput 上：决定窗口过程是否把键交回 DefWindowProc（IME 需要）。
+		g_TextInputImeFocused = dynamic_cast<fusion::ui::detail::TextInput*>(host.FocusedComponent()) != nullptr;
+		// UIAnimation bridge：旧场景的 ProgressBar 由 IUIAnimation 变量驱动；
+		// 现在写进 facade 的 value（帧首 commit 后下一帧生效）。
+		if (g_demoScene.progress && g_AnimProgressVar) {
+			double progress = 0.0;
+			if (SUCCEEDED(g_AnimProgressVar->GetValue(&progress))) {
+				g_demoScene.progress->value = static_cast<float>(progress / 100.0);
+			}
+		}
 	};
 
 	hooks.onCreated = [](HWND hwnd) {
@@ -1890,7 +1656,11 @@ uiwin::UiWindowHooks BuildHooks() {
 		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
 		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
 		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
-		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
+		// UiHost 的卡片布局自带 24（视口内缩）+ 2（卡片内容内缩）的固定内缩；
+		// 反向扩 26，让场景内容坐标正好落在 (panel, caption)，与 App::RootViewport 同口径。
+		constexpr float kCardInset = 26.0f;
+		return D2D1::RectF(panelLogicalW - kCardInset, captionHeightLogical - kCardInset,
+			logicalWidth + kCardInset, logicalHeight + kCardInset);
 	};
 
 	hooks.onCommand = [](const uiwin::FrameCommand& command) { HandleDemoCommand(command); };
@@ -2018,9 +1788,8 @@ int main() {
 	config.frame.extendIntoClientArea = true;
 	// 层：demo 里放原生 Win32 子控件，必须保留 DWM 重定向位图。
 	config.noRedirectionBitmap = false;
-	// 层：TSF/IME 由 demo 按基线自己管，见本文件 WM_APP_SET_TEXTINPUT_IME /
-	// WM_SETFOCUS / WM_KILLFOCUS / WM_DESTROY 与 InitUIAnimation 里的 InitTextService。
-	config.manageTextService = false;
+	// 5e：TSF/IME 交给平台托管（App 负责 InitTextService/AttachTextServiceHost/焦点/插入符）。
+	config.manageTextService = true;
 
 	// 层：三层结构与基线 DComp 视觉树一一对应（自底向上）。
 	uiwin::UiWindowLayer canvasLayer;
@@ -2064,6 +1833,16 @@ int main() {
 	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；config 与
 	// BuildHooks() 原样下传（三层绘制、原生面板、TSF 托管开关都不变）。
 	ui::App app(config, BuildHooks());
+
+	// 5e：App 拥有场景。demo_scene 只装 UI 控件；canvas 状态（网格/准星/半径/命中标记）
+	// 仍归 demo.cpp 的 canvas 层（ui::Canvas 缺失，见 §13.3 的 TODO）。
+	g_demoScene = demo::InstallDemoScene(app, demo::SceneCallbacks{
+		.gridChanged = [](bool show) { g_Renderer.showGrid = show; },
+		.aimStyleChanged = [](int style) { g_Renderer.aimStyle = style; },
+		.aimRadiusChanged = [](float radius) { g_Renderer.aimRadius = radius; },
+		.resetCanvas = [] { g_Renderer.hitMarks.clear(); },
+	});
+
 	const int code = app.Run();
 	if (g_hFont) DeleteObject(g_hFont);
 	return code;

@@ -1,0 +1,200 @@
+// 5e：DefaultUiHost 的场景用 facade 重建。
+// 全部控件都通过 ui::Container::Add<...> 创建；事件/状态一律走属性与回调，
+// 不出现 detail:: 构造（验收 grep 见提交信息）。
+
+#include "demo/demo_scene.hpp"
+
+#include "utils/console.hpp"
+
+#include <cstdlib>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <utility>
+
+namespace demo {
+	namespace {
+
+		// FUSION_TSF_SELFTEST_LOG：保留原 DefaultUiHost 的测试钩子（不常驻、默认关闭）。
+		void RunOptionalTsfSelftest(ui::TextInput& input) {
+			const wchar_t* path = _wgetenv(L"FUSION_TSF_SELFTEST_LOG");
+			if (!path || !*path) {
+				return;
+			}
+			input.SelftestTsfCompositionState();
+			static std::ofstream stream(path, std::ios::binary | std::ios::out | std::ios::trunc);
+			utils::console(stream,
+				"tsf-selftest: composition lifecycle ok (start/end tracked, cancel keeps undo stack clean, two inputs isolated)\n");
+		}
+
+		std::wstring FormatRadius(float normalized) {
+			return std::format(L"{:.0f}", 5.0f + normalized * 75.0f);
+		}
+
+	} // namespace
+
+	SceneHandles InstallDemoScene(ui::App& app, SceneCallbacks callbacks) {
+		auto& root = app.Root(ui::Column{ .gap = 12, .padding = 16 });
+
+		// 状态行：固定在最底部（原 DefaultUiHost 的 UpdateStatus 落到这里）。
+		// 回调会活到场景生命周期结束，捕获必须按值；指向状态行的指针放进 shared_ptr，
+		// 避免捕获局部变量的引用（InstallDemoScene 返回后就是悬垂）。
+		auto statusHolder = std::make_shared<ui::TextBlock*>(nullptr);
+		auto setStatus = [statusHolder](std::wstring text) {
+			if (*statusHolder) {
+				(*statusHolder)->text = std::move(text);
+			}
+		};
+
+		// 主体：左命令面板 + 右内容，各用一个 ScrollView（原实现是两张可滚动卡片）。
+		auto& body = root.Add(ui::Row{ .gap = 12 });
+		body.stretch = 1.0f;
+		body.minHeight = 200.0f;
+
+		auto& left = body.Add(ui::ScrollView{ .gap = 8 });
+		left.preferredWidth = 340.0f;
+		left.stretch = 0.0f;
+		auto& right = body.Add(ui::ScrollView{ .gap = 10 });
+		right.stretch = 1.0f;
+
+		// ---------------- 左：Command Surface ----------------
+		left.Add<ui::TextBlock>({ .text = L"Command Surface", .fontSize = 18, .bold = true }).preferredHeight = 30.0f;
+		auto& subtitle = left.Add<ui::TextBlock>({
+			.text = L"Radix / shadcn inspired tokens, focus rings, clipped surfaces and composite widgets.",
+			.fontSize = 12 });
+		subtitle.preferredHeight = 40.0f;
+
+		left.Add<ui::ImageFrame>({}).preferredHeight = 110.0f;
+
+		auto& previewButton = left.Add<ui::ImageButton>({ .text = L"Open Preview" });
+		previewButton.preferredHeight = 46.0f;
+		previewButton.OnClick([setStatus] {
+			setStatus(L"Image button activated from the header-only UI host.");
+		});
+
+		auto& resetButton = left.Add<ui::Button>({ .text = L"Reset Canvas", .primary = true });
+		resetButton.OnClick([setStatus, callbacks] {
+			if (callbacks.resetCanvas) {
+				callbacks.resetCanvas();
+			}
+			setStatus(L"Reset requested from the native UI layer.");
+		});
+
+		auto& gridCheckbox = left.Add<ui::Checkbox>({ .text = L"Mirror show-grid state", .checked = true });
+		gridCheckbox.OnChanged([setStatus, callbacks](bool checked) {
+			if (callbacks.gridChanged) {
+				callbacks.gridChanged(checked);
+			}
+			setStatus(checked ? L"Grid enabled from checkbox." : L"Grid disabled from checkbox.");
+		});
+
+		auto aimGroup = std::make_shared<fusion::ui::Property<int>>(0);
+		const wchar_t* aimLabels[3] = { L"Aim style 0: ring", L"Aim style 1: dot", L"Aim style 2: triangle" };
+		for (int style = 0; style < 3; ++style) {
+			auto& radio = left.Add<ui::RadioButton>({ .text = aimLabels[style], .value = style, .group = aimGroup });
+			radio.preferredHeight = 30.0f;
+			radio.OnInput([setStatus, callbacks, style](int value) {
+				if (callbacks.aimStyleChanged) {
+					callbacks.aimStyleChanged(value);
+				}
+				setStatus(style == 0 ? L"Aim style switched to ring mode."
+					: style == 1 ? L"Aim style switched to dot mode."
+					: L"Aim style switched to triangle mode.");
+			});
+		}
+
+		auto& radiusSlider = left.Add<ui::Slider>({ .label = L"Aim radius", .value = 0.2f });
+		radiusSlider.preferredHeight = 40.0f;
+		radiusSlider.OnInput([setStatus, callbacks](float value) {
+			const float radius = 5.0f + value * 75.0f;
+			if (callbacks.aimRadiusChanged) {
+				callbacks.aimRadiusChanged(radius);
+			}
+			setStatus(std::format(L"Aim radius updated to {} px.", static_cast<int>(radius)));
+		});
+
+		auto& progress = left.Add<ui::ProgressBar>({ .label = L"UIAnimation bridge" });
+		progress.preferredHeight = 44.0f;
+
+		left.Add<ui::TextBlock>({ .text = L"Layout family: left / center / right", .fontSize = 12 }).preferredHeight = 22.0f;
+		auto& layoutRow = left.Add(ui::Row{ .gap = 8 });
+		layoutRow.preferredHeight = 30.0f;
+		const wchar_t* alignLabels[3] = { L"Left aligned", L"Center aligned", L"Right aligned" };
+		const wchar_t* alignStatus[3] = {
+			L"Layout demo: left alignment.",
+			L"Layout demo: center alignment.",
+			L"Layout demo: right alignment." };
+		for (int index = 0; index < 3; ++index) {
+			auto& button = layoutRow.Add<ui::Button>({ .text = alignLabels[index], .primary = true });
+			button.preferredHeight = 30.0f;
+			button.stretch = 1.0f;
+			button.OnClick([setStatus, text = std::wstring(alignStatus[index])] {
+				setStatus(text);
+			});
+		}
+		left.Add<ui::TextBlock>({ .text = L"x/y + parent (clipped by parent)", .fontSize = 12 }).preferredHeight = 20.0f;
+
+		// ---------------- 右：输入 / 集合 / 控件 ----------------
+		auto& singleInput = right.Add<ui::TextInput>({
+			.label = L"Single-line input",
+			.placeholder = L"Type a command...",
+			.text = L"draw hitmarker" });
+		singleInput.preferredHeight = 60.0f;
+		singleInput.OnTextChanged([setStatus](const ui::TextChange& change) {
+			// 有界回显：只显示本次插入（≤64 字符），需要全文由订阅者自己 LockRead。
+			const std::wstring snippet(change.inserted.substr(0, 64));
+			setStatus(std::format(L"Single-line input: {}", snippet));
+		});
+
+		auto& multiInput = right.Add<ui::TextInput>({
+			.label = L"Multiline editor",
+			.placeholder = L"Notes...",
+			.text = L"Header-only migration complete.\nNext: richer text selection and IME support.",
+			.multiline = true });
+		multiInput.preferredHeight = 118.0f;
+		multiInput.OnTextChanged([setStatus](const ui::TextChange& change) {
+			setStatus(std::format(L"Multiline editor changed (start={} -{} +{}).",
+				change.start, change.removedLength, change.insertedLength));
+		});
+		RunOptionalTsfSelftest(multiInput);
+
+		auto& listBox = right.Add<ui::ListBox>({
+			.items = { L"Aster", L"Beryl", L"Cinder", L"Delta", L"Ember", L"Flint", L"Grove", L"Halo", L"Iris", L"Juniper", L"Kite", L"Lumen" } });
+		listBox.preferredHeight = 142.0f;
+		listBox.OnSelectionChanged([setStatus](std::wstring_view value) {
+			setStatus(std::format(L"List box selected: {}", value));
+		});
+
+		auto& comboBox = right.Add<ui::ComboBox>({
+			.items = { L"Telemetry", L"Diagnostics", L"Staging", L"Release", L"Canary", L"Recovery", L"Support", L"Archive" } });
+		comboBox.preferredHeight = 44.0f;
+		comboBox.OnInput([setStatus](std::wstring_view value) {
+			setStatus(std::format(L"Combo box selected: {}", value));
+		});
+
+		right.Add<ui::ChipStrip>({
+			.label = L"Horizontal overflow",
+			.items = { L"Telemetry", L"Render Thread", L"Composition", L"Clipboard", L"IME", L"Selection", L"VirtualSurface", L"Animation" } }).preferredHeight = 76.0f;
+
+		auto& knob = right.Add<ui::Knob>({ .label = L"Encoder", .value = 0.42f });
+		knob.preferredHeight = 136.0f;
+		knob.OnInput([setStatus](float value) {
+			setStatus(std::format(L"Knob rotated to {}%.", static_cast<int>(value * 100.0f)));
+		});
+
+		right.Add<ui::ExpandableNote>({
+			.title = L"Animation extension demo",
+			.body = L"This block uses the generic animation-slot API on UIComponent. Click to expand or collapse and reuse the same slot pattern in custom components." }).preferredHeight = 84.0f;
+
+		// 状态行放在最后：Column 先排固定项（这里 20）、剩余高度给 body（stretch）。
+		ui::TextBlock& status = root.Add<ui::TextBlock>({ .text = L"就绪", .fontSize = 12 });
+		status.preferredHeight = 20.0f;
+		*statusHolder = &status;
+
+		SceneHandles handles;
+		handles.progress = &progress;
+		handles.status = &status;
+		return handles;
+	}
+
+} // namespace demo

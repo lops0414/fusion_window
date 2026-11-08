@@ -494,6 +494,14 @@ namespace ui {
 			return onTextChanged_.Connect(std::move(callback));
 		}
 
+		// 测试用（FUSION_TSF_SELFTEST_LOG）：跑一遍 TSF 合成状态机自检。
+		// 这是动作不是状态，保留括号（R29 的边界）。
+		void SelftestTsfCompositionState() {
+			if (auto* widget = Raw()) {
+				widget->SelftestTsfCompositionState();
+			}
+		}
+
 		Property<std::wstring> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
 		Property<bool> multiline;

@@ -19,7 +19,8 @@ int main() {
     ui::TextInput& name = form.Add<ui::TextInput>({ .placeholder = L"名字…" });
     auto& ok = form.Add<ui::Button>({ .text = L"确定", .primary = true });
 
-    ok.OnClick([&] { app.SetTitle(std::format(L"你好，{}", name.Text())); });
+    // 属性即成员：读不用括号，写不用 Set*
+    ok.OnClick([&] { app.title = std::format(L"你好，{}", name.text); });
 
     std::thread worker([&] {                 // 任意线程直接写属性，无需 Post
         for (int i = 0; i < 100; ++i) {
@@ -46,6 +47,15 @@ int main() {
 | `ui::Connection` | 订阅句柄，任意线程 `Disconnect()`；**析构不自动断开** |
 | `ui::Post<E>` | 显式跨线程投递（默认投到帧线程），不逼用户 `PostMessage` |
 | `ui::ScopedConnection` | 需要"作用域结束自动断开"时用它（`Connection` 的 RAII 版），两者可互相转换 |
+
+### 属性 vs 方法（硬边界）
+
+- **状态 = 属性成员**：`widget.text`、`widget.accentColor`、`app.title`。
+  写 `w.text = L"x"`、读 `std::wstring s = w.text`、比 `w.text == L"x"`、
+  格式化 `std::format(L"{}", w.text)`（`Property<std::wstring>` 提供 `std::formatter` 特化）。
+- **动作 = 方法**：`Add<T>(...)`、`Run()`、`Quit()`、`Post<E>(...)`、`Disconnect()`。
+- 判断标准一句话：只读写一个值的 → 属性；触发行为的 → 方法。
+- 禁止：`SetText()`/`Text()`/`SetTitle()`/`SetColor()` 这类存取器出现在公开 API 里。
 
 **`Connection` 析构为什么不断开**（与 Qt 一致的取舍）：`ok.OnClick([]{...})` 这种
 "订阅完就走"的写法最顺手，返回的临时对象在语句结束就析构；若析构即断开，

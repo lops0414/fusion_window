@@ -37,26 +37,17 @@ namespace gallery {
 	public:
 		// 宿主由 App 拥有；工厂从宿主同一份 GraphicsContext 来（D2D 对象必须
 		// 与设备上下文同源，否则 EndDraw 会返回 D2DERR_WRONG_FACTORY）。
-		// requestRedraw：facade 的属性写之后叫醒渲染线程（任意线程可调）；为空时
-		// 只在场景自身请求帧的路径上生效。
-		GalleryScene(fusion::ui::UiHost& host, ComPtr<ID2D1Factory1> d2dFactory, ComPtr<IDWriteFactory> dwriteFactory,
-			std::function<void()> requestRedraw = {})
+		GalleryScene(fusion::ui::UiHost& host, ComPtr<ID2D1Factory1> d2dFactory, ComPtr<IDWriteFactory> dwriteFactory)
 			: host_(host),
 			  dwriteFactory_(std::move(dwriteFactory)),
-			  d2dFactory_(std::move(d2dFactory)),
-			  requestRedraw_(std::move(requestRedraw)) {
+			  d2dFactory_(std::move(d2dFactory)) {
 			CreateFormats();
-			BuildWidgetContext();
 			BuildGallery();
 		}
 
 		// 先把页内控件还回场景再析构：ProgressBar/Spinner 这类组件持有指向
-		// 宿主对象（动画系统）的指针。facade 先 OnHostDestroyed 切断裸指针，
-		// 再让宿主删组件。调用点保证 host 还活着（onShutdown）。
+		// 宿主对象（动画系统）的指针。调用点保证 host 还活着（onShutdown）。
 		~GalleryScene() {
-			for (auto& widget : pageWidgets_) {
-				widget->OnHostDestroyed();
-			}
 			ClearPage();
 		}
 
@@ -66,14 +57,6 @@ namespace gallery {
 		// 宿主读数（自检用）：RightCardScrollOffset / FocusOrder / LastFramePhases …
 		UiHost& Host() {
 			return host_;
-		}
-
-		// facade 的帧首提交：WidgetCell → 底层 Property。必须在布局/绘制之前调用，
-		// 由 src/gallery.cpp 的帧首钩子驱动（与 App 的 ShadowHost::CommitFrame 同义）。
-		void CommitFrame() {
-			for (auto& widget : pageWidgets_) {
-				widget->CommitFrame();
-			}
 		}
 
 		int PageCount() const {
@@ -173,7 +156,9 @@ namespace gallery {
 	private:
 		// 页面构建需要的外部依赖：catalog 只拿引用 / 回调，不持有宿主。
 		catalog::CatalogDeps MakeCatalogDeps() {
-			catalog::CatalogDeps deps{
+			return catalog::CatalogDeps{
+				dwriteFactory_, d2dFactory_, titleFormat_, bodyFormat_, captionFormat_, fieldFormat_,
+				surfaceColor_, surfaceAltColor_, outlineColor_, accentColor_, accentSoftColor_, textColor_, mutedTextColor_,
 				[this](std::wstring_view text) { Note(text); },
 				host_.ProgressAnimation(),
 				[this](int index) {
@@ -185,9 +170,6 @@ namespace gallery {
 					}
 				},
 			};
-			// M2-b：页面里的 facade 控件用它建（字体/工厂/主题/唤醒）。
-			deps.widgetContext = widgetContext_;
-			return deps;
 		}
 
 		// 一个页面的控件：标题 / 摘要 / 分类内容 / 代码提示。
@@ -206,12 +188,6 @@ namespace gallery {
 				AddPage(row.id, std::move(row.component), row.height, row.focusable);
 			}
 			deps.rows.clear();
-			// facade 控件本体由场景持有：组件已经通过 ReleaseComponent 交给宿主，
-			// facade 只留裸指针转发属性 + 帧首 CommitFrame。
-			for (auto& widget : deps.facades) {
-				pageWidgets_.push_back(std::move(widget));
-			}
-			deps.facades.clear();
 			AddPage(L"code", std::make_unique<gd::TextBlock>(catalog::Code(static_cast<size_t>(index)), dwriteFactory_, captionFormat_, mutedTextColor_), 54.0f, false);
 			buildingPage_ = -1;
 		}
@@ -347,32 +323,7 @@ namespace gallery {
 			lastInteraction_.assign(text);
 		}
 
-		// M2-b：facade 的构造上下文。主题取画廊自己的调色板（与旧实现逐项对齐）：
-		// 主按钮的 primaryColor 在基线里就是 accent（不是主题默认的近黑），
-		// caption 是 11.5pt（主题默认 12），字体是 Microsoft YaHei UI。
-		void BuildWidgetContext() {
-			ui::Theme theme;
-			theme.surfaceColor = surfaceColor_;
-			theme.surfaceAltColor = surfaceAltColor_;
-			theme.outlineColor = outlineColor_;
-			theme.textColor = textColor_;
-			theme.mutedTextColor = mutedTextColor_;
-			theme.accentColor = accentColor_;
-			theme.primaryColor = accentColor_;
-			theme.bodyFontSize = 13.0f;
-			theme.captionFontSize = 11.5f;
-			theme.fontFamily = L"Microsoft YaHei UI";
-			widgetContext_.dwriteFactory = dwriteFactory_;
-			widgetContext_.d2dFactory = d2dFactory_;
-			widgetContext_.theme = std::move(theme);
-			widgetContext_.requestRedraw = requestRedraw_;
-		}
-
 		UiHost& host_;
-		std::function<void()> requestRedraw_;
-		// M2-b：页面里 facade 控件（组件所有权在宿主，facade 由本场景持有）。
-		std::vector<std::unique_ptr<ui::WidgetFacade>> pageWidgets_;
-		ui::detail::WidgetContext widgetContext_;
 		std::vector<std::string> pageIds_;
 		// 每页的控件 id（构建一次，之后只切显隐）。pageIds_ 只放当前页的，供自检统计。
 		std::vector<std::vector<std::string>> pageIdsByPage_;

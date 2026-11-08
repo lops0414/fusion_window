@@ -98,6 +98,11 @@ namespace ui::detail {
 			record->componentDirty = true;
 			record->dirty = true;
 			orderDirty_ = true;
+			if (!visible) {
+				// 隐藏层的 draw/present 必须归零（R31：不绘制、不 Present）。
+				record->drawMs = 0.0;
+				record->presentMs = 0.0;
+			}
 			LayerTrace("layer: id={} visible={}\n", id, visible);
 		}
 
@@ -217,6 +222,14 @@ namespace ui::detail {
 					if (!entry.component) {
 						continue;
 					}
+					if (!record->visible.load(std::memory_order_acquire)) {
+						// 隐藏层：控件同时退出命中（bounds 置空，下一次几何变更会
+						// 重建 hit index），恢复可见时按 local+origin 重新算回。
+						entry.component->SetOwnerHidden(true);
+						entry.component->bounds = D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+						++index;
+						continue;
+					}
 					const D2D1_RECT_F windowBounds = D2D1::RectF(
 						entry.local.left + origin.x,
 						entry.local.top + origin.y,
@@ -225,7 +238,8 @@ namespace ui::detail {
 					entry.component->bounds = windowBounds;
 					// 跨层命中按 z 从上到下：层内控件的 z 必须高于主层（含 2000 的弹层）。
 					entry.component->zIndex = 10000 + (record->z + 1) * 1000 + index;
-					entry.component->SetOwnerHidden(!record->visible);
+					entry.component->SetHostLayer(record->id);
+					entry.component->SetOwnerHidden(false);
 					++index;
 				}
 				orderDirty_ = true;
@@ -283,8 +297,8 @@ namespace ui::detail {
 						continue;
 					}
 					if (!record->visible.load(std::memory_order_acquire)) {
-						// 隐藏层：detach visual，不再参与合成；资源保留以便恢复显示。
-						gpu_.rootVisual->AddVisual(record->visual.Get(), FALSE, nullptr);
+						// 隐藏层：从合成树 detach（RemoveVisual），不再参与合成。
+						gpu_.rootVisual->RemoveVisual(record->visual.Get());
 						continue;
 					}
 					const HRESULT addHr = gpu_.rootVisual->AddVisual(record->visual.Get(), TRUE, previous.Get());

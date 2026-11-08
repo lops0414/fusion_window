@@ -936,8 +936,7 @@ int main() {
 			// 工厂取宿主同一份（D2D 对象必须与设备上下文同源，否则 EndDraw 会
 			// 返回 D2DERR_WRONG_FACTORY，之后录的命令列表整段失效）。
 			const auto& state = fusion::platform::detail::State();
-			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory,
-				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
+			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory);
 			g_scene = g_sceneOwner.get();
 			// 导航点击延迟到消息循环：切页会增删场景组件，不能在事件派发栈里做。
 			if (const HWND hwnd = state.hwnd) {
@@ -962,9 +961,6 @@ int main() {
 		if (g_diagProbe.enabled) {
 			DiagProbeBeforeRender(host);
 		}
-		// 帧首提交 facade 的 WidgetCell（与 App 的 ShadowHost::CommitFrame 同义）：
-		// 必须早于布局/绘制，且每帧一次。
-		g_scene->CommitFrame();
 		if (!g_animProbe.enabled) {
 			return;
 		}

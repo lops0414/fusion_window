@@ -408,6 +408,11 @@ namespace ui {
 			return layerHost_ ? layerHost_->Stats() : std::vector<detail::LayerHost::LayerStats>{};
 		}
 
+		// 诊断：控件当前所属层（0 = 主层），用于验证 widget.layer 运行期迁移。
+		[[nodiscard]] int ComponentLayer(const fusion::ui::UIComponent* component) const {
+			return layerHost_ ? layerHost_->ComponentLayer(component) : 0;
+		}
+
 	private:
 		template <typename T>
 		T& AddWidget(typename T::Options options, Container& parent);

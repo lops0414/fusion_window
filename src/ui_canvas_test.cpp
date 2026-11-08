@@ -265,6 +265,10 @@ int main() {
 	std::atomic<int> clickedCount{ 0 };
 	ui::Canvas* canvasPtr = nullptr;
 	ui::App* appPtr = nullptr;
+	ui::Layer* layer1Ptr = nullptr;
+	ui::Layer* layer2Ptr = nullptr;
+	ui::Button* layerBtn1 = nullptr;
+	ui::Button* layerBtn2 = nullptr;
 
 	float staticPeak = 0.0f;
 	float staticWallPeak = 0.0f;
@@ -293,6 +297,42 @@ int main() {
 		static int frameIndex = 0;
 		++frameIndex;
 		const double elapsedSeconds = std::chrono::duration<double>(Clock::now() - started).count();
+		if (std::getenv("CANVAS_MODE") != nullptr && std::string(std::getenv("CANVAS_MODE")) == "layers") {
+			// 7c 阶段：3s 隐藏顶层；4s 恢复；4.6s 把层 1 按钮迁到层 2。
+			static bool hidden = false;
+			static bool restored = false;
+			static bool migrated = false;
+			auto logStats = [&](const char* tag) {
+				if (!appPtr) {
+					return;
+				}
+				fusion::platform::detail::Trace("7c stats {} sum={:.3f} b1Layer={} layers={}\n", tag, appPtr->SumLayerDrawMs(),
+					layerBtn1 ? appPtr->ComponentLayer(layerBtn1->Component()) : -1,
+					static_cast<int>(appPtr->LayerStats().size()));
+				for (const auto& stat : appPtr->LayerStats()) {
+					fusion::platform::detail::Trace("7c layer id={} draw={:.3f} present={:.3f}\n", stat.id, stat.drawMs, stat.presentMs);
+				}
+			};
+			if (!hidden && elapsedSeconds >= 3.0 && layer2Ptr) {
+				hidden = true;
+				layer2Ptr->visible = false;
+				fusion::platform::detail::Trace("7c hidden layer=2\n");
+				logStats("hidden");
+			}
+			if (hidden && !restored && elapsedSeconds >= 4.0 && layer2Ptr) {
+				restored = true;
+				layer2Ptr->visible = true;
+				fusion::platform::detail::Trace("7c restore layer=2\n");
+			}
+			if (!migrated && elapsedSeconds >= 4.6 && layerBtn1 && layer2Ptr) {
+				migrated = true;
+				const int before = appPtr ? appPtr->ComponentLayer(layerBtn1->Component()) : -1;
+				layerBtn1->layer = layer2Ptr->Id();
+				const int after = appPtr ? appPtr->ComponentLayer(layerBtn1->Component()) : -1;
+				fusion::platform::detail::Trace("7c migrate from={} to={} (next frame)\n", before, after);
+			}
+			return;
+		}
 		if (!animate.load(std::memory_order_acquire) && elapsedSeconds >= 3.0) {
 			animate.store(true, std::memory_order_release);
 		}
@@ -373,6 +413,36 @@ int main() {
 	// 两种模式各跑一次（CANVAS_MODE=swap 选择 Swapchain），同一份绘制命令、同一位置。
 	const bool swapMode = std::getenv("CANVAS_MODE") != nullptr
 		&& std::string(std::getenv("CANVAS_MODE")) == "swap";
+	const bool layersMode = std::getenv("CANVAS_MODE") != nullptr
+		&& std::string(std::getenv("CANVAS_MODE")) == "layers";
+	if (layersMode) {
+		// R31 7c：两个纯控件 Layer，重叠区域（z 决定命中最上层）。
+		auto& l1 = app.CreateLayer({ .width = 300.0f, .height = 120.0f, .z = 1 });
+		auto& l2 = app.CreateLayer({ .width = 300.0f, .height = 120.0f, .z = 2 });
+		layer1Ptr = &l1;
+		layer2Ptr = &l2;
+		auto& b1 = l1.Add<ui::Button>({ .text = L"Z1" });
+		b1.bounds = D2D1::RectF(20.0f, 20.0f, 180.0f, 70.0f);
+		layerBtn1 = &b1;
+		auto& b2 = l2.Add<ui::Button>({ .text = L"L2" });
+		b2.bounds = D2D1::RectF(24.0f, 24.0f, 184.0f, 74.0f);
+		layerBtn2 = &b2;
+		b1.OnClick([&] {
+			Trace("7c click target=layer1\n");
+			b1.text = L"Z1 CLICK";
+		});
+		b2.OnClick([&] {
+			Trace("7c click target=layer2\n");
+			b2.text = L"L2 CLICK";
+		});
+		auto& canvas = root.Add<ui::Canvas>({ .width = 10.0f, .height = 10.0f, .mode = ui::CanvasMode::Composited });
+		canvas.preferredWidth = 10.0f;
+		canvas.preferredHeight = 10.0f;
+		Trace("7c layers scene built\n");
+		const int code = app.Run();
+		Trace("7c exit code={}\n", code);
+		return code;
+	}
 	auto& canvas = root.Add<ui::Canvas>({ .width = 420.0f, .height = 300.0f,
 		.mode = swapMode ? ui::CanvasMode::Swapchain : ui::CanvasMode::Composited });
 	canvas.preferredWidth = 420.0f;

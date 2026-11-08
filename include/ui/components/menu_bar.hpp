@@ -395,6 +395,30 @@ namespace fusion::ui {
 				if (!context || !Visible() || items_.empty()) {
 					return;
 				}
+				// R42⑤：弹层打开期间每帧轮询光标（不依赖 hover 路由）；离开“父行 ∪ flyout”
+				// 120ms 后收起。GetCursorPos 只在弹层打开时调用。
+				if (open_ >= 0) {
+					POINT cursor{};
+					HWND foreground = GetForegroundWindow();
+					if (foreground != nullptr && GetCursorPos(&cursor)) {
+						ScreenToClient(foreground, &cursor);
+						const float scale = GetDpiForWindow(foreground) / 96.0f;
+						const D2D1_POINT_2F point{ static_cast<float>(cursor.x) / scale, static_cast<float>(cursor.y) / scale };
+						const bool inside = PointInRect(bounds_, point) || RowIndexAt(point) >= 0
+							|| PointInRect(FlyoutRect(), point);
+						const int64_t now = GetTickCount64();
+						if (inside) {
+							flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
+						}
+						else if (flyoutCloseAtMs_.load(std::memory_order_relaxed) == 0) {
+							flyoutCloseAtMs_.store(now + 120, std::memory_order_relaxed);
+						}
+						else if (now >= flyoutCloseAtMs_.load(std::memory_order_relaxed)) {
+							flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
+							Close();
+						}
+					}
+				}
 				EnsureMetrics();
 				const float menuAlpha = MenuAlpha();
 				if (menuAlpha <= 0.01f && open_ < 0) {

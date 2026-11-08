@@ -1155,6 +1155,19 @@ namespace fusion::platform {
 				ScreenToClient(hwnd, &pt);
 				RECT client{};
 				GetClientRect(hwnd, &client);
+				// R35：caption 带内属于我们控件的矩形 → HTCLIENT（菜单/标题），
+				// 其余 caption 带保持 HTCAPTION；三键区仍由 DWM/DefWindowProc 回答。
+				{
+					const auto& content = state.frame.captionContentRect;
+					if (content.right > content.left) {
+						const float dpiScaleNow = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+						const float lx = static_cast<float>(pt.x) / dpiScaleNow;
+						const float ly = static_cast<float>(pt.y) / dpiScaleNow;
+						if (lx >= content.left && lx < content.right && ly >= content.top && ly < content.bottom) {
+							return HTCLIENT;
+						}
+					}
+				}
 				// 应用优先：菜单条热区、标题栏拖动带（demo 的私有几何）。
 				if (state.hooks.onHitTest) {
 					const LRESULT hit = state.hooks.onHitTest(hwnd, pt, client);

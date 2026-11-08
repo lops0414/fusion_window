@@ -672,9 +672,17 @@ public:
 	}
 
 	void OnRenderTitleLayer(float logicalW, float captionHeightLogical) {
-		// 菜单带已由 ui::MenuBar 接管；这一层只画图标 + 窗口标题（5f-3 的 TitleBar
-		// 会继续替换它，demo 本轮仍是 System + extend）。
-		drawTitleAndCaptionButtons(1.0f, captionHeightLogical, logicalW);
+		// R35：标题与菜单在同一条 caption 带里。菜单控件静止时不占像素（v1 的
+		// 默认外观）；悬停/展开时菜单出现，标题淡出（与 v1 的 menuAlpha 同语义）。
+		const bool menuActive = g_demoScene.menu != nullptr && static_cast<bool>(g_demoScene.menu->active);
+		drawTitleAndCaptionButtons(menuActive ? 0.0f : 1.0f, captionHeightLogical, logicalW);
+		// R35：菜单控件与标题同处 caption 带。宿主层的绘制目标从 caption 下沿开始，
+		// 带内的顶级项由标题层（同一设备上下文、带内坐标）补画；下拉仍在宿主层。
+		if (menuActive && g_demoScene.menu != nullptr) {
+			if (auto* menu = g_demoScene.menu->Component()) {
+				menu->Render(d2dContext.Get());
+			}
+		}
 	}
 
 private:
@@ -1401,6 +1409,9 @@ int main() {
 	// R33：扩展帧边距必须等于 caption 高度（56 物理 / 28 逻辑），与 0cb699c 一致；
 	// 用默认 36 逻辑会让 DWM 的三键背景区域和标题带错位。
 	config.frame.captionHeightLogical = 28.0f;
+	// R35：caption 带内菜单/标题的控件区域（客户区逻辑坐标）。band 右侧给 DWM
+	// 三键让位（三键矩形在 platform 里取），这块只覆盖菜单/标题。
+	config.frame.captionContentRect = D2D1::RectF(208.0f, 0.0f, 508.0f, 28.0f);
 	// 层：demo 里放原生 Win32 子控件，必须保留 DWM 重定向位图。
 	config.noRedirectionBitmap = false;
 	// 5e：TSF/IME 交给平台托管（App 负责 InitTextService/AttachTextServiceHost/焦点/插入符）。
@@ -1417,14 +1428,6 @@ int main() {
 	};
 	config.layers.push_back(canvasLayer);
 
-	uiwin::UiWindowLayer titleLayer;
-	titleLayer.surface = uiwin::UiWindowLayer::Surface::Composition;
-	titleLayer.role = uiwin::UiWindowLayer::Role::App;
-	titleLayer.draw = [](ID2D1DeviceContext* context, const D2D1_RECT_F& bounds) {
-		g_Renderer.DrawTitle(context, bounds);
-	};
-	config.layers.push_back(titleLayer);
-
 	uiwin::UiWindowLayer hostLayer;
 	hostLayer.surface = uiwin::UiWindowLayer::Surface::Composition;
 	hostLayer.role = uiwin::UiWindowLayer::Role::Host;
@@ -1439,14 +1442,22 @@ int main() {
 		const float logicalWidth = static_cast<float>((std::max)(client.right, 1L)) / scale;
 		const float logicalHeight = static_cast<float>((std::max)(client.bottom, 1L)) / scale;
 		const float panelLogicalW = static_cast<float>(GetPanelWidth()) / scale;
-		const float captionHeightLogical = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / scale;
-		if (logicalWidth <= panelLogicalW || logicalHeight <= captionHeightLogical) {
+		if (logicalWidth <= panelLogicalW || logicalHeight <= 0.0f) {
 			return D2D1::RectF();
 		}
-		// 宿主层从 caption 下沿开始：菜单条画在 caption 之下的 client 区，标题层
-		// 仍然独占 caption 带（否则宿主层的透明交换链会盖掉标题）。
-		return D2D1::RectF(panelLogicalW, captionHeightLogical, logicalWidth, logicalHeight);
+		// R35：菜单在 caption 带内，宿主层必须覆盖整窗（含标题带）。
+		return D2D1::RectF(panelLogicalW, 0.0f, logicalWidth, logicalHeight);
 	};
+
+	// R35：标题在 caption 带（标题层在下），菜单控件在宿主层（上）。静止时菜单
+	// 不画、标题照常；悬停/展开时标题淡出，宿主层的菜单压在标题带之上。
+	uiwin::UiWindowLayer titleLayer;
+	titleLayer.surface = uiwin::UiWindowLayer::Surface::Composition;
+	titleLayer.role = uiwin::UiWindowLayer::Role::App;
+	titleLayer.draw = [](ID2D1DeviceContext* context, const D2D1_RECT_F& bounds) {
+		g_Renderer.DrawTitle(context, bounds);
+	};
+	config.layers.push_back(titleLayer);
 	config.layers.push_back(hostLayer);
 
 	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；config 与

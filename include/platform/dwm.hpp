@@ -36,6 +36,10 @@ namespace fusion::platform::dwm {
 		// 平台把 caption 带右侧 captionButtonsWidth 区域返回 HTCLIENT（而不是
 		// HTMIN/MAX/CLOSE），其余 caption 带仍返回 HTCAPTION 供拖动。
 		bool uiCaptionButtons = false;
+		// R35：System + extend 下 caption 带里属于控件的区域（客户区逻辑坐标）。
+		// 客户区左上角 = 窗口左上角；命中该矩形返回 HTCLIENT，其余 caption 带
+		// 仍是 HTCAPTION（拖动/双击最大化）。空矩形（right<=left）= 不启用。
+		D2D1_RECT_F captionContentRect{ 0.0f, 0.0f, 0.0f, 0.0f };
 		bool darkMode = false;
 		float captionHeightLogical = 36.0f;
 		// 约定：alpha == 0 表示“不设置”，保持系统默认颜色。

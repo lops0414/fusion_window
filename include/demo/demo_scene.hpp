@@ -33,6 +33,8 @@ namespace demo {
 	struct SceneHandles {
 		// demo.cpp 每帧把 UIAnimation 的进度写进这里（原 "UIAnimation bridge"）。
 		ui::ProgressBar* progress = nullptr;
+		// 5f-2b（R35）：菜单条在 caption 带内；标题层读 active 决定淡出。
+		ui::MenuBar* menu = nullptr;
 		// demo.cpp 的命令处理器 / 快捷键可以覆写状态行文字。
 		ui::TextBlock* status = nullptr;
 	};

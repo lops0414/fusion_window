@@ -94,6 +94,12 @@ namespace ui {
 		// 数据驱动：读 = 当前项；写 = 整体替换（下一帧生效，任意线程）。
 		Property<std::vector<Item>> items;
 
+		// 只读：菜单当前是否可见（悬停激活或已展开）。标题层据此淡出标题。
+		Property<bool> active = Property<bool>([this] {
+			const auto* widget = Raw();
+			return widget != nullptr && widget->IsActive();
+		});
+
 	private:
 		fusion::ui::detail::MenuBar* Raw() const {
 			return static_cast<fusion::ui::detail::MenuBar*>(component_);

@@ -85,6 +85,10 @@ namespace fusion::ui {
 			[[nodiscard]] const std::vector<Entry>& Items() const { return items_; }
 
 			bool HasOpenPopup() const override { return open_ >= 0; }
+
+			// 5f-2b（R35）：菜单默认不画（v1 的 caption 带静止时只显示标题），
+			// 悬停/展开时才出现；标题层读这个值淡出标题。
+			[[nodiscard]] bool IsActive() const { return active_ || open_ >= 0; }
 			bool CapturePointerOutsidePopup() const override { return true; }
 
 			bool PopupHitTest(D2D1_POINT_2F point) const override {
@@ -101,7 +105,9 @@ namespace fusion::ui {
 				if (!Visible()) {
 					return false;
 				}
-				return TopItemIndexAt(point) >= 0 || RowIndexAt(point) >= 0;
+				// 整条菜单带都可命中：静止时标签不可见，但鼠标进入任意位置都激活菜单
+				//（v1 的行为）；具体点击仍由 TopItemIndexAt/RowIndexAt 决定。
+				return PointInRect(bounds_, point) || RowIndexAt(point) >= 0;
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -136,6 +142,18 @@ namespace fusion::ui {
 			}
 
 			void OnPointerHover(D2D1_POINT_2F point) override {
+				if (!PointInRect(bounds_, point) && RowIndexAt(point) < 0) {
+					if (open_ < 0 && active_) {
+						active_ = false;
+						hoverTop_ = -1;
+						MarkDirty();
+					}
+					return;
+				}
+				if (open_ < 0 && !active_) {
+					active_ = true;
+					MarkDirty();
+				}
 				const int top = TopItemIndexAt(point);
 				const int row = RowIndexAt(point);
 				bool dirty = false;
@@ -167,8 +185,9 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
-				if (!hovered && open_ < 0 && hoverTop_ != -1) {
+				if (!hovered && open_ < 0 && (hoverTop_ != -1 || active_)) {
 					hoverTop_ = -1;
+					active_ = false;
 					MarkDirty();
 				}
 			}
@@ -238,6 +257,9 @@ namespace fusion::ui {
 					return;
 				}
 				EnsureMetrics();
+				if (!IsActive()) {
+					return;  // 静止：只显示标题（v1 的 caption 带），菜单不占像素
+				}
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const float left = bounds_.left + topLefts_[index];
 					const float right = left + topWidths_[index];
@@ -453,6 +475,7 @@ namespace fusion::ui {
 				}
 				const int previous = open_;
 				open_ = index;
+				active_ = true;
 				hoverTop_ = index;
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
@@ -472,6 +495,8 @@ namespace fusion::ui {
 				}
 				const int previous = open_;
 				open_ = -1;
+				active_ = false;
+				hoverTop_ = -1;
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
 				pressedRow_ = -1;
@@ -581,6 +606,7 @@ namespace fusion::ui {
 			std::vector<Row> rows_;
 			float popupWidth_ = 160.0f;
 
+			bool active_ = false;
 			int open_ = -1;
 			int hoverTop_ = -1;
 			int hoverRow_ = -1;

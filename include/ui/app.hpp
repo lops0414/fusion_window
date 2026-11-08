@@ -98,6 +98,9 @@ namespace ui {
 		// 5f-3：Frameless 下三键是 ui::TitleBar 里的 ImageButton（UI 命中），
 		// 平台把 caption 右侧 captionButtonsWidth 区域返回 HTCLIENT。
 		bool uiCaptionButtons = false;
+		// R35：caption 带内的控件区域（客户区逻辑坐标）；命中返回 HTCLIENT，
+		// 其余 caption 带 HTCAPTION。空矩形 = 不启用。
+		D2D1_RECT_F captionContentRect{};
 		bool darkMode = false;
 		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
@@ -128,6 +131,7 @@ namespace ui {
 			spec.extendIntoClientArea = style.extendIntoClientArea;
 			spec.customCaption = style.customCaption;
 			spec.uiCaptionButtons = style.uiCaptionButtons;
+			spec.captionContentRect = style.captionContentRect;
 			spec.darkMode = style.darkMode;
 			spec.captionColor = style.captionColor;
 			spec.borderColor = style.borderColor;
@@ -140,6 +144,7 @@ namespace ui {
 			style.extendIntoClientArea = spec.extendIntoClientArea;
 			style.customCaption = spec.customCaption;
 			style.uiCaptionButtons = spec.uiCaptionButtons;
+			style.captionContentRect = spec.captionContentRect;
 			style.darkMode = spec.darkMode;
 			style.captionColor = spec.captionColor;
 			style.borderColor = spec.borderColor;

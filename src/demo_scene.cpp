@@ -78,6 +78,7 @@ namespace demo {
 	} // namespace
 
 	SceneHandles InstallDemoScene(ui::App& app, SceneCallbacks callbacks) {
+		SceneHandles menuHandles;
 		const ui::Theme theme = app.theme;
 		// 基线状态行在原生面板底部；场景只负责发文字，不碰窗口标题。
 		auto setStatus = [callbacks](std::wstring text) {
@@ -95,6 +96,12 @@ namespace demo {
 			auto& menuBand = root.Add(ui::Overlay{});
 			menuBand.preferredHeight = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
 			auto& menu = menuBand.Add<ui::MenuBar>({ .items = DemoMenuItems() });
+			// R35：菜单回到 caption 带内，与标题同一行；绝对 bounds 用客户区坐标
+			// （左上角 = 窗口顶端），不参与根容器的 26px 卡片内缩。
+			const float caption = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
+			menu.bounds = D2D1::RectF(208.0f, 0.0f, 508.0f, caption);
+			menu.preferredWidth = 300.0f;
+			menuHandles.menu = &menu;
 			if (callbacks.menuCommand) {
 				menu.OnTriggered([callback = callbacks.menuCommand](int command) { callback(command); });
 			}
@@ -268,7 +275,7 @@ namespace demo {
 			.body = L"This block uses the generic animation-slot API on UIComponent. Click to expand or collapse and reuse the same slot pattern in custom components." }).preferredHeight = 84.0f;
 
 		// 状态行由原生面板底部绘制（基线 x=17,y≈1165），不再占用卡片高度。
-		SceneHandles handles;
+		SceneHandles handles = menuHandles;
 		handles.progress = &progress;
 		handles.status = nullptr;
 		return handles;

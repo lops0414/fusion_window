@@ -391,18 +391,18 @@ swapchain 画布只能走 `UiWindowConfig::layers[].draw`；`App` 目前也把
 - demo_scene 的回调曾按引用捕获局部 `setStatus`（生命周期结束即悬垂）——
   demo_scene 自己的 bug，已改成 shared_ptr 持有状态行指针、回调按值捕获。
 
-**5f-2 裁定：v1 的“自绘 caption + 菜单二合一”与 R30 冲突，不能也不该复刻。**
+**R35 裁定：`WindowFrame::System` 下“标题栏 + 菜单栏二合一”必须成立（2026-11-08）。**
 
-v1 的 demo 是**有边框窗口**（`WindowFrame::System`），caption 带归 DWM 画；v1 当年把标题、
-菜单、hover 淡入全部画在 caption 带里，这本身就是 R30 禁止的“在客户区画一条假标题栏”。
-5f-2 把菜单换成 `ui::MenuBar` 后，正确落点是 **System 窗口 caption 之下的客户区顶部**
-（标准 Windows 菜单位置），标题/图标仍由 caption 带显示；我们的 `titleLayer` 只保留
-标题/图标文字，**没有任何三键绘制**（三键由 DWM 画）。
+5f-2 第一版把菜单下沉到 caption 之下的 26px 客户区条，用户否决——那不是迁移，是改版。
+现在的唯一路径：`System` + `extendIntoClientArea`（DWM margins = caption 高度）→ 客户区从
+**窗口顶端**开始；在这条带里用控件画标题（`TextBlock`，或过渡期沿用 titleLayer 的
+图标+标题渲染）与 `ui::MenuBar`；**三键仍由 DWM 画**（R30 不变，绝不自绘）。带内空白区
+`HTCAPTION`（拖动/双击最大化），带内控件区 `HTCLIENT`（菜单/标题），三键区交回
+`DwmDefWindowProc`；band 右侧给三键让位（`platform::CaptionButtonBounds`）。
 
-这属于**批准的替代方案，不是迁移差异**：菜单带在 v1 是 caption 带的一部分，替换后是
-caption 下方的 28 逻辑像素顶条。证据：`artifacts/m1_visual/5f2/menu_band_v1.png`（v1：
-caption 带内标题 + hover 菜单）与 `menu_band_after.png`（替换后：caption 带只留标题/图标，
-菜单条在其下方），以及 `artifacts/m1_visual/5f2/REPORT.md` §4/§6。
+验收：与 v1（`0cb699c`）逐像素比，“标题+菜单”整条带差异 0；其余客户区逐区域 0；
+拖动/双击/边缘 resize 四点探针通过；关窗 <2s。证据：`artifacts/m1_visual/5f2/REPORT.md`
+（5f-2b）。
 
 > **验收口径修正（R33）**：M1 的等价性**不是**"功能可达即可"，而是
 > **功能可达 + 视觉像素级一致**。任何结构差异（控件位置/尺寸/圆角/描边/字号/行高/图标/

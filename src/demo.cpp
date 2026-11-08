@@ -1199,6 +1199,8 @@ void LogFrameDrawStats() {
 // =========================================================
 // 11. 组装层的 hooks：三层绘制 + 窗口过程 + 业务命令
 // =========================================================
+ui::App* g_app = nullptr;
+
 uiwin::UiWindowHooks BuildHooks() {
 	uiwin::UiWindowHooks hooks;
 
@@ -1223,6 +1225,19 @@ uiwin::UiWindowHooks BuildHooks() {
 		}
 		// 焦点是否落在 TextInput 上：决定窗口过程是否把键交回 DefWindowProc（IME 需要）。
 		g_TextInputImeFocused = dynamic_cast<fusion::ui::detail::TextInput*>(host.FocusedComponent()) != nullptr;
+		// R36：caption 带的命中矩形按菜单控件实际 bounds 动态发布（不写死）。
+		if (g_app != nullptr && g_demoScene.menu != nullptr) {
+			if (auto* menuComponent = g_demoScene.menu->Component()) {
+				const D2D1_RECT_F menuBounds = menuComponent->Bounds();
+				ui::FrameStyle frame = g_app->frame;
+				const D2D1_RECT_F& old = frame.captionContentRect;
+				if (old.left != menuBounds.left || old.top != menuBounds.top
+					|| old.right != menuBounds.right || old.bottom != menuBounds.bottom) {
+					frame.captionContentRect = menuBounds;
+					g_app->frame = frame;
+				}
+			}
+		}
 		// UIAnimation bridge：旧场景的 ProgressBar 由 IUIAnimation 变量驱动；
 		// 现在写进 facade 的 value（帧首 commit 后下一帧生效）。
 		if (g_demoScene.progress && g_AnimProgressVar) {
@@ -1465,6 +1480,7 @@ int main() {
 	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；config 与
 	// BuildHooks() 原样下传（三层绘制、原生面板、TSF 托管开关都不变）。
 	ui::App app(config, BuildHooks());
+	g_app = &app;
 
 	// 5e：App 拥有场景。demo_scene 只装 UI 控件；canvas 状态（网格/准星/半径/命中标记）
 	// 仍归 demo.cpp 的 canvas 层（ui::Canvas 缺失，见 §13.3 的 TODO）。

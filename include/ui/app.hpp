@@ -295,10 +295,15 @@ namespace ui {
 					component->zIndex = entry.container ? 1 : 2;
 					// 5f-2c：菜单/标题栏控件不属于卡片，放 Floating lane，避免被卡片
 					// 裁剪掉 caption 带内的部分（R35 的单次渲染前提）。
+					const bool popup = entry.facade && entry.facade->popupLane;
 					const bool floating = (entry.facade && entry.facade->floatingLane)
 						|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
+					if (popup) {
+						component->zIndex = 2000;   // R36：在诊断浮层（1000）之上
+					}
 					AddSceneComponent(entry.id, std::move(component),
-						floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard,
+						popup ? fusion::ui::SceneGraph::Lane::Popup
+							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard),
 						entry.focusable);
 				}
 			}
@@ -1200,10 +1205,17 @@ namespace ui {
 				}
 				const D2D1_RECT_F childRect = child.facade->HasExplicitBounds() ? child.facade->ExplicitBounds() : rect;
 				component->SetLayoutManagedBounds(childRect);
-				if (component->ZIndex() != z) {
-					component->zIndex = z;
+				if (child.facade->popupLane) {
+					if (component->ZIndex() != 2000) {
+						component->zIndex = 2000;   // R36：弹层最高
+					}
 				}
-				++z;
+				else {
+					if (component->ZIndex() != z) {
+						component->zIndex = z;
+					}
+					++z;
+				}
 				contentHeight = (std::max)(contentHeight, childRect.bottom - rect.top);
 			}
 			else if (child.container) {

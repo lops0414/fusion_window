@@ -510,6 +510,7 @@ namespace fusion::ui {
 			LeftCard,
 			RightCard,
 			Floating,
+			Popup,   // R36：菜单弹层，最高 z（在诊断浮层之上）
 		};
 
 		struct Node {
@@ -526,6 +527,7 @@ namespace fusion::ui {
 			leftLane_.clear();
 			rightLane_.clear();
 			floatingLane_.clear();
+			popupLane_.clear();
 			focusOrder_.clear();
 		}
 
@@ -589,6 +591,8 @@ namespace fusion::ui {
 			case Lane::Floating:
 			default:
 				return floatingLane_;
+			case Lane::Popup:
+				return popupLane_;
 			}
 		}
 
@@ -614,6 +618,8 @@ namespace fusion::ui {
 			case Lane::Floating:
 			default:
 				return floatingLane_;
+			case Lane::Popup:
+				return popupLane_;
 			}
 		}
 
@@ -622,6 +628,7 @@ namespace fusion::ui {
 		std::vector<UIComponent*> leftLane_;
 		std::vector<UIComponent*> rightLane_;
 		std::vector<UIComponent*> floatingLane_;
+		std::vector<UIComponent*> popupLane_;
 		std::vector<UIComponent*> focusOrder_;
 	};
 

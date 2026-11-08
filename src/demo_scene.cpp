@@ -101,6 +101,7 @@ namespace demo {
 			const float caption = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
 			menu.bounds = D2D1::RectF(208.0f, 0.0f, 508.0f, caption);
 			menu.floatingLane = true;
+			menu.popupLane = true;
 			menu.preferredWidth = 300.0f;
 			menuHandles.menu = &menu;
 			auto& title = menuBand.Add<ui::TextBlock>({ .text = callbacks.titleText,

@@ -75,11 +75,14 @@ namespace fusion::ui {
 				RegisterAnimationSlot(L"menuAlpha", 0.0f);
 				RegisterAnimationSlot(L"flyoutAlpha", 1.0f);
 				RegisterAnimationSlot(L"hoverAlpha", 0.0f);
+				RegisterAnimationSlot(L"popupAlpha", 0.0f);
 			}
 
 			// R42⑤：离开“父行 ∪ flyout”后延时收起；只在这段时间里要帧 tick。
 			bool WantsFrameTick() const override {
-				return flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0;
+				return flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0
+					|| AnimationSlotValue(L"popupAlpha", 0.0f) > 0.01f
+					|| AnimationSlotValue(L"flyoutAlpha", 0.0f) > 0.01f;
 			}
 
 			[[nodiscard]] float MenuAlpha() const {
@@ -286,12 +289,13 @@ namespace fusion::ui {
 				if (row >= 0 && rows_[static_cast<size_t>(row)].hasChildren) {
 					if (openChild_ != row) {
 						openChild_ = row;
-						AnimateSlot(L"flyoutAlpha", 1.0f, 0.10);
+						AnimateSlot(L"flyoutAlpha", 1.0f, 0.17);
 						dirty = true;
 					}
 				}
 				else if (row >= 0 && openChild_ >= 0) {
 					openChild_ = -1;
+					AnimateSlot(L"flyoutAlpha", 0.0f, 0.17);
 					dirty = true;
 				}
 				const int flyRow = FlyoutIndexAt(point);
@@ -518,9 +522,11 @@ namespace fusion::ui {
 					DrawText(context, items_[index].text, topFormat_.Get(),
 						D2D1::RectF(left + kTopPadding, bounds_.top, right - kTopPadding, bounds_.bottom), color);
 				}
+				const float popupAlpha = AnimationSlotValue(L"popupAlpha", open_ >= 0 ? 1.0f : 0.0f);
+				const float flyoutAlpha = AnimationSlotValue(L"flyoutAlpha", openChild_ >= 0 ? 1.0f : 0.0f);
 				if (open_ >= 0) {
-					RenderPopup(context, menuAlpha);
-					RenderFlyout(context, AnimationSlotValue(L"flyoutAlpha", 1.0f));
+					RenderPopup(context, menuAlpha * popupAlpha, (1.0f - popupAlpha) * 4.0f);
+					RenderFlyout(context, menuAlpha * flyoutAlpha, (1.0f - flyoutAlpha) * 4.0f);
 				}
 			}
 
@@ -648,8 +654,10 @@ namespace fusion::ui {
 				return -1;
 			}
 
-			void RenderPopup(ID2D1DeviceContext* context, float menuAlpha) {
-				const D2D1_RECT_F popup = PopupRect();
+			void RenderPopup(ID2D1DeviceContext* context, float menuAlpha, float dy) {
+				D2D1_RECT_F popup = PopupRect();
+				popup.top += dy;
+				popup.bottom += dy;
 				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
 					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, menuAlpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
@@ -694,7 +702,7 @@ namespace fusion::ui {
 				}
 			}
 
-			void RenderFlyout(ID2D1DeviceContext* context, float alpha) {
+			void RenderFlyout(ID2D1DeviceContext* context, float alpha, float dx) {
 				if (openChild_ < 0 || openChild_ >= static_cast<int>(rows_.size())) {
 					return;
 				}
@@ -702,7 +710,9 @@ namespace fusion::ui {
 				if (!parent.hasChildren) {
 					return;
 				}
-				const D2D1_RECT_F fly = FlyoutRect();
+				D2D1_RECT_F fly = FlyoutRect();
+				fly.left += dx;
+				fly.right += dx;
 				if (fly.right <= fly.left || fly.bottom <= fly.top) {
 					return;
 				}
@@ -760,6 +770,7 @@ namespace fusion::ui {
 				open_ = index;
 				active_ = true;
 				AnimateSlot(L"menuAlpha", 1.0f, 0.18);
+				AnimateSlot(L"popupAlpha", 1.0f, 0.17);
 				hoverTop_ = index;
 				hoverRow_ = -1;
 				keyboardRow_ = -1;
@@ -780,6 +791,7 @@ namespace fusion::ui {
 					return;
 				}
 				const int previous = open_;
+				AnimateSlot(L"popupAlpha", 0.0f, 0.17);
 				open_ = -1;
 				openChild_ = -1;
 				keyboardFlyoutRow_ = -1;

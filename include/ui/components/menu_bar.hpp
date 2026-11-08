@@ -318,8 +318,8 @@ namespace fusion::ui {
 				if (open_ < 0) {
 					return false;
 				}
-				if (key == VK_ESCAPE && openChild_ >= 0) {
-					openChild_ = -1;
+				if ((key == VK_ESCAPE || key == VK_LEFT) && openChild_ >= 0) {
+					openChild_ = -1;   // R42：←/Esc 先逐级关 flyout
 					MarkDirty();
 					return true;
 				}

@@ -190,7 +190,12 @@ app 层不许手绘三键）：
 7. **截图不许越界**：`DwmExtendFrameIntoClientArea` 的 `MARGINS` 用 `{1,1,1,1}`；
    取窗口边界必须用 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`（不是 `GetWindowRect`）；
    抓图用 `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT = 2)`；截图区域不得出现窗口外的桌面内容。
-8. **验收**（每条给证据）：
+8. **标题栏高度必须用系统标准公式**（禁止写死 32/36）：`platform/dwm.hpp` 提供
+   `StandardCaptionHeight(HWND)`，内部 `AdjustWindowRectExForDpi(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd))`
+   后返回 `-rc.top - 2`（物理像素）；Frameless 的 caption 高度、TitleBar 高度（`height<=0` 时取
+   `app.frame.captionHeightLogical`）、NCHITTEST 的 caption 带、图标/三键垂直居中、EFB 裁剪全部沿用它。
+   验收必须打印 `dpi / rc.top / 物理高度 / DIP`，并证明 `caption_layout(DIP)` 与它 `delta=0`。
+9. **验收**（每条给证据）：
    a) 三键 hover 前/后各一张截图 + 关闭键 hover 的像素取色 **= `#C42B1C`**、图标 **= `#FFFFFF`**；
    b) 同一交互 t=0/t+80ms 的数值或像素证明"渐变而非瞬变"（R6）；
    c) 命中探针逐点返回 `HTSYSMENU / HTMINBUTTON / HTMAXBUTTON / HTCLOSE / HTCAPTION / HTLEFT…` 表格；

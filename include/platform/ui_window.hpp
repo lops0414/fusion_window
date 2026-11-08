@@ -299,6 +299,10 @@ namespace fusion::platform {
 			bool captionPressMoved = false;
 			bool captionPressCaptured = false;   // R37.1：band 内按下后自己捕获，阈值后才走系统移动
 			bool captionSystemMove = false;
+			// R46 #2：一次按下只允许投递一条 kMenuOpenMessage。这条按下会同时收到
+			// 客户区 WM_LBUTTONUP / WM_NCLBUTTONUP / WM_EXITSIZEMOVE 中的多条，
+			// 以前每条都投一次，宿主就会"开→关"两次。按下时清零，投递后置位。
+			bool captionMenuOpenQueued = false;
 			std::thread renderThread;
 
 			// IME 插入符：渲染线程发布，UI 线程执行系统调用（CreateCaret 是窗口线程专属）。
@@ -314,6 +318,26 @@ namespace fusion::platform {
 			// 容易踩静态析构顺序问题（实际踩到过 AV）。宿主在 RunUiWindow 末尾显式 reset。
 			static WindowState* state = new WindowState();
 			return *state;
+		}
+
+		// R46 #2：把"这一次点击要打开菜单"合并成一次。多个消息路径
+		// （客户区 WM_LBUTTONUP / WM_NCLBUTTONUP / WM_EXITSIZEMOVE）都会走到这里，
+		// 但一次按下只能产生一次 toggle。point 是客户区像素坐标。
+		inline void QueueCaptionMenuOpen(HWND hwnd, WindowState& state, POINT clientPt) {
+			if (state.captionMenuOpenQueued) {
+				return;
+			}
+			state.captionMenuOpenQueued = true;
+			FrameCommand command;
+			command.kind = FrameCommand::Kind::Win32Message;
+			command.hwnd = hwnd;
+			command.msg = kMenuOpenMessage;
+			command.wParam = 0;
+			const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+			command.lParam = MAKELPARAM(static_cast<int>(clientPt.x / dpi), static_cast<int>(clientPt.y / dpi));
+			state.commands.push(command);
+			state.wake.Notify();
+			state.redrawRequested.store(true, std::memory_order_relaxed);
 		}
 
 		// 曾用 WM_APP + 0x51，与 demo 的"模拟 TSF 合成"测试消息（0x8051）撞车：
@@ -1173,16 +1197,7 @@ namespace fusion::platform {
 				state.captionPressCaptured = false;
 				ReleaseCapture();
 				if (!state.captionPressMoved) {
-					FrameCommand command;
-					command.kind = FrameCommand::Kind::Win32Message;
-					command.hwnd = hwnd;
-					command.msg = kMenuOpenMessage;
-					command.wParam = 0;
-					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
-					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
-					state.commands.push(command);
-					state.wake.Notify();
-					state.redrawRequested.store(true, std::memory_order_relaxed);
+					QueueCaptionMenuOpen(hwnd, state, state.captionPressClient);
 				}
 				return 0;
 			}
@@ -1321,15 +1336,9 @@ namespace fusion::platform {
 					const float ly = static_cast<float>(pt.y) / dpi;
 					if (content.right > content.left && lx >= content.left && lx <= content.right
 						&& ly >= content.top && ly <= content.bottom) {
-						FrameCommand command;
-						command.kind = FrameCommand::Kind::Win32Message;
-						command.hwnd = hwnd;
-						command.msg = kMenuOpenMessage;
-						command.wParam = 0;
-						command.lParam = MAKELPARAM(static_cast<int>(lx), static_cast<int>(ly));
-						state.commands.push(command);
-						state.wake.Notify();
-						state.redrawRequested.store(true, std::memory_order_relaxed);
+						// R46 #2：双击是新的一次点击，允许它再投一次 toggle。
+						state.captionMenuOpenQueued = false;
+						QueueCaptionMenuOpen(hwnd, state, pt);
 						return 0;
 					}
 					break;   // 空白/标题：交 DefWindowProc（最大化/还原）
@@ -1344,6 +1353,8 @@ namespace fusion::platform {
 					state.captionPressClient = pt;
 					GetWindowRect(hwnd, &state.captionPressRect);
 					state.captionPressMoved = false;
+					// R46 #2：新的一次按下 → 允许投递一次菜单 toggle。
+					state.captionMenuOpenQueued = false;
 					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 					state.captionPressInBand = pt.y >= 0
 						&& static_cast<float>(pt.y) < state.config.captionHeight * dpi;
@@ -1357,17 +1368,9 @@ namespace fusion::platform {
 			}
 			case WM_NCLBUTTONUP: {
 				// R37.1：原地点击（未移动）→ 打开按下的菜单项。拖动时 moved=true，不打开。
+				// R46 #2：与客户区 WM_LBUTTONUP 共用同一个去重标志，一次按下只开一次。
 				if (wParam == HTCAPTION && state.captionPressInBand && !state.captionPressMoved) {
-					FrameCommand command;
-					command.kind = FrameCommand::Kind::Win32Message;
-					command.hwnd = hwnd;
-					command.msg = kMenuOpenMessage;
-					command.wParam = 0;
-					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
-					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
-					state.commands.push(command);
-					state.wake.Notify();
-					state.redrawRequested.store(true, std::memory_order_relaxed);
+					QueueCaptionMenuOpen(hwnd, state, state.captionPressClient);
 				}
 				if (std::ostream* stream = NcTrace()) {
 					utils::console(*stream, "nc up band={} moved={}\n", state.captionPressInBand, state.captionPressMoved);
@@ -1418,16 +1421,8 @@ namespace fusion::platform {
 					utils::console(*stream, "nc exitsizemove band={} moved={}\n", state.captionPressInBand, state.captionPressMoved);
 				}
 				if (state.captionPressInBand && !state.captionPressMoved) {
-					FrameCommand command;
-					command.kind = FrameCommand::Kind::Win32Message;
-					command.hwnd = hwnd;
-					command.msg = kMenuOpenMessage;
-					command.wParam = 0;
-					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
-					command.lParam = MAKELPARAM(static_cast<int>(state.captionPressClient.x / dpi), static_cast<int>(state.captionPressClient.y / dpi));
-					state.commands.push(command);
-					state.wake.Notify();
-					state.redrawRequested.store(true, std::memory_order_relaxed);
+					// R46 #2：这是第三条会到达"点击"的路径；去重后最多投一次。
+					QueueCaptionMenuOpen(hwnd, state, state.captionPressClient);
 				}
 				state.captionPressInBand = false;
 				state.captionPressMoved = false;

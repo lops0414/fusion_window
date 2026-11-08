@@ -681,14 +681,16 @@ namespace fusion::ui {
 				return -1;
 			}
 
-			void RenderPopup(ID2D1DeviceContext* context, float menuAlpha, float dy) {
+			void RenderPopup(ID2D1DeviceContext* context, float alpha, float dy) {
+				// R46 #3：背景/描边/分隔线/高亮/文字/快捷键全部乘同一个 alpha，
+				// 否则动画期间会出现"文字先出现、背景后出现"。
 				D2D1_RECT_F popup = PopupRect();
 				popup.top += dy;
 				popup.bottom += dy;
 				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, menuAlpha));
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, alpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, menuAlpha), 1.0f);
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, alpha), 1.0f);
 
 				float y = popup.top + kPopupPadding;
 				for (size_t index = 0; index < rows_.size(); ++index) {
@@ -698,7 +700,7 @@ namespace fusion::ui {
 						const float lineY = y + height * 0.5f;
 						context->DrawLine(D2D1::Point2F(popup.left + 10.0f, lineY),
 							D2D1::Point2F(popup.right - 10.0f, lineY),
-							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f), 1.0f);
+							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f * alpha), 1.0f);
 						y += height;
 						continue;
 					}
@@ -706,14 +708,15 @@ namespace fusion::ui {
 						context->FillRoundedRectangle(
 							D2D1::RoundedRect(D2D1::RectF(popup.left + 4.0f, y + 2.0f, popup.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
 							PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,
-								0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f)));
+								0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f) * alpha));
 					}
 					if (row.checked) {
 						DrawText(context, L"\u2713", topFormat_.Get(),
 							D2D1::RectF(popup.left + 6.0f, y, popup.left + kPopupTextLeft, y + height),
-							textColor_);
+							ApplyBrushOpacity(textColor_, alpha));
 					}
-					const D2D1_COLOR_F color = row.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
+					const D2D1_COLOR_F color = ApplyBrushOpacity(
+						row.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f), alpha);
 					DrawText(context, row.text, topFormat_.Get(),
 						D2D1::RectF(popup.left + kPopupTextLeft, y, popup.right - kPopupTextRight, y + height), color);
 					if (row.hasChildren) {
@@ -723,7 +726,7 @@ namespace fusion::ui {
 					if (!row.shortcut.empty()) {
 						DrawText(context, row.shortcut, shortcutFormat_.Get(),
 							D2D1::RectF(popup.left + kPopupTextLeft, y, popup.right - kPopupTextRight, y + height),
-							row.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f));
+							ApplyBrushOpacity(row.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f), alpha));
 					}
 					y += height;
 				}
@@ -753,7 +756,7 @@ namespace fusion::ui {
 					if (child.separator) {
 						context->DrawLine(D2D1::Point2F(fly.left + 10.0f, y + height * 0.5f),
 							D2D1::Point2F(fly.right - 10.0f, y + height * 0.5f),
-							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f), 1.0f);
+							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f * alpha), 1.0f);
 					}
 					else {
 						const int childIndex = static_cast<int>(&child - parent.children.data());
@@ -761,15 +764,16 @@ namespace fusion::ui {
 							context->FillRoundedRectangle(
 								D2D1::RoundedRect(D2D1::RectF(fly.left + 4.0f, y + 2.0f, fly.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
 								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_,
-									0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f)));
+									0.10f * AnimationSlotValue(L"hoverAlpha", 1.0f) * alpha));
 						}
-						const D2D1_COLOR_F color = child.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
+						const D2D1_COLOR_F color = ApplyBrushOpacity(
+							child.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f), alpha);
 						DrawText(context, child.text, topFormat_.Get(),
 							D2D1::RectF(fly.left + kPopupTextLeft, y, fly.right - kPopupTextRight, y + height), color);
 						if (!child.shortcut.empty()) {
 							DrawText(context, child.shortcut, shortcutFormat_.Get(),
 								D2D1::RectF(fly.left + kPopupTextLeft, y, fly.right - kPopupTextRight, y + height),
-								child.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f));
+								ApplyBrushOpacity(child.enabled ? mutedTextColor_ : ApplyBrushOpacity(mutedTextColor_, 0.45f), alpha));
 						}
 					}
 					y += height;

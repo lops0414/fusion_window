@@ -678,47 +678,40 @@ public:
 		if (g_demoScene.title != nullptr && g_demoScene.menu != nullptr) {
 			static float lastAlpha = -1.0f;
 			const float menuAlpha = static_cast<float>(g_demoScene.menu->menuAlpha);
-			if (std::fabs(menuAlpha - lastAlpha) > 0.01f) {
-				lastAlpha = menuAlpha;
+			// R46 #4：菜单收起的那一刻标题必须已经恢复到不透明，不能等 menuAlpha
+			// 的淡出动画跑完（否则会残留一段半透明标题）。展开时仍按 menuAlpha 淡出。
+			const float titleOpacity = menuActive ? (1.0f - menuAlpha) : 1.0f;
+			if (std::fabs(titleOpacity - lastAlpha) > 0.01f) {
+				lastAlpha = titleOpacity;
 				D2D1_COLOR_F color = D2D1::ColorF(0.1f, 0.1f, 0.1f);
-				color.a = 1.0f - menuAlpha;
+				color.a = titleOpacity;
 				g_demoScene.title->accentColor = color;
 			}
 		}
-		drawTitleAndCaptionButtons(menuActive ? 0.0f : 1.0f, captionHeightLogical, logicalW);
+		drawTitleAndCaptionButtons(menuActive ? (1.0f - static_cast<float>(g_demoScene.menu->menuAlpha)) : 1.0f, captionHeightLogical, logicalW);
 
 	}
 
 private:
 	void drawTitleAndCaptionButtons(float titleAlpha, float captionHeightLogical, float logicalW) {
-
+		// R46 #4（修订）：图标与标题文字是**一个整体**，必须用同一个 alpha
+		// 同步淡入淡出——菜单展开时一起淡出、收起时一起恢复，不许一个先没。
 		if (titleAlpha <= 0.01f) return;
-
 		UINT dpi = GetDpiForWindow(g_hMainWindow);
 		int iconSizePx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
 		float iconSizeLogical = (float)iconSizePx / g_dpiScale;
 		// 标题/图标从菜单条右侧开始（菜单条从 host 视口左边 = panel 宽开始）。
 		constexpr float kTitleStartLogical = 208.0f;
-		constexpr float kCaptionLogicalInset = 8.0f;
-		constexpr float kCaptionTextGap = 8.0f;
 		float startX = kTitleStartLogical;
 		float iconTop = (captionHeightLogical - iconSizeLogical) * 0.5f;
 
-		// 1. 直接使用缓存好的 Bitmap 绘制图标
 		if (cachedIconBitmap) {
-			d2dContext->DrawBitmap(cachedIconBitmap.Get(), D2D1::RectF(startX, iconTop, startX + iconSizeLogical, iconTop + iconSizeLogical), titleAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+			d2dContext->DrawBitmap(cachedIconBitmap.Get(),
+				D2D1::RectF(startX, iconTop, startX + iconSizeLogical, iconTop + iconSizeLogical),
+				titleAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 		}
 
-		// 2. 直接使用缓存好的边界和标题绘制文字
-		float textRight = logicalW;
-		if (!IsRectEmpty(&cachedButtonBounds)) {
-			textRight = min(textRight, (float)cachedButtonBounds.left / g_dpiScale - kCaptionLogicalInset);
-		}
-
-		// R35：标题文字由 caption 带里的 TextBlock 绘制；这里只画图标位图。
-		(void)titleAlpha;
-		(void)textRight;
-		(void)brushTitleText;
+		(void)logicalW;
 	}
 
 // 数据成员（基线的绘制状态；设备/表面成员已随 RenderThreadScope 删除）
@@ -773,6 +766,17 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 // =========================================================
 LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 	switch (msg) {
+	case WM_NCHITTEST: {
+		// R46 #1：原生左面板从 (0,0) 铺满整个客户区，会挡住它上方那条
+		// caption band。band 必须仍然属于"整宽可拖"区域，所以这里把命中原样
+		// 透给父窗口（父窗口 NCHITTEST 返回 HTCAPTION）。
+		POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+		ScreenToClient(hwnd, &pt);
+		if (pt.y < g_CaptionHeight.load(std::memory_order_relaxed)) {
+			return HTTRANSPARENT;
+		}
+		break;
+	}
 	case WM_CREATE: {
 		int y = GetPanelContentTop();
 		HWND hBtns[10];

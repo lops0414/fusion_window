@@ -10,6 +10,7 @@
 //   | RequestApply             | 任意     | seqlock 发布 + 投递消息   | 一次原子写 + PostMessage |
 //   | TakePending（窗口线程）  | 窗口线程 | seqlock 读（单写者）      | ≤2 次重试 |
 //   | ExtendedFrameBounds      | 任意     | 无（只读 DWM 查询）       | 一次 DWM 调用 |
+//   | StandardCaptionHeight    | 窗口线程 | 无（只读系统度量）        | 一次 AdjustWindowRectExForDpi |
 //   | EnsureCaptionLayout      | 窗口线程（Run 之前） | 无（只追加一次）| 一次 push_back |
 //   | PublishCaptionLayout     | 渲染线程 | seqlock 写（单写者）      | 0 |
 //   | PublishedCaptionLayout / HitTest | 窗口线程 | seqlock 读        | ≤2 次重试 |
@@ -315,7 +316,20 @@ namespace fusion::platform::dwm {
 		return bounds;
 	}
 
-	// R13.7：取窗口的真实可见边界（屏幕物理像素，不含 DWM 阴影）。
+	// R13：Win11 标准标题栏高度（**物理像素**）。公式就是系统自己的非客户区算法：
+//   AdjustWindowRectExForDpi(WS_OVERLAPPEDWINDOW) 的 rc.top 反过来加边框，
+//   再减掉 accounting_for_borders = 2 的两条 1px 边框。
+// 100% DPI 下 Win11 得到 28px；200% 下 56px（=28 DIP）。这不是我们拍的常量，
+// 换 DPI/换系统主题都会跟着系统度量走。
+[[nodiscard]] inline int StandardCaptionHeight(HWND hwnd) {
+	const UINT dpi = hwnd != nullptr ? GetDpiForWindow(hwnd) : USER_DEFAULT_SCREEN_DPI;
+	RECT frameRect{ 0, 0, 0, 0 };
+	AdjustWindowRectExForDpi(&frameRect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi == 0 ? USER_DEFAULT_SCREEN_DPI : dpi);
+	constexpr int kAccountingForBorders = 2;
+	return -static_cast<int>(frameRect.top) - kAccountingForBorders;
+}
+
+// R13.7：取窗口的真实可见边界（屏幕物理像素，不含 DWM 阴影）。
 	// 抓图/边界检查必须用它，不能再用 GetWindowRect（后者含阴影留白）。
 	[[nodiscard]] inline RECT ExtendedFrameBounds(HWND hwnd) {
 		RECT bounds{ 0, 0, 0, 0 };

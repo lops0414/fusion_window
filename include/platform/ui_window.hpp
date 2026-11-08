@@ -1360,6 +1360,13 @@ namespace fusion::platform {
 			case dwm::kApplyFrameMessage: {
 				// R30 运行期改 app.frame：属性路径只发布 + 投递，DWM 调用落在这里。
 				state.frame = dwm::TakePending();
+				// R13：Frameless 下 caption 高度为 0（调用方没填）时在这里补系统标准值，
+				// 保证运行期换 frame 后 NCHITTEST/hover 带不会退回任何写死常量。
+				if (state.frame.customCaption && state.frame.captionHeightLogical <= 0.0f) {
+					state.frame.captionHeightLogical = static_cast<float>(dwm::StandardCaptionHeight(hwnd))
+						/ (state.dpiScale > 0.0f ? state.dpiScale : 1.0f);
+					state.config.captionHeight = state.frame.captionHeightLogical;
+				}
 				dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 				return 0;
 			}
@@ -1962,6 +1969,18 @@ namespace fusion::platform {
 			// R30：窗口外观在 onCreated 之前落地（demo 的 onCreated 要读三键矩形，
 			// 必须在扩展帧生效之后再推给 GPU；运行期更新走 kApplyFrameMessage）。
 			state.frame = state.config.frame;
+			// R13：Frameless 的标题栏高度不是常量，按系统标准 caption 高度（物理）
+			// 换算成 DIP，写回 frame + config（NCHITTEST 兜底、NC hover 带都读它）。
+			if (state.frame.customCaption) {
+				const float captionDip = static_cast<float>(dwm::StandardCaptionHeight(hwnd)) / state.dpiScale;
+				state.frame.captionHeightLogical = captionDip;
+				state.config.captionHeight = captionDip;
+				if (state.config.captionButtonsWidth <= 0.0f) {
+					// 三键总宽同样按系统度量（3 × SM_CXSIZE），不写死 138。
+					const int buttonPixels = GetSystemMetricsForDpi(SM_CXSIZE, GetDpiForWindow(hwnd));
+					state.config.captionButtonsWidth = static_cast<float>(3 * buttonPixels) / state.dpiScale;
+				}
+			}
 			// 运行期 kApplyFrameMessage 会从 pending 槽取最新 frame；先把它播种成
 			// 初始值，否则平台自己发的"缩放后重设"消息会把 frame 清成全默认。
 			dwm::detail::Pending().Store(state.frame);

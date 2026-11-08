@@ -39,7 +39,9 @@ namespace ui {
 	public:
 		struct Options {
 			std::wstring title;
-			float height = 32.0f;
+			// 0 = 用 app.frame.captionHeightLogical（窗口创建时由平台按系统
+			// StandardCaptionHeight 写入）。不要再给 32/36 这类常量默认值。
+			float height = 0.0f;
 			// <= 0 表示按系统度量 SM_CXSIZE（Win11 100% 常为 46 DIP）。
 			float buttonWidth = 0.0f;
 		};
@@ -56,7 +58,13 @@ namespace ui {
 				"ui::TitleBar 构造时窗口尚未创建：取不到 HICON/DPI/系统度量，无法画原生标题栏");
 			const Theme theme = app.theme;
 			const float scale = static_cast<float>(fusion::platform::icon::DpiOf(hwnd_)) / 96.0f;
-			height_ = options.height > 0.0f ? options.height : 32.0f;
+			// R13：标题栏高度只认系统标准 caption 高度（DIP）。options 里没给就用
+			// app.frame.captionHeightLogical；它由 App 在窗口创建时按
+			// platform::dwm::StandardCaptionHeight（物理）/ dpiScale 写入。
+			height_ = options.height > 0.0f ? options.height : frame.captionHeightLogical;
+			aver::verify(height_ > 0.0f,
+				"ui::TitleBar 拿不到标题栏高度：Frameless 应由平台写入 frame.captionHeightLogical"
+				"（system standard caption height），不能退回写死的 32/36");
 
 			// 三键宽度：按系统 SM_CXSIZE，高 DPI 自动缩放（不再写死 138/46）。
 			const float buttonWidth = options.buttonWidth > 0.0f
@@ -156,7 +164,7 @@ namespace ui {
 
 		Container* row_ = nullptr;
 		HWND hwnd_ = nullptr;
-		float height_ = 32.0f;
+		float height_ = 0.0f;
 	};
 
 } // namespace ui

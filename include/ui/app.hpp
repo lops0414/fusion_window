@@ -104,6 +104,10 @@ namespace ui {
 		// R35：caption 带内的控件区域（客户区逻辑坐标）；命中返回 HTCLIENT，
 		// 其余 caption 带 HTCAPTION。空矩形 = 不启用。
 		D2D1_RECT_F captionContentRect{};
+		// Frameless 的标题栏高度（DIP）。窗口创建时由平台按系统公式
+		// （platform::dwm::StandardCaptionHeight）写入；TitleBar 的 height<=0 时读它。
+		// System + extendIntoClientArea（demo）仍可显式给值，作为扩展帧边距。
+		float captionHeightLogical = 0.0f;
 		bool darkMode = false;
 		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
@@ -135,6 +139,7 @@ namespace ui {
 			spec.customCaption = style.customCaption;
 			spec.uiCaptionButtons = style.uiCaptionButtons;
 			spec.captionContentRect = style.captionContentRect;
+			spec.captionHeightLogical = style.captionHeightLogical;
 			spec.darkMode = style.darkMode;
 			spec.captionColor = style.captionColor;
 			spec.borderColor = style.borderColor;
@@ -148,6 +153,7 @@ namespace ui {
 			style.customCaption = spec.customCaption;
 			style.uiCaptionButtons = spec.uiCaptionButtons;
 			style.captionContentRect = spec.captionContentRect;
+			style.captionHeightLogical = spec.captionHeightLogical;
 			style.darkMode = spec.darkMode;
 			style.captionColor = spec.captionColor;
 			style.borderColor = spec.borderColor;
@@ -505,10 +511,19 @@ namespace ui {
 			[this](const FrameStyle& value) {
 				aver::verify(value.window == WindowFrame::System || value.customCaption,
 					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
-				frame_ = value;
-				if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+				FrameStyle resolved = value;
+				HWND hwnd = hwnd_.load(std::memory_order_acquire);
+				if (resolved.window == WindowFrame::Frameless && hwnd != nullptr) {
+					// Frameless 的标题栏高度不是常量：按系统公式算（物理像素）再转 DIP；
+					// 总是重算，不信任调用方从 FrameSpec 默认值带过来的 36。
+					const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+					resolved.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+						/ (scale > 0.0f ? scale : 1.0f);
+				}
+				frame_ = resolved;
+				if (hwnd != nullptr) {
 					// DWM 调用不能在属性线程做：发布 + 投递，窗口线程消费（R30/R27）。
-					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(value));
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
 				}
 			}),
 		  options_(std::move(options)) {
@@ -589,9 +604,17 @@ namespace ui {
 			[this](const FrameStyle& value) {
 				aver::verify(value.window == WindowFrame::System || value.customCaption,
 					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
-				frame_ = value;
-				if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
-					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(value));
+				FrameStyle resolved = value;
+				HWND hwnd = hwnd_.load(std::memory_order_acquire);
+				if (resolved.window == WindowFrame::Frameless && hwnd != nullptr) {
+					// Frameless 的标题栏高度不是常量：按系统公式算（物理像素）再转 DIP。
+					const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+					resolved.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+						/ (scale > 0.0f ? scale : 1.0f);
+				}
+				frame_ = resolved;
+				if (hwnd != nullptr) {
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
 				}
 			}),
 		  ownsScene_(false) {
@@ -769,6 +792,15 @@ namespace ui {
 		else if (SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) == 0) {
 			SendMessageW(hwnd, WM_SETICON, ICON_BIG,
 				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
+		}
+		// R13：Frameless 的标题栏高度 = 系统标准 caption 高度（物理像素 / DPI）。
+		// 窗口创建后立刻写进 App 的 frame 属性，TitleBar(height<=0) 与平台读同一份值。
+		if (frame_.window == WindowFrame::Frameless) {
+			const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+			frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+				/ (scale > 0.0f ? scale : 1.0f);
+			config_.frame = detail::ToFrameSpec(frame_);
+			fusion::platform::dwm::RequestApply(hwnd, config_.frame);
 		}
 		hwnd_.store(hwnd, std::memory_order_release);
 		if (quitRequested_.load(std::memory_order_acquire)) {

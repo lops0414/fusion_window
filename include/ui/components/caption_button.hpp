@@ -357,7 +357,8 @@ namespace ui::detail {
 			fusion::ui::detail::CaptionButtonKind kind = fusion::ui::detail::CaptionButtonKind::Close;
 			HWND hwnd = nullptr;
 			float width = 46.0f;
-			float height = 32.0f;
+			// 0 = 由 TitleBar 按系统标准 caption 高度显式写入；控件不自带默认值。
+			float height = 0.0f;
 		};
 
 		CaptionButtonWidget(const WidgetContext& context, Options options)
@@ -401,7 +402,8 @@ namespace ui::detail {
 			int leftMarginPixels = 6;
 			float dpiScale = 1.0f;
 			float width = 30.0f;
-			float height = 32.0f;
+			// 0 = 由 TitleBar 按系统标准 caption 高度显式写入。
+			float height = 0.0f;
 		};
 
 		CaptionIconWidget(const WidgetContext& context, Options options)

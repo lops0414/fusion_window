@@ -35,6 +35,13 @@ public class R13 {
     [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern bool AdjustWindowRectExForDpi(ref RECT r, uint style, bool menu, uint exstyle, uint dpi);
+    public static int StandardCaptionHeight(IntPtr h, ref int rcTop) {
+        RECT r = new RECT();
+        AdjustWindowRectExForDpi(ref r, 0x00CF0000u, false, 0, GetDpiForWindow(h)); // WS_OVERLAPPEDWINDOW
+        rcTop = r.Top;
+        return -r.Top - 2;
+    }
     public delegate bool EnumProc(IntPtr h, IntPtr lp);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
@@ -233,7 +240,7 @@ function Capture-Button([IntPtr]$h, $layout, [string]$kind, [string]$file) {
             }
         }
     }
-    return [pscustomobject]@{ Fill = $fill; Icon = $best; Magenta = $cap.Magenta; Bitmap = $cap.Bitmap }
+    return [pscustomobject]@{ Fill = $fill; Icon = $best; Magenta = $cap.Magenta; Bitmap = $cap.Bitmap; Rect = $cap.Rect; Origin = $cap.Origin; Scale = $cap.Scale }
 }
 
 # ---------------------------------------------------------------- run 1
@@ -249,9 +256,15 @@ $geom = Get-Geometry $hwnd
 Log ("window: hwnd={0} dpi={1} win=({2},{3},{4},{5}) client={6}x{7} efb=({8},{9},{10},{11})" -f $hwnd, $geom.Dpi, $geom.Win.Left, $geom.Win.Top, $geom.Win.Right, $geom.Win.Bottom, $geom.Client.Right, $geom.Client.Bottom, $geom.Efb.Left, $geom.Efb.Top, $geom.Efb.Right, $geom.Efb.Bottom)
 Log ("efb_vs_window: efb_size={0}x{1} window_size={2}x{3}" -f ($geom.Efb.Right - $geom.Efb.Left), ($geom.Efb.Bottom - $geom.Efb.Top), ($geom.Win.Right - $geom.Win.Left), ($geom.Win.Bottom - $geom.Win.Top))
 
+$rcTop = 0
+$standardPhysical = [R13]::StandardCaptionHeight($hwnd, [ref]$rcTop)
+$standardDip = $standardPhysical / $geom.Scale
+Log ("standard_caption: dpi={0} AdjustWindowRectExForDpi rc.top={1} physical={2}px dip={3:F2}" -f $geom.Dpi, $rcTop, $standardPhysical, $standardDip)
+
 $layout = Read-Layout
 if ($null -eq $layout) { throw 'caption layout was not published' }
 Log ("caption_layout(DIP): caption={0} icon=({1}) min=({2}) max=({3}) close=({4})" -f $layout.Caption, ($layout.Icon -join ','), ($layout.Min -join ','), ($layout.Max -join ','), ($layout.Close -join ','))
+Log ("caption_layout_vs_standard: layout_dip={0:F2} standard_dip={1:F2} delta={2:F2}" -f $layout.Caption, $standardDip, ($layout.Caption - $standardDip))
 
 $titleDipX = ($layout.Icon[2] + $layout.Min[0]) / 2.0
 $titleDipY = $layout.Caption / 2.0
@@ -277,6 +290,17 @@ foreach ($shot in $hoverShots) {
     Start-Sleep -Milliseconds $SettleMs
     $cap = Capture-Button $hwnd $layout $shot.Key (Join-Path $OutDir $shot.File)
     Log ("hover {0}: fill_rgb=#{1:X2}{2:X2}{3:X2} icon_rgb=#{4:X2}{5:X2}{6:X2} magenta_ring_px={7}" -f $shot.Key, $cap.Fill.R, $cap.Fill.G, $cap.Fill.B, $cap.Icon.R, $cap.Icon.G, $cap.Icon.B, $cap.Magenta)
+    if ($shot.Key -eq 'close') {
+        # measure the red fill height: it must equal the system standard caption height.
+        $rect = $layout.Close
+        $colX = $cap.Origin.X + [int][math]::Round(($rect[0] + 2.0) * $cap.Scale) - $cap.Rect.Left
+        $redRun = 0
+        for ($y = 0; $y -lt $cap.Bitmap.Height; $y++) {
+            $p = $cap.Bitmap.GetPixel($colX, $y)
+            if ($p.R -gt 150 -and $p.G -lt 80 -and $p.B -lt 80) { $redRun++ }
+        }
+        Log ("close_hover_fill_height_px={0} standard_caption_physical_px={1}" -f $redRun, $standardPhysical)
+    }
     $cap.Bitmap.Dispose()
 }
 

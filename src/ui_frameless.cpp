@@ -40,9 +40,11 @@ namespace {
 		config.frame.frameless = true;
 		config.frame.customCaption = true;
 		config.frame.uiCaptionButtons = true;
-		// 以下两个值只是 TitleBar 首帧发布前的兜底；真实几何来自控件 bounds。
-		config.captionHeight = 32.0f;
-		config.captionButtonsWidth = 138.0f;
+		// 以下两个值 = 让平台在窗口创建后按系统公式/系统度量填写：
+		// captionHeightLogical = StandardCaptionHeight(hwnd)/dpiScale（不写死 32/36），
+		// captionButtonsWidth = 3 × SM_CXSIZE / dpiScale（不写死 138）。
+		config.captionHeight = 0.0f;
+		config.captionButtonsWidth = 0.0f;
 
 		// R13：标题栏必须从客户区 (0,0) 起、右缘贴客户区右缘。App 默认的
 		// RootViewport 为了抵消 UiHost 卡片内缩会再偏 (-2,-2)，标题栏就会整体
@@ -99,8 +101,9 @@ namespace {
 		auto& root = app.Root(ui::Column{ .gap = 0.0f, .padding = 0.0f });
 
 		// 标题栏占满整宽：icon 在左、三键贴客户区右缘（宽 = SM_CXSIZE）。
+		// height = 0 → 用平台写入的 app.frame.captionHeightLogical（系统标准高度）。
 		ui::TitleBar bar(appRef, root, ui::TitleBar::Options{
-			.title = L"ui_frameless", .height = 32.0f, .buttonWidth = 0.0f });
+			.title = L"ui_frameless", .height = 0.0f, .buttonWidth = 0.0f });
 		bar.minimizeButton->OnClick([&appRef] { appRef.minimize(); });
 		bar.maximizeButton->OnClick([&appRef] { appRef.maximize(); });
 		bar.closeButton->OnClick([&appRef] { appRef.close(); });

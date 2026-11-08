@@ -19,6 +19,7 @@
 // 硬约束：自绘标题栏与菜单条是同一层（titleVisual），且必须位于 UiHost 层之下。
 // 见 docs/WINDOW_LAYER.md §3：这条被破坏即验收不合格。
 
+#include "platform/dwm.hpp"
 #include "text_service.hpp"
 #include "ui/core/concurrency.hpp"
 #include "utils/console.hpp"
@@ -109,6 +110,9 @@ namespace fusion::platform {
 		// AttachTextServiceHost / kHostReadyMessage / kTextInputFocusMessage /
 		// 焦点绑定 / ShutDownTextService / 系统插入符 全部不参与。
 		bool manageTextService = true;
+		// 窗口外观（R30）：扩展帧 / 自绘标题栏 / 深色 / 标题栏与边框颜色。
+		// 默认全关 = 系统标题栏与系统配色；运行期由 ui::App::frame 属性重新下发。
+		dwm::FrameSpec frame;
 	};
 
 	// 这一层自己处理的框架命令。应用的业务状态走 UiWindowHooks::onCommand。
@@ -179,6 +183,12 @@ namespace fusion::platform {
 	// 阻塞式跑消息循环，退出码原样返回。
 	int RunUiWindow(const UiWindowConfig& config, UiWindowHooks hooks);
 
+	// 窗口线程：系统标题栏三键的 client 矩形（demo 的 GPU 标题栏用）。
+	// 应用层不直接碰 DwmGetWindowAttribute；唯一实现来自 platform/dwm.hpp。
+	[[nodiscard]] inline RECT CaptionButtonBounds(HWND hwnd) {
+		return dwm::CaptionButtonBounds(hwnd);
+	}
+
 	namespace detail {
 
 		using Microsoft::WRL::ComPtr;
@@ -195,6 +205,8 @@ namespace fusion::platform {
 			HWND hwnd = nullptr;
 			UiWindowConfig config;
 			UiWindowHooks hooks;
+			// 当前生效的窗口外观（窗口线程读写；运行期由 kApplyFrameMessage 更新）。
+			dwm::FrameSpec frame;
 
 			// GPU（全部归渲染线程）
 			ComPtr<ID3D11Device> d3dDevice;
@@ -950,6 +962,11 @@ namespace fusion::platform {
 				if (resizedThisPass) {
 					// 新尺寸的第一帧已经 Present，放行在 WM_NCCALCSIZE 里等待的 UI 线程。
 					state.resizeDone.Notify();
+					// R30：DWM 只在少数事件上重算扩展帧，缩放后必须等新帧上屏再重设一次，
+					// 否则 caption 三键会沿用旧几何整块消失（以前是 demo 自己投消息做）。
+					if (state.frame.extendIntoClientArea) {
+						PostMessageW(state.hwnd, dwm::kApplyFrameMessage, 0, 0);
+					}
 				}
 				// 序号已经在循环顶部取过：干活期间来的通知一定比它新，
 				// HybridWait 不会漏掉，也就不会永久睡死。
@@ -1009,6 +1026,23 @@ namespace fusion::platform {
 
 		inline bool ShouldForwardToHost(UINT msg);
 
+		// R30：应用窗口过程吃掉 WM_ACTIVATE/WM_DPICHANGED 时，平台仍要在
+		// 它返回之后维护扩展帧（demo 的自绘标题栏依赖这一步，顺序与基线一致：
+		// 先让它 SetWindowPos(FRAMECHANGED)，再由平台重设 DWM 边距）。
+		inline void MaintainFrameAfterApp(HWND hwnd, UINT msg) {
+			auto& state = State();
+			if (!state.frame.extendIntoClientArea) {
+				return;
+			}
+			if (msg == WM_DPICHANGED) {
+				state.dpiScale = QueryDpiScale(hwnd);
+			}
+			else if (msg != WM_ACTIVATE && msg != WM_ACTIVATEAPP && msg != WM_NCACTIVATE) {
+				return;
+			}
+			dwm::Apply(hwnd, state.frame, state.dpiScale);
+		}
+
 		inline LRESULT CALLBACK UiWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			WindowState& state = State();
 
@@ -1038,6 +1072,7 @@ namespace fusion::platform {
 			if (state.hooks.windowProc) {
 				LRESULT result = 0;
 				if (state.hooks.windowProc(hwnd, msg, wParam, lParam, result)) {
+					MaintainFrameAfterApp(hwnd, msg);
 					return result;
 				}
 			}
@@ -1055,28 +1090,46 @@ namespace fusion::platform {
 
 			switch (msg) {
 			case WM_NCCALCSIZE:
-				// 兜底不再把非客户区全吃掉：demo 的窗口过程会按基线保留 top，
-				// 没有应用钩子时交给 DefWindowProcW，避免 DWM caption 几何被清空。
+				// 自绘标题栏：客户区按缩放边框内缩，顶部保留给自绘标题栏。
+				// 应用自己的 windowProc/onSyncMessage 先跑（demo 在里面做 resize 握手）；
+				// 只有没人处理时才走这条通用实现。
+				if (wParam && state.frame.customCaption) {
+					auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+					const UINT dpi = GetDpiForWindow(hwnd);
+					const int frameX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+						+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+					const int frameY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+						+ GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+					params->rgrc[0].left += frameX;
+					params->rgrc[0].right -= frameX;
+					params->rgrc[0].bottom -= frameY;
+					return 0;
+				}
 				break;
 			case WM_NCHITTEST: {
-				if (!state.config.customCaption) {
+				// 客户区覆盖了标题栏（extend 或自绘）时才轮到平台回答；
+				// 普通 System 窗口原样交给 DefWindowProc。
+				if (!state.frame.customCaption && !state.frame.extendIntoClientArea) {
 					break;
 				}
 				POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 				ScreenToClient(hwnd, &pt);
 				RECT client{};
 				GetClientRect(hwnd, &client);
-				// 应用优先：菜单条热区、标题栏按钮。
+				// 应用优先：菜单条热区、标题栏拖动带（demo 的私有几何）。
 				if (state.hooks.onHitTest) {
 					const LRESULT hit = state.hooks.onHitTest(hwnd, pt, client);
 					if (hit != -1) {
 						return hit;
 					}
 				}
-				const float dpi = state.dpiScale;
+				// DWM 先回答它自己画的系统三键（HTCLOSE/HTMAXBUTTON/HTMINBUTTON）。
+				LRESULT dwmHit = 0;
+				if (dwm::DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
+					return dwmHit;
+				}
+				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 				const int border = static_cast<int>(6.0f * dpi);
-				const int caption = static_cast<int>(state.config.captionHeight * dpi);
-				const int buttons = static_cast<int>(state.config.captionButtonsWidth * dpi);
 				const bool left = pt.x < border;
 				const bool right = pt.x >= client.right - border;
 				const bool top = pt.y < border;
@@ -1089,10 +1142,25 @@ namespace fusion::platform {
 				if (right) return HTRIGHT;
 				if (top) return HTTOP;
 				if (bottom) return HTBOTTOM;
+				// 系统三键矩形拿不到时按等分兜底（Win10 上 DWM 不提供该属性）。
+				RECT buttons = dwm::CaptionButtonBounds(hwnd);
+				if (!IsRectEmpty(&buttons) && PtInRect(&buttons, pt)) {
+					const int width = (std::max)(static_cast<int>(buttons.right - buttons.left) / 3, 1);
+					const int index = (std::min)(2, (std::max)(0, static_cast<int>(pt.x - buttons.left) / width));
+					return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
+				}
+				const int caption = static_cast<int>(state.config.captionHeight * dpi);
 				if (pt.y < caption) {
-					return pt.x >= client.right - buttons ? HTCLIENT : HTCAPTION;
+					const int captionButtons = static_cast<int>(state.config.captionButtonsWidth * dpi);
+					return pt.x >= client.right - captionButtons ? HTCLIENT : HTCAPTION;
 				}
 				return HTCLIENT;
+			}
+			case dwm::kApplyFrameMessage: {
+				// R30 运行期改 app.frame：属性路径只发布 + 投递，DWM 调用落在这里。
+				state.frame = dwm::TakePending();
+				dwm::Apply(hwnd, state.frame, state.dpiScale);
+				return 0;
 			}
 			case WM_SIZE: {
 				FrameCommand command;
@@ -1102,9 +1170,14 @@ namespace fusion::platform {
 				state.commands.push(command);
 				state.redrawRequested.store(true, std::memory_order_relaxed);
 				state.wake.Notify();
+				// 拖边缩放后 DWM 会沿用旧的扩展帧区域（三键整块消失）；重新下发一次。
+				if (state.frame.extendIntoClientArea) {
+					dwm::Apply(hwnd, state.frame, state.dpiScale);
+				}
 				return 0;
 			}
 			case WM_DPICHANGED: {
+				state.dpiScale = detail::QueryDpiScale(hwnd);
 				FrameCommand command;
 				command.kind = FrameCommand::Kind::Resize;
 				RECT client{};
@@ -1114,6 +1187,7 @@ namespace fusion::platform {
 				state.commands.push(command);
 				state.redrawRequested.store(true, std::memory_order_relaxed);
 				state.wake.Notify();
+				dwm::Apply(hwnd, state.frame, state.dpiScale);
 				return 0;
 			}
 			case kHostReadyMessage: {
@@ -1222,6 +1296,11 @@ namespace fusion::platform {
 			case WM_ACTIVATE:
 			case WM_ACTIVATEAPP:
 			case WM_NCACTIVATE:
+				// 激活/去激活时 DWM 会重算非客户区；扩展帧需要跟着重新下发。
+				if (state.frame.extendIntoClientArea) {
+					dwm::Apply(hwnd, state.frame, state.dpiScale);
+				}
+				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			case WM_NCLBUTTONDOWN:
 			case WM_NCLBUTTONUP:
 			case WM_NCLBUTTONDBLCLK:
@@ -1467,6 +1546,13 @@ namespace fusion::platform {
 			}
 			state.hwnd = hwnd;
 			state.dpiScale = detail::QueryDpiScale(hwnd);
+			// R30：窗口外观在 onCreated 之前落地（demo 的 onCreated 要读三键矩形，
+			// 必须在扩展帧生效之后再推给 GPU；运行期更新走 kApplyFrameMessage）。
+			state.frame = state.config.frame;
+			// 运行期 kApplyFrameMessage 会从 pending 槽取最新 frame；先把它播种成
+			// 初始值，否则平台自己发的"缩放后重设"消息会把 frame 清成全默认。
+			dwm::detail::Pending().Store(state.frame);
+			dwm::Apply(hwnd, state.frame, state.dpiScale);
 
 			if (state.config.startMaximized) {
 				ShowWindow(hwnd, SW_MAXIMIZE);

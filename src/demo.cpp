@@ -87,8 +87,6 @@ constexpr UINT WM_APP_SYNC_TEXTINPUT_CARET = WM_APP + 0x4B;
 constexpr UINT WM_APP_SYNC_TEXTSTORE_STATE = WM_APP + 0x4C;
 // 测试专用：核对 TSF 合成状态机（正常上屏 / Esc 取消 / 两框隔离）。
 constexpr UINT WM_APP_SELFTEST_TSF_COMPOSITION = WM_APP + 0x55;
-// 缩放后等新帧真正 Present 完成，再让 DWM 重算扩展帧。
-constexpr UINT WM_APP_REFRESH_CAPTION_FRAME = WM_APP + 0x7E;
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
 #include "ui/native_ui.hpp"
@@ -114,8 +112,6 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // =========================================================
 float g_dpiScale = 1.0f;
 std::atomic<int> g_CaptionHeight{ 32 };
-// 缩放发生、但新尺寸的首帧还没上屏时置真；Present 之后再刷新扩展帧。
-std::atomic<bool> g_captionFrameRefreshPending{ false };
 inline int S(int val) { return (int)(val * g_dpiScale + 0.5f); }
 
 enum class UiCursorState : int {
@@ -257,36 +253,15 @@ namespace tsf = fusion::platform::detail;
 using fusion::platform::InitTextService;
 using fusion::platform::ShutDownTextService;
 
+// R30：DWM 调用已经收进 platform/dwm.hpp；这里只经平台公开查询拿三键矩形，
+// 供自绘标题栏（GPU 标题栏 / 命中带判定）使用。
 RECT GetCaptionButtonBounds(HWND hwnd) {
-	RECT rc{ 0, 0, 0, 0 };
-	DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &rc, sizeof(rc));
-	return rc;
+	return fusion::platform::CaptionButtonBounds(hwnd);
 }
 
 bool IsPointInCaptionButtons(HWND hwnd, POINT clientPt) {
 	RECT rc = GetCaptionButtonBounds(hwnd);
-	//utils::console("\nrc :(left:{},top:{},right:{},bottom:{}) PtInRect->{}\n\n", rc.left, rc.top, rc.right, rc.bottom, PtInRect(&rc, clientPt));
 	return !IsRectEmpty(&rc) && PtInRect(&rc, clientPt);
-}
-
-void ExtendFrameIntoClient(HWND hwnd) {
-	UINT dpi = GetDpiForWindow(hwnd);
-	MARGINS margins{};
-	margins.cyTopHeight = g_CaptionHeight.load(std::memory_order_relaxed);
-	DwmExtendFrameIntoClientArea(hwnd, &margins);
-
-	//MARGINS margins = { -1, -1, -1, -1 };
-	//DwmExtendFrameIntoClientArea(hwnd, &margins);
-}
-
-// DWM 只在少数事件上重算扩展帧。从顶边拖拽缩放后，它会沿用旧的玻璃区域，
-// caption 三键随之整块消失，而且之后只移动窗口也不会恢复
-// （用户实测：全部消失、移窗不回来）。先把边距清零再重新设置一次，
-// 等于强制 DWM 按当前窗口几何重算扩展帧。
-void ResetAndExtendFrameIntoClient(HWND hwnd) {
-	MARGINS none{};
-	DwmExtendFrameIntoClientArea(hwnd, &none);
-	ExtendFrameIntoClient(hwnd);
 }
 
 inline auto compute_standard_caption_height_for_window(HWND window_handle) {
@@ -1029,7 +1004,7 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 	GetWindowTextW(hwnd, cmd.title.data(), 255);
 
 	// 获取热区
-	DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &cmd.buttonRect, sizeof(cmd.buttonRect));
+	cmd.buttonRect = fusion::platform::CaptionButtonBounds(hwnd);
 
 	// 获取 DPI 图标尺寸
 	cmd.iconSizePx = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(hwnd));
@@ -1268,7 +1243,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
 			SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
 		//SetWindowLongPtr(hwnd, GWL_EXSTYLE, GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-		ExtendFrameIntoClient(hwnd);
 		PushTitleBarInfoToGPU(hwnd); // [新增]
 		g_MainWindowImeContext = nullptr;
 		PAINTSTRUCT ps;
@@ -1328,7 +1302,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		result = 1; return true;
 	}
 	case WM_ACTIVATE: {
-		ExtendFrameIntoClient(hwnd);
 		result = 0; return true;
 	}
 	case WM_NCLBUTTONDOWN:
@@ -1397,54 +1370,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		return false;
 	}
 
-	case WM_NCHITTEST: {
-		LRESULT hit;
-		if (DwmDefWindowProc(hwnd, msg, wParam, lParam, &hit)) {
-			if (std::ostream* stream = CaptionProbeStream()) {
-				utils::console(*stream, "dwm hit={} pt=({},{})\n",
-					static_cast<long long>(hit), GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-			}
-			result = hit; return true;
-		}
-
-		RECT windowRect{};
-		GetWindowRect(hwnd, &windowRect);
-		POINT screenPt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-		if (!IsZoomed(hwnd))
-		{
-			const int resizeBorder = GetSystemMetricsForDpi(SM_CXSIZEFRAME, GetDpiForWindow(hwnd)) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, GetDpiForWindow(hwnd));
-
-			if (screenPt.y < windowRect.top + resizeBorder && screenPt.x < windowRect.left + resizeBorder) { result = HTTOPLEFT; return true; }
-			if (screenPt.y < windowRect.top + resizeBorder && screenPt.x >= windowRect.right - resizeBorder) { result = HTTOPRIGHT; return true; }
-			if (screenPt.y >= windowRect.bottom - resizeBorder && screenPt.x < windowRect.left + resizeBorder) { result = HTBOTTOMLEFT; return true; }
-			if (screenPt.y >= windowRect.bottom - resizeBorder && screenPt.x >= windowRect.right - resizeBorder) { result = HTBOTTOMRIGHT; return true; }
-			if (screenPt.y < windowRect.top + resizeBorder) { result = HTTOP; return true; }
-			if (screenPt.y >= windowRect.bottom - resizeBorder) { result = HTBOTTOM; return true; }
-			if (screenPt.x < windowRect.left + resizeBorder) { result = HTLEFT; return true; }
-			if (screenPt.x >= windowRect.right - resizeBorder) { result = HTRIGHT; return true; }
-		}
-
-		POINT clientPt = screenPt;
-		ScreenToClient(hwnd, &clientPt);
-		RECT buttonRect = GetCaptionButtonBounds(hwnd);
-		if (!IsRectEmpty(&buttonRect) && PtInRect(&buttonRect, clientPt)) {
-			int buttonWidth = max((buttonRect.right - buttonRect.left) / 3, 1);
-			int buttonIndex = min(2, max(0, (clientPt.x - buttonRect.left) / buttonWidth));
-			LRESULT buttonHit = buttonIndex == 0 ? HTMINBUTTON : (buttonIndex == 1 ? HTMAXBUTTON : HTCLOSE);
-			if (std::ostream* stream = CaptionProbeStream()) {
-				utils::console(*stream, "nchittest idx={} hit={} pt=({},{})\n",
-					buttonIndex, static_cast<long long>(buttonHit), screenPt.x, screenPt.y);
-			}
-			result = buttonHit; return true;
-		}
-		if (IsInMenuBarBand(clientPt)) {
-			result = HTCLIENT; return true;
-		}
-		if (IsInDraggableCaptionBand(clientPt)) {
-			result = HTCAPTION; return true;
-		}
-		result = HTCLIENT; return true;
-	}
 
 	case WM_DPICHANGED: {
 		g_dpiScale = HIWORD(wParam) / 96.0f;
@@ -1453,7 +1378,6 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		PushTitleBarInfoToGPU(hwnd); // [新增]
 		RECT* const prcNewWindow = (RECT*)lParam;
 		SetWindowPos(hwnd, NULL, prcNewWindow->left, prcNewWindow->top, prcNewWindow->right - prcNewWindow->left, prcNewWindow->bottom - prcNewWindow->top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-		ExtendFrameIntoClient(hwnd);
 		result = 0; return true;
 	}
 	case WM_COMMAND: {
@@ -1689,19 +1613,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		}
 		result = 0; return true;
 	}
-	case WM_APP_REFRESH_CAPTION_FRAME: {
-		// 新尺寸的首帧已经上屏，这时清零 + 重设扩展帧，DWM 才会按新几何重算。
-		ResetAndExtendFrameIntoClient(hwnd);
-		result = 0;
-		return true;
-	}
 	case WM_SIZE: {
 		int width = max(LOWORD(lParam), 1); int height = max(HIWORD(lParam), 1);
-		ExtendFrameIntoClient(hwnd);
-		// 缩放（尤其拖顶边）后 DWM 会沿用旧玻璃区域，caption 三键整块消失。
-		// 在 WM_SIZE 里立刻改边距没用——此时新尺寸的首帧还没 Present。
-		// 挂起一次标志，等 onAfterPresent（新帧已上屏）再让 DWM 重算。
-		g_captionFrameRefreshPending.store(true, std::memory_order_relaxed);
 		if (g_hPanel) {
 			int panelW = min(GetPanelWidth(), width);
 			SetWindowPos(g_hPanel, HWND_TOP, 0, 0, panelW, height, SWP_SHOWWINDOW);
@@ -1982,10 +1895,19 @@ uiwin::UiWindowHooks BuildHooks() {
 
 	hooks.onCommand = [](const uiwin::FrameCommand& command) { HandleDemoCommand(command); };
 
-	hooks.onAfterPresent = [] {
-		if (g_captionFrameRefreshPending.exchange(false, std::memory_order_relaxed)) {
-			PostMessageW(uiwin::detail::State().hwnd, WM_APP_REFRESH_CAPTION_FRAME, 0, 0);
+	// R30：顶层窗口不再自己写 WM_NCHITTEST；平台在 customCaption 模式下统一返回
+	// 三键/缩放边/标题栏命中，这里只补 demo 私有的菜单条与拖动带。
+	hooks.onHitTest = [](HWND, POINT clientPt, const RECT&) -> LRESULT {
+		if (IsInMenuBarBand(clientPt)) {
+			return HTCLIENT;   // 菜单条要接鼠标，不能当成拖动条
 		}
+		if (IsInDraggableCaptionBand(clientPt)) {
+			return HTCAPTION;
+		}
+		return -1;             // 交回平台（三键/缩放边/HTCLIENT）
+	};
+
+	hooks.onAfterPresent = [] {
 		auto& state = uiwin::detail::State();
 		if (!state.host) {
 			return;
@@ -2090,6 +2012,10 @@ int main() {
 	config.startMaximized = false;
 	config.customCaption = false;
 	config.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+	// R30：demo 是 System（有边框）窗口——标题栏与三键由 DWM 画；这里只把
+	// 扩展帧/外观交给 App 下发，demo 自己不再调任何 Dwm*。
+	config.frame.frameless = false;
+	config.frame.extendIntoClientArea = true;
 	// 层：demo 里放原生 Win32 子控件，必须保留 DWM 重定向位图。
 	config.noRedirectionBitmap = false;
 	// 层：TSF/IME 由 demo 按基线自己管，见本文件 WM_APP_SET_TEXTINPUT_IME /

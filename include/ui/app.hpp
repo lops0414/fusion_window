@@ -36,6 +36,7 @@
 // 本步明确没做的：Add/Remove 的帧边界投递（第 4 步）、属性无锁 cell（第 4 步）、
 // 订阅表无锁化（第 5 步）、全部 24 控件与 Row/ScrollView（第 5/6 步）。
 
+#include "platform/dwm.hpp"
 #include "platform/ui_window.hpp"
 
 #include "ui/events.hpp"
@@ -52,6 +53,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -65,6 +67,35 @@
 
 namespace ui {
 
+	// 0xRRGGBB → 不透明颜色（R30 的 app.frame 用）。
+	[[nodiscard]] inline D2D1_COLOR_F rgb(std::uint32_t hex) {
+		return D2D1::ColorF(
+			static_cast<float>((hex >> 16) & 0xFFu) / 255.0f,
+			static_cast<float>((hex >> 8) & 0xFFu) / 255.0f,
+			static_cast<float>(hex & 0xFFu) / 255.0f,
+			1.0f);
+	}
+
+	// 窗口边框模式（R30）：System = 有边框，标题栏与三键交给 DWM；
+	// Frameless = 无边框，必须同时 customCaption=true，才允许 TitleBar 自绘三键。
+	enum class WindowFrame { System, Frameless };
+
+	// 窗口外观（R30）：通过属性写，运行期生效。
+	//   app.frame = ui::FrameStyle{
+	//       .window = ui::WindowFrame::Frameless,
+	//       .extendIntoClientArea = true, .customCaption = true, .darkMode = true,
+	//       .captionColor = ui::rgb(0x202020), .borderColor = ui::rgb(0x2A2A2A) };
+	// 默认 System = 系统标题栏 + DWM 三键。颜色 alpha == 0 表示"不设置"。
+	struct FrameStyle {
+		WindowFrame window = WindowFrame::System;
+		bool extendIntoClientArea = false;
+		// 自绘标题栏：平台据此接管 NCCALCSIZE/NCHITTEST（HTCLOSE/HTMAXBUTTON/…）。
+		bool customCaption = false;
+		bool darkMode = false;
+		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+	};
+
 	// 内置影子场景的参数（App(AppOptions) 构造）。要用自己的 UiWindowConfig /
 	// UiWindowHooks（原生子控件、自绘层、TSF 托管开关……）时用下面的
 	// App(config, hooks) 构造：这时 AppOptions 不参与，配置与 hooks 原样下传。
@@ -77,6 +108,28 @@ namespace ui {
 	};
 
 	namespace detail {
+
+		inline fusion::platform::dwm::FrameSpec ToFrameSpec(const FrameStyle& style) {
+			fusion::platform::dwm::FrameSpec spec;
+			spec.frameless = style.window == WindowFrame::Frameless;
+			spec.extendIntoClientArea = style.extendIntoClientArea;
+			spec.customCaption = style.customCaption;
+			spec.darkMode = style.darkMode;
+			spec.captionColor = style.captionColor;
+			spec.borderColor = style.borderColor;
+			return spec;
+		}
+
+		inline FrameStyle ToFrameStyle(const fusion::platform::dwm::FrameSpec& spec) {
+			FrameStyle style;
+			style.window = spec.frameless ? WindowFrame::Frameless : WindowFrame::System;
+			style.extendIntoClientArea = spec.extendIntoClientArea;
+			style.customCaption = spec.customCaption;
+			style.darkMode = spec.darkMode;
+			style.captionColor = spec.captionColor;
+			style.borderColor = spec.borderColor;
+			return style;
+		}
 
 		// 场景里的一项：facade 由 App 持有，底层 fusion::ui::UIComponent 由 Host 持有。
 		// Run() 时渲染线程把 component 从 facade 手里接管（ReleaseComponent）。
@@ -260,6 +313,9 @@ namespace ui {
 		// 主题：建议在 Root()/Add() 之前写；运行期替换只影响之后创建的控件与根背景。
 		// 外部 hooks 模式下外部宿主自己管主题，这里只更新属性值本身。
 		Property<Theme> theme;
+		// 窗口外观（R30）：任意线程可写；DWM 调用在窗口线程的消息里执行。
+		//   app.frame = ui::FrameStyle{ .extendIntoClientArea = true, ... };
+		Property<FrameStyle> frame;
 
 		// 任意线程：正常关闭（投 WM_CLOSE，走平台的 DestroyWindow → join 渲染线程）。
 		void Quit();
@@ -286,6 +342,7 @@ namespace ui {
 		std::wstring titleText_;
 		std::wstring ownedClassName_;
 		Theme theme_{};
+		FrameStyle frame_{};
 		detail::WidgetContext widgetContext_{};
 		std::unique_ptr<Container> root_;
 		std::vector<detail::SceneEntry> scene_;
@@ -324,6 +381,16 @@ namespace ui {
 				theme_ = value;
 				widgetContext_.theme = value;
 			}),
+		  frame([this] { return frame_; },
+			[this](const FrameStyle& value) {
+				aver::verify(value.window == WindowFrame::System || value.customCaption,
+					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
+				frame_ = value;
+				if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+					// DWM 调用不能在属性线程做：发布 + 投递，窗口线程消费（R30/R27）。
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(value));
+				}
+			}),
 		  options_(std::move(options)) {
 		aver::verify(!options_.title.empty(), "App 标题不能为空：窗口标题是用户唯一能看到的身份");
 		aver::verify(options_.size.w >= 1.0f && options_.size.h >= 1.0f,
@@ -349,6 +416,7 @@ namespace ui {
 		config_.logicalHeight = (std::max)(1, static_cast<int>(std::lround(options_.size.h)));
 		config_.resizable = options_.resizable;
 		config_.clearColor = theme_.surfaceColor;
+		config_.frame = detail::ToFrameSpec(frame_);
 
 		hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
 			return BuildHost(std::move(graphics), std::move(callbacks));
@@ -376,6 +444,15 @@ namespace ui {
 				theme_ = value;
 				widgetContext_.theme = value;
 			}),
+		  frame([this] { return frame_; },
+			[this](const FrameStyle& value) {
+				aver::verify(value.window == WindowFrame::System || value.customCaption,
+					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
+				frame_ = value;
+				if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(value));
+				}
+			}),
 		  ownsScene_(false) {
 		aver::verify(config.title != nullptr && config.title[0] != L'\0',
 			"App(config, hooks) 失败：窗口标题为空，任务栏与 Alt-Tab 都无法识别这个窗口");
@@ -383,6 +460,7 @@ namespace ui {
 			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
 
 		config_ = config;
+		frame_ = detail::ToFrameStyle(config.frame);
 		// title/className 是裸指针：复制进 App 自己的成员再指回去，调用方传临时
 		// std::wstring 时窗口过程也不会读到悬垂内存。
 		titleText_ = config.title;

@@ -739,3 +739,28 @@ e) band 空白按下移动 → 仅拖窗；空白按下原地抬起 → 菜单�
   b) 点开"文件" → 弹层出现；再点"文件"关闭 → **指针不动**，band **仍是菜单态**（对比 a 的截图应一致）；
   c) 指针移出 band → 回到标题态（图标+标题回来）；
   d) 指针再移入 → 又回到菜单态。
+
+## R48 — Canvas 接口必须与 `CanvasRenderingContext2D` **1:1 对齐，缺一算失败**
+
+- `ui::Canvas` 的 `ctx` 必须完整实现 `docs/CANVAS.md`「接口清单」里的成员，**不允许"先做子集"**。
+  用户明确点名的两组尤其不能缺：
+  1. **变换**：`getTransform` / `rotate` / `scale` / `translate` / `transform` /
+     `setTransform`（重置单位矩阵后再叠加）/ `resetTransform`；
+  2. **合成**：`globalAlpha`、`globalCompositeOperation`（至少 11 种：`source-over` `source-in`
+     `source-out` `source-atop` `destination-over` `destination-in` `destination-out`
+     `destination-atop` `lighter` `copy` `xor`）。
+- 语义要求：
+  - 所有绘制（路径/文本/图形/图片）都应用**当前变换**；`setTransform` 后 `getTransform` **立即**一致；
+  - `save()/restore()` 必须保存/恢复：变换、`globalAlpha`、`globalCompositeOperation`、裁剪、样式；
+  - `globalAlpha` 与合成模式是**属性**（R29），不是 setter；
+  - 裁剪（`clip`）必须参与变换（在变换后坐标系里裁剪）。
+- 验收（真实窗口，逐项）：
+  1. 变换：`translate(100,0)` 后同一 `fillRect(0,0,20,20)` 像素位置整体右移 100；`scale(2,2)` 尺寸翻倍；
+     `rotate(π/2)` 正方形旋转后 bbox 交换；`setTransform` 三次叠加与 `transform` 三次叠加结果一致；
+     `resetTransform` 后回到原点；
+  2. `save/restore`：改 transform/alpha/composite/clip 后 restore，全部复位（逐项断言）；
+  3. `globalAlpha`：0.5 的半透明矩形叠两层，重叠区比单层更深（给像素值）；
+  4. `globalCompositeOperation`：同一场景在 `source-over` / `lighter` / `xor` / `destination-out`
+     下产出的图像两两 diff 非 0（给 diff 数值）；
+  5. 全部成员在 `ui_canvas_test` 里各至少被调用一次（可用编译期断言/用例清单），
+     `grep` 清单里的成员名与实现一一对应。

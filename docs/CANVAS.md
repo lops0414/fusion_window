@@ -95,3 +95,44 @@ canvas.ctx.fillText(L"Canvas 2D", 96, 128);
   ≤8 字节原子、>8 字节 seqlock 双槽；读侧在绘制线程本地化，不跨线程读。
 - 跨线程调用 `ctx.*` 后必须 `canvas.dirty = true`（内部自动置位），
   不许让用户手动 `invalidate()`。
+
+
+## 接口清单（必须与 `CanvasRenderingContext2D` 1:1，缺一算失败）
+
+### 变换（transformation）——**全部必须有**
+| 成员 | 语义 |
+| --- | --- |
+| `getTransform()` | 返回当前变换矩阵（`DOMMatrix` 等价物，我们返回 `ui::Matrix3x2`） |
+| `rotate(angle)` | 在当前矩阵上叠加顺时针旋转（弧度） |
+| `scale(x, y)` | 叠加缩放 |
+| `translate(x, y)` | 叠加平移 |
+| `transform(a, b, c, d, e, f)` | 用参数矩阵多次叠加当前变换 |
+| `setTransform(a,b,c,d,e,f)` / `setTransform(matrix)` | **重置为单位矩阵后再叠加**给定矩阵 |
+| `resetTransform()` | 重置为单位矩阵 |
+
+要求：所有绘制（路径、文本、图形、`Path2D`）都必须应用当前变换；
+`save()/restore()` 必须保存/恢复变换、`globalAlpha`、`globalCompositeOperation`、裁剪、样式；
+`getTransform()` 读到的必须是**当前生效**的矩阵（`setTransform` 后立刻一致）。
+
+### 合成（compositing）——**全部必须有**
+| 成员 | 语义 |
+| --- | --- |
+| `globalAlpha` | 0..1，默认 1.0；作用于所有绘制（含文本/图片/填充/描边） |
+| `globalCompositeOperation` | 至少支持 `source-over`、`source-in`、`source-out`、`source-atop`、`destination-over`、`destination-in`、`destination-out`、`destination-atop`、`lighter`、`copy`、`xor`，默认为 `source-over` |
+
+注意：
+- `globalAlpha` 与 `globalCompositeOperation` 是**属性**（R29），不是 setter 方法；
+- 二者必须参与 `save/restore`；
+- `globalAlpha=0.5` 画两层重叠矩形，重叠区必须比单层更不透明（合成确实生效），
+  `lighter`/`xor` 等模式要有像素级验证（同一场景在不同 mode 下 diff 非 0）。
+
+### 其它必需成员（同样缺一算失败）
+状态：`save()` / `restore()`
+路径：`beginPath()` / `closePath()` / `moveTo()` / `lineTo()` / `bezierCurveTo()` / `quadraticCurveTo()` /
+`arc()` / `arcTo()` / `rect()` / `roundRect()`
+绘制：`fill()` / `stroke()` / `fillRect()` / `strokeRect()` / `clearRect()` / `clip()`
+样式（属性）：`fillStyle` / `strokeStyle` / `lineWidth` / `lineCap` / `lineJoin` / `miterLimit` / `lineDashOffset`
+线型方法：`setLineDash()` / `getLineDash()`
+文本：`fillText()` / `strokeText()` / `measureText()`；属性 `font` / `textAlign` / `textBaseline`
+图像：`drawImage()`（至少 `(image,dx,dy)` 与 `(image,dx,dy,dw,dh)` 两种重载）、`createImageData()`/`putImageData()` 可选
+像素：`getImageData()` 可选（Swapchain 模式需要回读时再实现）

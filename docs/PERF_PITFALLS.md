@@ -914,3 +914,16 @@ state.wake.HybridWait(signal, spinUs, waitMs);
   `over=0`；`build` 双配置全绿。提交 `1cda053`（v2(3b/6)）。
 - **顺带**：任何 `DwmSetWindowAttribute` 都有类似副作用（深色模式会换一套系统绘制路径），
   所以 `ApplyFrameStyle` 必须"值没变就不调"，而不是每次 `app.frame = ...` 全量重放。
+
+
+## TextBlock 配了 verticalAlign 却贴顶/偏移
+
+- **症状**：`TextBlock` 的 paragraph alignment 配成 CENTER，真实窗口里文字仍贴顶，
+  整体比基线高 13 物理像素；band diff 全在文字区、宽度/字距却完全一致（不是平移问题）。
+- **根因**：`detail::TextBlock` 的 layout 是用 `TextStyle` 重建 format 的
+  （`TextLayoutCache::GetOrCreate(..., &textStyle)`）；`TextStyle.verticalAlign` 默认
+  Top 覆盖了创建 format 时传的 `DWRITE_PARAGRAPH_ALIGNMENT_CENTER`。
+- **改法**：`ui::TextBlock` facade 在构造时把 `Options.verticalAlign` 同步进
+  `textStyle`（Center/Bottom/Top），不要只改 format。
+- **证据**：demo caption 标题改 TextBlock 后，文字 bbox `(479,17)-(862,39)`、n=1905
+  与 v1 完全相同；band 逐像素 0（仅 y=0..1 外壳 AA）。

@@ -341,5 +341,9 @@ R35 要求 `WindowFrame::System` 的 caption 带里用 `TextBlock` 画标题；�
    必须在窗口创建与 `WM_DPICHANGED` 时重新取，不许缓存成常量。验收：band diff 0，
    后续 Markdown 编辑器的富文本也复用 `fontFamily`/行距。
 
+**控件命中语义（通用规则）**：只读文本（`TextBlock`）默认应在命中链里让位给下层的
+交互控件——把 `TextBlock` 的 `enabled` 置 false（只显示、不参与命中）是正当用法，
+不是绕 bug；命中顺序为 交互控件 > 只读文本。
+
 证据：`artifacts/m1_visual/5f2/REPORT.md`（5f-2d）、`band_v1.png`/`band_default.png`、
 `hittest_band.txt`。

@@ -186,9 +186,8 @@ namespace fusion::ui {
 					}
 					pressedRow_ = RowIndexAt(point);
 					if (pressedRow_ >= 0 && rows_[static_cast<size_t>(pressedRow_)].hasChildren) {
-						openChild_ = openChild_ == pressedRow_ ? -1 : pressedRow_;   // 父行点击切换
+						// R43：点击有子项的父行什么都不做（展开/折叠只由 hover 决定）。
 						pressedRow_ = -1;
-						MarkDirty();
 						return;
 					}
 					if (pressedRow_ < 0) {
@@ -336,6 +335,15 @@ namespace fusion::ui {
 			bool HandleKey(WPARAM key, const KeyModifiers&) {
 				if (open_ < 0) {
 					return false;
+				}
+				if (key == VK_RIGHT) {
+					const int row = keyboardRow_ >= 0 ? keyboardRow_ : hoverRow_;
+					if (row >= 0 && row < static_cast<int>(rows_.size()) && rows_[static_cast<size_t>(row)].hasChildren) {
+						openChild_ = row;
+						AnimateSlot(L"flyoutAlpha", 1.0f, 0.10);
+						MarkDirty();
+						return true;
+					}
 				}
 				if ((key == VK_ESCAPE || key == VK_LEFT) && openChild_ >= 0) {
 					openChild_ = -1;   // R42：←/Esc 先逐级关 flyout
@@ -648,6 +656,12 @@ namespace fusion::ui {
 							PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.7f), 1.0f);
 					}
 					else {
+						const int childIndex = static_cast<int>(&child - parent.children.data());
+						if (childIndex == flyoutHover_) {
+							context->FillRoundedRectangle(
+								D2D1::RoundedRect(D2D1::RectF(fly.left + 4.0f, y + 2.0f, fly.right - 4.0f, y + height - 2.0f), 5.0f, 5.0f),
+								PrepareSharedBrush(context, SharedBrushSlot::Primary, textColor_, 0.10f));
+						}
 						const D2D1_COLOR_F color = child.enabled ? textColor_ : ApplyBrushOpacity(textColor_, 0.45f);
 						DrawText(context, child.text, topFormat_.Get(),
 							D2D1::RectF(fly.left + kPopupTextLeft, y, fly.right - kPopupTextRight, y + height), color);

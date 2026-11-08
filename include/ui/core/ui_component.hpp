@@ -204,6 +204,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		virtual bool HandleMenuAccelerator(WPARAM key, const KeyModifiers& modifiers) = 0;
 		// R37.1：整条 band 是 HTCAPTION；窗口 proc 在“按下未移动”时按这个点打开菜单。
 		virtual void OpenMenuAt(D2D1_POINT_2F point) = 0;
+		// R44：拖拽开始必须立即折叠所有菜单。
+		virtual void CloseMenu() = 0;
 	};
 
 	enum class HorizontalAlign {

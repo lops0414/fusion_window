@@ -225,6 +225,7 @@ namespace fusion::platform {
 	namespace detail {
 		// R37.1：整条 band 按下未移动 → 交宿主打开菜单项。
 		inline constexpr UINT kMenuOpenMessage = WM_APP + 0x7D;
+		inline constexpr UINT kMenuCloseMessage = WM_APP + 0x7E;
 
 		using Microsoft::WRL::ComPtr;
 
@@ -859,6 +860,10 @@ namespace fusion::platform {
 		inline void DispatchCommand(WindowState& state, const FrameCommand& command) {
 			switch (command.kind) {
 			case FrameCommand::Kind::Win32Message:
+				if (state.host && command.msg == kMenuCloseMessage) {
+					state.host->CloseMenu();
+					break;
+				}
 				if (state.host && command.msg == kMenuOpenMessage) {
 					if (std::ostream* stream = NcTrace()) {
 						utils::console(*stream, "nc open-menu point=({},{})\n", GET_X_LPARAM(command.lParam), GET_Y_LPARAM(command.lParam));
@@ -1145,6 +1150,16 @@ namespace fusion::platform {
 					|| std::abs(clientPt.y - state.captionPressClient.y) > tolerance) {
 					state.captionPressCaptured = false;
 					state.captionPressMoved = true;
+					{
+						FrameCommand closeCommand;
+						closeCommand.kind = FrameCommand::Kind::Win32Message;
+						closeCommand.hwnd = hwnd;
+						closeCommand.msg = kMenuCloseMessage;
+						closeCommand.wParam = 0;
+						closeCommand.lParam = 0;
+						state.commands.push(closeCommand);
+						state.wake.Notify();
+					}
 					ReleaseCapture();
 					POINT screen = state.captionPressClient;
 					ClientToScreen(hwnd, &screen);
@@ -1375,6 +1390,10 @@ namespace fusion::platform {
 			}
 			case WM_NCMOUSEMOVE: {
 				// band 是 HTCAPTION，客户端收不到 WM_MOUSEMOVE；这里补一条给宿主做 hover。
+				// R44：拖拽期间不转发 hover，避免菜单被重新打开。
+				if (state.captionPressMoved) {
+					break;
+				}
 				if (wParam == HTCAPTION) {
 					POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 					ScreenToClient(hwnd, &pt);

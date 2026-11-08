@@ -105,6 +105,17 @@ namespace fusion::ui {
 			[[nodiscard]] bool IsActive() const { return active_ || open_ >= 0; }
 			bool CapturePointerOutsidePopup() const override { return true; }
 
+			[[nodiscard]] D2D1_POINT_2F HostLogicalSize() const {
+				RECT client{};
+				HWND foreground = GetForegroundWindow();
+				if (foreground != nullptr && GetClientRect(foreground, &client)) {
+					const float scale = GetDpiForWindow(foreground) / 96.0f;
+					return D2D1::Point2F(static_cast<float>(client.right) / scale,
+						static_cast<float>(client.bottom) / scale);
+				}
+				return D2D1::Point2F(4096.0f, 4096.0f);
+			}
+
 			[[nodiscard]] D2D1_RECT_F FlyoutRect() const {
 				if (openChild_ < 0 || openChild_ >= static_cast<int>(rows_.size())) {
 					return D2D1::RectF();
@@ -124,7 +135,17 @@ namespace fusion::ui {
 					flyWidth = (std::max)(flyWidth, MeasureTextWidth(dwriteFactory_.Get(), topFormat_.Get(), child.text) + 48.0f);
 					flyHeight += child.separator ? kSeparatorHeight : kRowHeight;
 				}
-				return D2D1::RectF(popup.right - 2.0f, rowTop, popup.right - 2.0f + flyWidth, rowTop + flyHeight);
+				// 6c：按窗口可视区判断——右侧不足翻左，底部溢出上移。
+				const D2D1_POINT_2F host = HostLogicalSize();
+				float left = popup.right - 2.0f;
+				if (left + flyWidth > host.x) {
+					left = popup.left - flyWidth + 2.0f;
+				}
+				float top = rowTop;
+				if (top + flyHeight > host.y) {
+					top = (std::max)(8.0f, host.y - flyHeight - 8.0f);
+				}
+				return D2D1::RectF(left, top, left + flyWidth, top + flyHeight);
 			}
 
 			[[nodiscard]] int FlyoutIndexAt(D2D1_POINT_2F point) const {
@@ -311,6 +332,17 @@ namespace fusion::ui {
 			bool HandleMenuAccelerator(WPARAM key, const KeyModifiers& modifiers) override {
 				return HandleAccelerator(key, modifiers);
 			}
+			void CloseMenu() override {
+				Close();
+				active_ = false;
+				hoverTop_ = -1;
+				hoverRow_ = -1;
+				openChild_ = -1;
+				keyboardFlyoutRow_ = -1;
+				AnimateSlot(L"menuAlpha", 0.0f, 0.12);
+				MarkDirty();
+			}
+
 			void OpenMenuAt(D2D1_POINT_2F point) override {
 				EnsureMetrics();
 				const int index = TopItemIndexAt(point);
@@ -667,21 +699,10 @@ namespace fusion::ui {
 				if (!parent.hasChildren) {
 					return;
 				}
-				const D2D1_RECT_F popup = PopupRect();
-				float rowTop = popup.top + kPopupPadding;
-				for (int index = 0; index < openChild_; ++index) {
-					rowTop += rows_[static_cast<size_t>(index)].separator ? kSeparatorHeight : kRowHeight;
+				const D2D1_RECT_F fly = FlyoutRect();
+				if (fly.right <= fly.left || fly.bottom <= fly.top) {
+					return;
 				}
-				float flyWidth = 200.0f;
-				float flyHeight = kPopupPadding * 2.0f;
-				for (const Entry& child : parent.children) {
-					flyWidth = (std::max)(flyWidth, MeasureTextWidth(dwriteFactory_.Get(), topFormat_.Get(), child.text) + 48.0f);
-					flyHeight += child.separator ? kSeparatorHeight : kRowHeight;
-				}
-				// 6a：先固定右侧；翻转/底部上移在 6c 用窗口可视区做。
-				float left = popup.right - 2.0f;
-				float top = rowTop;
-				const D2D1_RECT_F fly = D2D1::RectF(left, top, left + flyWidth, top + flyHeight);
 				context->FillRoundedRectangle(D2D1::RoundedRect(fly, 8.0f, 8.0f),
 					PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, alpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(fly, 8.0f, 8.0f),

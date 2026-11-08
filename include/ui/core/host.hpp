@@ -1295,6 +1295,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				dynamicDirty_ = true;
 			}
 		}
+		void CloseMenu() {
+			if (menuBar_ != nullptr) {
+				menuBar_->CloseMenu();
+				dynamicDirty_ = true;
+			}
+		}
 		MenuBarHost* MenuBarInterface() const { return menuBar_; }
 
 		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。

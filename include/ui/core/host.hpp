@@ -747,8 +747,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				return lhs->ZIndex() < rhs->ZIndex();
 			});
 			host.zOrderDirty_ = false;
-			host.hitIndexDirty_ = true;
-			if (!host.HasLayoutDirty()) {
+			// 命中索引在本帧已经因几何/结构重建过（Arrange 或 R15 epoch 路径）就不再重建：
+			// 否则布局动画帧一帧重建两次（实测 rebuilds=2/帧）。
+			if (!host.HasLayoutDirty() && !host.hitIndexRebuiltThisFrame_) {
+				host.hitIndexDirty_ = true;
 				host.RebuildHitIndex();
 			}
 		}
@@ -1730,6 +1732,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				animationEngine_->Pump();
 			}
 			animationPumped_ = false;
+			hitIndexRebuiltThisFrame_ = false;
 			const auto frameStartedAt = std::chrono::steady_clock::now();
 			// 补间推进已统一到帧首 PumpAnimations()（同一帧只 Update 一次），
 			// 这里不再调 animationSystem_.Update()。
@@ -1754,11 +1757,15 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			// R15：几何版本变了（动画/布局改了 bounds/x/y/preferred*/transform）→ 本帧
 			// Arrange 之后、绘制之前重建命中索引，保证"渲染用哪帧，命中也用哪帧"。
+			// 若本帧 Arrange 已经因为结构/尺寸脏重建过（hitIndexRebuiltThisFrame_），
+			// 这里只记账不重建 —— 否则布局动画帧会一帧重建两次（实测 rebuilds=2/帧）。
 			const std::uint64_t geometryEpoch = detail::g_geometryEpoch.load(std::memory_order_acquire);
 			if (geometryEpoch != lastGeometryEpoch_) {
 				lastGeometryEpoch_ = geometryEpoch;
-				hitIndexDirty_ = true;
-				RebuildHitIndex();
+				if (!hitIndexRebuiltThisFrame_) {
+					hitIndexDirty_ = true;
+					RebuildHitIndex();
+				}
 			}
 			const auto afterLayout = std::chrono::steady_clock::now();
 			renderEngine_.Render(*this, targetContext);
@@ -2511,6 +2518,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 
 		void RebuildHitIndex() {
 			hitIndexRebuilds_.fetch_add(1, std::memory_order_acq_rel);
+			hitIndexRebuiltThisFrame_ = true;
 			std::vector<UIComponent*> hittable;
 			for (const auto& component : components_) {
 				if (component) {
@@ -2911,6 +2919,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};
 		std::atomic<uint64_t> hitIndexRebuilds_{ 0 };
+		bool hitIndexRebuiltThisFrame_ = false;
 		EventDispatcher<UiHost> eventDispatcher_{};
 		RenderEngine<UiHost> renderEngine_{};
 		bool hitIndexDirty_ = true;

@@ -16,6 +16,7 @@
 #include "utils/console.hpp"
 
 #include <d2d1_1.h>
+#include <dwrite.h>
 #include <wrl.h>
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -182,6 +184,45 @@ namespace {
 		double perfPeakMs = 0.0;
 		double perfIntervalPeakMs = 0.0;
 		int perfOver = 0;
+		// 帧率取证：连续 20 帧的 onFrame 墙钟间隔（动画持续进行时测）。
+		int paceFrames = 0;
+		double paceIntervals[24]{};
+		double paceMinMs = -1.0;
+		double paceAvgMs = -1.0;
+		double pacePeakMs = -1.0;
+		int paceOver25 = 0;
+		// R15 命中同步探针（9d2）：真实 Button + 真实 WM_LBUTTON 消息 + PickForTest 对照。
+		fusion::ui::detail::Button* r15Probe = nullptr;
+		ui::Property<float> r15ProbeX;   // ui::Property 桥：驱动探针组件的 cell-backed x（R15 场景 A）
+		ui::Property<float> r15ProbeTranslateY;   // 桥：探针视觉平移（场景 C1）
+		ui::Property<float> r15ProbeScale;        // 桥：探针视觉缩放（场景 C2）
+		ui::Animation r15Anim;
+		int r15ProbeClicks = 0;
+		int r15BoxClicks = 0;
+		uint64_t r15LastRebuilds = 0;
+		int r15AnimFrames = 0;        // 几何变化帧：rebuild delta>=1 的帧数
+		int r15StaticFrames = 0;      // 静止帧：rebuild delta==0 的帧数
+		int r15RebuildViolations = 0; // 动画帧 delta==0 或静止帧 delta>0
+		std::string r15IdBeforeProbe;
+		std::string r15IdBeforeBox;
+		float r15ProbeStartX = 60.0f;
+		float r15ProbeStartCenterX = 140.0f;
+		float r15ProbeStartCenterY = 524.0f;
+		float r15BoxCenterX = 0.0f;
+		float r15BoxCenterY = 0.0f;
+		int r15XCurrentOk = -1;
+		int r15XStartOk = -1;
+		int r15WidthInsideOk = -1;
+		int r15WidthOutsideOk = -1;
+		int r15TransInsideOk = -1;
+		int r15TransOutsideOk = -1;
+		int r15ScaleInsideOk = -1;
+		int r15ScaleOutsideOk = -1;
+		int r15StaticAfterOk = -1;
+		// 帧间隔拆分：loop = onFrame→Present 返回（含渲染/Present），wait = Present 返回→下次 onFrame。
+		std::chrono::steady_clock::time_point frameStartAt{};
+		std::chrono::steady_clock::time_point prevFrameStartAt{};
+		std::chrono::steady_clock::time_point afterPresentAt{};
 		// P0-A2/P0-B1 验收：关窗耗时、销毁后并发 Submit、Bind/Unbind 轮次、超时/溢出计数。
 		std::chrono::steady_clock::time_point quitAt{};
 		double closeMs = -1.0;
@@ -231,6 +272,15 @@ int main() {
 	aver::verify(SUCCEEDED(factoryHr) && d2dFactory,
 		"animation_test: ID2D1Factory1 创建失败，无法建立窗口设备上下文");
 
+	// R15 探针用真实 Button：它需要一份 DWrite 工厂 + 文本格式（与宿主渲染上下文无关）。
+	Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+	aver::verify(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+		reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()))) && dwriteFactory,
+		"animation_test: IDWriteFactory 创建失败，R15 探针按钮无法排版");
+	Microsoft::WRL::ComPtr<IDWriteTextFormat> probeFormat;
+	(void)dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+		DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"en-us", &probeFormat);
+
 	fusion::platform::UiWindowConfig config;
 	config.title = kWindowTitle;
 	config.logicalWidth = 1148;   // 标准尺寸：2296x1390 @200%
@@ -249,7 +299,12 @@ int main() {
 	fusion::platform::UiWindowHooks hooks;
 	hooks.d2dFactory = d2dFactory;
 	hooks.wantsFrame = [&state] { return state.phase != 12; };
-	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr](fusion::ui::UiHost& host) {
+	hooks.onAfterPresent = [&state] {
+		state.afterPresentAt = std::chrono::steady_clock::now();
+	};
+	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr, &dwriteFactory, &probeFormat](fusion::ui::UiHost& host) {
+		state.prevFrameStartAt = state.frameStartAt;
+		state.frameStartAt = std::chrono::steady_clock::now();
 		++state.frame;
 		const auto& phases = host.LastFramePhases();
 		const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
@@ -277,6 +332,32 @@ int main() {
 			state.phase = 12;
 			g_failed = true;
 		}
+
+		// R15 通用探针：真实点击（与平台同一条 HandleWin32Message 路径）+ 只读命中查询
+		// + 每帧命中索引重建增量。坐标一律客户端逻辑坐标，发消息前乘 dpiScale。
+		const HWND r15Hwnd = FindWindowW(nullptr, kWindowTitle);
+		const float r15Dpi = r15Hwnd != nullptr
+			? static_cast<float>(GetDpiForWindow(r15Hwnd)) / 96.0f : 1.0f;
+		auto r15Click = [&host, r15Hwnd, r15Dpi](D2D1_POINT_2F point) {
+			if (r15Hwnd == nullptr) {
+				return;
+			}
+			const int px = static_cast<int>(std::lround(point.x * r15Dpi));
+			const int py = static_cast<int>(std::lround(point.y * r15Dpi));
+			const LPARAM packed = MAKELPARAM(px, py);
+			host.HandleWin32Message(r15Hwnd, WM_LBUTTONDOWN, MK_LBUTTON, packed);
+			host.HandleWin32Message(r15Hwnd, WM_LBUTTONUP, 0, packed);
+		};
+		auto r15Id = [&host](D2D1_POINT_2F point) -> std::string {
+			auto* component = host.PickForTest(point);
+			return component != nullptr ? component->DebugId() : std::string("null");
+		};
+		auto r15RebuildDelta = [&host](TestState& target) -> uint64_t {
+			const uint64_t total = host.HitIndexRebuilds();
+			const uint64_t delta = total - target.r15LastRebuilds;
+			target.r15LastRebuilds = total;
+			return delta;
+		};
 
 		switch (state.phase) {
 		case 0: {
@@ -573,7 +654,9 @@ int main() {
 				state.frameWidth, state.frameHeight, state.deltaX, state.deltaY);
 			Log("anim: pixel full v={:.3f} delta={} at=({},{})\n", state.opacityAtFull,
 				state.pixelDelta, state.deltaX, state.deltaY);
-			state.phase = 10;
+			// 9d2：R15 命中同步探针（真实窗口 + 真实点击 + 只读 PickForTest 对照）。
+			state.phase = 20;
+			state.phaseFrames = 0;
 			break;
 		}
 		case 15: {
@@ -597,7 +680,372 @@ int main() {
 				// perf.log 统一在收尾帧（case 10）写：那时压测注入帧/PrintWindow 取证帧都已计数，
 				// 排除理由才是完整口径。
 				state.perfFrames = state.phaseFrames;   // 参与 perf 口径的帧数（12）
+				state.phase = 18;   // 帧率取证：20 帧 onFrame 间隔
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 18: {
+			// 帧率取证（产品调度问题 vs 测量口径）：动画持续期间连续 20 帧的 onFrame 间隔。
+			// 若稳定 ~16.7ms = 60Hz；若 ~32ms 则说明每帧多睡了一个 vsync/超时，要查调度。
+			if (state.phaseFrames == 0) {
+				for (int index = 0; index < 32; ++index) {
+					(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+						{ .duration = 1.00, .easing = ui::Easing::Linear });
+				}
+				state.lastFrameAt = std::chrono::steady_clock::now();
+			}
+			++state.phaseFrames;
+			const auto paceNow = std::chrono::steady_clock::now();
+			const double dtMs = std::chrono::duration<double, std::milli>(paceNow - state.lastFrameAt).count();
+			state.lastFrameAt = paceNow;
+			if (state.phaseFrames <= 20) {
+				state.paceIntervals[state.phaseFrames - 1] = dtMs;
+				const double loopMs = std::chrono::duration<double, std::milli>(
+					state.afterPresentAt - state.prevFrameStartAt).count();
+				const double waitMs = std::chrono::duration<double, std::milli>(
+					state.frameStartAt - state.afterPresentAt).count();
+				Log("anim: pace i={} dt={:.3f}ms loop={:.3f} wait={:.3f}\n",
+					state.phaseFrames - 1, dtMs, loopMs, waitMs);
+			}
+			if (state.phaseFrames >= 20) {
+				double sum = 0.0;
+				double lo = 1e9;
+				double peak = 0.0;
+				int over25 = 0;
+				// 第 0 帧的 dt 是"开始计时那一瞬"，不是真实帧间隔：统计 1..19 共 19 个样本。
+				for (int index = 1; index < 20; ++index) {
+					const double value = state.paceIntervals[index];
+					sum += value;
+					lo = (std::min)(lo, value);
+					peak = (std::max)(peak, value);
+					if (value > 25.0) {
+						++over25;
+					}
+				}
+				state.paceFrames = 19;
+				state.paceMinMs = lo;
+				state.paceAvgMs = sum / 19.0;
+				state.pacePeakMs = peak;
+				state.paceOver25 = over25;
+				Log("anim: pace-summary frames=19 min={:.3f} avg={:.3f} peak={:.3f} over25ms={} note=onFrame-interval\n",
+					state.paceMinMs, state.paceAvgMs, state.pacePeakMs, state.paceOver25);
 				state.phase = 7;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 20: {
+			// R15 场景 A：一个**非 layout-managed** 的真实 Button（Floating lane），x 60→260。
+			// 只有非 layout-managed 控件才允许 x/y 直接驱动 bounds（docs/ANIMATION_API.md §4.3）。
+			if (boxPtr == nullptr) {
+				state.phase = 10;
+				break;
+			}
+			// 复位 9c 视觉通道，保证 R15 的"静止态"基线干净。
+			boxPtr->translateX = 0.0f;
+			boxPtr->translateY = 0.0f;
+			boxPtr->scale = 1.0f;
+			boxPtr->preferredHeight = 56.0f;
+			auto probe = std::make_unique<fusion::ui::detail::Button>(
+				L"R15 probe", dwriteFactory, probeFormat,
+				D2D1::ColorF(0.13f, 0.35f, 0.70f, 1.0f), D2D1::ColorF(0.90f, 0.90f, 0.95f, 1.0f),
+				D2D1::ColorF(0.20f, 0.20f, 0.30f, 1.0f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
+				[&state] { ++state.r15ProbeClicks; }, true);
+			probe->bounds = D2D1::RectF(state.r15ProbeStartX, 500.0f,
+				state.r15ProbeStartX + 160.0f, 548.0f);
+			probe->zIndex = 80;
+			auto* rawProbe = probe.get();
+			if (!host.AddSceneComponent("r15.hitprobe", std::move(probe),
+				fusion::ui::SceneGraph::Lane::Floating, false)) {
+				state.phase = 10;
+				break;
+			}
+			state.r15Probe = rawProbe;
+			// UIComponent 的 x 是 cell-backed `fusion::ui::Property`，与 `ui::animate` 的
+			// `ui::Property<T>&` 不是同一类型；这里用 ui::Property 桥把读写接到组件 x 上。
+			state.r15ProbeX = ui::Property<float>(
+				[rawProbe] { return rawProbe->x.Get(); },
+				[rawProbe](const float& value) { rawProbe->x = value; });
+			state.r15ProbeTranslateY = ui::Property<float>(
+				[rawProbe] { return rawProbe->Visual().translateY; },
+				[rawProbe](const float& value) {
+					rawProbe->SetVisualTranslate(rawProbe->Visual().translateX, value);
+				});
+			state.r15ProbeScale = ui::Property<float>(
+				[rawProbe] { return rawProbe->Visual().scale; },
+				[rawProbe](const float& value) { rawProbe->SetVisualScale(value); });
+			state.r15Anim = ui::animate(state.r15ProbeX,
+				{ { 0.0f, state.r15ProbeStartX }, { 1.0f, state.r15ProbeStartX + 200.0f } },
+				{ .duration = 0.30, .easing = ui::Easing::Linear });
+			state.r15LastRebuilds = host.HitIndexRebuilds();
+			state.phase = 21;
+			state.phaseFrames = 0;
+			Log("anim: r15 setup probe_bounds=({:.1f},500.0,{:.1f},548.0) start_x={:.1f}\n",
+				state.r15ProbeStartX, state.r15ProbeStartX + 160.0f, state.r15ProbeStartX);
+			break;
+		}
+		case 21: {
+			++state.phaseFrames;
+			const uint64_t delta = r15RebuildDelta(state);
+			if (state.phaseFrames == 1) {
+				// 基线帧：探针与按钮都已在上一帧的命中索引里（AddSceneComponent 已重建）。
+				const D2D1_POINT_2F probeStart{ state.r15ProbeStartCenterX, state.r15ProbeStartCenterY };
+				state.r15IdBeforeProbe = r15Id(probeStart);
+				const D2D1_RECT_F boxBounds = boxPtr->Component() != nullptr
+					? boxPtr->Component()->Bounds() : D2D1::RectF();
+				state.r15BoxCenterX = (boxBounds.left + boxBounds.right) * 0.5f;
+				state.r15BoxCenterY = (boxBounds.top + boxBounds.bottom) * 0.5f;
+				const D2D1_POINT_2F boxCenter{ state.r15BoxCenterX, state.r15BoxCenterY };
+				state.r15IdBeforeBox = r15Id(boxCenter);
+				break;   // 基线帧不计 rebuild 判据
+			}
+			const float progress = static_cast<float>(state.r15Anim.progress());
+			if (progress > 0.02f && progress < 0.98f) {
+				if (delta >= 1) {
+					++state.r15AnimFrames;
+				}
+				else {
+					++state.r15RebuildViolations;
+				}
+			}
+			if (progress >= 0.45f && state.r15XCurrentOk < 0) {
+				const D2D1_RECT_F bounds = state.r15Probe->Bounds();
+				const D2D1_POINT_2F current{ (bounds.left + bounds.right) * 0.5f,
+					(bounds.top + bounds.bottom) * 0.5f };
+				const std::string idCurrent = r15Id(current);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(current);
+				state.r15XCurrentOk = (idCurrent == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				Log("anim: hit action=x-current pt=({:.1f},{:.1f}) id={} expect=hit ok={} "
+					"rebuilds={} x={:.1f}\n", current.x, current.y, idCurrent, state.r15XCurrentOk,
+					delta, bounds.left);
+				const D2D1_POINT_2F startPoint{ state.r15ProbeStartCenterX, state.r15ProbeStartCenterY };
+				const std::string idStart = r15Id(startPoint);
+				const int clicksBeforeStart = state.r15ProbeClicks;
+				r15Click(startPoint);
+				state.r15XStartOk = (idStart != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeStart) ? 1 : 0;
+				Log("anim: hit action=x-start pt=({:.1f},{:.1f}) id={} expect=miss ok={} rebuilds={}\n",
+					startPoint.x, startPoint.y, idStart, state.r15XStartOk, delta);
+			}
+			if (static_cast<bool>(state.r15Anim.finished())) {
+				Log("anim: r15 phase=x frames={} ok={},{}\n", state.phaseFrames,
+					state.r15XCurrentOk, state.r15XStartOk);
+				state.phase = 22;
+				state.phaseFrames = 0;
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			break;
+		}
+		case 22: {
+			// 场景 B：preferredWidth 200→500（stretch=0 时 Column 用 preferredWidth 定宽），
+			// 布局每帧重排 → 命中索引必须跟新边缘。
+			if (state.phaseFrames == 0) {
+				boxPtr->stretch = 0.0f;
+				boxPtr->preferredWidth = 200.0f;
+				state.r15Anim = ui::animate(boxPtr->preferredWidth,
+					{ { 0.0f, 200.0f }, { 1.0f, 500.0f } }, { .duration = 0.30 });
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			++state.phaseFrames;
+			const uint64_t delta = r15RebuildDelta(state);
+			const float progress = static_cast<float>(state.r15Anim.progress());
+			if (progress > 0.02f && progress < 0.98f) {
+				if (delta >= 1) {
+					++state.r15AnimFrames;
+				}
+				else {
+					++state.r15RebuildViolations;
+				}
+			}
+			if (state.phaseFrames % 20 == 0) {
+				Log("anim: r15 width frame={} prog={:.3f} finished={}\n", state.phaseFrames, progress,
+					static_cast<bool>(state.r15Anim.finished()) ? 1 : 0);
+			}
+			if (progress >= 0.45f && state.r15WidthInsideOk < 0) {
+				const D2D1_RECT_F bounds = boxPtr->Component()->Bounds();
+				const std::string boxId = boxPtr->Component()->DebugId();
+				const D2D1_POINT_2F inside{ bounds.right - 6.0f,
+					(bounds.top + bounds.bottom) * 0.5f };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15BoxClicks;
+				r15Click(inside);
+				state.r15WidthInsideOk = (idInside == boxId
+					&& state.r15BoxClicks == clicksBefore + 1) ? 1 : 0;
+				Log("anim: hit action=width-inside pt=({:.1f},{:.1f}) id={} expect=hit ok={} "
+					"rebuilds={} width={:.1f}\n", inside.x, inside.y, idInside,
+					state.r15WidthInsideOk, delta, bounds.right - bounds.left);
+				const D2D1_POINT_2F outside{ bounds.right + 24.0f,
+					(bounds.top + bounds.bottom) * 0.5f };
+				const std::string idOutside = r15Id(outside);
+				const int clicksBeforeOutside = state.r15BoxClicks;
+				r15Click(outside);
+				state.r15WidthOutsideOk = (idOutside != boxId
+					&& state.r15BoxClicks == clicksBeforeOutside) ? 1 : 0;
+				Log("anim: hit action=width-outside pt=({:.1f},{:.1f}) id={} expect=miss ok={} rebuilds={}\n",
+					outside.x, outside.y, idOutside, state.r15WidthOutsideOk, delta);
+			}
+			if (static_cast<bool>(state.r15Anim.finished())) {
+				Log("anim: r15 phase=width frames={} ok={},{}\n", state.phaseFrames,
+					state.r15WidthInsideOk, state.r15WidthOutsideOk);
+				state.phase = 23;
+				state.phaseFrames = 0;
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			break;
+		}
+		case 23: {
+			// 场景 C1：translateY 0→-40。点在"静态上沿之上、变换后上沿之内"必须命中，
+			// 再往上 20px（变换后上沿之外）必须不命中。
+			if (state.phaseFrames == 0) {
+				state.r15Anim = ui::animate(state.r15ProbeTranslateY,
+					{ { 0.0f, 0.0f }, { 1.0f, -40.0f } }, { .duration = 0.30 });
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			++state.phaseFrames;
+			const uint64_t delta = r15RebuildDelta(state);
+			const float progress = static_cast<float>(state.r15Anim.progress());
+			if (progress > 0.02f && progress < 0.98f) {
+				if (delta >= 1) {
+					++state.r15AnimFrames;
+				}
+				else {
+					++state.r15RebuildViolations;
+				}
+			}
+			if (progress >= 0.45f && state.r15TransInsideOk < 0) {
+				// 用探针（Floating lane、下方空白区）做变换命中：没有兄弟控件与平移后的区域重叠，
+				// 点在"静态上沿之上、变换后上沿之内"只能由逆变换命中。
+				const D2D1_RECT_F bounds = state.r15Probe->Bounds();
+				const float shift = state.r15Probe->Visual().translateY;
+				const D2D1_POINT_2F inside{ (bounds.left + bounds.right) * 0.5f,
+					bounds.top + shift + 6.0f };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(inside);
+				state.r15TransInsideOk = (idInside == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				Log("anim: hit action=translate-inside pt=({:.1f},{:.1f}) id={} expect=hit ok={} "
+					"rebuilds={} shift={:.1f}\n", inside.x, inside.y, idInside,
+					state.r15TransInsideOk, delta, shift);
+				const D2D1_POINT_2F outside{ (bounds.left + bounds.right) * 0.5f,
+					bounds.top + shift - 20.0f };
+				const std::string idOutside = r15Id(outside);
+				const int clicksBeforeOutside = state.r15ProbeClicks;
+				r15Click(outside);
+				state.r15TransOutsideOk = (idOutside != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeOutside) ? 1 : 0;
+				Log("anim: hit action=translate-outside pt=({:.1f},{:.1f}) id={} expect=miss ok={} rebuilds={}\n",
+					outside.x, outside.y, idOutside, state.r15TransOutsideOk, delta);
+			}
+			if (static_cast<bool>(state.r15Anim.finished())) {
+				Log("anim: r15 phase=translate frames={} ok={},{}\n", state.phaseFrames,
+					state.r15TransInsideOk, state.r15TransOutsideOk);
+				state.phase = 24;
+				state.phaseFrames = 0;
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			break;
+		}
+		case 24: {
+			// 场景 C2：scale 1→0.6。缩放后的可视区即命中区：缩后下沿之内命中，
+			// 静态下沿附近（缩后之外）不命中。
+			if (state.phaseFrames == 0) {
+				// 复位平移，避免把 C1 的位移带进缩放命题。
+				if (state.r15Probe != nullptr) {
+					state.r15Probe->SetVisualTranslate(0.0f, 0.0f);
+				}
+				state.r15Anim = ui::animate(state.r15ProbeScale,
+					{ { 0.0f, 1.0f }, { 1.0f, 0.6f } }, { .duration = 0.30 });
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			++state.phaseFrames;
+			const uint64_t delta = r15RebuildDelta(state);
+			const float progress = static_cast<float>(state.r15Anim.progress());
+			if (progress > 0.02f && progress < 0.98f) {
+				if (delta >= 1) {
+					++state.r15AnimFrames;
+				}
+				else {
+					++state.r15RebuildViolations;
+				}
+			}
+			if (progress >= 0.45f && state.r15ScaleInsideOk < 0) {
+				const D2D1_RECT_F bounds = state.r15Probe->Bounds();
+				const float centerX = (bounds.left + bounds.right) * 0.5f;
+				const float centerY = (bounds.top + bounds.bottom) * 0.5f;
+				const float halfHeight = (bounds.bottom - bounds.top) * 0.5f;
+				const float scale = state.r15Probe->Visual().scale;
+				const D2D1_POINT_2F inside{ centerX, centerY + halfHeight * scale * 0.6f };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(inside);
+				state.r15ScaleInsideOk = (idInside == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				Log("anim: hit action=scale-inside pt=({:.1f},{:.1f}) id={} expect=hit ok={} "
+					"rebuilds={} scale={:.3f}\n", inside.x, inside.y, idInside,
+					state.r15ScaleInsideOk, delta, scale);
+				const D2D1_POINT_2F outside{ centerX, centerY + halfHeight * 0.93f };
+				const std::string idOutside = r15Id(outside);
+				const int clicksBeforeOutside = state.r15ProbeClicks;
+				r15Click(outside);
+				state.r15ScaleOutsideOk = (idOutside != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeOutside) ? 1 : 0;
+				Log("anim: hit action=scale-outside pt=({:.1f},{:.1f}) id={} expect=miss ok={} rebuilds={}\n",
+					outside.x, outside.y, idOutside, state.r15ScaleOutsideOk, delta);
+			}
+			if (static_cast<bool>(state.r15Anim.finished())) {
+				Log("anim: r15 phase=scale frames={} ok={},{}\n", state.phaseFrames,
+					state.r15ScaleInsideOk, state.r15ScaleOutsideOk);
+				state.phase = 25;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 25: {
+			// 收尾：全部复位 → 静止 3 帧 → 同一坐标与动画前同一 id；静止帧 rebuild 必须为 0。
+			if (state.phaseFrames == 0) {
+				boxPtr->stretch = 1.0f;
+				boxPtr->preferredWidth = 0.0f;
+				boxPtr->preferredHeight = 56.0f;
+				boxPtr->translateX = 0.0f;
+				boxPtr->translateY = 0.0f;
+				boxPtr->scale = 1.0f;
+				if (state.r15Probe != nullptr) {
+					state.r15Probe->x = state.r15ProbeStartX;
+					state.r15Probe->SetVisualTranslate(0.0f, 0.0f);
+					state.r15Probe->SetVisualScale(1.0f);
+				}
+				state.r15LastRebuilds = host.HitIndexRebuilds();
+			}
+			++state.phaseFrames;
+			const uint64_t delta = r15RebuildDelta(state);
+			if (state.phaseFrames >= 3) {
+				if (delta == 0) {
+					++state.r15StaticFrames;
+				}
+				else {
+					++state.r15RebuildViolations;
+				}
+			}
+			if (state.phaseFrames >= 4) {
+				const D2D1_POINT_2F probePoint{ state.r15ProbeStartCenterX, state.r15ProbeStartCenterY };
+				const std::string idProbe = r15Id(probePoint);
+				const D2D1_POINT_2F boxPoint{ state.r15BoxCenterX, state.r15BoxCenterY };
+				const std::string idBox = r15Id(boxPoint);
+				state.r15StaticAfterOk = (idProbe == state.r15IdBeforeProbe
+					&& idBox == state.r15IdBeforeBox) ? 1 : 0;
+				Log("anim: hit action=static-after probe pt=({:.1f},{:.1f}) id={} before={} "
+					"box pt=({:.1f},{:.1f}) id={} before={} ok={} static_frames={} violations={}\n",
+					probePoint.x, probePoint.y, idProbe, state.r15IdBeforeProbe,
+					boxPoint.x, boxPoint.y, idBox, state.r15IdBeforeBox, state.r15StaticAfterOk,
+					state.r15StaticFrames, state.r15RebuildViolations);
+				Log("anim: r15 summary anim_frames={} static_frames={} violations={} rebuilds_total={}\n",
+					state.r15AnimFrames, state.r15StaticFrames, state.r15RebuildViolations,
+					host.HitIndexRebuilds());
+				state.phase = 10;
 				state.phaseFrames = 0;
 			}
 			break;
@@ -606,6 +1054,12 @@ int main() {
 			const bool reverseOk = state.decreasing >= 2 && state.valueAtReverse > 0.1f;
 			const bool keyframeOk = state.valueAtQuarter >= 0.60f;
 			const bool visualTraceOk = state.opacityIntermediate >= 1;
+			const bool r15Pass = state.r15XCurrentOk == 1 && state.r15XStartOk == 1
+				&& state.r15WidthInsideOk == 1 && state.r15WidthOutsideOk == 1
+				&& state.r15TransInsideOk == 1 && state.r15TransOutsideOk == 1
+				&& state.r15ScaleInsideOk == 1 && state.r15ScaleOutsideOk == 1
+				&& state.r15StaticAfterOk == 1 && state.r15AnimFrames >= 3
+				&& state.r15StaticFrames >= 2 && state.r15RebuildViolations == 0;
 			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
 				&& state.finishCountCancelled == 1 && visualTraceOk
@@ -613,7 +1067,7 @@ int main() {
 				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1
 				&& state.detachFrames >= 3 && state.detachCallbackMax == 0 && state.detachResidualMax == 0
 				&& state.detachFinished == 1 && state.detachQueuedDropped == 0
-				&& state.concurrentOk == 1;
+				&& state.concurrentOk == 1 && r15Pass;
 			// 预算判据不放在这一行：R1 的权威数字是 perf.log 里"纯动画段"的
 			// peakMs/over（本测试含压测注入与 PrintWindow 取证帧，属测试装置）。
 #if defined(_DEBUG)
@@ -635,6 +1089,8 @@ int main() {
 				"finishForward={} finishCancelled={} opacityIntermediate={} lowV={:.3f} fullV={:.3f} "
 				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} ownerDetach={} "
 				"detachFrames={} detachCallbacks={} detachResidual={} detachState={} detachQueued={} concurrentHits={} "
+				"r15Pass={} r15AnimFrames={} r15StaticFrames={} r15Violations={} "
+				"r15={},{},{},{},{},{},{},{},{} "
 				"peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
@@ -645,6 +1101,10 @@ int main() {
 				state.stressActiveResidual, state.ownerDetachOk,
 				state.detachFrames, state.detachCallbackMax, state.detachResidualMax,
 				state.detachFinished, state.detachQueuedDropped, state.concurrentHits,
+				r15Pass ? 1 : 0, state.r15AnimFrames, state.r15StaticFrames, state.r15RebuildViolations,
+				state.r15XCurrentOk, state.r15XStartOk, state.r15WidthInsideOk, state.r15WidthOutsideOk,
+				state.r15TransInsideOk, state.r15TransOutsideOk, state.r15ScaleInsideOk,
+				state.r15ScaleOutsideOk, state.r15StaticAfterOk,
 				state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
@@ -676,6 +1136,8 @@ int main() {
 	ui::Button& box = form.Add<ui::Button>({ .text = L"opacity 0→1", .primary = true });
 	box.preferredHeight = 56.0f;
 	boxPtr = &box;
+	// R15：真实 Button 的 OnClick 计数（命中探针用它证明"命中并触发了回调"）。
+	box.OnClick([&state] { ++state.r15BoxClicks; });
 	form.Add<ui::TextBlock>({ .text = L"trace: anim_trace.txt", .fontSize = 12 });
 
 	app.Run();

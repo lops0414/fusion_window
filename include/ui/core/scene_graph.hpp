@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 场景图层：四叉树命中索引 + 三条 lane（左卡片 / 右卡片 / 浮动）的组件图。
 
@@ -223,7 +223,8 @@ namespace fusion::ui {
 
 			static Entry MakeEntry(const UIComponent* component) {
 				Entry entry;
-				entry.bounds = component->Bounds();
+				// R15：用视觉变换后的 AABB 入索引（HitTest 再做精确逆变换判定）。
+				entry.bounds = component->VisualBounds();
 				entry.zIndex = component->ZIndex();
 				entry.active = IsHittable(component);
 				return entry;

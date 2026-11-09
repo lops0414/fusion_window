@@ -10,6 +10,7 @@
 // 复制一份就必然分叉——demo 与画廊的线程模型对不上，读数也就不可比。
 
 #include <windows.h>
+#include <timeapi.h>
 
 #include <atomic>
 #include <chrono>
@@ -21,8 +22,42 @@
 
 // WaitOnAddress / WakeByAddressSingle 在 Synchronization.lib（Win8+）。
 #pragma comment(lib, "synchronization.lib")
+// timeBeginPeriod/timeEndPeriod 在 winmm.lib（渲染线程帧节拍需要 1ms 定时器分辨率）。
+#pragma comment(lib, "winmm.lib")
 
 namespace fusion::core {
+
+	// =========================================================
+	// 帧节拍用的高分辨率定时器作用域
+	// =========================================================
+	//
+	// 渲染线程用 `HybridWait(..., 16ms)` 控制动画节拍。Windows 默认的等待超时按系统
+	// tick（15.625ms）**上取整**：16ms 会被凑成 31.25ms → 动画只有 ~32fps（实测
+	// frame interval 30–32ms，loop 只占 0.6ms，其余全睡在 WaitOnAddress 里）。
+	// timeBeginPeriod(1) 把超时精度降到 1ms 后，(16ms) ≈ 16.8ms → ~60fps。
+	// 作用域覆盖渲染线程生命周期，析构时成对 timeEndPeriod。
+	class ScopedTimerResolution {
+	public:
+		ScopedTimerResolution() {
+			active_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+		}
+
+		~ScopedTimerResolution() {
+			if (active_) {
+				timeEndPeriod(1);
+			}
+		}
+
+		ScopedTimerResolution(const ScopedTimerResolution&) = delete;
+		ScopedTimerResolution& operator=(const ScopedTimerResolution&) = delete;
+
+		[[nodiscard]] bool Active() const {
+			return active_;
+		}
+
+	private:
+		bool active_ = false;
+	};
 
 	// =========================================================
 	// PMR 双向回收无锁队列（单生产者 / 单消费者）

@@ -1054,6 +1054,47 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return D2D1::Point2F(centerX + (x - centerX) * inverseScale, centerY + (y - centerY) * inverseScale);
 		}
 
+		// R15：把客户端坐标映射回本控件未变换的本地坐标。pressed/click 这类"在控件内部
+// 再判一次 bounds"的逻辑必须走它，否则命中用变换后几何、触发却用静态 bounds（看着能点、点了没反应）。
+		[[nodiscard]] D2D1_POINT_2F LocalPoint(D2D1_POINT_2F point) const {
+			return HasVisualOverride() ? InverseVisualPoint(point) : point;
+		}
+
+		// R15：视觉变换后的轴对齐包围盒。命中索引用它做空间索引/粗筛（精确判定仍走
+		// HitTest 的逆变换 + 几何），否则 translate/scale 把可视图元移出静态 bounds 后，
+		// 点落进"变换后可见、原 bounds 之外"的区域会被四叉树直接漏掉。
+		[[nodiscard]] D2D1_RECT_F VisualBounds() const {
+			if (visual_.translateX == 0.0f && visual_.translateY == 0.0f
+				&& visual_.scale == 1.0f && visual_.rotate == 0.0f) {
+				return bounds_;
+			}
+			const float centerX = (bounds_.left + bounds_.right) * 0.5f;
+			const float centerY = (bounds_.top + bounds_.bottom) * 0.5f;
+			const D2D1_MATRIX_3X2_F visual =
+				D2D1::Matrix3x2F::Scale(visual_.scale, visual_.scale, D2D1::Point2F(centerX, centerY))
+				* D2D1::Matrix3x2F::Rotation(visual_.rotate, D2D1::Point2F(centerX, centerY))
+				* D2D1::Matrix3x2F::Translation(visual_.translateX, visual_.translateY);
+			auto transform = [&visual](D2D1_POINT_2F point) {
+				return D2D1::Point2F(
+					point.x * visual._11 + point.y * visual._21 + visual._31,
+					point.x * visual._12 + point.y * visual._22 + visual._32);
+			};
+			const D2D1_POINT_2F corners[4] = {
+				transform(D2D1::Point2F(bounds_.left, bounds_.top)),
+				transform(D2D1::Point2F(bounds_.right, bounds_.top)),
+				transform(D2D1::Point2F(bounds_.right, bounds_.bottom)),
+				transform(D2D1::Point2F(bounds_.left, bounds_.bottom)),
+			};
+			D2D1_RECT_F result = D2D1::RectF(corners[0].x, corners[0].y, corners[0].x, corners[0].y);
+			for (const auto& corner : corners) {
+				result.left = (std::min)(result.left, corner.x);
+				result.top = (std::min)(result.top, corner.y);
+				result.right = (std::max)(result.right, corner.x);
+				result.bottom = (std::max)(result.bottom, corner.y);
+			}
+			return result;
+		}
+
 		// 施加视觉通道后直接画（不走缓存/静态段）：PushLayer/PopLayer 严格成对，
 		// 不碰调用方已推入的裁剪层（卡片 AxisAlignedClip 与弹层层数保持平衡）。
 		void RenderWithVisual(ID2D1DeviceContext* context) {

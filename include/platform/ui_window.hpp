@@ -981,6 +981,9 @@ namespace fusion::platform {
 		}
 
 		inline void RenderThreadMain() {
+			// 1ms timer resolution: WaitOnAddress(16ms) rounds up to ~31ms with the default 15.625ms
+			// tick, capping animation at ~32fps. Scoped to the render thread (product scheduling fix).
+			fusion::core::ScopedTimerResolution timerResolution;
 			WindowState& state = State();
 			state.running.store(true, std::memory_order_release);
 
@@ -1148,7 +1151,12 @@ namespace fusion::platform {
 						waitTimeoutMs = static_cast<DWORD>((std::clamp)(deltaUs / 1000, 1LL, 1000LL));
 					}
 				}
-				state.wake.HybridWait(signal, waitSpinUs, waitTimeoutMs);
+				// Animating frames: Notify() from this frame's own property setters is already reflected in
+				// the captured signal. Waiting on the top-of-loop signal would swallow the wait every frame and
+				// spin a layout animation at ~1000fps; use the signal captured at wait time instead. Idle frames
+				// keep the top-of-loop signal so external notifications during work are not lost.
+				const LONG waitSignal = needsFrames ? state.wake.Capture() : signal;
+				state.wake.HybridWait(waitSignal, waitSpinUs, waitTimeoutMs);
 			}
 
 			if (std::ostream* stream = LifecycleProbeStream()) {

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Button：primary/secondary 两种视觉。
 
@@ -88,7 +88,8 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				bool shouldFire = pressed_ && PointInRect(bounds_, point);
+				// R15：用未变换的本地坐标判 pressed/click，与 HitTest 的逆变换同步。
+				bool shouldFire = pressed_ && PointInRect(bounds_, LocalPoint(point));
 				UIComponent::OnPointerUp(point);
 				if (shouldFire && onClick_) {
 					onClick_();

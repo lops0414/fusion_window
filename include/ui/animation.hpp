@@ -36,10 +36,10 @@ namespace ui {
 
 	namespace detail {
 
-		// 归一化 + 补齐端点 + 展开 direction（M1 只对单段有意义）。
+		// 归一化 + 补齐端点 + 按轮次展开 iterations/direction（M2：有限轮次在构建期展开）。
 		inline std::vector<std::pair<double, double>> ExpandKeyframes(
 			std::vector<std::pair<float, double>> keys,
-			double current, Direction direction, double duration) {
+			double current, Direction direction, double duration, double iterations) {
 			if (keys.empty()) {
 				return {};
 			}
@@ -60,19 +60,40 @@ namespace ui {
 			if (keys.back().first < 1.0f) {
 				keys.push_back({ 1.0f, keys.back().second });
 			}
-			if (direction == Direction::Reverse || direction == Direction::AlternateReverse) {
-				// 反向起播：值序列反转（时间轴仍是正向，M1 语义）
-				for (auto& key : keys) {
-					key.first = 1.0f - key.first;
-				}
-				std::reverse(keys.begin(), keys.end());
-			}
+
+			const bool forever = iterations < 0.0;
+			int rounds = forever ? 4 : static_cast<int>(std::ceil(iterations));
+			rounds = (std::clamp)(rounds, 1, 8);   // 展开上限；kForever 的近似，原生 repeat 在 M3
+
 			std::vector<std::pair<double, double>> expanded;
-			expanded.reserve(keys.size());
-			for (const auto& key : keys) {
-				expanded.emplace_back(key.first * duration, key.second);
+			expanded.reserve(keys.size() * static_cast<size_t>(rounds) + 2);
+			for (int round = 0; round < rounds; ++round) {
+				const bool reverseRound = (direction == Direction::Reverse)
+					|| (direction == Direction::Alternate && (round % 2) == 1)
+					|| (direction == Direction::AlternateReverse && (round % 2) == 0);
+				const double roundStart = round * duration;
+				if (!reverseRound) {
+					for (const auto& key : keys) {
+						expanded.emplace_back(roundStart + key.first * duration, key.second);
+					}
+				}
+				else {
+					for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+						expanded.emplace_back(roundStart + (1.0 - it->first) * duration, it->second);
+					}
+				}
 			}
-			return expanded;
+			// 轮次接缝会产生同刻重复：后者胜（保证 Alternate 在边界值一致）。
+			std::vector<std::pair<double, double>> deduped;
+			deduped.reserve(expanded.size());
+			for (const auto& key : expanded) {
+				if (!deduped.empty() && key.first - deduped.back().first <= 1e-9) {
+					deduped.back().second = key.second;
+					continue;
+				}
+				deduped.push_back(key);
+			}
+			return deduped;
 		}
 
 		template <typename T>
@@ -198,7 +219,7 @@ namespace ui {
 		request.generation = generation;
 		request.propertyId = &target;
 		request.kind = detail::AnimationKindOf<T>();
-		request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration);
+		request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
 		request.duration = timing.duration;
 		request.delay = timing.delay;
 		request.easing = timing.easing;

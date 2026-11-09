@@ -64,6 +64,7 @@ namespace {
 		float valueAtReverse = 0.0f;
 		float lastReverseValue = 1.0f;
 		float frozenValue = 0.0f;
+		float valueAtQuarter = -1.0f;   // 多关键帧串行判据：25% 处应显著高于线性 0→1
 
 		int intermediate = 0;
 		int increasing = 0;
@@ -126,7 +127,7 @@ int main() {
 		case 0: {
 			if (state.frame >= 4) {
 				state.forward = ui::animate(animated,
-					{ { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ { 0.0f, 0.0f }, { 0.5f, 0.9f }, { 1.0f, 1.0f } },
 					{ .duration = 0.30, .easing = ui::Easing::EaseInOut });
 				state.forward.OnFinish([&state](const ui::AnimationFinish& finish) {
 					if (finish.reason == ui::FinishReason::Completed) {
@@ -151,7 +152,13 @@ int main() {
 				++state.increasing;
 			}
 			state.lastValue = value;
-			if (state.valueAtReverse == 0.0f && value >= 0.45f) {
+			// 多关键帧串行判据：关键帧 {0,0}{0.5,0.9}{1,1}，进度 35%~50% 处第一段已接近走完，
+			// 值应 ≥0.6；若 AddTransition 不串行（后段立刻覆盖前段），这里只有 ≈0.35。
+			const float progress = static_cast<float>(state.forward.progress());
+			if (state.valueAtQuarter < 0.0f && progress >= 0.35f) {
+				state.valueAtQuarter = value;
+			}
+			if (state.valueAtReverse == 0.0f && progress >= 0.45f) {
 				state.valueAtReverse = value;
 				state.lastReverseValue = value;
 				state.forward.reverse();
@@ -234,14 +241,16 @@ int main() {
 				break;
 			}
 			const bool reverseOk = state.decreasing >= 2 && state.valueAtReverse > 0.1f;
-			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk
+			const bool keyframeOk = state.valueAtQuarter >= 0.60f;   // 串行成立才可能到这
+			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
 				&& state.finishCountCancelled == 1 && state.over == 0;
 			Log("anim-test: intermediate={} increasing={} reverseIntermediate={} decreasing={} "
-				"valueAtReverse={:.4f} frozen={:.4f} freezeFrames={} finishForward={} finishCancelled={} "
-				"peakMs={:.3f} over={} pass={}\n",
+				"valueAtReverse={:.4f} valueAtQuarter={:.4f} keyframeSerial={} frozen={:.4f} freezeFrames={} "
+				"finishForward={} finishCancelled={} peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
-				state.valueAtReverse, state.frozenValue, state.freezeFrames,
+				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
+				state.frozenValue, state.freezeFrames,
 				state.finishCountForward, state.finishCountCancelled, state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 8;

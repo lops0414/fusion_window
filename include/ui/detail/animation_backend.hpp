@@ -448,12 +448,38 @@ namespace ui {
 		if (FAILED(system_->Manager()->CreateStoryboard(&storyboard)) || !storyboard) {
 			return false;
 		}
-		Microsoft::WRL::ComPtr<IUIAnimationTransition> transition;
-		if (!CreateTransition(track.easing, track.duration, track.finalValue, transition)) {
-			return false;
+		// 多关键帧：对同一 variable 依次 AddTransition（经典 storyboard 语义 = 前一段结束后
+		// 才启动下一段）。若串行不成立，后面的段会立刻覆盖前一段，trace 上表现为
+		// 中间关键帧值被跳过；M2 的 ui_animation_test 用 {0,0}{0.5,0.9}{1,1} 判定这一点。
+		bool chained = true;
+		for (size_t index = 0; chained && index + 1 < track.keys.size(); ++index) {
+			const double segmentDuration = track.keys[index + 1].first - track.keys[index].first;
+			if (segmentDuration <= 1e-9) {
+				continue;
+			}
+			Microsoft::WRL::ComPtr<IUIAnimationTransition> segmentTransition;
+			if (!CreateTransition(track.easing, segmentDuration, track.keys[index + 1].second, segmentTransition)) {
+				chained = false;
+				break;
+			}
+			if (FAILED(storyboard->AddTransition(variable.Get(), segmentTransition.Get()))) {
+				chained = false;
+				break;
+			}
 		}
-		if (FAILED(storyboard->AddTransition(variable.Get(), transition.Get()))) {
-			return false;
+		if (!chained) {
+			// 串行不可用：退回"单段线性到终值"（动画仍成立，中间关键帧丢失，trace 记 fallback）。
+			storyboard.Reset();
+			if (FAILED(system_->Manager()->CreateStoryboard(&storyboard)) || !storyboard) {
+				return false;
+			}
+			Microsoft::WRL::ComPtr<IUIAnimationTransition> transition;
+			if (!CreateTransition(Easing::Linear, track.duration, track.finalValue, transition)) {
+				return false;
+			}
+			if (FAILED(storyboard->AddTransition(variable.Get(), transition.Get()))) {
+				return false;
+			}
 		}
 		// 单一绝对时间基准：Schedule(now + delay)，与 manager_->Update(now) 同源。
 		const UI_ANIMATION_SECONDS scheduleAt = now + track.delay;
@@ -520,11 +546,7 @@ namespace ui {
 		track.startValue = track.keys.empty() ? 0.0 : track.keys.front().second;
 		track.finalValue = track.keys.empty() ? track.startValue : track.keys.back().second;
 
-		// M1：只支持单段（≤2 关键帧）。多关键帧需要 Storyboard2 的 keyframe 串接（M2）。
-		if (track.keys.size() > 2) {
-			FinishTrack(track, FinishReason::Rejected, false);
-			return;
-		}
+		// M2：多关键帧串行 + 有限轮次展开（kForever 仍按 4 轮近似，原生 repeat 在 M3）。
 		if (track.keys.size() < 2 || track.duration <= 0.0) {
 			// 瞬时：本帧直接落终值，帧尾派一次 Completed。
 			WriteValue(track, track.finalValue);

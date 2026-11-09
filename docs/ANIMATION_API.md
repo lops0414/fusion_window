@@ -1,4 +1,9 @@
-# 动画 API（v1 草案）
+# 动画 API（**唯一规范 · v1 终稿**）
+
+> 本文件是唯一权威 API 规范；评审与反方意见存档在
+> `docs/reviews/ANIMATION_API_REVIEW.md`（非规范，冲突时以本文件为准）。
+> 定稿依据：两轮双 agent 对撞 + 用户裁决（任意 `Property` 可动画 / 写 Property、否决 overlay / cancel 冻结）。
+
 
 > 前提：**没有可动画白名单——凡是 `Property<T>` 都能动画/过渡**，可插值性由 `lerp` 概念决定；
 > 布局几何（`bounds/x/y/preferred*/stretch/min-max`）同样可动画。

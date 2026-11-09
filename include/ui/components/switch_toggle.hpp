@@ -73,7 +73,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && PointInRect(bounds_, point)) {
+				if (pressed_ && ContainsPoint(point)) {
 					checked_ = !checked_;
 					Animate(thumbAnimation_, checked_ ? 1.0f : 0.0f, 0.16);
 					if (onChanged_) {

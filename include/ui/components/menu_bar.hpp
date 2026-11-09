@@ -193,7 +193,7 @@ namespace fusion::ui {
 				}
 				// 鏁存潯鑿滃崟甯﹂兘鍙懡涓細闈欐鏃舵爣绛句笉鍙锛屼絾榧犳爣杩涘叆浠绘剰浣嶇疆閮芥縺娲昏彍鍗?
 				//锛坴1 鐨勮涓猴級锛涘叿浣撶偣鍑讳粛鐢?TopItemIndexAt/RowIndexAt 鍐冲畾銆?
-				return PointInRect(bounds_, point) || RowIndexAt(point) >= 0
+				return ContainsPoint(point) || RowIndexAt(point) >= 0
 					|| PointInRect(FlyoutRect(), point);
 			}
 
@@ -258,7 +258,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerHover(D2D1_POINT_2F point) override {
-				if (!PointInRect(bounds_, point) && RowIndexAt(point) < 0 && FlyoutIndexAt(point) < 0) {
+				if (!ContainsPoint(point) && RowIndexAt(point) < 0 && FlyoutIndexAt(point) < 0) {
 					// R42⑤：指针在“父行 ∪ flyout”之外 → 120ms 后依次收起。
 					if (open_ >= 0) {
 						flyoutCloseAtMs_.store(GetTickCount64() + 120, std::memory_order_relaxed);
@@ -378,7 +378,7 @@ namespace fusion::ui {
 				if (scale <= 0.0f) {
 					return false;
 				}
-				return PointInRect(bounds_, D2D1::Point2F(cursor.x / scale, cursor.y / scale));
+				return ContainsPoint(D2D1::Point2F(cursor.x / scale, cursor.y / scale));
 			}
 
 			bool HandleMenuKey(WPARAM key, const KeyModifiers& modifiers) override {
@@ -535,7 +535,7 @@ namespace fusion::ui {
 						ScreenToClient(foreground, &cursor);
 						const float scale = GetDpiForWindow(foreground) / 96.0f;
 						const D2D1_POINT_2F point{ static_cast<float>(cursor.x) / scale, static_cast<float>(cursor.y) / scale };
-						const bool inside = PointInRect(bounds_, point) || RowIndexAt(point) >= 0
+						const bool inside = ContainsPoint(point) || RowIndexAt(point) >= 0
 							|| PointInRect(FlyoutRect(), point);
 						const int64_t now = GetTickCount64();
 						if (inside) {

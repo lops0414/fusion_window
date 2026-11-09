@@ -89,7 +89,7 @@ namespace fusion::ui {
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
 				// R15：用未变换的本地坐标判 pressed/click，与 HitTest 的逆变换同步。
-				bool shouldFire = pressed_ && PointInRect(bounds_, LocalPoint(point));
+				bool shouldFire = pressed_ && ContainsPoint(point);
 				UIComponent::OnPointerUp(point);
 				if (shouldFire && onClick_) {
 					onClick_();

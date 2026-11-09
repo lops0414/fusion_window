@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Table：只读表格，列头 + 行，交替底色（Radix Table 的视觉）。
 
@@ -124,10 +124,14 @@ namespace fusion::ui {
 			// 指针落在哪一行；表头、表格外、以及被底部裁掉的行都返回 -1。
 			// 裁剪条件必须和 Render 的循环一致，否则会画不到却能点到。
 			int RowAt(D2D1_POINT_2F point) const {
-				if (!PointInRect(bounds_, point) || point.y < bounds_.top + kRowHeight) {
+				if (!ContainsPoint(point)) {
 					return -1;
 				}
-				const int row = static_cast<int>((point.y - bounds_.top - kRowHeight) / kRowHeight);
+				const D2D1_POINT_2F local = LocalPoint(point);
+				if (local.y < bounds_.top + kRowHeight) {
+					return -1;
+				}
+				const int row = static_cast<int>((local.y - bounds_.top - kRowHeight) / kRowHeight);
 				if (row < 0 || static_cast<size_t>(row) >= rows_.size()) {
 					return -1;
 				}

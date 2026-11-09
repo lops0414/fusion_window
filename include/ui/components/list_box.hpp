@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ListBox：单选高亮 + 滚动。
 
@@ -187,7 +187,7 @@ namespace fusion::ui {
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
-				if (!PointInRect(bounds_, point) || !NeedsScrollBar()) {
+				if (!ContainsPoint(point) || !NeedsScrollBar()) {
 					return false;
 				}
 				const size_t previous = topIndex_;
@@ -284,10 +284,11 @@ namespace fusion::ui {
 			}
 
 			std::optional<size_t> RowFromPoint(D2D1_POINT_2F point) const {
-				if (!PointInRect(bounds_, point)) {
+				if (!ContainsPoint(point)) {
 					return std::nullopt;
 				}
-				const float relativeY = point.y - bounds_.top - 10.0f;
+				const D2D1_POINT_2F local = LocalPoint(point);
+				const float relativeY = local.y - bounds_.top - 10.0f;
 				if (relativeY < 0.0f) {
 					return std::nullopt;
 				}

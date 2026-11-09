@@ -196,6 +196,13 @@ namespace {
 		ui::Property<float> r15ProbeX;   // ui::Property 桥：驱动探针组件的 cell-backed x（R15 场景 A）
 		ui::Property<float> r15ProbeTranslateY;   // 桥：探针视觉平移（场景 C1）
 		ui::Property<float> r15ProbeScale;        // 桥：探针视觉缩放（场景 C2）
+		ui::Property<float> r15ProbeRotate;       // 桥：探针视觉旋转（场景 D）
+		int r15RotateStaticInsideOk = -1;
+		int r15RotateStaticOutsideOk = -1;
+		int r15ScaleStaticInsideOk = -1;
+		int r15ScaleStaticOutsideOk = -1;
+		int r15RotateAnimInsideOk = -1;
+		int r15RotateAnimOutsideOk = -1;
 		ui::Animation r15Anim;
 		int r15ProbeClicks = 0;
 		int r15BoxClicks = 0;
@@ -806,6 +813,9 @@ int main() {
 			state.r15ProbeScale = ui::Property<float>(
 				[rawProbe] { return rawProbe->Visual().scale; },
 				[rawProbe](const float& value) { rawProbe->SetVisualScale(value); });
+			state.r15ProbeRotate = ui::Property<float>(
+				[rawProbe] { return rawProbe->Visual().rotate; },
+				[rawProbe](const float& value) { rawProbe->SetVisualRotate(value); });
 			state.r15Anim = ui::animate(state.r15ProbeX,
 				{ { 0.0f, state.r15ProbeStartX }, { 1.0f, state.r15ProbeStartX + 200.0f } },
 				{ .duration = 0.30, .easing = ui::Easing::Linear });
@@ -1076,6 +1086,109 @@ int main() {
 				Log("anim: r15 summary anim_frames={} static_frames={} violations={} rebuilds_total={}\n",
 					state.r15AnimFrames, state.r15StaticFrames, state.r15RebuildViolations,
 					host.HitIndexRebuilds());
+				state.phase = 26;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 26: {
+			// R15-1：静态 rotate=45° 与静态 scale=0.5 的内外两点（真实窗口 + 真实点击）。
+			++state.phaseFrames;
+			const D2D1_RECT_F bounds = state.r15Probe->Bounds();
+			const float centerX = (bounds.left + bounds.right) * 0.5f;
+			const float centerY = (bounds.top + bounds.bottom) * 0.5f;
+			if (state.phaseFrames == 1) {
+				state.r15Probe->SetVisualRotate(45.0f);
+				state.r15Probe->SetVisualScale(1.0f);
+				break;   // 等本帧 Render 重建索引
+			}
+			if (state.phaseFrames == 3 && state.r15RotateStaticInsideOk < 0) {
+				// 45° 旋转后：本地 (60,30) 是旋转矩形内、静态 bounds 外（|y|=30>24）。
+				const D2D1_POINT_2F inside{ centerX + 60.0f, centerY + 30.0f };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(inside);
+				state.r15RotateStaticInsideOk = (idInside == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				const D2D1_POINT_2F outside{ centerX, centerY + 60.0f };
+				const std::string idOutside = r15Id(outside);
+				const int clicksBeforeOutside = state.r15ProbeClicks;
+				r15Click(outside);
+				state.r15RotateStaticOutsideOk = (idOutside != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeOutside) ? 1 : 0;
+				Log("anim: hit action=rotate45-inside pt=({:.1f},{:.1f}) id={} expect=hit ok={}\n",
+					inside.x, inside.y, idInside, state.r15RotateStaticInsideOk);
+				Log("anim: hit action=rotate45-outside pt=({:.1f},{:.1f}) id={} expect=miss ok={}\n",
+					outside.x, outside.y, idOutside, state.r15RotateStaticOutsideOk);
+				state.r15Probe->SetVisualRotate(0.0f);
+				state.r15Probe->SetVisualScale(0.5f);
+			}
+			if (state.phaseFrames == 6 && state.r15ScaleStaticInsideOk < 0) {
+				// scale=0.5：可视半宽 40、半高 12。内点 (30,8)；外点 (60,0) 在静态 bounds 内但缩放后之外。
+				const D2D1_POINT_2F inside{ centerX + 30.0f, centerY + 8.0f };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(inside);
+				state.r15ScaleStaticInsideOk = (idInside == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				const D2D1_POINT_2F outside{ centerX + 60.0f, centerY };
+				const std::string idOutside = r15Id(outside);
+				const int clicksBeforeOutside = state.r15ProbeClicks;
+				r15Click(outside);
+				state.r15ScaleStaticOutsideOk = (idOutside != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeOutside) ? 1 : 0;
+				Log("anim: hit action=scale50-inside pt=({:.1f},{:.1f}) id={} expect=hit ok={}\n",
+					inside.x, inside.y, idInside, state.r15ScaleStaticInsideOk);
+				Log("anim: hit action=scale50-outside pt=({:.1f},{:.1f}) id={} expect=miss ok={}\n",
+					outside.x, outside.y, idOutside, state.r15ScaleStaticOutsideOk);
+				state.r15Probe->SetVisualScale(1.0f);
+				state.phase = 27;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 27: {
+			// R15-1：rotate 0→45° 动画中——点"当前旋转视口内"命中，点"未旋转位置"不中。
+			if (state.phaseFrames == 0) {
+				state.r15Anim = ui::animate(state.r15ProbeRotate,
+					{ { 0.0f, 0.0f }, { 1.0f, 45.0f } }, { .duration = 0.30 });
+			}
+			++state.phaseFrames;
+			const float progress = static_cast<float>(state.r15Anim.progress());
+			if (progress >= 0.45f && state.r15RotateAnimInsideOk < 0) {
+				const D2D1_RECT_F bounds = state.r15Probe->Bounds();
+				const float centerX = (bounds.left + bounds.right) * 0.5f;
+				const float centerY = (bounds.top + bounds.bottom) * 0.5f;
+				const float radians = state.r15Probe->Visual().rotate * 3.14159265358979f / 180.0f;
+				const float cosValue = std::cos(radians);
+				const float sinValue = std::sin(radians);
+				// 本地 (60,20) 跟随当前旋转角映射到视口：旋转矩形内、静态 bounds 外。
+				const float offsetX = 60.0f * cosValue - 20.0f * sinValue;
+				const float offsetY = 60.0f * sinValue + 20.0f * cosValue;
+				const D2D1_POINT_2F inside{ centerX + offsetX, centerY + offsetY };
+				const std::string idInside = r15Id(inside);
+				const int clicksBefore = state.r15ProbeClicks;
+				r15Click(inside);
+				state.r15RotateAnimInsideOk = (idInside == "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBefore + 1) ? 1 : 0;
+				// "未旋转位置"：静态 bounds 内（x+75）、旋转后被转到可视区外（|y'|>24）。
+				const D2D1_POINT_2F unrotated{ centerX + 75.0f, centerY };
+				const std::string idUnrotated = r15Id(unrotated);
+				const int clicksBeforeUnrotated = state.r15ProbeClicks;
+				r15Click(unrotated);
+				state.r15RotateAnimOutsideOk = (idUnrotated != "r15.hitprobe"
+					&& state.r15ProbeClicks == clicksBeforeUnrotated) ? 1 : 0;
+				Log("anim: hit action=rotate-anim-current pt=({:.1f},{:.1f}) id={} angle={:.1f} "
+					"expect=hit ok={}\n", inside.x, inside.y, idInside,
+					state.r15Probe->Visual().rotate, state.r15RotateAnimInsideOk);
+				Log("anim: hit action=rotate-anim-unrotated pt=({:.1f},{:.1f}) id={} expect=miss ok={}\n",
+					unrotated.x, unrotated.y, idUnrotated, state.r15RotateAnimOutsideOk);
+			}
+			if (static_cast<bool>(state.r15Anim.finished())) {
+				Log("anim: r15-1 rotate/scale ok={},{},{},{},{},{}\n",
+					state.r15RotateStaticInsideOk, state.r15RotateStaticOutsideOk,
+					state.r15ScaleStaticInsideOk, state.r15ScaleStaticOutsideOk,
+					state.r15RotateAnimInsideOk, state.r15RotateAnimOutsideOk);
 				state.phase = 10;
 				state.phaseFrames = 0;
 			}
@@ -1089,6 +1202,9 @@ int main() {
 				&& state.r15WidthInsideOk == 1 && state.r15WidthOutsideOk == 1
 				&& state.r15TransInsideOk == 1 && state.r15TransOutsideOk == 1
 				&& state.r15ScaleInsideOk == 1 && state.r15ScaleOutsideOk == 1
+				&& state.r15RotateStaticInsideOk == 1 && state.r15RotateStaticOutsideOk == 1
+				&& state.r15ScaleStaticInsideOk == 1 && state.r15ScaleStaticOutsideOk == 1
+				&& state.r15RotateAnimInsideOk == 1 && state.r15RotateAnimOutsideOk == 1
 				&& state.r15StaticAfterOk == 1 && state.r15AnimFrames >= 3
 				&& state.r15StaticFrames >= 2 && state.r15RebuildViolations == 0;
 			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk

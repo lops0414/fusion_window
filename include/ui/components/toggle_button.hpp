@@ -75,7 +75,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && PointInRect(bounds_, point)) {
+				if (pressed_ && ContainsPoint(point)) {
 					pressedValue_ = !pressedValue_;
 					Animate(pressAnimation_, pressedValue_.Get() ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
 					if (onChanged_) {

@@ -77,7 +77,7 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && PointInRect(bounds_, point)) {
+				if (pressed_ && ContainsPoint(point)) {
 					ActivateSelection();
 				}
 				UIComponent::OnPointerUp(point);

@@ -257,7 +257,7 @@ namespace fusion::ui::detail {
 		}
 
 		void OnPointerUp(D2D1_POINT_2F point) override {
-			const bool fire = pressed_ && PointInRect(bounds_, point);
+			const bool fire = pressed_ && ContainsPoint(point);
 			if (pressed_) {
 				pressed_ = false;
 				Animate(pressAnimation_, 0.0f, kPressDurationSeconds, 0.3, 0.3);

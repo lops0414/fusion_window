@@ -154,7 +154,7 @@ namespace fusion::ui {
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
-				if (!PointInRect(bounds_, point) || !NeedsScrollBar()) {
+				if (!ContainsPoint(point) || !NeedsScrollBar()) {
 					return false;
 				}
 				const float previous = scrollOffset_;

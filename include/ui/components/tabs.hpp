@@ -117,11 +117,12 @@ namespace fusion::ui {
 
 		private:
 			int IndexAt(D2D1_POINT_2F point) const {
-				if (items_.empty() || !PointInRect(bounds_, point)) {
+				if (items_.empty() || !ContainsPoint(point)) {
 					return -1;
 				}
+				const D2D1_POINT_2F local = LocalPoint(point);
 				const float width = (bounds_.right - bounds_.left) / static_cast<float>(items_.size());
-				const int index = static_cast<int>((point.x - bounds_.left) / width);
+				const int index = static_cast<int>((local.x - bounds_.left) / width);
 				return index >= 0 && index < static_cast<int>(items_.size()) ? index : -1;
 			}
 

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ScrollBar：滚动条（ScrollArea/ListBox/TextInput 复用）。
 
@@ -82,7 +82,7 @@ namespace fusion::ui {
 			void OnPointerMove(D2D1_POINT_2F point) override { if (pressed_) UpdateValue(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override { if (pressed_) UpdateValue(point); UIComponent::OnPointerUp(point); }
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
-				if (!PointInRect(bounds_, point)) {
+				if (!ContainsPoint(point)) {
 					return false;
 				}
 				ApplyValue(value_ + (delta > 0 ? -0.05f : 0.05f));

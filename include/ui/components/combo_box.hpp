@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ComboBox：下拉选择 + 动画。
 
@@ -92,11 +92,11 @@ namespace fusion::ui {
 			}
 
 			bool PopupHitTest(D2D1_POINT_2F point) const override {
-				return PointInRect(bounds_, point) || (HasOpenPopup() && PointInRect(PopupBounds(openAnimation_.Value()), point));
+				return ContainsPoint(point) || (HasOpenPopup() && PointInRect(PopupBounds(openAnimation_.Value()), point));
 			}
 
 			bool HitTest(ID2D1Factory1*, D2D1_POINT_2F point) const override {
-				return PointInRect(bounds_, point) || (HasOpenPopup() && PointInRect(PopupBounds(openAnimation_.Value()), point));
+				return ContainsPoint(point) || (HasOpenPopup() && PointInRect(PopupBounds(openAnimation_.Value()), point));
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -243,7 +243,7 @@ namespace fusion::ui {
 					}
 					return;
 				}
-				if (PointInRect(bounds_, point)) {
+				if (ContainsPoint(point)) {
 					TogglePopup();
 					return;
 				}

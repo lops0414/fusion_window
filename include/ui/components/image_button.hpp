@@ -109,7 +109,7 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				bool shouldFire = pressed_ && PointInRect(bounds_, point);
+				bool shouldFire = pressed_ && ContainsPoint(point);
 				UIComponent::OnPointerUp(point);
 				if (shouldFire && onClick_) {
 					onClick_();

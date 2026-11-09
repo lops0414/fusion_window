@@ -1060,6 +1060,15 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return HasVisualOverride() ? InverseVisualPoint(point) : point;
 		}
 
+		// R15：客户端坐标 → 本地坐标后的 bounds 判定（平移/缩放/旋转的逆变换）。
+		// 组件内部所有"点在控件里"的判断统一用它，禁止裸 PointInRect(bounds_, point)。
+		[[nodiscard]] bool ContainsPoint(D2D1_POINT_2F point) const {
+			if (visual_.scale < 1e-4f) {
+				return false;   // 近似不可逆：视为不可命中
+			}
+			return PointInRect(bounds_, LocalPoint(point));
+		}
+
 		// R15：视觉变换后的轴对齐包围盒。命中索引用它做空间索引/粗筛（精确判定仍走
 		// HitTest 的逆变换 + 几何），否则 translate/scale 把可视图元移出静态 bounds 后，
 		// 点落进"变换后可见、原 bounds 之外"的区域会被四叉树直接漏掉。
@@ -1385,11 +1394,15 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		virtual bool PopupHitTest(D2D1_POINT_2F point) const {
-			return HasOpenPopup() && PointInRect(bounds_, point);
+			return HasOpenPopup() && ContainsPoint(point);
 		}
 
 		virtual bool HitTest(ID2D1Factory1* factory, D2D1_POINT_2F point) const {
 			if (!visible_ || !enabled_) {
+				return false;
+			}
+			// R15：scale 近似 0 时逆变换不可用（除零），直接视为不可命中。
+			if (visual_.scale < 1e-4f) {
 				return false;
 			}
 			// R15：带 transform 的命中用解析逆变换把指针映射回本地坐标，再判 bounds/几何。

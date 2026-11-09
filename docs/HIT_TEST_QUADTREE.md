@@ -140,6 +140,12 @@ std::atomic<const Snapshot*> published_;   // 只存指针；release 发布、ac
 
 #### B.3 内存：固定 arena 环 + semaphore，不做逐对象回收
 
+> **实现约束（用户拍板）**：不要自研 arena/内存池，统一用 **`std::pmr`**：
+> 每个快照槽 = 一个 `std::pmr::monotonic_buffer_resource`（绑定固定大小缓冲，耗尽即失败，不向系统无限要内存），
+> 节点/条目容器用 `std::pmr::vector` / `std::pmr::unordered_map` 并传入该 resource；
+> compaction = `resource->release()` 后重建；K 个 resource 由 `freeArenas(K)` 管归属。
+> 下文出现的 "arena" 一律指 **pmr resource**，不是自研分配器。
+
 - **K 个 arena**（K=4），`freeArenas(K)` 计数信号量保护归属：写者 `Wait(freeArenas,0)` 拿一个 arena 建新节点；
   读者用完后 `Release(freeArenas)`；
 - 读者取快照：`AcquireSnapshotForRead()` 取 tokens（按快照归属 arena 计数），查询结束归还；

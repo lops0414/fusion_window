@@ -218,6 +218,15 @@ app 层不许手绘三键）：
      禁止 `SetCapture` 后什么都不做；
   3. band 拖拽与菜单命中只能作用于**三键左侧**的区域；菜单命中区（`captionContentRect`）优先走场景命中；
   4. Frameless 的三键仍走自绘控件（R13），两条路径不得互相污染。
+- **实现细则（2026-11-09 回归复盘，必须照做）**：
+  1. System 的 `WM_NCHITTEST` **先调 `DwmDefWindowProc`**；有答案就用它的（悬停高亮由 DWM 原生绘制）。
+     只有 DWM 不回答时才用 `DWMWA_CAPTION_BUTTON_BOUNDS` 的实际矩形三等分兜底——
+     **禁止**用 `SM_CXSIZE` 估算按钮区（估偏会把关闭键命中成最大化键）。
+  2. `WM_NCMOUSEMOVE` / `WM_NCMOUSELEAVE` 在 System 下**必须转发 `DefWindowProc`**
+     （否则系统不重绘三键悬停，表现为"悬停没有任何反应"）；Frameless 才由自绘控件处理。
+  3. 菜单命中带（`captionContentRect`）的右边界必须**夹到三键左边界**；
+     命中判定里三键区**永远优先**于菜单带。
+  4. 这些路径只允许在 `platform/` 内实现；app 层不许再写一遍 NCHITTEST/NC 消息。
 - **验收（真实鼠标，逐条给状态断言）**：
   a) `WM_NCHITTEST` 在关闭/最大化/最小化按钮上分别返回 `HTCLOSE(20)/HTMAXBUTTON(9)/HTMINBUTTON(8)`，
      按钮左侧同一高度返回 `HTCAPTION(2)`；

@@ -239,6 +239,15 @@ namespace {
 		int p0Rounds = 0;
 		int p0Lost = 0;
 		int p0Ok = -1;
+		// 9c7：P0-3 活跃上限再校验 / P0-4 terminal 补发与可观察 Connection。
+		int p03ActiveBefore = 0;
+		int p03ActiveAfter = 0;
+		int p03Rejected = 0;
+		int p03Ok = -1;
+		int p04LateHits = 0;
+		int p04ConcurrentHits = 0;
+		int p04ConnectionOk = -1;
+		int p04Ok = -1;
 		// 预算口径排除帧：压测注入帧（phase7）与 PrintWindow 取证帧（phase9/11）
 		// 是测试装置，单独计数并在 perf.log 写明排除理由。
 		int excludedStressFrames = 0;
@@ -1334,18 +1343,108 @@ int main() {
 			rounds, lost, runtime.ActiveCount(), state.p0Ok);
 	}
 
+	// P0-3：250 活跃 + 16 队列 = 266 上限；StartRequest 在启动前再校验，超限 Rejected + finished。
+	{
+		fusion::ui::UIAnimationSystem capSystem;
+		capSystem.Initialize();
+		std::atomic<int> wake{ 0 };
+		const auto wakeFn = [](void* context) {
+			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
+		};
+		runtime.Bind(&capSystem);
+		runtime.SetFrameRequest(&wake, wakeFn);
+		for (int batch = 0; batch < 15; ++batch) {
+			for (int index = 0; index < 16; ++index) {
+				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+			}
+			runtime.Pump();
+		}
+		state.p03ActiveBefore = static_cast<int>(runtime.ActiveCount());
+		// 再排 16 条：前 10 条把活跃推到 250，后 6 条必须被 StartRequest 拒绝。
+		ui::Animation overflow[16];
+		for (int index = 0; index < 16; ++index) {
+			overflow[index] = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+				{ .duration = 5.0 });
+		}
+		runtime.Pump();
+		int rejected = 0;
+		for (auto& animation : overflow) {
+			if (static_cast<bool>(animation.finished())) {
+				++rejected;
+			}
+		}
+		state.p03ActiveAfter = static_cast<int>(runtime.ActiveCount());
+		state.p03Rejected = rejected;
+		state.p03Ok = (state.p03ActiveBefore == 240 && state.p03ActiveAfter == 250
+			&& rejected == 6) ? 1 : 0;
+		Log("anim: p0-3 active_before={} active_after={} rejected={} cap=250+16 ok={}\n",
+			state.p03ActiveBefore, state.p03ActiveAfter, rejected, state.p03Ok);
+		runtime.Unbind();
+	}
+
+	// P0-4：先 finish 再注册必须收到（terminal 补发）；并发注册 4/4；Connection 可观察。
+	{
+		fusion::ui::UIAnimationSystem cbSystem;
+		cbSystem.Initialize();
+		std::atomic<int> wake{ 0 };
+		const auto wakeFn = [](void* context) {
+			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
+		};
+		runtime.Bind(&cbSystem);
+		runtime.SetFrameRequest(&wake, wakeFn);
+		ui::Animation finished = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+			{ .duration = 1.0 });
+		runtime.Pump();
+		finished.finish();
+		runtime.Pump();
+		runtime.DispatchFrameEnd();   // 没有回调注册：终态事件已消费
+		int lateHits = 0;
+		ui::Connection late = finished.OnFinish([&lateHits](const ui::AnimationFinish&) {
+			++lateHits;
+		});
+		const bool lateConnected = late.Connected();
+		runtime.DispatchFrameEnd();   // 补发事件（onlyIndex）
+		late.Disconnect();
+		late.Disconnect();            // 幂等
+
+		ui::Animation concurrent = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+			{ .duration = 1.0 });
+		std::atomic<int> hits{ 0 };
+		const auto registerTwo = [&concurrent, &hits] {
+			concurrent.OnFinish([&hits](const ui::AnimationFinish&) { hits.fetch_add(1); });
+			concurrent.OnFinish([&hits](const ui::AnimationFinish&) { hits.fetch_add(1); });
+		};
+		std::thread first(registerTwo);
+		std::thread second(registerTwo);
+		first.join();
+		second.join();
+		concurrent.finish();
+		runtime.Pump();
+		runtime.DispatchFrameEnd();
+		state.p04LateHits = lateHits;
+		state.p04ConcurrentHits = hits.load();
+		ui::Connection fifth = concurrent.OnFinish([](const ui::AnimationFinish&) {});
+		state.p04ConnectionOk = (lateConnected && !fifth.Connected()) ? 1 : 0;
+		state.p04Ok = (lateHits == 1 && state.p04ConcurrentHits == 4 && state.p04ConnectionOk == 1) ? 1 : 0;
+		Log("anim: p0-4 late_hits={} late_connected={} concurrent_hits={} fifth_connected={} ok={}\n",
+			lateHits, lateConnected ? 1 : 0, state.p04ConcurrentHits,
+			fifth.Connected() ? 1 : 0, state.p04Ok);
+		runtime.Unbind();
+	}
+
 	if (std::ofstream* stream = TraceStream()) {
 		stream->flush();
 	}
 	const bool postOk = state.postShutdownOk == 1 && state.bindRoundsOk == state.bindRounds
 		&& state.bindOldHandleOk == 1 && state.unbindTimeouts <= 1
 		&& state.tombstoneOverflows == 0 && closeOk
-		&& state.p0Ok == 1 && state.deferredDestroyOk == 1;
+		&& state.p0Ok == 1 && state.deferredDestroyOk == 1
+		&& state.p03Ok == 1 && state.p04Ok == 1;
 	Log("anim: acceptance closeMs={:.1f} post_shutdown_ok={} bind_rounds_ok={}/{} old_handle_ok={} "
-		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} ok={}\n",
+		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} p0-3={} p0-4={} ok={}\n",
 		state.closeMs, state.postShutdownOk, state.bindRoundsOk, state.bindRounds,
 		state.bindOldHandleOk, state.unbindTimeouts, state.tombstoneOverflows,
-		state.deferredDestroyOk, state.p0Lost, postOk ? 1 : 0);
+		state.deferredDestroyOk, state.p0Lost, state.p03Ok, state.p04Ok, postOk ? 1 : 0);
 	if (!postOk) {
 		g_failed = true;
 	}

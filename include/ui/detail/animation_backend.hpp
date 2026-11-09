@@ -229,7 +229,9 @@ namespace ui {
 		// 回调槽：固定 4 个。
 		// 注册（P0-D）：`callbackCount` 用 CAS **占位**（index 唯一），先写 `callbacks[index]`，
 		// 再 `ready[index].store(1, release)` 发布；未发布的槽绝不会被派发。
-		// 派发顺序固定：`generation → count → ready → fn`（见 DispatchFrameEnd）。
+		// 派发顺序固定：`generation → count → ready → called/token → fn`（见 DispatchFrameEnd）。
+		// P0-4：`called[]` 保证"同一终态事件对同一回调恰好一次"；`tokens[]` 让 Connection 可观察/可退订；
+		// 注册时若槽已 terminal，则压一条 onlyIndex 补发事件（只喂这一个槽位，不会重复）。
 		struct HandleSlot {
 			std::atomic<float> progress{ 0.0f };
 			std::atomic<uint8_t> state{ 0 };                  // 0=idle 1=running 2=finished（Detached 同态）
@@ -237,7 +239,11 @@ namespace ui {
 			std::atomic<uint32_t> generation{ 0 };
 			std::atomic<uint32_t> callbackCount{ 0 };
 			std::atomic<uint8_t> ready[4]{};
+			std::atomic<uint8_t> called[4]{};
+			std::atomic<uint8_t> lastReason{ 0 };
+			std::atomic<uint8_t> lastByUser{ 0 };
 			std::function<void(const AnimationFinish&)> callbacks[4];
+			std::shared_ptr<detail::ConnectionToken> tokens[4];
 		};
 
 		struct FinishEvent {
@@ -245,6 +251,7 @@ namespace ui {
 			uint32_t generation = 0;
 			uint8_t reason = 0;
 			uint8_t byUser = 0;
+			uint8_t onlyIndex = 0xFF;   // 0xFF = 广播给全部已注册回调；否则只补发该槽位
 		};
 
 		// Vyukov 有界 MPSC：多写者入队（任意线程）→ 场景线程单消费者。
@@ -313,7 +320,11 @@ namespace ui {
 		};
 
 		static constexpr uint32_t kMaxSlots = 256;
-		static constexpr size_t kMaxActiveTracks = 256;
+		// P0-3：250 条活跃 track + 16 条队列 = 266 上限。Submit 查 `active_`（可能陈旧），
+		// StartRequest 在真正启动前再查一次 `tracks_.size()`，保证 Pump 冲不过 250。
+		static constexpr size_t kMaxActiveTracks = 250;
+		static constexpr size_t kMaxQueuedRequests = 16;
+		static constexpr size_t kMaxTotalRequests = kMaxActiveTracks + kMaxQueuedRequests;
 		// P0-B1：持久墓碑表（开放寻址线性探测；256 格，正常场景只用到个位数）。
 		static constexpr size_t kMaxTombstones = 256;
 		// 墓碑"正在插入"占位位：owner 指针至少 4 字节对齐，低 2 位空闲。
@@ -350,7 +361,7 @@ namespace ui {
 		bool ClearFrameRequest();
 
 		std::array<HandleSlot, kMaxSlots> slots_{};
-		BoundedQueue<detail::AnimationRequest, 16> requests_;
+		BoundedQueue<detail::AnimationRequest, kMaxQueuedRequests> requests_;
 		BoundedQueue<FinishEvent, 64> finishEvents_;
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<uint32_t> nextSlot_{ 0 };
@@ -386,7 +397,15 @@ namespace ui {
 		return runtime;
 	}
 
-	inline AnimationRuntime::AnimationRuntime() = default;
+	inline AnimationRuntime::AnimationRuntime() {
+		// P0-4：每个槽位预建 4 个持久 ConnectionToken（之后只改 active 位，不在 dispatch
+		// 并发路径上搬 shared_ptr），让 Connection 可观察/可退订且不会与派发竞争。
+		for (auto& slot : slots_) {
+			for (auto& token : slot.tokens) {
+				token = std::make_shared<detail::ConnectionToken>();
+			}
+		}
+	}
 
 	inline void AnimationRuntime::RejectSlot(uint32_t slot, uint32_t generation, uint64_t bindToken) {
 		if (slot >= kMaxSlots || bindToken == 0) {
@@ -400,6 +419,8 @@ namespace ui {
 			return;
 		}
 		target.state.store(2, std::memory_order_release);
+		target.lastReason.store(static_cast<uint8_t>(FinishReason::Rejected), std::memory_order_release);
+		target.lastByUser.store(0, std::memory_order_release);
 		target.progress.store(0.0f, std::memory_order_release);
 		FinishEvent event;
 		event.slot = slot;
@@ -440,8 +461,14 @@ namespace ui {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.progress.store(0.0f, std::memory_order_relaxed);
 			slot.callbackCount.store(0, std::memory_order_release);
-			for (auto& ready : slot.ready) {
-				ready.store(0, std::memory_order_relaxed);
+			slot.lastReason.store(0, std::memory_order_release);
+			slot.lastByUser.store(0, std::memory_order_release);
+			for (uint32_t index = 0; index < 4; ++index) {
+				slot.ready[index].store(0, std::memory_order_relaxed);
+				slot.called[index].store(0, std::memory_order_relaxed);
+				if (slot.tokens[index]) {
+					slot.tokens[index]->active.store(false, std::memory_order_release);
+				}
 			}
 			slot.generation.fetch_add(1, std::memory_order_acq_rel);
 		}
@@ -484,8 +511,12 @@ namespace ui {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.state.store(2, std::memory_order_release);
 			slot.callbackCount.store(0, std::memory_order_release);
-			for (auto& ready : slot.ready) {
-				ready.store(0, std::memory_order_relaxed);
+			for (uint32_t index = 0; index < 4; ++index) {
+				slot.ready[index].store(0, std::memory_order_relaxed);
+				slot.called[index].store(0, std::memory_order_relaxed);
+				if (slot.tokens[index]) {
+					slot.tokens[index]->active.store(false, std::memory_order_release);
+				}
 			}
 		}
 		return drained;
@@ -522,8 +553,13 @@ namespace ui {
 		const uint32_t slot = nextSlot_.fetch_add(1, std::memory_order_relaxed) % kMaxSlots;
 		auto& target = slots_[slot];
 		// P0-B：先撤 ready 再换 generation，派发端"generation→count→ready→fn"就不会读到半新槽。
-		for (auto& ready : target.ready) {
-			ready.store(0, std::memory_order_release);
+		// P0-4：called[] 一起清；旧 Connection 全部失效（token active=false），Dispatch 不会误派。
+		for (uint32_t index = 0; index < 4; ++index) {
+			target.ready[index].store(0, std::memory_order_release);
+			target.called[index].store(0, std::memory_order_release);
+			if (target.tokens[index]) {
+				target.tokens[index]->active.store(false, std::memory_order_release);
+			}
 		}
 		target.callbackCount.store(0, std::memory_order_release);
 		target.generation.fetch_add(1, std::memory_order_acq_rel);
@@ -608,8 +644,28 @@ namespace ui {
 		}
 		// 占位成功后才写 fn；ready[i] release 发布，派发端 acquire 读 `ready` 后才敢读 `callbacks[i]`。
 		target.callbacks[index] = std::move(callback);
+		// P0-4：复用槽位预建的持久 token（避免在派发并发路径上搬 shared_ptr）。
+		auto token = target.tokens[index];
+		if (!token) {
+			token = std::make_shared<detail::ConnectionToken>();
+			target.tokens[index] = token;
+		}
+		token->active.store(true, std::memory_order_release);
+		target.called[index].store(0, std::memory_order_release);
 		target.ready[index].store(1, std::memory_order_release);
-		return {};
+		// P0-4：槽已经是 terminal（finished/Rejected/Detached）→ 压一条只喂本槽位的补发事件。
+		// 用 onlyIndex + called[] 保证"恰好一次"：若原终态事件尚未派发，两条事件先到先得。
+		if (target.state.load(std::memory_order_acquire) >= 2) {
+			FinishEvent event;
+			event.slot = slot;
+			event.generation = generation;
+			event.reason = target.lastReason.load(std::memory_order_acquire);
+			event.byUser = target.lastByUser.load(std::memory_order_acquire);
+			event.onlyIndex = static_cast<uint8_t>(index);
+			(void)finishEvents_.Push(std::move(event));
+			RequestFrame();
+		}
+		return ui::Connection(std::move(token));
 	}
 
 	inline float AnimationRuntime::ProgressOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
@@ -782,6 +838,12 @@ namespace ui {
 			MarkSlotDetached(request.slot, request.generation);
 			return;
 		}
+		// P0-3：真正启动前再查一次活跃上限（Submit 的 active_ 可能陈旧）。
+		// 超限 → Rejected + finished=true，绝不把 Pump 冲到 250 以上。
+		if (tracks_.size() >= kMaxActiveTracks) {
+			RejectSlot(request.slot, request.generation, token);
+			return;
+		}
 		Track track;
 		track.slot = request.slot;
 		track.generation = request.generation;
@@ -833,6 +895,8 @@ namespace ui {
 		}
 		if (SlotOf(track.slot).generation.load(std::memory_order_acquire) == track.generation) {
 			SlotOf(track.slot).state.store(2, std::memory_order_release);
+			SlotOf(track.slot).lastReason.store(static_cast<uint8_t>(reason), std::memory_order_release);
+			SlotOf(track.slot).lastByUser.store(byUser ? 1 : 0, std::memory_order_release);
 		}
 		QueueFinishEvent(track, reason, byUser);
 	}
@@ -968,9 +1032,12 @@ namespace ui {
 			return;
 		}
 		target.state.store(2, std::memory_order_release);
+		target.lastReason.store(static_cast<uint8_t>(FinishReason::Detached), std::memory_order_release);
+		target.lastByUser.store(0, std::memory_order_release);
 		target.callbackCount.store(0, std::memory_order_release);
-		for (auto& ready : target.ready) {
-			ready.store(0, std::memory_order_release);
+		for (uint32_t index = 0; index < 4; ++index) {
+			target.ready[index].store(0, std::memory_order_release);
+			target.called[index].store(0, std::memory_order_release);
 		}
 	}
 
@@ -1095,7 +1162,7 @@ namespace ui {
 	inline void AnimationRuntime::DispatchFrameEnd() {
 		// 已完成的 track 早在 Pump 里从活跃表摘除（先摘表、再派发），
 		// 所以 finished 只会派一次，回调里再 cancel 也不会二次触发。
-		// 派发顺序固定（P0-B/P0-D）：generation → count → ready → fn。
+		// 派发顺序固定（P0-B/P0-D/P0-4）：generation → count → ready → called/token → fn。
 		FinishEvent event;
 		while (finishEvents_.Pop(event)) {
 			if (event.slot >= kMaxSlots) {
@@ -1107,13 +1174,24 @@ namespace ui {
 			}
 			const uint32_t count = slot.callbackCount.load(std::memory_order_acquire);
 			AnimationFinish payload{ static_cast<FinishReason>(event.reason), event.byUser != 0 };
-			for (uint32_t index = 0; index < count && index < 4; ++index) {
+			const uint32_t begin = event.onlyIndex == 0xFF ? 0 : event.onlyIndex;
+			const uint32_t end = event.onlyIndex == 0xFF ? count : static_cast<uint32_t>(event.onlyIndex) + 1;
+			for (uint32_t index = begin; index < end && index < 4; ++index) {
 				if (slot.ready[index].load(std::memory_order_acquire) == 0) {
 					continue;   // 占位了但 fn 还没发布：本帧跳过，绝不去读 callbacks[index]
+				}
+				// P0-4：同一槽位对同一终态事件只喂一次（补发与正常事件谁先到谁生效）。
+				if (slot.called[index].exchange(1, std::memory_order_acq_rel) != 0) {
+					continue;
 				}
 				// 派发前复查 generation：槽已被复用则旧事件不许打给新回调。
 				if (slot.generation.load(std::memory_order_acquire) != event.generation) {
 					break;
+				}
+				// Connection 已退订 / 槽已被回收：跳过。
+				if (!slot.tokens[index]
+					|| !slot.tokens[index]->active.load(std::memory_order_acquire)) {
+					continue;
 				}
 				if (slot.callbacks[index]) {
 					slot.callbacks[index](payload);

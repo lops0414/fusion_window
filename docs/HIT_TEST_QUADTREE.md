@@ -13,31 +13,32 @@
 ## 2. 数据结构
 
 ```cpp
-struct Entry {              // 每个可命中控件一条
+struct Entry {              // 快照条目（只追加，从不改写）
+    UIComponent* component;
     D2D1_RECT_F bounds;     // = component->VisualBounds()（R15：变换后 AABB，非本地 bounds）
     int zIndex;
-    int nodeIndex;          // 所属叶/节点
-    bool active;            // Visible && Enabled && ZIndex>0
 };
-struct Node {
+struct Node {               // 不可变快照节点；children/itemBegin 指向同一槽位数组的下标
     D2D1_RECT_F bounds;          // 节点覆盖范围
-    D2D1_RECT_F subtreeBounds;   // 子树内所有条目 AABB 并集（"只扩不缩"）
-    std::array<int,4> children;  // 象限子节点（-1 = 无）
-    std::vector<UIComponent*> items;  // 按 z 降序
-    int parent, depth;
-    int subtreeMaxZ;             // 子树最大 z（剪枝用）
-    int subtreeCount;            // 子树条目数（剪枝用）
-    uint64_t mortonPrefix;
+    D2D1_RECT_F subtreeBounds;   // 子树内所有条目 AABB 并集（快照构建时精确重算）
+    std::array<int,4> children;  // 象限子节点下标（-1 = 无）
+    int itemBegin, itemCount;    // 指向 entries 数组里本节点的条目段（z 降序）
+    int depth, subtreeCount, subtreeMaxZ;
+    int subtreeNodes, subtreeEntries;  // 路径复制 copiedNodes/totalNodes 诊断
 };
 struct Config { int maxItems = 8; int maxDepth = 6; float minCellExtent = 24.0f; };
 ```
 
+快照本身是 `HitSnapshot { const Node* nodes; const Entry* entries; int root; int nodeCount; int entryCount;
+rootBounds; Config config; uint64_t gen; memory_resource* arena; int slot; }`；节点/条目/快照对象都追加在
+K=4 个固定槽位的 `std::pmr::monotonic_buffer_resource` 上（每槽 4MB，上游 `null_memory_resource`）。
+
 **自动配置**（每次 `Rebuild` 重算）：
 - `minCellExtent` = 所有控件最小边长的下界（夹在 18..max(width,height)）；
 - `maxItems` ≈ `sqrt(n)` 夹在 [4,16]；
-- `maxDepth` 由"面积目标"和"数量容量"两种估算取较大再夹到 [2,10]，`mortonDepth_` 同步。
+- `maxDepth` 由"面积目标"和"数量容量"两种估算取较大再夹到 [2,10]。
 
-**Morton 键**：把点归一化到 `rootBounds_`，按 `mortonDepth_` 量化，`Part1By1` 交织 x/y；`ChildSlotForMorton` 取对应 2bit 决定下降哪一象限。插入则用 `ChildSlotForBounds`（条目完全落在某象限才下放，跨中线就留在当前节点）。
+**空间划分**：`ChildSlotForBounds` 只在条目 AABB **完全落入**某个子象限时才下放，跨中线就留在当前节点；读路径按几何包含关系下探（见 §4、§12），不再依赖 morton 量化。
 
 ## 3. 构建（`Rebuild`）
 
@@ -57,7 +58,7 @@ Rebuild(components, viewport):
 
 ## 4. 查询
 
-- `QueryTopHit(point)`：根 → 逐层只走"点所在象限"；每层跳过 `subtreeCount<=0`、`subtreeMaxZ<=bestZ`、点不在 `subtreeBounds` 的节点；节点的 `items` 按 z 降序，遇到 `zIndex<=bestZ` 提前 break；候选先判 AABB，再 `component->HitTest` 精确判定。
+- `QueryTopHit(point)`：从根按几何包含关系 DFS（点落在分界线上时多个子节点都要看），每层跳过 `subtreeCount<=0`、`subtreeMaxZ<=bestZ`、点不在 `subtreeBounds`/`bounds` 的节点；节点的 `items` 按 z 降序，遇到 `zIndex<=bestZ` 提前 break；候选先判 AABB，再 `component->HitTest` 精确判定。
 - `GatherCandidates(point, out)`：同一路径收集所有 AABB 命中的候选（给需要"多候选/穿透"的场景）。
 - 精确性：`HitTest` 基类对带 `translate/scale/rotate` 的控件做**解析逆变换**再判本地 bounds；子类 override（menu/combo 等）必须同样用本地坐标（R15-1 正在统一）。
 
@@ -120,6 +121,9 @@ Rebuild(components, viewport):
 - `Node` 构建后**不再修改**（items/children/subtree* 都是常量）；更新 = 从根到脏叶**复制路径上的节点**，
   未触及的子树**共享**（指针复用），成本 O(depth × 脏路径数)，与原地写回同阶；
 - 每个节点带 `nodeGen`（所属发布代际）；读者拿到的快照内部自洽（见 B.3）；
+- **进度**：`hit/1` 已交付「固定快照槽 + 原子换根 + 读端 pin」的 MVP，`Publish()` 仍是整树
+  深拷贝；`hit/2` 已把深拷贝替换为路径复制（不可变节点 + 只复制脏路径 + 未触及子树共享，
+  `copiedNodes/totalNodes` 计入 `HitIndexStats()`），下一阶段才做异步 worker 与真增量分裂；
 - 更新分两档（与「是否异步」解耦）：
   - **小改动**（单条/少量 Upsert、动画帧）：**同步**路径复制 + 换根，当帧生效（R15 不允许落后一帧）；
   - **大改动**（批量搬迁、增删、结构/视口变化）：worker **异步**做路径复制，产出新根，帧界换根；
@@ -191,3 +195,19 @@ std::atomic<const Snapshot*> published_;   // 只存指针；release 发布、ac
 4. 子类 `HitTest` 不做逆变换 → 旋转后命中偏；
 5. `subtreeMaxZ` 更新不随删除下降 → 剪枝失效（当前只扩不缩，需定期压缩）；
 6. `items` 的 z 排序与 `bestZ` 剪枝不一致 → 漏命中。
+
+## 12. 病例：旧版 morton 分界线漏命中（hit/2 修复）
+
+- **症状**：旧实现（`v2(hit/1)` 之前的单树版）用 `MortonKey(point)` + `ChildSlotForMorton`
+  只下降一个象限。随机点与「暴力遍历 + 同一个 `HitTest`」对拍时，500/2000/10000 控件分别有
+  130/353/44 个点命中结果不一致（本仓库 `ui_hitindex_concurrency_test` 的 `old_mismatch`），
+  表现是"点在控件内，索引却返回 nullptr（或返回更低 z 的控件）"。
+- **根因**：morton 量化用 `scale = 2^mortonDepth - 1` 再把归一化坐标四舍五入到格子，而
+  `ChildBounds` 是按二分中点对半切；两者格宽不等，点靠近象限分界线时会被舍入到**另一侧**
+  的子节点。单路径下降不会回看兄弟节点，被舍入到错误一侧就直接 break → 该子树里的条目
+  永远查不到。控件 AABB 恰好压在中线左侧时也会中招。
+- **新实现如何避免**：读路径不再用 morton 选子节点，改为按几何包含关系 DFS：只有
+  `PointInRect(child.bounds, point)` 且 `RectContains(child.subtreeBounds, point)` 的子节点
+  才入栈；点精确落在分界线上时两个（或四个）子节点都包含该点，全部入栈。常规点仍是
+  O(depth) 单路径；得分界点由访问上限兜底（超过 2048 个节点直接全树扫描，保证不漏）。
+  修复后同一份 1 万点对拍 `new_mismatch=0`（`hit/2` 验收）。

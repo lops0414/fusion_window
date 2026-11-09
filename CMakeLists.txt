@@ -78,7 +78,11 @@ target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 # ==================== 四叉树命中索引：读快照读写并行验收（控制台工具） ====================
 # 8 读 1 写并发 + 与 HEAD 单树实现的新旧对比 + 无 UAF / 无堆积 / 无泄漏；
 # 表格落 artifacts/selftest/hitindex_compare.txt（用源码目录宏定位）。
-add_executable(ui_hitindex_concurrency_test "${FUSION_SRC_DIR}/hitindex_concurrency_test.cpp" ${FUSION_HEADERS})
+# tests/hitindex_legacy.hpp 只被这个测试 target 引用，生产源码里不留旧实现死代码。
+add_executable(ui_hitindex_concurrency_test
+    "${FUSION_SRC_DIR}/hitindex_concurrency_test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hitindex_legacy.hpp"
+    ${FUSION_HEADERS})
 target_link_libraries(ui_hitindex_concurrency_test PRIVATE fusion_ui d2d1)
 target_compile_definitions(ui_hitindex_concurrency_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")

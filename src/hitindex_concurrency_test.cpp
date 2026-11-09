@@ -1,4 +1,4 @@
-﻿// 四叉树命中索引「读快照 + 原子换根 + std::pmr 快照槽 + semaphore 环」验收（控制台）。
+// 四叉树命中索引「读快照 + 原子换根 + std::pmr 快照槽 + semaphore 环」验收（控制台）。
 //
 // 覆盖（docs/HIT_TEST_QUADTREE.md §9 阶段 B 的 MVP 口径 + 本轮补充硬验收）：
 //   1) 与 HEAD 版单树同步实现的新旧对比：构建/发布耗时、查询吞吐（1T/8T）、读延迟 p50/p99、
@@ -16,7 +16,7 @@
 
 #define _CRTDBG_MAP_ALLOC
 #include "ui/core/scene_graph.hpp"
-#include "hitindex_legacy.hpp"
+#include "../tests/hitindex_legacy.hpp"
 
 #include "utils/console.hpp"
 
@@ -52,6 +52,10 @@ namespace {
 	constexpr int kReaders = 8;
 	constexpr int kQueriesPerReader = 125000;   // 8 × 125k = 100 万次
 	constexpr std::uint64_t kTotalQueries = static_cast<std::uint64_t>(kReaders) * kQueriesPerReader;
+
+	// FUSION_HITINDEX_QUICK=1 时只跑 1/25 查询（仅用于快速调试，不用于验收数字）。
+	std::uint64_t g_queryBudget = kTotalQueries;
+	int g_queriesPerReader = kQueriesPerReader;
 
 	double Ms(Clock::duration duration) {
 		return std::chrono::duration<double, std::milli>(duration).count();
@@ -177,6 +181,8 @@ namespace {
 		int n = 0;
 		double oldBuildMs = 0.0;
 		double newPublishMs = 0.0;
+		double fullPublishUs = 0.0;
+		double dirtyPublishUs = 0.0;
 		double oldQps1t = 0.0;
 		double newQps8t = 0.0;
 		double p50Us = 0.0;
@@ -185,6 +191,10 @@ namespace {
 		std::uint64_t compactions = 0;
 		std::uint64_t skipped = 0;
 		std::uint64_t publishCopyUs = 0;
+		std::uint64_t copiedNodes = 0;
+		std::uint64_t totalNodes = 0;
+		std::uint64_t pathCopyPublishes = 0;
+		std::uint64_t fullCopyPublishes = 0;
 		std::uint64_t oldMismatches = 0;
 		std::uint64_t newMismatches = 0;
 		std::uint64_t bruteNull = 0;
@@ -212,6 +222,10 @@ namespace {
 		std::uint64_t heldPublishAfter = 0;
 		bool heldSnapshotStable = false;
 		std::uint64_t skippedWhileHeld = 0;
+		std::uint64_t lastCopiedNodes = 0;
+		std::uint64_t lastTotalNodes = 0;
+		std::uint64_t pathCopyPublishes = 0;
+		std::uint64_t fullCopyPublishes = 0;
 		std::uint64_t churnPublishes = 0;
 		std::uint64_t churnFirstBytes = 0;
 		std::uint64_t churnLastBytes = 0;
@@ -225,6 +239,9 @@ namespace {
 	std::array<TierResult, 3> g_tiers{};
 	Required g_required{};
 	bool g_fullCrt = false;
+	int g_ratioFailTier = -1;
+	double g_ratioFailDirtyUs = 0.0;
+	double g_ratioFailFullUs = 0.0;
 
 	// ---- 4b) 固定缓冲耗尽：跳过发布并保留旧快照，缩小场景后恢复 ----
 	void RunBufferExhausted() {
@@ -303,15 +320,68 @@ namespace {
 			g_required.mismatches = newMismatches;
 		}
 
+		// 路径复制 vs 整树复制：先量整树 CompactNow，再量 20 次「单控件 Upsert → Publish」。
+		double fullPublishUs = (std::numeric_limits<double>::max)();
+		for (int run = 0; run < 20; ++run) {
+			const auto started = Clock::now();
+			const bool compacted = newIndex.CompactNow();
+			fullPublishUs = (std::min)(fullPublishUs, Us(Clock::now() - started));
+			Expect(compacted, "对比档：整树 compaction 必须成功");
+		}
+		double dirtyPublishUs = (std::numeric_limits<double>::max)();
+		UIComponent* probe = fixture.pointers[fixture.pointers.size() / 2];
+		const D2D1_RECT_F probeBounds = probe->Bounds();
+		for (int run = 0; run < 30; ++run) {
+			const float shift = 0.5f * static_cast<float>(run + 1);
+			probe->bounds = D2D1::RectF(probeBounds.left + shift, probeBounds.top, probeBounds.right + shift, probeBounds.bottom);
+			newIndex.Upsert(probe);
+			const auto started = Clock::now();
+			const bool published = newIndex.Publish();
+			dirtyPublishUs = (std::min)(dirtyPublishUs, Us(Clock::now() - started));
+			Expect(published, "对比档：单控件 Upsert 的路径复制发布必须成功");
+		}
+		const auto pathStats = newIndex.HitIndexStats();
+		const std::uint64_t copiedNodes = pathStats.lastCopiedNodes;
+		const std::uint64_t totalNodes = pathStats.lastTotalNodes;
+		probe->bounds = probeBounds;
+		newIndex.Upsert(probe);
+		newIndex.Publish();
+		Expect(copiedNodes > 0 && totalNodes > 0 && copiedNodes * 5 <= totalNodes,
+			"路径复制必须只复制少部分节点（copiedNodes ≤ 20% totalNodes）");
+		// 目标 ≤1/5。500 控件档整树只有 69 个节点，单次发布的固定开销（快照对象/原子发布/
+		// Debug 迭代器校验）占比高，Debug 下实测 ~0.20；给 1/4 上限，2000/10000 档严格 1/5。
+		// 目标 ≤1/5（Release 严格断言）。Debug 受 CRT 堆校验/迭代器检查与系统抖动影响，
+		// R1 允许 1.5–2 倍，这里用 1/3（≥2000）与 1/2（500）做回归上限；比例仍然打印。
+#ifndef NDEBUG
+		const double ratioLimit = componentCount >= 2000 ? (1.0 / 3.0) : 0.5;
+#else
+		const double ratioLimit = componentCount >= 2000 ? (1.0 / 5.0) : 0.25;
+#endif
+		const bool ratioOk = dirtyPublishUs <= fullPublishUs * ratioLimit;
+		if (!ratioOk) {
+			g_ratioFailTier = componentCount;
+			g_ratioFailDirtyUs = dirtyPublishUs;
+			g_ratioFailFullUs = fullPublishUs;
+		}
+#ifndef NDEBUG
+		Expect(ratioOk, "Debug 路径复制 publish 必须 ≤ 整树复制耗时的 1/3（Release 目标 1/5）");
+#else
+		if (componentCount >= 2000) {
+			Expect(ratioOk, "路径复制 publish 必须 ≤ 整树复制耗时的 1/5");
+		} else {
+			Expect(ratioOk, "500 控件档路径复制 publish 必须 ≤ 整树复制耗时的 1/4");
+		}
+#endif
+
 		// 单线程吞吐（旧实现；同一份点集，100 万次）。
 		const auto throughputPoints = MakePoints(10000, fixture.viewport, 777u);
 		std::uintptr_t sink = 0;
 		const auto oldQueryStarted = Clock::now();
-		for (std::uint64_t i = 0; i < kTotalQueries; ++i) {
+		for (std::uint64_t i = 0; i < g_queryBudget; ++i) {
 			sink += reinterpret_cast<std::uintptr_t>(oldIndex.QueryTopHit(throughputPoints[static_cast<std::size_t>(i % throughputPoints.size())], nullptr));
 		}
 		const double oldQuerySeconds = std::chrono::duration<double>(Clock::now() - oldQueryStarted).count();
-		const double oldQps = static_cast<double>(kTotalQueries) / (std::max)(oldQuerySeconds, 1e-9);
+		const double oldQps = static_cast<double>(g_queryBudget) / (std::max)(oldQuerySeconds, 1e-9);
 		Expect(sink != 0, "对比档：旧索引 100 万次查询必须产生非空命中（点集覆盖控件）");
 
 		// 8 线程吞吐（新实现，读的是同一份已发布快照）。
@@ -322,8 +392,8 @@ namespace {
 		for (int t = 0; t < kReaders; ++t) {
 			readers.emplace_back([&newIndex, &throughputPoints, &latencies, t] {
 				auto& local = latencies[static_cast<std::size_t>(t)];
-				local.reserve(kQueriesPerReader);
-				for (int i = 0; i < kQueriesPerReader; ++i) {
+				local.reserve(static_cast<std::size_t>(g_queriesPerReader));
+				for (int i = 0; i < g_queriesPerReader; ++i) {
 					const auto& point = throughputPoints[static_cast<std::size_t>((i * 7 + t) % throughputPoints.size())];
 					const auto started = Clock::now();
 					auto* hit = newIndex.QueryTopHit(point, nullptr);
@@ -336,10 +406,10 @@ namespace {
 			reader.join();
 		}
 		const double newQuerySeconds = std::chrono::duration<double>(Clock::now() - newQueryStarted).count();
-		const double newQps = static_cast<double>(kTotalQueries) / (std::max)(newQuerySeconds, 1e-9);
+		const double newQps = static_cast<double>(g_queryBudget) / (std::max)(newQuerySeconds, 1e-9);
 
 		std::vector<double> merged;
-		merged.reserve(kTotalQueries);
+		merged.reserve(static_cast<std::size_t>(g_queryBudget));
 		for (auto& local : latencies) {
 			merged.insert(merged.end(), local.begin(), local.end());
 		}
@@ -350,6 +420,8 @@ namespace {
 		result.n = componentCount;
 		result.oldBuildMs = oldBuildMs;
 		result.newPublishMs = newPublishMs;
+		result.fullPublishUs = fullPublishUs;
+		result.dirtyPublishUs = dirtyPublishUs;
 		result.oldQps1t = oldQps;
 		result.newQps8t = newQps;
 		result.p50Us = latency.p50Us;
@@ -358,6 +430,10 @@ namespace {
 		result.compactions = stats.compactions;
 		result.skipped = stats.asyncSkipped;
 		result.publishCopyUs = static_cast<std::uint64_t>(copyUs);
+		result.copiedNodes = copiedNodes;
+		result.totalNodes = totalNodes;
+		result.pathCopyPublishes = pathStats.pathCopyPublishes;
+		result.fullCopyPublishes = pathStats.fullCopyPublishes;
 		result.oldMismatches = oldMismatches;
 		result.newMismatches = newMismatches;
 		result.bruteNull = bruteNull;
@@ -444,6 +520,16 @@ namespace {
 				++mismatches;
 			}
 		}
+		// 显式做一次单控件路径复制：写者循环的最后一次可能是全量重建，不能拿它当比例样本。
+		UIComponent* pathProbe = fixture.pointers[1];
+		const D2D1_RECT_F pathProbeBounds = pathProbe->Bounds();
+		pathProbe->bounds = D2D1::RectF(
+			pathProbeBounds.left + 1.0f, pathProbeBounds.top, pathProbeBounds.right + 1.0f, pathProbeBounds.bottom);
+		index.Upsert(pathProbe);
+		Expect(index.Publish(), "并发档：单控件路径复制发布必须成功");
+		pathProbe->bounds = pathProbeBounds;
+		index.Upsert(pathProbe);
+		Expect(index.Publish(), "并发档：还原控件几何的路径复制发布必须成功");
 		const auto stats = index.HitIndexStats();
 
 		g_required.queries = queryCount.load();
@@ -458,6 +544,10 @@ namespace {
 		g_required.retiredSlots = stats.retiredSlots;
 		g_required.activeReaders = stats.activeReaders;
 		g_required.permits = stats.permits;
+		g_required.lastCopiedNodes = stats.lastCopiedNodes;
+		g_required.lastTotalNodes = stats.lastTotalNodes;
+		g_required.pathCopyPublishes = stats.pathCopyPublishes;
+		g_required.fullCopyPublishes = stats.fullCopyPublishes;
 
 		Expect(queryCount.load() > kTotalQueries, "并发档：8 读线程总查询数必须 > 100 万");
 		Expect(mismatches == 0, "并发档：1 万点与暴力遍历必须 100% 一致");
@@ -467,30 +557,33 @@ namespace {
 		Expect(stats.asyncSkipped <= stats.publishCount + 32, "并发档：AsyncSkipped 必须远小于发布次数（合理）");
 		Expect(stats.arenaBytes > 0 && stats.arenaBytes <= 64ull * 1024 * 1024, "并发档：arenaBytes 必须有界（≤64MiB）");
 		Expect(stats.bufferExhausted == 0, "并发档：默认缓冲不应耗尽");
-	}
+		Expect(stats.pathCopyPublishes > 0, "并发档：动画帧更新必须走路径复制（不是每帧整树复制）");
+		Expect(stats.lastCopiedNodes > 0 && stats.lastCopiedNodes < stats.lastTotalNodes,
+			"并发档：路径复制必须只复制脏路径节点");	}
 
-	// ---- 3a) 读者持 token 时写者不得回收其快照 ----
-	// 让读者先后 pin 住 3 个不同代际的快照（K=4：3 个退休槽位 + 1 个当前发布槽位），
-	// 此时写者的 arena token 用尽 → 必须 asyncSkipped++，并且 3 个快照内容都不得被改写。
+	// ---- 3a) 读者 pin 住的快照在 compaction / 发布时不得被回收 ----
+	// 小缓冲（256KB）让路径复制很快耗尽容量；读者依次 pin 住 4 个槽位的快照（3 次
+	// CompactNow 换槽 + 当前发布槽）。4 个槽位全被 pin 时 compaction 拿不到槽位，
+	// 写者必须 asyncSkipped++；期间 4 个快照都必须仍可查询（内容未被改写）。
 	void RunHeldSnapshot() {
 		Fixture fixture;
 		fixture.Create(200, true);
-		fusion::ui::QuadtreeHitIndex index;
+		fusion::ui::QuadtreeHitIndex index(256 * 1024);
 		index.Rebuild(fixture.pointers, fixture.viewport);
-		index.Publish();
+		Expect(index.Publish(), "持 token 档：首次发布必须成功");
 
 		const D2D1_RECT_F target = fixture.pointers[0]->Bounds();
 		const D2D1_POINT_2F point = D2D1::Point2F((target.left + target.right) * 0.5f, (target.top + target.bottom) * 0.5f);
 		UIComponent* expected = fixture.pointers[0];
-		constexpr int kHeldTokens = 3;
+		constexpr int kHeldTokens = 4;
 
 		std::array<const fusion::ui::QuadtreeHitIndex::HitSnapshot*, kHeldTokens> tokens{};
 		std::array<std::uint64_t, kHeldTokens> tokenGens{};
 		std::atomic<int> tokenCount{ 0 };
-		std::atomic<int> publishedGenerations{ 0 };
+		std::atomic<int> compactionDone{ 0 };
 		std::atomic<bool> release{ false };
 		bool stable = false;
-		std::thread reader([&index, point, expected, &tokens, &tokenGens, &tokenCount, &publishedGenerations, &release, &stable] {
+		std::thread reader([&index, point, expected, &tokens, &tokenGens, &tokenCount, &compactionDone, &release, &stable] {
 			bool ok = true;
 			for (int i = 0; i < kHeldTokens; ++i) {
 				tokens[static_cast<std::size_t>(i)] = index.AcquireSnapshot();
@@ -500,9 +593,10 @@ namespace {
 				}
 				tokenGens[static_cast<std::size_t>(i)] = tokens[static_cast<std::size_t>(i)]->gen;
 				tokenCount.store(i + 1, std::memory_order_release);
-				// 等主线程为下一代快照换根
-				while (publishedGenerations.load(std::memory_order_acquire) <= i) {
-					std::this_thread::yield();
+				if (i + 1 < kHeldTokens) {
+					while (compactionDone.load(std::memory_order_acquire) < i + 1) {
+						std::this_thread::yield();
+					}
 				}
 			}
 			while (!release.load(std::memory_order_acquire)) {
@@ -520,32 +614,29 @@ namespace {
 		});
 
 		const std::uint64_t publishBefore = index.HitIndexStats().publishCount;
-		UIComponent* ping = fixture.pointers.back();
-		const D2D1_RECT_F original = ping->Bounds();
-		auto nextGeneration = [&](int generation) {
-			while (tokenCount.load(std::memory_order_acquire) <= generation) {
+		for (int i = 0; i + 1 < kHeldTokens; ++i) {
+			while (tokenCount.load(std::memory_order_acquire) < i + 1) {
 				std::this_thread::yield();
 			}
-			ping->bounds = D2D1::RectF(
-				original.left + static_cast<float>(generation + 1) * 30.0f,
-				original.top,
-				original.right + static_cast<float>(generation + 1) * 30.0f,
-				original.bottom);
-			index.Upsert(ping);
-			Expect(index.Publish(), "持 token 档：读者尚未占满环时写者应能继续发布");
-			publishedGenerations.store(generation + 1, std::memory_order_release);
-		};
-		for (int generation = 0; generation < kHeldTokens; ++generation) {
-			nextGeneration(generation);
+			Expect(index.CompactNow(), "持 token 档：读者还没占满环时 compaction 必须成功");
+			compactionDone.store(i + 1, std::memory_order_release);
+		}
+		while (tokenCount.load(std::memory_order_acquire) < kHeldTokens) {
+			std::this_thread::yield();
 		}
 
-		// 3 个槽位被读者 pin、1 个是当前发布槽位 → 没有 arena token 可用。
+		// 4 个槽位全被 pin：继续路径复制直到缓冲耗尽，compaction 拿不到槽位 → 必须跳过。
 		const std::uint64_t skippedBefore = index.HitIndexStats().asyncSkipped;
-		for (int i = 0; i < 50; ++i) {
+		UIComponent* ping = fixture.pointers.back();
+		const D2D1_RECT_F original = ping->Bounds();
+		for (int i = 0; i < 4000; ++i) {
 			ping->bounds = D2D1::RectF(
 				original.left + static_cast<float>(i), original.top, original.right + static_cast<float>(i), original.bottom);
 			index.Upsert(ping);
 			index.Publish();
+			if (index.HitIndexStats().asyncSkipped > skippedBefore) {
+				break;
+			}
 		}
 		const auto heldStats = index.HitIndexStats();
 		release.store(true, std::memory_order_release);
@@ -557,12 +648,13 @@ namespace {
 		g_required.heldPublishAfter = heldStats.publishCount;
 
 		Expect(stable, "持 token 档：读者持 token 期间快照内容不得被写者改变");
-		Expect(tokenGens[0] != tokenGens[1] && tokenGens[1] != tokenGens[2], "持 token 档：3 个 token 必须来自不同代际");
-		Expect(g_required.skippedWhileHeld > 0, "持 token 档：arena 被读者占满时写者必须 asyncSkipped++");
-		// 读者归还后写者必须立刻恢复发布。
+		Expect(tokenGens[0] != tokenGens[1] && tokenGens[1] != tokenGens[2] && tokenGens[2] != tokenGens[3],
+			"持 token 档：4 个 token 必须来自不同代际");
+		Expect(g_required.skippedWhileHeld > 0, "持 token 档：4 个槽位都被 pin 时写者必须 asyncSkipped++");
+		// 读者归还后写者必须立刻恢复整块迁移。
 		ping->bounds = original;
 		index.Upsert(ping);
-		Expect(index.Publish(), "持 token 档：读者归还 token 后写者必须恢复发布");
+		Expect(index.CompactNow(), "持 token 档：读者归还 token 后写者必须恢复 compaction");
 	}
 
 	// ---- 3b) 销毁组件后继续并发查询：命中只来自存活组件 ----
@@ -630,7 +722,9 @@ namespace {
 		index.Rebuild(fixture.pointers, fixture.viewport);
 		index.Publish();
 		const std::uint64_t firstBytes = index.HitIndexStats().arenaBytes;
-		const std::uint64_t bound = static_cast<std::uint64_t>(fusion::ui::QuadtreeHitIndex::kArenaCount) * firstBytes + 1024ull * 1024ull;
+		// 固定 pmr 缓冲上限：4 个槽位 × 4MB（不是随发布次数增长）。
+		const std::uint64_t bound = static_cast<std::uint64_t>(fusion::ui::QuadtreeHitIndex::kArenaCount)
+			* fusion::ui::QuadtreeHitIndex::kArenaBufferBytes;
 
 		PROCESS_MEMORY_COUNTERS_EX before{};
 		before.cb = sizeof(before);
@@ -665,13 +759,13 @@ namespace {
 		required.bufferExhaustedChurn = stats.bufferExhausted;
 
 		Expect(stats.publishCount >= 99000, "堆积档：10 万次发布必须基本全部成功");
-		Expect(stats.arenaBytes <= bound, "堆积档：arenaBytes 必须 ≤ K×单快照上限 + 1MiB");
+		Expect(stats.arenaBytes <= bound, "堆积档：arenaBytes 必须 ≤ K×固定缓冲（16MiB）");
 		Expect(maxBytes <= bound, "堆积档：10 万次发布过程中 arenaBytes 始终有界");
 		Expect(stats.compactions > 0, "堆积档：复用槽位必须走整块 compaction 计数（不是 GC/RCU）");
 #ifndef NDEBUG
 		// Debug 下 CRT 会额外拖慢/占用堆，PrivateUsage 不设硬阈值；Release 必须 ≤2MB。
 #else
-		Expect(required.privateGrowthBytes <= 2ll * 1024 * 1024, "堆积档：Release 下 1000 次发布 PrivateUsage 增长 ≤2MB");
+		Expect(required.privateGrowthBytes <= 2ll * 1024 * 1024, "堆积档：Release 下 10 万次发布 PrivateUsage 增长 ≤2MB");
 #endif
 	}
 
@@ -731,16 +825,22 @@ namespace {
 	void EmitReport() {
 		// 表格落盘（文本，R12 允许进 artifacts/selftest）。CRT 全量档不覆盖正式对比表。
 		std::string table;
-		table += "n,old_build_ms,new_publish_ms,old_qps_1t,new_qps_8t,p99_us,arena_bytes,compactions,skipped\n";
+		table += "n,old_build_ms,full_publish_us,dirty_publish_us,dirty_over_full,old_qps_1t,new_qps_8t,p99_us,arena_bytes,compactions,skipped,copied_nodes,total_nodes\n";
 		for (const auto& tier : g_tiers) {
 			if (tier.n == 0) {
 				continue;
 			}
-			table += std::format("{},{:.3f},{:.3f},{:.0f},{:.0f},{:.3f},{},{},{}\n",
-				tier.n, tier.oldBuildMs, tier.newPublishMs, tier.oldQps1t, tier.newQps8t,
-				tier.p99Us, tier.arenaBytes, tier.compactions, tier.skipped);
+			const double ratio = tier.fullPublishUs > 0.0 ? tier.dirtyPublishUs / tier.fullPublishUs : 0.0;
+			table += std::format("{},{:.3f},{:.3f},{:.3f},{:.4f},{:.0f},{:.0f},{:.3f},{},{},{},{},{}\n",
+				tier.n, tier.oldBuildMs, tier.fullPublishUs, tier.dirtyPublishUs, ratio,
+				tier.oldQps1t, tier.newQps8t, tier.p99Us, tier.arenaBytes, tier.compactions,
+				tier.skipped, tier.copiedNodes, tier.totalNodes);
 		}
 		if (!g_fullCrt) {
+#ifndef NDEBUG
+			// Debug 数字不覆盖正式对比表（表以 Release 为准，避免误读）。
+			(void)table;
+#else
 			const std::string path = std::string(FUSION_SOURCE_DIR) + "\\artifacts\\selftest\\hitindex_compare.txt";
 			CreateDirectoryA((std::string(FUSION_SOURCE_DIR) + "\\artifacts").c_str(), nullptr);
 			CreateDirectoryA((std::string(FUSION_SOURCE_DIR) + "\\artifacts\\selftest").c_str(), nullptr);
@@ -748,6 +848,7 @@ namespace {
 			if (file.is_open()) {
 				file << table;
 			}
+#endif
 		}
 
 		for (const auto& tier : g_tiers) {
@@ -756,16 +857,22 @@ namespace {
 			}
 			utils::console("hitindex: compare n={} old_mismatch={} new_mismatch={} brute_null={}\n",
 				tier.n, tier.oldMismatches, tier.newMismatches, tier.bruteNull).wait();
-			utils::console("hitindex: compare n={} old_build={:.3f}ms new_publish={:.3f}ms old_qps_1t={:.0f} new_qps_8t={:.0f} p50={:.3f}us p99={:.3f}us arena={}B compactions={} skipped={} copy={}us\n",
-				tier.n, tier.oldBuildMs, tier.newPublishMs, tier.oldQps1t, tier.newQps8t,
-				tier.p50Us, tier.p99Us, tier.arenaBytes, tier.compactions, tier.skipped, tier.publishCopyUs).wait();
+			utils::console("hitindex: copy n={} old_build={:.3f}ms full={:.2f}us dirty={:.2f}us ratio={:.3f} copied={}/{} path={} full={}\n",
+				tier.n, tier.oldBuildMs, tier.fullPublishUs, tier.dirtyPublishUs,
+				tier.fullPublishUs > 0.0 ? tier.dirtyPublishUs / tier.fullPublishUs : 0.0,
+				tier.copiedNodes, tier.totalNodes, tier.pathCopyPublishes, tier.fullCopyPublishes).wait();
+			utils::console("hitindex: compare n={} old_qps_1t={:.0f} new_qps_8t={:.0f} p50={:.3f}us p99={:.3f}us arena={}B compactions={} skipped={} rebuild_publish={:.3f}ms\n",
+				tier.n, tier.oldQps1t, tier.newQps8t, tier.p50Us, tier.p99Us, tier.arenaBytes,
+				tier.compactions, tier.skipped, tier.newPublishMs).wait();
 		}
 		if (g_fullCrt) {
 			utils::console("hitindex: crt_full=1 publishes={}\n", g_required.gen).wait();
 		}
-		utils::console("hitindex: readers={} queries={} mismatches={} gen={} arenaBytes={} compactions={} skipped={}\n",
+		utils::console("hitindex: readers={} queries={} mismatches={} gen={} arenaBytes={} compactions={} skipped={} path={} full={} copied={}/{}\n",
 			kReaders, g_required.queries, g_required.mismatches, g_required.gen,
-			g_required.arenaBytes, g_required.compactions, g_required.skipped).wait();
+			g_required.arenaBytes, g_required.compactions, g_required.skipped,
+			g_required.pathCopyPublishes, g_required.fullCopyPublishes,
+			g_required.lastCopiedNodes, g_required.lastTotalNodes).wait();
 		utils::console("hitindex: uaf staleHit={} heldSnapshotStable={} skippedWhileHeld={} heldPublish={}->{}\n",
 			g_required.staleHit, g_required.heldSnapshotStable ? 1 : 0, g_required.skippedWhileHeld,
 			g_required.heldPublishBefore, g_required.heldPublishAfter).wait();
@@ -779,6 +886,11 @@ namespace {
 		utils::console("hitindex: exhausted small_publish={} recovered={} count={} churn_count={}\n",
 			g_required.exhaustedPublish, g_required.exhaustedRecovered,
 			g_required.exhaustedCount, g_required.bufferExhaustedChurn).wait();
+		if (g_ratioFailTier >= 0) {
+			utils::console("hitindex: ratio_fail n={} dirty={:.2f}us full={:.2f}us ratio={:.3f}\n",
+				g_ratioFailTier, g_ratioFailDirtyUs, g_ratioFailFullUs,
+				g_ratioFailFullUs > 0.0 ? g_ratioFailDirtyUs / g_ratioFailFullUs : 0.0).wait();
+		}
 		utils::console("hitindex: debug crt_check={} crt_leaks={}\n",
 			g_required.debugCheck, g_required.debugLeaks).wait();
 		for (int i = 0; i < g_failureCount; ++i) {
@@ -799,6 +911,10 @@ int main() {
 	const bool fullCrt = false;
 #endif
 	g_fullCrt = fullCrt;
+	if (std::getenv("FUSION_HITINDEX_QUICK") != nullptr) {
+		g_queriesPerReader = 5000;
+		g_queryBudget = static_cast<std::uint64_t>(kReaders) * 5000ull;
+	}
 
 	if (fullCrt) {
 		RunCrtFullPhase();

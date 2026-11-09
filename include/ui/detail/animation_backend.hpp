@@ -142,7 +142,9 @@ namespace ui {
 		static AnimationRuntime& Instance();
 
 		void Bind(fusion::ui::UIAnimationSystem* system);
-		void Unbind();
+		// P0-2：返回 false 表示 frame-request 回调仍在飞行（2ms 有界等待超时）。
+		// 调用方必须**推迟析构宿主**，等回调返回后再销毁（否则就是 UAF）。
+		bool Unbind();
 
 		[[nodiscard]] bool HasActive() const {
 			return active_.load(std::memory_order_acquire) > 0;
@@ -179,6 +181,17 @@ namespace ui {
 		// 墓碑表满覆盖次数（正常为 0，非 0 只可能是同一宿主 256 个 owner 同帧销毁）。
 		[[nodiscard]] uint64_t UnbindTimeouts() const {
 			return unbindTimeouts_.load(std::memory_order_acquire);
+		}
+		// 9d3：是否还有 frame-request 回调在飞行（宿主析构前必须检查）。
+		[[nodiscard]] bool FrameRequestInFlight() const {
+			return frameRequestInFlight_.load(std::memory_order_acquire) != 0;
+		}
+		// 自检故障注入：人为把 in-flight 拉高，验证 Unbind 超时后的"延迟析构"路径。
+		void BeginFrameRequestForTest() {
+			frameRequestInFlight_.fetch_add(1, std::memory_order_acq_rel);
+		}
+		void EndFrameRequestForTest() {
+			frameRequestInFlight_.fetch_sub(1, std::memory_order_acq_rel);
 		}
 		[[nodiscard]] uint64_t TombstoneOverflows() const {
 			return tombstoneOverflows_.load(std::memory_order_acquire);
@@ -334,7 +347,7 @@ namespace ui {
 		void MarkSlotDetached(uint32_t slot, uint32_t generation);
 		// P0-A2：只有令牌有效时才回调宿主；Unbind 用**有界** in-flight 等待配对。
 		void RequestFrame();
-		void ClearFrameRequest();
+		bool ClearFrameRequest();
 
 		std::array<HandleSlot, kMaxSlots> slots_{};
 		BoundedQueue<detail::AnimationRequest, 16> requests_;
@@ -440,26 +453,27 @@ namespace ui {
 		frameRequestContext_.store(nullptr, std::memory_order_relaxed);
 	}
 
-	inline void AnimationRuntime::ClearFrameRequest() {
+	inline bool AnimationRuntime::ClearFrameRequest() {
 		// 先作废令牌再清函数指针：与 RequestFrame 的"先取令牌→in-flight→复查令牌"配对。
 		bindGeneration_.store(0, std::memory_order_release);
 		frameRequestFn_.store(nullptr, std::memory_order_release);
 		frameRequestContext_.store(nullptr, std::memory_order_release);
 		// P0-A2 ③：有界等待 in-flight（≤2ms）。UI 线程绝不能被回调拖过 2s（R23）；
-		// 超时只计数、继续清理（回调本身只是 Notify，正常 0 次超时）。
+		// 超时只计数、返回 false，由调用方**推迟析构宿主**（P0-2：UAF 防护）。
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
 		while (frameRequestInFlight_.load(std::memory_order_acquire) != 0) {
 			if (std::chrono::steady_clock::now() >= deadline) {
 				unbindTimeouts_.fetch_add(1, std::memory_order_acq_rel);
-				break;
+				return false;
 			}
 			std::this_thread::yield();
 		}
+		return true;
 	}
 
-	inline void AnimationRuntime::Unbind() {
+	inline bool AnimationRuntime::Unbind() {
 		// 宿主销毁：P0-A2 先断唤醒令牌，再清两队列与活跃表；**不派发用户回调**。
-		ClearFrameRequest();
+		const bool drained = ClearFrameRequest();
 		pendingBindGeneration_ = 0;
 		system_ = nullptr;
 		tracks_.clear();
@@ -474,6 +488,7 @@ namespace ui {
 				ready.store(0, std::memory_order_relaxed);
 			}
 		}
+		return drained;
 	}
 
 	inline void AnimationRuntime::SetFrameRequest(void* context, void (*request)(void*)) {
@@ -538,9 +553,11 @@ namespace ui {
 			RejectSlot(slot, generation, token);
 			return false;
 		}
-		// P0-A2 ②：Push 之后复查令牌；失效则丢弃并清队列（旧请求绝不能在下一个宿主启动）。
+		// P0-A2 ②：Push 之后复查令牌；失效则**只标记失效并返回**。
+		// P0-1：Submit 跑在 worker 线程，MPSC 队列的唯一消费者是 Pump/场景线程——
+		// 这里绝不能 drain（会和 Pump 抢消费者、清掉新宿主的请求）。这条请求带旧 token，
+		// Pump 会按 token 丢弃；若已换宿主，Bind 也会在场景线程整队清空。
 		if (bindGeneration_.load(std::memory_order_acquire) != token) {
-			DiscardPendingRequests();
 			return false;
 		}
 		// P0-3：入队后必须请求一帧，否则空闲窗口不会醒（onFrame 不再被调用）。

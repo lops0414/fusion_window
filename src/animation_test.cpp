@@ -234,6 +234,11 @@ namespace {
 		int bindOldHandleOk = -1;
 		uint64_t unbindTimeouts = 0;
 		uint64_t tombstoneOverflows = 0;
+		// 9d3：P0-2 延迟析构 / P0-1 并发 Submit 丢请求。
+		int deferredDestroyOk = -1;
+		int p0Rounds = 0;
+		int p0Lost = 0;
+		int p0Ok = -1;
 		// 预算口径排除帧：压测注入帧（phase7）与 PrintWindow 取证帧（phase9/11）
 		// 是测试装置，单独计数并在 perf.log 写明排除理由。
 		int excludedStressFrames = 0;
@@ -291,6 +296,23 @@ int main() {
 	ui::Property<float> animated = ui::Property<float>(
 		[] { return g_value; },
 		[](const float& value) { g_value = value; });
+
+	// P0-1：8 个独立目标，用于"新宿主请求一条不丢"的并发压测（instant 动画，落值即可观测）。
+	float p0Storage[8]{};
+	auto floatTarget = [](float& storage) {
+		return ui::Property<float>(
+			[&storage] { return storage; },
+			[&storage](const float& value) { storage = value; });
+	};
+	std::vector<ui::Property<float>> p0Targets;
+	p0Targets.reserve(8);
+	for (int index = 0; index < 8; ++index) {
+		p0Targets.push_back(floatTarget(p0Storage[index]));
+	}
+
+	// P0-2：生命周期探针（宿主延迟析构证据）。平台用的是宽字符环境变量 FUSION_UI_TEST_DUMP。
+	DeleteFileW(L"artifacts\\selftest\\_lifecycle_probe.txt");
+	_wputenv_s(L"FUSION_UI_TEST_DUMP", L"artifacts\\selftest\\_lifecycle_probe.txt");
 
 	TestState state;
 	ui::App* appPtr = nullptr;
@@ -1121,6 +1143,9 @@ int main() {
 			}
 			if (appPtr != nullptr) {
 				state.quitAt = std::chrono::steady_clock::now();
+				// P0-2 故障注入：人为让 in-flight 计数 >0，Unbind 的 2ms 有界等待必然超时。
+				// 正确实现必须"不析构宿主"（deferred_destroy=1），Run 返回后由测试清零。
+				ui::AnimationRuntime::Instance().BeginFrameRequestForTest();
 				appPtr->Quit();   // WM_CLOSE：关窗 <2s
 			}
 		}
@@ -1149,6 +1174,28 @@ int main() {
 	Log("anim: close quit_to_run_return_ms={:.1f} ok={}\n", state.closeMs, closeOk ? 1 : 0);
 
 	auto& runtime = ui::AnimationRuntime::Instance();
+
+	// P0-2 证据：故障注入让 Unbind 的有界等待必然超时，宿主必须被推迟析构（deferred_destroy=1），
+	// 而不是在回调还在飞时析构。读平台的生命周期探针，然后清掉人为 in-flight。
+	{
+		const uint64_t timeoutsAfterShutdown = runtime.UnbindTimeouts();
+		std::string lifecycle;
+		{
+			std::ifstream file("artifacts/selftest/_lifecycle_probe.txt", std::ios::binary);
+			std::string line;
+			while (std::getline(file, line)) {
+				lifecycle += line;
+				lifecycle += '\n';
+			}
+		}
+		const bool deferred = lifecycle.find("deferred_destroy=1") != std::string::npos;
+		runtime.EndFrameRequestForTest();
+		state.deferredDestroyOk = (deferred && timeoutsAfterShutdown >= 1
+			&& !runtime.FrameRequestInFlight()) ? 1 : 0;
+		Log("anim: p0-2 deferred_destroy={} unbind_timeouts_after_shutdown={} in_flight_after_clear={} ok={}\n",
+			deferred ? 1 : 0, timeoutsAfterShutdown, runtime.FrameRequestInFlight() ? 1 : 0,
+			state.deferredDestroyOk);
+	}
 
 	// P0-A2 验收①：宿主/窗口销毁后 4 线程并发 Submit 100 次 → 不崩、无死 owner 启动、ActiveCount=0。
 	{
@@ -1232,16 +1279,73 @@ int main() {
 			state.tombstoneOverflows, runtime.ActiveCount());
 	}
 
+	// P0-1：4 线程并发 Submit + 宿主反复 Bind/Pump/Unbind；每轮新宿主提交 8 条 instant 动画，
+	// 必须全部落值（一条不丢）。旧实现 worker 在令牌不符时 drain 队列，会吞掉新宿主请求。
+	{
+		fusion::ui::UIAnimationSystem stressSystem;
+		stressSystem.Initialize();
+		std::atomic<int> wake{ 0 };
+		const auto wakeFn = [](void* context) {
+			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
+		};
+		std::atomic<bool> stop{ false };
+		std::thread workers[4];
+		for (auto& worker : workers) {
+			worker = std::thread([&animated, &stop] {
+				while (!stop.load(std::memory_order_relaxed)) {
+					ui::Animation animation = ui::animate(animated,
+						{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.02 });
+					animation.cancel();
+					std::this_thread::sleep_for(std::chrono::microseconds(200));
+				}
+			});
+		}
+		int rounds = 0;
+		int lost = 0;
+		for (int round = 0; round < 100; ++round) {
+			runtime.Bind(&stressSystem);
+			runtime.SetFrameRequest(&wake, wakeFn);
+			for (int index = 0; index < 8; ++index) {
+				p0Storage[index] = 0.0f;
+				(void)ui::animate(p0Targets[static_cast<size_t>(index)],
+					{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.0 });
+			}
+			runtime.Pump();
+			int landed = 0;
+			for (int index = 0; index < 8; ++index) {
+				if (p0Storage[index] >= 0.5f) {
+					++landed;
+				}
+			}
+			if (landed != 8) {
+				++lost;
+			}
+			++rounds;
+			runtime.Unbind();
+		}
+		stop.store(true, std::memory_order_release);
+		for (auto& worker : workers) {
+			worker.join();
+		}
+		state.p0Rounds = rounds;
+		state.p0Lost = lost;
+		state.p0Ok = (lost == 0 && runtime.ActiveCount() == 0) ? 1 : 0;
+		Log("anim: p0-1 submit-storm rounds={} lost={} active={} ok={}\n",
+			rounds, lost, runtime.ActiveCount(), state.p0Ok);
+	}
+
 	if (std::ofstream* stream = TraceStream()) {
 		stream->flush();
 	}
 	const bool postOk = state.postShutdownOk == 1 && state.bindRoundsOk == state.bindRounds
-		&& state.bindOldHandleOk == 1 && state.unbindTimeouts == 0
-		&& state.tombstoneOverflows == 0 && closeOk;
+		&& state.bindOldHandleOk == 1 && state.unbindTimeouts <= 1
+		&& state.tombstoneOverflows == 0 && closeOk
+		&& state.p0Ok == 1 && state.deferredDestroyOk == 1;
 	Log("anim: acceptance closeMs={:.1f} post_shutdown_ok={} bind_rounds_ok={}/{} old_handle_ok={} "
-		"unbind_timeouts={} tombstone_overflows={} ok={}\n",
+		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} ok={}\n",
 		state.closeMs, state.postShutdownOk, state.bindRoundsOk, state.bindRounds,
-		state.bindOldHandleOk, state.unbindTimeouts, state.tombstoneOverflows, postOk ? 1 : 0);
+		state.bindOldHandleOk, state.unbindTimeouts, state.tombstoneOverflows,
+		state.deferredDestroyOk, state.p0Lost, postOk ? 1 : 0);
 	if (!postOk) {
 		g_failed = true;
 	}

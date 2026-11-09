@@ -1272,10 +1272,22 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 
 		virtual ~UiHost() {
 			if (animationEngine_) {
+				// 兜底：正常路径由平台先调 Shutdown()（可能推迟析构，见 P0-2）。
 				// 停表 + 句柄变 finished，不派发用户回调（析构期回调最易 UAF）。
-				animationEngine_->Unbind();
+				(void)animationEngine_->Unbind();
 				animationEngine_ = nullptr;
 			}
+		}
+
+		// P0-2：显式收尾。返回 false = frame-request 回调仍在飞行（2ms 超时），
+		// 平台必须把宿主移入 deferred 列表、等回调归零后再析构。
+		[[nodiscard]] bool Shutdown() {
+			if (animationEngine_ == nullptr) {
+				return !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
+			}
+			const bool safe = animationEngine_->Unbind();
+			animationEngine_ = nullptr;
+			return safe;
 		}
 
 		// 动画帧首：必须在 CommitFrame 之前（Pump 写回属性，本帧提交才看到新值）。

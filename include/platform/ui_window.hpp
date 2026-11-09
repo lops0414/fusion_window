@@ -278,6 +278,10 @@ namespace fusion::platform {
 			double lastEndDrawCpuMs = 0.0;
 
 			std::unique_ptr<ui::UiHost> host;
+			// P0-2: hosts whose frame-request callback was still in flight at Unbind
+			// (bounded 2ms wait timed out). Never destroyed while the callback may
+			// still touch them; reaped on a later loop or leaked at process exit.
+			std::vector<std::unique_ptr<ui::UiHost>> pendingHosts;
 			std::atomic<ui::UiHost*> publicHost{ nullptr };
 			// 鐒︾偣钀藉埌鍝釜杈撳叆妗嗭細娓叉煋绾跨▼鍐欍€乁I 绾跨▼璇伙紙缁?TSF 瀛樺偍鐢級銆?
 			std::atomic<ui::detail::TextInput*> pendingBind{ nullptr };
@@ -1169,7 +1173,30 @@ namespace fusion::platform {
 				utils::console(*stream, "render shutdown after hook\n");
 			}
 			state.publicHost.store(nullptr, std::memory_order_release);
-			state.host.reset();
+			// P0-2: the frame-request callback may still be in flight (Unbind only
+			// waits 2ms). Destroying the host here would be a use-after-free, so
+			// move it to pendingHosts and reap once in-flight reaches zero.
+			if (state.host) {
+				const bool safe = state.host->Shutdown();
+				if (!safe) {
+					state.pendingHosts.push_back(std::move(state.host));
+					if (std::ostream* stream = LifecycleProbeStream()) {
+						utils::console(*stream, "render shutdown deferred_destroy=1 inFlight\n");
+					}
+				}
+			}
+			for (int attempt = 0; attempt < 50 && !state.pendingHosts.empty(); ++attempt) {
+				if (!::ui::AnimationRuntime::Instance().FrameRequestInFlight()) {
+					state.pendingHosts.clear();
+					break;
+				}
+				Sleep(1);
+			}
+			if (!state.pendingHosts.empty()) {
+				if (std::ostream* stream = LifecycleProbeStream()) {
+					utils::console(*stream, "render shutdown deferred_destroy_pending=1\n");
+				}
+			}
 			if (std::ostream* stream = LifecycleProbeStream()) {
 				utils::console(*stream, "render shutdown after host reset\n");
 			}

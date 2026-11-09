@@ -1,0 +1,23 @@
+anim: start ch=value from=0.0000 to=1.0000 duration=0.30 keys=2
+anim: frame=5 phase=forward prog=0.000 v=0.0000 target=1.0000
+anim: frame=6 phase=forward prog=0.101 v=0.0245 target=1.0000
+anim: frame=7 phase=forward prog=0.205 v=0.1002 target=1.0000
+anim: frame=8 phase=forward prog=0.308 v=0.2256 target=1.0000
+anim: frame=9 phase=forward prog=0.412 v=0.3747 target=1.0000
+anim: frame=10 phase=forward prog=0.518 v=0.5252 target=1.0000
+anim: action=reverse from=0.5252 to=0.0000 (progress=0.518)
+anim: frame=11 phase=reverse prog=0.000 v=0.6743 target=0.0000
+anim: frame=12 phase=reverse prog=0.172 v=0.6269 target=0.0000
+anim: frame=13 phase=reverse prog=0.336 v=0.4947 target=0.0000
+anim: frame=14 phase=reverse prog=0.504 v=0.3333 target=0.0000
+anim: frame=15 phase=reverse prog=0.671 v=0.1721 target=0.0000
+anim: frame=16 phase=reverse prog=0.835 v=0.0437 target=0.0000
+anim: phase=forward finished reason=0 count=1
+anim: frame=17 phase=reverse prog=1.000 v=0.0000 target=0.0000
+anim: start ch=value cancel-case from=0.0000 to=0.0000 duration=0.40
+anim: action=cancel frozen=0.3123
+anim: frame=24 phase=frozen v=0.387196 expected=0.387196
+anim: frame=25 phase=frozen v=0.387196 expected=0.387196
+anim: frame=26 phase=frozen v=0.387196 expected=0.387196
+anim: phase=cancel-case finished reason=1 count=1
+anim-test: intermediate=5 increasing=4 reverseIntermediate=6 decreasing=6 valueAtReverse=0.5252 frozen=0.3872 freezeFrames=3 finishForward=1 finishCancelled=1 peakMs=0.780 over=0 pass=1

@@ -28,11 +28,19 @@
 
 namespace ui {
 
+	namespace detail {
+		// 动画后端专用：取属性 getter/setter 的拷贝（不改公开语义，不暴露内部存储）。
+		// 见 ui/animation.hpp —— track 只存 setter 拷贝，不存 Property*（避免悬垂）。
+		struct PropertyAccess;
+	}
+
 	template <typename T>
 	class Property {
 	public:
 		using Getter = std::function<T()>;
 		using Setter = std::function<void(const T&)>;
+
+		friend struct detail::PropertyAccess;
 
 		Property() = default;
 		explicit Property(Getter getter)
@@ -67,6 +75,25 @@ namespace ui {
 		Getter getter_;
 		Setter setter_;
 	};
+
+	namespace detail {
+		struct PropertyAccess {
+			template <typename T>
+			static typename Property<T>::Setter Writer(const Property<T>& property) {
+				return property.setter_;
+			}
+
+			template <typename T>
+			static typename Property<T>::Getter Reader(const Property<T>& property) {
+				return property.getter_;
+			}
+
+			template <typename T>
+			static bool Writable(const Property<T>& property) {
+				return static_cast<bool>(property.setter_);
+			}
+		};
+	} // namespace detail
 
 	// 比较：自由函数 + ADL（R29）。两边顺序都支持。
 	template <typename T>

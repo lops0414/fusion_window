@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 鍙鐢ㄧ殑 UI 绐楀彛瀹夸富锛坴2锛氫笌 demo 鍚屼竴濂楃嚎绋嬫ā鍨嬶級銆?
 //
@@ -872,6 +872,9 @@ namespace fusion::platform {
 			const double wallMs = std::chrono::duration<double, std::milli>(drawFinishedAt - drawStartedAt).count();
 			// 绗笁鍙傛槸 EndDraw 閭ｄ竴娈电殑瀛愯€楁椂锛屼緵 phases.endDraw 鐢紙R15 鍒よ瑕佺湅瀹冿級銆?
 			state.host->ReportFrameDrawTime(wallMs, frameCpuMs, state.lastEndDrawCpuMs);
+			// 动画帧尾派发：EndDraw 之后、下一轮消息之前；派发前已完成 track 已摘表，
+			// 回调里再 cancel/animate 也不会二次触发（docs/ANIMATION_API.md §3.3）。
+			state.host->DispatchAnimationFrameEnd();
 			if (recreate) {
 				DiscardTargets(state);
 				return;

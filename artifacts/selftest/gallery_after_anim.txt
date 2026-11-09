@@ -1,0 +1,117 @@
+gallery: window ready selftest=true client=2296x1390 dpi=192 focus=true
+gallery: scene ready pages=17 startPage=-1
+gallery: ime ready=true err=0x00000000
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: caret blink frames=15 toggles=4 framesOk=true togglesOk=true (2s idle)
+gallery: caret blink schedule focused=1 afterBlur=0 ok=true
+gallery: wheel keeps caret before=1730 after=1730 paintedAfterScroll=false ok=true
+gallery: typed overflow scrollbar chars=60 visible=true maxOffset=413.8 ok=true
+gallery: host edit queue queuedOnly=true appliedOk=true requests=3 ok=true
+gallery: frame-tick scan components=158 nsPerCall=2025.0 ops=20000
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=0 label=Home widgets=30 focusFails=0 clickOk=false imeFocus=false caretValid=false lineH=20 bound=false fg=false keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=1 label=Design guidance widgets=8 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=2 label=Accessibility widgets=9 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=3 label=All samples widgets=6 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=4 label=Basic input widgets=10 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=5 label=Collections widgets=8 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=6 label=Date & time widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=7 label=Dialogs & flyouts widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=8 label=Layout widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=9 label=Media widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=10 label=Menus & toolbars widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=11 label=Motion widgets=8 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=12 label=Navigation widgets=6 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=13 label=Scrolling widgets=6 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=14 label=Status & info widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=15 label=Styles widgets=7 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: probe area=(46,126 238x64) target=(735,766) origin=(405,450)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=true caretOk=true
+gallery: page=16 label=System widgets=8 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: page-switch scroll reset before=36.0 after=0.0
+gallery: scroll sweep steps=8 offset=0.0->0.0 max=36.0
+gallery: draw firstMs=0.61 peakMs=1.88 wallPeakMs=2.06 budgetMs=3.00 over=0
+gallery: phases anim=0.00 layout=0.00 engine=0.13 diag=0.01 endDraw=0.40
+gallery: selftest summary pages=17 navItems=17 failures=0
+gallery: selftest PASS

@@ -3,6 +3,7 @@
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
 #include "ui/core/scene_graph.hpp"
+#include "ui/detail/animation_backend.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
 
@@ -1242,6 +1243,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 	public:		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
 			: graphics_(std::move(graphics)), callbacks_(std::move(callbacks)) {
 			animationSystem_.Initialize();
+			// 动画后端绑定本宿主的 manager/时钟：一帧一次 Update、storyboard 只在帧首创建。
+			animationEngine_ = &::ui::AnimationRuntime::Instance();
+			animationEngine_->Bind(&animationSystem_);
 			InitializeResources();
 			// 诊断浮层是场景里的一个浮动组件：命中测试走 HitIndex/Pick，
 			// 补间走 UIAnimation，展开只重画它自己（动态层），不碰静态段。
@@ -1253,7 +1257,28 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 		}
 
-		virtual ~UiHost() = default;
+		virtual ~UiHost() {
+			if (animationEngine_) {
+				// 停表 + 句柄变 finished，不派发用户回调（析构期回调最易 UAF）。
+				animationEngine_->Unbind();
+				animationEngine_ = nullptr;
+			}
+		}
+
+		// 动画帧首：必须在 CommitFrame 之前（Pump 写回属性，本帧提交才看到新值）。
+		void PumpAnimations() {
+			if (animationEngine_) {
+				animationEngine_->Pump();
+				animationPumped_ = true;
+			}
+		}
+
+		// 动画帧尾：平台在 EndDraw 之后调用（不在 BeginDraw..EndDraw 内）。
+		void DispatchAnimationFrameEnd() {
+			if (animationEngine_) {
+				animationEngine_->DispatchFrameEnd();
+			}
+		}
 
 		void SetTextInputFocusChangedCallback(std::function<void(fusion::ui::detail::TextInput*)> cb) {
 			textInputFocusChanged_ = std::move(cb);
@@ -1530,7 +1555,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		bool NeedsContinuousRedraw() const {
-			return NeedsRedraw() || animationSystem_.HasRunningAnimations() || HasPendingFrameTicks();
+			return NeedsRedraw() || animationSystem_.HasRunningAnimations()
+				|| (animationEngine_ && animationEngine_->HasActive())
+				|| HasPendingFrameTicks();
 		}
 
 		// ---- 帧调度表：O(log n) 登记、O(1) 取最早 ----
@@ -1673,8 +1700,16 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (!targetContext) {
 				return;
 			}
+			// 兜底：外部宿主（hooks.buildHost 老路径）没有走 ShadowHost::CommitFrame，
+			// 这里补一次帧首 Pump，否则既有补间（hover/进度条）会停在原地（R7）。
+			// 同帧只泵一次：CommitFrame 里泵过就跳过。
+			if (!animationPumped_ && animationEngine_) {
+				animationEngine_->Pump();
+			}
+			animationPumped_ = false;
 			const auto frameStartedAt = std::chrono::steady_clock::now();
-			animationSystem_.Update();
+			// 补间推进已统一到帧首 PumpAnimations()（同一帧只 Update 一次），
+			// 这里不再调 animationSystem_.Update()。
 			// 弹层开关会改变绘制顺序：状态一变就把 z 序标脏，让弹层浮到最上层。
 			bool anyPopup = false;
 			for (const auto& component : components_) {
@@ -2861,6 +2896,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		MenuBarHost* menuBar_ = nullptr;
 		UIAnimation progressAnimation_;
 		UIAnimationSystem animationSystem_;
+		::ui::AnimationRuntime* animationEngine_ = nullptr;
+		bool animationPumped_ = false;
 		CursorKind currentCursor_ = CursorKind::None;
 		D2D1_RECT_F visibleUiBounds_{ D2D1::RectF() };
 

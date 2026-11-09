@@ -121,6 +121,14 @@ target_link_options(ui_step8_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTSt
 target_compile_options(ui_step8_test PRIVATE "/bigobj")
 set_property(TARGET ui_step8_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== v2 第 9a/10 步：动画 API（animate + UIAnimation 后端） ====================
+# 真实窗口 + 真实消息循环；自检结论全部写数值 trace（R6），探针见 src/animation_test.cpp。
+add_executable(ui_animation_test WIN32 "${FUSION_SRC_DIR}/animation_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_animation_test PRIVATE fusion_ui)
+target_link_options(ui_animation_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_animation_test PRIVATE "/bigobj")
+set_property(TARGET ui_animation_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

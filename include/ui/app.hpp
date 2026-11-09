@@ -223,6 +223,9 @@ namespace ui {
 			// 帧首提交（第 4 步）：把每个 facade 的 WidgetCell inbox 写进底层
 			// Property。只在渲染线程的帧首调用一次，之后布局/绘制读普通引用。
 			void CommitFrame() {
+				// 动画帧首（R9 顺序固定：userOnFrame → PumpAnimations → CommitFrame）。
+				// 动画值写回 Property，必须早于下面的 WidgetCell 提交，本帧才看到新值。
+				PumpAnimations();
 				for (WidgetFacade* facade : facades_) {
 					if (facade) {
 						facade->CommitFrame();

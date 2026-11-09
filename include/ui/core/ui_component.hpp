@@ -397,6 +397,27 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 		}
 
+		// 动画后端（ui/detail/animation_backend.hpp）用：同一个绝对时钟、同一份 manager。
+		// 约束：全 host 每帧只调一次 UpdateAt(now)，与 storyboard->Schedule(now) 同源。
+		static double NowSeconds() {
+			using clock = std::chrono::steady_clock;
+			return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
+		}
+
+		[[nodiscard]] IUIAnimationManager* Manager() const {
+			return manager_.Get();
+		}
+
+		[[nodiscard]] IUIAnimationTransitionLibrary* Library() const {
+			return library_.Get();
+		}
+
+		void UpdateAt(double now) {
+			if (manager_) {
+				manager_->Update(now);
+			}
+		}
+
 		bool HasRunningAnimations() const {
 			if (!manager_) {
 				return false;
@@ -406,11 +427,6 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 	private:
-		static UI_ANIMATION_SECONDS NowSeconds() {
-			using clock = std::chrono::steady_clock;
-			return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
-		}
-
 		bool initialized_ = false;
 		bool coInitialized_ = false;
 		ComPtr<IUIAnimationManager> manager_;

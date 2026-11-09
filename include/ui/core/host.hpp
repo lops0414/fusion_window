@@ -1737,6 +1737,14 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (HasLayoutDirty()) {
 				Arrange();
 			}
+			// R15：几何版本变了（动画/布局改了 bounds/x/y/preferred*/transform）→ 本帧
+			// Arrange 之后、绘制之前重建命中索引，保证"渲染用哪帧，命中也用哪帧"。
+			const std::uint64_t geometryEpoch = detail::g_geometryEpoch.load(std::memory_order_acquire);
+			if (geometryEpoch != lastGeometryEpoch_) {
+				lastGeometryEpoch_ = geometryEpoch;
+				hitIndexDirty_ = true;
+				RebuildHitIndex();
+			}
 			const auto afterLayout = std::chrono::steady_clock::now();
 			renderEngine_.Render(*this, targetContext);
 			const auto afterEngine = std::chrono::steady_clock::now();
@@ -2906,6 +2914,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		UIAnimationSystem animationSystem_;
 		::ui::AnimationRuntime* animationEngine_ = nullptr;
 		bool animationPumped_ = false;
+		std::uint64_t lastGeometryEpoch_ = 0;
 		CursorKind currentCursor_ = CursorKind::None;
 		D2D1_RECT_F visibleUiBounds_{ D2D1::RectF() };
 

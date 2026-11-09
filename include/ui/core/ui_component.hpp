@@ -45,6 +45,14 @@
 
 namespace fusion::ui {
 namespace detail {
+		// 9d（R15）：几何版本号。任一"提交值"改变几何（bounds/x/y/preferred*/transform）就自增，
+// 宿主在帧首 commit 后比较它 → hitIndex 失效 → Arrange 之后重建，保证命中与渲染同帧。
+		inline std::atomic<uint64_t> g_geometryEpoch{ 0 };
+
+		inline void BumpGeometryEpoch() {
+			g_geometryEpoch.fetch_add(1, std::memory_order_release);
+		}
+
 		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/animation.hpp）：
 		// UIComponent 析构时调它 → 该组件名下的动画冻结/Detached，不再写回属性。
 		inline std::function<void(void*)> g_animationDetachHook{};
@@ -1012,14 +1020,34 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		void SetVisualTranslate(float x, float y) {
 			visual_.translateX = x;
 			visual_.translateY = y;
+			detail::BumpGeometryEpoch();
 		}
 
 		void SetVisualScale(float value) {
 			visual_.scale = value > 0.001f ? value : 0.001f;
+			detail::BumpGeometryEpoch();
 		}
 
 		void SetVisualRotate(float degrees) {
 			visual_.rotate = degrees;
+			detail::BumpGeometryEpoch();
+		}
+
+		// 逆变换（平移 → 绕中心缩放 → 旋转 的解析逆），与 RenderWithVisual 的矩阵严格对应。
+		[[nodiscard]] D2D1_POINT_2F InverseVisualPoint(D2D1_POINT_2F point) const {
+			const float centerX = (bounds_.left + bounds_.right) * 0.5f;
+			const float centerY = (bounds_.top + bounds_.bottom) * 0.5f;
+			float x = point.x - visual_.translateX;
+			float y = point.y - visual_.translateY;
+			const float radians = -visual_.rotate * 3.14159265358979f / 180.0f;
+			const float cosValue = std::cos(radians);
+			const float sinValue = std::sin(radians);
+			const float dx = x - centerX;
+			const float dy = y - centerY;
+			x = centerX + dx * cosValue - dy * sinValue;
+			y = centerY + dx * sinValue + dy * cosValue;
+			const float inverseScale = 1.0f / visual_.scale;
+			return D2D1::Point2F(centerX + (x - centerX) * inverseScale, centerY + (y - centerY) * inverseScale);
 		}
 
 		// 施加视觉通道后直接画（不走缓存/静态段）：PushLayer/PopLayer 严格成对，
@@ -1319,6 +1347,12 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (!visible_ || !enabled_) {
 				return false;
 			}
+			// R15：带 transform 的命中用解析逆变换把指针映射回本地坐标，再判 bounds/几何。
+			// 可视区即命中区（缩放/旋转后同样成立）。
+			if (visual_.translateX != 0.0f || visual_.translateY != 0.0f
+				|| visual_.scale != 1.0f || visual_.rotate != 0.0f) {
+				point = InverseVisualPoint(point);
+			}
 			if (!PointInRect(bounds_, point)) {
 				return false;
 			}
@@ -1497,6 +1531,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 			// 只是位置/尺寸变了：不置 cacheDirty_。
 			// 缓存是局部坐标录的，平移能直接重放；尺寸变化由 NeedsCacheRefresh 比较。
+			detail::BumpGeometryEpoch();
 			MarkDirty();
 		}
 
@@ -1510,6 +1545,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			positionSyncGuard_ = true;
 			boundsProperty_ = D2D1::RectF(x_, y_, x_ + width, y_ + height);
 			positionSyncGuard_ = false;
+			detail::BumpGeometryEpoch();
 		}
 
 		void OnParentPropertyChanged() {

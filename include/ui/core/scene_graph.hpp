@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // 场景图层：四叉树命中索引 + 三条 lane（左卡片 / 右卡片 / 浮动）的组件图。
 
@@ -116,6 +116,9 @@ namespace fusion::ui {
 			int root = -1;
 			int nodeCount = 0;
 			int entryCount = 0;
+			// 槽位数组的实际大小（含历史代际的节点/条目；仅供 PublishFromSnapshot 整段拷贝）。
+			int nodeArraySize = 0;
+			int entryArraySize = 0;
 			D2D1_RECT_F rootBounds{ D2D1::RectF() };
 			Config config{};
 			std::uint64_t gen = 0;
@@ -263,6 +266,105 @@ namespace fusion::ui {
 				return PublishFullToNewSlot();
 			}
 			return PublishFullToNewSlot();
+		}
+
+		// 异步 worker 用：把另一个索引（worker 私有）构建好的快照整段拷贝进本索引的 pmr 槽位，
+		// 仅当 gen 仍是 baseGen 时原子发布（否则丢弃，说明期间有同步发布抢先，结果已过期）。
+		// 不读写 staging 树，因此可以与场景线程的 Upsert/Publish 并发；构建/拷贝在 publishGate_
+		// 之外，帧线程只在最后极短的换根段被串行化。成功后 staging 元数据失效，下次同步发布
+		// 由调用方（HitIndexAsync）先重建 staging。
+		bool PublishFromSnapshot(const HitSnapshot& source, std::uint64_t baseGen) {
+			if (!source.nodes || source.nodeArraySize <= 0) {
+				return false;
+			}
+			int slotIndex = -1;
+			bool permitHeld = freeArenas_.try_acquire();
+			if (permitHeld) {
+				permitMirror_.fetch_sub(1, std::memory_order_relaxed);
+				for (int i = 0; i < kArenaCount; ++i) {
+					if (i == publishedSlot_) {
+						continue;
+					}
+					int expected = kSlotFree;
+					if (slots_[i]->state.compare_exchange_strong(expected, kSlotBuilding, std::memory_order_acq_rel)) {
+						slotIndex = i;
+						break;
+					}
+				}
+			}
+			if (slotIndex < 0) {
+				if (permitHeld) {
+					ReleasePermit();
+				}
+				return false;
+			}
+			Slot& slot = *slots_[slotIndex];
+			slot.epoch.fetch_add(1, std::memory_order_acq_rel);
+			ResetSlotStorage(slot);
+			if (!CanFit(slot, source.nodeArraySize, source.entryArraySize, 1)) {
+				slot.epoch.fetch_add(1, std::memory_order_acq_rel);
+				slot.state.store(permitHeld ? kSlotFree : kSlotRetired, std::memory_order_release);
+				if (permitHeld) {
+					ReleasePermit();
+				}
+				return false;
+			}
+			slot.nodes->insert(slot.nodes->end(), source.nodes, source.nodes + source.nodeArraySize);
+			slot.entries->insert(slot.entries->end(), source.entries, source.entries + source.entryArraySize);
+			HitSnapshot& snapshot = slot.snapshots->emplace_back();
+			snapshot.nodes = slot.nodes->data();
+			snapshot.entries = slot.entries->data();
+			snapshot.root = source.root;
+			snapshot.nodeCount = source.nodeCount;
+			snapshot.entryCount = source.entryCount;
+			snapshot.nodeArraySize = source.nodeArraySize;
+			snapshot.entryArraySize = source.entryArraySize;
+			snapshot.rootBounds = source.rootBounds;
+			snapshot.config = source.config;
+			snapshot.arena = &slot.resource;
+			snapshot.slot = slotIndex;
+			slot.epoch.fetch_add(1, std::memory_order_acq_rel);
+
+			publishGate_.acquire();
+			if (gen_.load(std::memory_order_relaxed) != baseGen) {
+				// 期间场景线程已同步发布更新的一代：异步结果过期，丢弃并归还槽位。
+				publishGate_.release();
+				slot.state.store(permitHeld ? kSlotFree : kSlotRetired, std::memory_order_release);
+				if (permitHeld) {
+					ReleasePermit();
+				}
+				staleDropped_.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			const std::uint64_t nextGen = baseGen + 1;
+			snapshot.gen = nextGen;
+			const int previous = publishedSlot_;
+			published_.store(&snapshot, std::memory_order_release);
+			publishedSlot_ = slotIndex;
+			slot.state.store(kSlotPublished, std::memory_order_release);
+			publishCount_.fetch_add(1, std::memory_order_relaxed);
+			gen_.store(nextGen, std::memory_order_release);
+			lastCopiedNodes_.store(static_cast<std::uint64_t>(source.nodeCount), std::memory_order_release);
+			lastTotalNodes_.store(static_cast<std::uint64_t>(source.nodeCount), std::memory_order_release);
+			lastCopiedEntries_.store(static_cast<std::uint64_t>(source.entryCount), std::memory_order_release);
+			lastTotalEntries_.store(static_cast<std::uint64_t>(source.entryCount), std::memory_order_release);
+			fullCopyPublishes_.fetch_add(1, std::memory_order_relaxed);
+			if (previous >= 0 && previous != slotIndex) {
+				RetireSlot(previous);
+			}
+			arenaBytes_.store(TotalArenaBytes(), std::memory_order_release);
+			arenaCapacity_.store(TotalArenaCapacity(), std::memory_order_release);
+			// 异步快照不是从 staging 树发布来的：staging 的 publishedIndex 元数据失效，
+			// 下一次同步发布必须先重建 staging（HitIndexAsync 负责）。
+			needsFullPublish_ = true;
+			stagingDirty_ = true;
+			for (auto& node : buildNodes_) {
+				node.publishedIndex = -1;
+				node.publishedSlot = -1;
+				node.dirty = true;
+			}
+			publishGate_.release();
+			return true;
 		}
 
 		// 只在确定没有并发读者时调用（宿主销毁/场景清空）。拿满 K 个 token 证明无读者。
@@ -458,8 +560,6 @@ namespace fusion::ui {
 			kSlotRetired = 3,
 		};
 
-		// 写者短自旋：容量不足/槽位被读者占满时给读者一点退出时间，拿不到才跳过本帧。
-		static constexpr int kPublishSpinAttempts = 64;
 		// 读端 DFS 的栈深/访问上限：常规点 O(depth)，精确落在分界线上的病态点退回全树扫描。
 		static constexpr int kTraversalStack = 256;
 		static constexpr int kMaxNodeVisits = 2048;
@@ -485,8 +585,7 @@ namespace fusion::ui {
 			std::atomic<std::uint64_t> epoch{ 0 };
 		};
 
-		// staging 树（写者私有）：节点里用 vector 存条目；publishedIndex/publishedSlot 记录
-		// 该 build 节点在当前槽位快照里的下标（干净子树直接复用）。
+		// 按组件查 staging 状态（删除/下发用；条目几何另有 BuildItem 缓存，发布时不再查它）。
 		struct BuildEntry {
 			D2D1_RECT_F bounds{ D2D1::RectF() };
 			int zIndex = 0;
@@ -494,11 +593,19 @@ namespace fusion::ui {
 			bool active = false;
 		};
 
+		// staging 条目：把 bounds/z 直接缓存进节点，发布时不再为每条做 buildEntries_ 哈希查找
+		// （hit/2 的 10 万控件批量发布瓶颈就在这里）。
+		struct BuildItem {
+			UIComponent* component = nullptr;
+			D2D1_RECT_F bounds{ D2D1::RectF() };
+			int zIndex = 0;
+		};
+
 		struct BuildNode {
 			D2D1_RECT_F bounds{ D2D1::RectF() };
 			D2D1_RECT_F subtreeBounds{ D2D1::RectF() };
 			std::array<int, 4> children{ -1, -1, -1, -1 };
-			std::vector<UIComponent*> items;
+			std::vector<BuildItem> items;
 			int parent = -1;
 			int depth = 0;
 			int subtreeMaxZ = kNoZ;
@@ -564,12 +671,8 @@ namespace fusion::ui {
 				node.bounds = source.bounds;
 				node.depth = source.depth;
 				node.itemBegin = static_cast<int>(slot.entries->size());
-				for (auto* component : source.items) {
-					auto entry = buildEntries_.find(component);
-					if (entry == buildEntries_.end() || !entry->second.active) {
-						continue;
-					}
-					slot.entries->push_back(Entry{ component, entry->second.bounds, entry->second.zIndex });
+				for (const BuildItem& item : source.items) {
+					slot.entries->push_back(Entry{ item.component, item.bounds, item.zIndex });
 				}
 				node.itemCount = static_cast<int>(slot.entries->size()) - node.itemBegin;
 				for (int childSlot = 0; childSlot < 4; ++childSlot) {
@@ -600,12 +703,8 @@ namespace fusion::ui {
 			node.bounds = source.bounds;
 			node.depth = source.depth;
 			node.itemBegin = static_cast<int>(slot.entries->size());
-			for (auto* component : source.items) {
-				auto entry = buildEntries_.find(component);
-				if (entry == buildEntries_.end() || !entry->second.active) {
-					continue;
-				}
-				slot.entries->push_back(Entry{ component, entry->second.bounds, entry->second.zIndex });
+			for (const BuildItem& item : source.items) {
+				slot.entries->push_back(Entry{ item.component, item.bounds, item.zIndex });
 			}
 			node.itemCount = static_cast<int>(slot.entries->size()) - node.itemBegin;
 			for (int childSlot = 0; childSlot < 4; ++childSlot) {
@@ -654,18 +753,15 @@ namespace fusion::ui {
 		}
 
 		// 统计脏子树要新复制多少节点/条目（干净且属于当前槽位的子树 = 共享，不计数）。
+		// node.items 里只留 active 条目（Remove 会 erase），所以条目数直接用 size，
+		// 不再为计数做一遍 buildEntries_ 哈希查找。
 		void CountDirty(int buildIndex, int& nodes, int& entries) const {
 			const BuildNode& source = buildNodes_[static_cast<std::size_t>(buildIndex)];
 			if (!source.dirty && source.publishedIndex >= 0 && source.publishedSlot == publishedSlot_) {
 				return;
 			}
 			++nodes;
-			for (auto* component : source.items) {
-				auto entry = buildEntries_.find(component);
-				if (entry != buildEntries_.end() && entry->second.active) {
-					++entries;
-				}
-			}
+			entries += static_cast<int>(source.items.size());
 			for (int child : source.children) {
 				if (child >= 0) {
 					CountDirty(child, nodes, entries);
@@ -688,6 +784,8 @@ namespace fusion::ui {
 			}
 			snapshot.nodeCount = rootNodes;
 			snapshot.entryCount = rootEntries;
+			snapshot.nodeArraySize = static_cast<int>(slot.nodes->size());
+			snapshot.entryArraySize = static_cast<int>(slot.entries->size());
 			snapshot.rootBounds = buildRootBounds_;
 			snapshot.config = buildConfig_;
 			snapshot.gen = gen_.load(std::memory_order_relaxed) + 1;
@@ -695,11 +793,16 @@ namespace fusion::ui {
 			snapshot.slot = slotIndex;
 
 			const int previous = publishedSlot_;
+			// 同步写者与异步 worker 都可能在发布；只在这一小段串行（semaphore，R4 允许）；
+			// 构建/拷贝都在 gate 之外完成，帧线程不会被 worker 的 O(n) 构建挡住。
+			publishGate_.acquire();
+			const std::uint64_t nextGen = gen_.load(std::memory_order_relaxed) + 1;
+			snapshot.gen = nextGen;
 			published_.store(&snapshot, std::memory_order_release);
 			publishedSlot_ = slotIndex;
 			slot.state.store(kSlotPublished, std::memory_order_release);
 			publishCount_.fetch_add(1, std::memory_order_relaxed);
-			gen_.store(snapshot.gen, std::memory_order_release);
+			gen_.store(nextGen, std::memory_order_release);
 			lastCopiedNodes_.store(copiedNodes, std::memory_order_release);
 			lastTotalNodes_.store(static_cast<std::uint64_t>(snapshot.nodeCount), std::memory_order_release);
 			lastCopiedEntries_.store(copiedEntries, std::memory_order_release);
@@ -716,10 +819,10 @@ namespace fusion::ui {
 			arenaCapacity_.store(TotalArenaCapacity(), std::memory_order_release);
 			needsFullPublish_ = false;
 			stagingDirty_ = false;
+			publishGate_.release();
 		}
 
-		bool TryFullIntoSlot(Slot& slot, int slotIndex) {
-			const int nodeCount = static_cast<int>(buildNodes_.size());
+		bool TryFullIntoSlot(Slot& slot, int slotIndex) {			const int nodeCount = static_cast<int>(buildNodes_.size());
 			const int entryCount = activeEntryCount_;
 			if (!CanFit(slot, nodeCount, entryCount, 1)) {
 				return false;
@@ -763,11 +866,8 @@ namespace fusion::ui {
 		// 「已退休且无读者」的槽位（读者与写者交接可能互相错过一次检查）。
 		bool PublishFullToNewSlot() {
 			int slotIndex = -1;
+			// 非阻塞：拿不到 token 就立刻尝试回收退休槽位，再不行直接跳过本帧（不等读者）。
 			bool permitHeld = freeArenas_.try_acquire();
-			for (int attempt = 0; !permitHeld && attempt < kPublishSpinAttempts; ++attempt) {
-				std::this_thread::yield();
-				permitHeld = freeArenas_.try_acquire();
-			}
 			if (permitHeld) {
 				permitMirror_.fetch_sub(1, std::memory_order_relaxed);
 				for (int i = 0; i < kArenaCount; ++i) {
@@ -1108,15 +1208,14 @@ namespace fusion::ui {
 			MarkDirty(nodeIndex);
 		}
 
-		void InsertItemSorted(std::vector<UIComponent*>& items, UIComponent* component, int zIndex) {
+		void InsertItemSorted(std::vector<BuildItem>& items, const BuildItem& item) {
 			auto position = items.begin();
 			for (; position != items.end(); ++position) {
-				auto entry = buildEntries_.find(*position);
-				if (entry == buildEntries_.end() || entry->second.zIndex < zIndex) {
+				if (position->zIndex < item.zIndex) {
 					break;
 				}
 			}
-			items.insert(position, component);
+			items.insert(position, item);
 		}
 
 		void MarkDirty(int nodeIndex) {
@@ -1158,7 +1257,7 @@ namespace fusion::ui {
 						}
 					}
 				}
-				InsertItemSorted(node.items, component, entry.zIndex);
+				InsertItemSorted(node.items, BuildItem{ component, entry.bounds, entry.zIndex });
 				buildEntries_[component].nodeIndex = nodeIndex;
 				MarkDirty(nodeIndex);
 				int updateIndex = nodeIndex;
@@ -1175,22 +1274,22 @@ namespace fusion::ui {
 			if (node.children[0] < 0 || node.items.empty()) {
 				return;
 			}
-			std::vector<UIComponent*> retained;
+			std::vector<BuildItem> retained;
 			retained.reserve(node.items.size());
-			for (auto* component : node.items) {
-				auto entry = buildEntries_.find(component);
+			for (const BuildItem& item : node.items) {
+				auto entry = buildEntries_.find(item.component);
 				if (entry == buildEntries_.end() || !entry->second.active) {
 					continue;
 				}
-				const int childSlot = ChildSlotForBounds(node.bounds, entry->second.bounds);
+				const int childSlot = ChildSlotForBounds(node.bounds, item.bounds);
 				if (childSlot < 0) {
-					retained.push_back(component);
+					retained.push_back(item);
 					continue;
 				}
 				const int childIndex = node.children[childSlot];
-				InsertItemSorted(buildNodes_[childIndex].items, component, entry->second.zIndex);
-				buildEntries_[component].nodeIndex = childIndex;
-				AccumulateNodeOnly(childIndex, entry->second.bounds, entry->second.zIndex);
+				InsertItemSorted(buildNodes_[childIndex].items, item);
+				buildEntries_[item.component].nodeIndex = childIndex;
+				AccumulateNodeOnly(childIndex, item.bounds, item.zIndex);
 				MarkDirty(childIndex);
 			}
 			node.items.swap(retained);
@@ -1205,7 +1304,9 @@ namespace fusion::ui {
 			}
 			const int nodeIndex = entry->second.nodeIndex;
 			auto& items = buildNodes_[nodeIndex].items;
-			items.erase(std::remove(items.begin(), items.end(), component), items.end());
+			items.erase(std::remove_if(items.begin(), items.end(), [component](const BuildItem& item) {
+				return item.component == component;
+			}), items.end());
 			--activeEntryCount_;
 			int updateIndex = nodeIndex;
 			while (updateIndex >= 0) {
@@ -1236,13 +1337,9 @@ namespace fusion::ui {
 			}
 			D2D1_RECT_F merged = EmptyRect();
 			int maxZ = kNoZ;
-			for (auto* component : node.items) {
-				auto entry = buildEntries_.find(component);
-				if (entry == buildEntries_.end() || !entry->second.active) {
-					continue;
-				}
-				merged = MergeRect(merged, entry->second.bounds);
-				maxZ = (std::max)(maxZ, entry->second.zIndex);
+			for (const BuildItem& item : node.items) {
+				merged = MergeRect(merged, item.bounds);
+				maxZ = (std::max)(maxZ, item.zIndex);
 			}
 			for (int childIndex : node.children) {
 				if (childIndex < 0) {
@@ -1275,6 +1372,8 @@ namespace fusion::ui {
 		mutable std::array<std::unique_ptr<Slot>, kArenaCount> slots_{};
 		mutable std::counting_semaphore<kArenaCount> freeArenas_{ kArenaCount };
 		mutable std::atomic<int> permitMirror_{ kArenaCount };
+		// 同步/异步两个写者的发布临界区（只在换根+退休这一段，构建在锁外）。
+		mutable std::binary_semaphore publishGate_{ 1 };
 		std::atomic<const HitSnapshot*> published_{ nullptr };
 		int publishedSlot_ = -1;   // 写者私有
 		std::atomic<std::uint64_t> gen_{ 0 };

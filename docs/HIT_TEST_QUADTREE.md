@@ -123,7 +123,10 @@ Rebuild(components, viewport):
 - 每个节点带 `nodeGen`（所属发布代际）；读者拿到的快照内部自洽（见 B.3）；
 - **进度**：`hit/1` 已交付「固定快照槽 + 原子换根 + 读端 pin」的 MVP，`Publish()` 仍是整树
   深拷贝；`hit/2` 已把深拷贝替换为路径复制（不可变节点 + 只复制脏路径 + 未触及子树共享，
-  `copiedNodes/totalNodes` 计入 `HitIndexStats()`），下一阶段才做异步 worker 与真增量分裂；
+  `copiedNodes/totalNodes` 计入 `HitIndexStats()`）；`hit/4` 已加 1 个 worker（jthread +
+  counting_semaphore）：动画/布局几何帧仍**同步**路径复制当帧换根（R15），结构大改/批量移动
+  （>512 控件或 >256 条脏）投递异步构建，worker 在自己私有的 pmr 槽构建后整段拷入主索引空闲
+  槽并按 gen CAS 发布（被同步发布抢先则丢弃重试），`FUSION_HITINDEX_SYNC=1` 可强制全同步；
 - 更新分两档（与「是否异步」解耦）：
   - **小改动**（单条/少量 Upsert、动画帧）：**同步**路径复制 + 换根，当帧生效（R15 不允许落后一帧）；
   - **大改动**（批量搬迁、增删、结构/视口变化）：worker **异步**做路径复制，产出新根，帧界换根；

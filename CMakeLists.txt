@@ -87,6 +87,14 @@ target_link_libraries(ui_hitindex_concurrency_test PRIVATE fusion_ui d2d1)
 target_compile_definitions(ui_hitindex_concurrency_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")
 
+# ==================== 命中索引验收 6 条（控制台工具） ====================
+# 静止帧 / 动画帧 / 每帧只发 1 次 / 10 万控件搬 1 万 / 异步代理指标 / 1 万点正确性；
+# 结果逐行写 artifacts/selftest/hitindex_accept.txt（criterion=... target=... actual=... pass=...）。
+add_executable(ui_hitindex_accept_test "${FUSION_SRC_DIR}/hitindex_accept_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_hitindex_accept_test PRIVATE fusion_ui d2d1)
+target_compile_definitions(ui_hitindex_accept_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_hitindex_accept_test PRIVATE "/bigobj")
+
 # ==================== 第 5a 步 24 facade 的冒烟窗口（两屏 = 24 个控件） ====================
 add_executable(ui_widgets_smoke WIN32 "${FUSION_SRC_DIR}/widgets_smoke.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_widgets_smoke PRIVATE fusion_ui)

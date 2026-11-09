@@ -1,4 +1,7 @@
-# 动画 API 设计评审（反方稿）
+# 动画 API 设计评审（反方记录，**非规范**）
+
+> 本文是头脑风暴的评审存档：`§1 反方提案`已作废，`§2 反方意见`与`§3/§5 判定`作为决策依据保留。
+> **唯一 API 规范是 `docs/ANIMATION_API.md`**；两者冲突时以规范为准。
 
 > 范围：`UIAnimationSystem`/`AnimateSlot`、`WidgetCell` + 帧首 commit、facade `Property<T>`、`host.hpp` 帧循环。
 > **仲裁前提（2026-11-09 用户拍板）**：任意 `Property` 皆可动画/过渡（含 `bounds/x/y/preferred*/stretch/min-max`）；
@@ -17,7 +20,7 @@
    不再用"8 个 optional 字段猜目标"的 keyframe。
 5. 回调一律**帧尾**（Render 之后、`BeginDraw` 之外、锁外）派发；tick 内只入队。线程矩阵见 §1.7。
 
-## 1. 我的设计
+## 1. 反方提案（已作废，仅存档）
 
 ### 1.1 API 形状
 

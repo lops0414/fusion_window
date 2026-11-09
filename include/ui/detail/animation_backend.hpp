@@ -159,6 +159,12 @@ namespace ui {
 		[[nodiscard]] size_t ActiveCount() const {
 			return active_.load(std::memory_order_acquire);
 		}
+		// 空闲窗口唤醒：animate()/cancel() 入队后必须请求一帧，否则没人来 Pump。
+		void SetFrameRequest(std::function<void()> request) {
+			frameRequest_ = std::move(request);
+		}
+		// 上限/非法：显式 Rejected（finished=true + 一件事件），不静默。
+		void RejectSlot(uint32_t slot, uint32_t generation);
 
 		// ---- 场景线程 ----
 		void Pump();                                           // 帧首，CommitFrame 之前
@@ -272,7 +278,8 @@ namespace ui {
 			std::atomic<size_t> dequeue_{ 0 };
 		};
 
-		static constexpr uint32_t kMaxSlots = 64;
+		static constexpr uint32_t kMaxSlots = 256;
+		static constexpr size_t kMaxActiveTracks = 256;
 
 		HandleSlot& SlotOf(uint32_t slot);
 		void StartRequest(detail::AnimationRequest&& request, double now);
@@ -293,6 +300,7 @@ namespace ui {
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<uint32_t> nextSlot_{ 0 };
 		std::vector<Track> tracks_;
+		std::function<void()> frameRequest_{};
 		fusion::ui::UIAnimationSystem* system_ = nullptr;
 	};
 
@@ -302,10 +310,34 @@ namespace ui {
 
 	inline AnimationRuntime& AnimationRuntime::Instance() {
 		static AnimationRuntime runtime;
+		// 控件析构钩子只装一次（core 不反向依赖 animation.hpp）。
+		fusion::ui::detail::g_animationDetachHook = [](void* owner) {
+			AnimationRuntime::Instance().DetachOwner(owner);
+		};
 		return runtime;
 	}
 
 	inline AnimationRuntime::AnimationRuntime() = default;
+
+	inline void AnimationRuntime::RejectSlot(uint32_t slot, uint32_t generation) {
+		if (slot >= kMaxSlots) {
+			return;
+		}
+		auto& target = slots_[slot];
+		if (target.generation.load(std::memory_order_acquire) != generation) {
+			return;
+		}
+		target.state.store(2, std::memory_order_release);
+		target.progress.store(0.0f, std::memory_order_release);
+		FinishEvent event;
+		event.slot = slot;
+		event.generation = generation;
+		event.reason = static_cast<uint8_t>(FinishReason::Rejected);
+		(void)finishEvents_.Push(std::move(event));
+		if (frameRequest_) {
+			frameRequest_();
+		}
+	}
 
 	inline AnimationRuntime::HandleSlot& AnimationRuntime::SlotOf(uint32_t slot) {
 		aver::verify(slot < kMaxSlots, "动画句柄槽越界：slot 超出 kMaxSlots，句柄存储已损坏");
@@ -354,14 +386,15 @@ namespace ui {
 	inline bool AnimationRuntime::Submit(detail::AnimationRequest&& request) {
 		const uint32_t slot = request.slot;
 		const uint32_t generation = request.generation;
-		if (!requests_.Push(std::move(request))) {
-			// 队列满：不静默——帧尾派一次 Rejected（句柄 finished 变 true）。
-			FinishEvent event;
-			event.slot = slot;
-			event.generation = generation;
-			event.reason = static_cast<uint8_t>(FinishReason::Rejected);
-			(void)finishEvents_.Push(std::move(event));
+		// P0-3：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默。
+		const bool overCapacity = active_.load(std::memory_order_acquire) >= kMaxActiveTracks;
+		if (overCapacity || !requests_.Push(std::move(request))) {
+			RejectSlot(slot, generation);
 			return false;
+		}
+		// P0-3：入队后必须请求一帧，否则空闲窗口不会醒（onFrame 不再被调用）。
+		if (frameRequest_) {
+			frameRequest_();
 		}
 		return true;
 	}
@@ -650,6 +683,19 @@ namespace ui {
 	inline void AnimationRuntime::DetachOwner(void* owner) {
 		if (owner == nullptr) {
 			return;
+		}
+		// 先把队列里还没被消费的该 owner 请求摘掉（否则 detach 之后它们还会启动）。
+		{
+			std::vector<detail::AnimationRequest> keep;
+			detail::AnimationRequest pending;
+			while (requests_.Pop(pending)) {
+				if (pending.owner != owner) {
+					keep.push_back(std::move(pending));
+				}
+			}
+			for (auto& request : keep) {
+				(void)requests_.Push(std::move(request));
+			}
 		}
 		for (auto& track : tracks_) {
 			if (track.owner != owner || track.finished) {

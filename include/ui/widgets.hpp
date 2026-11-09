@@ -27,6 +27,7 @@
 //   Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
 //   Checkbox 32 / Switch 32。
 
+#include "ui/animation.hpp"
 #include "ui/components/button.hpp"
 #include "ui/components/checkbox.hpp"
 #include "ui/components/list_box.hpp"
@@ -290,6 +291,14 @@ namespace ui {
 					requestRedraw_();
 				}
 			});
+
+		// 9c3：facade 级动画入口——owner 就是底层组件，组件析构时 DetachOwner 自动清掉，
+// 避免 setter 捕获 facade 之后悬垂（P0-2 闭环）。
+		template <typename T>
+			requires (std::same_as<T, float> || std::same_as<T, int>)
+		Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+			return ui::animate_for(static_cast<void*>(component_), target, keyframes, timing);
+		}
 
 		// ---- 9c：视觉通道（动画直接写这些 Property；帧首提交后由渲染路径施加）----
 		// 只要不是恒等状态，该控件就不进静态段（逐帧直绘 + PushLayer/变换）。

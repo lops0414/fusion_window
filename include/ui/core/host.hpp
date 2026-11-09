@@ -1248,6 +1248,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// 动画后端绑定本宿主的 manager/时钟：一帧一次 Update、storyboard 只在帧首创建。
 			animationEngine_ = &::ui::AnimationRuntime::Instance();
 			animationEngine_->Bind(&animationSystem_);
+			// P0-3：animate()/cancel() 入队后要能叫醒空闲窗口。
+			animationEngine_->SetFrameRequest([this] {
+				if (frameRequest_) {
+					frameRequest_();
+				}
+			});
 			InitializeResources();
 			// 诊断浮层是场景里的一个浮动组件：命中测试走 HitIndex/Pick，
 			// 补间走 UIAnimation，展开只重画它自己（动态层），不碰静态段。

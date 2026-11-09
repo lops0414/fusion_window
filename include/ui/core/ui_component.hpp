@@ -44,6 +44,13 @@
 #include "ui/drag_event.hpp"
 
 namespace fusion::ui {
+namespace detail {
+		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/animation.hpp）：
+		// UIComponent 析构时调它 → 该组件名下的动画冻结/Detached，不再写回属性。
+		inline std::function<void(void*)> g_animationDetachHook{};
+	} // namespace detail
+}
+namespace fusion::ui {
 
 
 	using Microsoft::WRL::ComPtr;
@@ -847,7 +854,12 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			bounds_(boundsProperty_.ValueRef()) {
 		}
 
-		virtual ~UIComponent() = default;
+		virtual ~UIComponent() {
+			// 控件销毁：owner 名下的动画全部冻结/Detached，不再写回本对象（防悬垂）。
+			if (detail::g_animationDetachHook) {
+				detail::g_animationDetachHook(this);
+			}
+		}
 
 		void AttachFrameScheduler(FrameScheduler* scheduler) {
 			frameScheduler_ = scheduler;

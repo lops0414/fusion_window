@@ -140,6 +140,7 @@ namespace {
 		int cancelFirstOk = 0;
 		int stressActiveAfter = -1;
 		int stressActiveResidual = -1;
+		int ownerDetachOk = -1;
 
 		int intermediate = 0;
 		int increasing = 0;
@@ -363,6 +364,23 @@ int main() {
 				break;
 			}
 			boxPtr->translateX = 24.0f;   // 同时验证变换：整体右移 24 DIP
+			// 9c3：owner 闭环——用 facade 的 animate()（owner=底层组件），
+			// 然后走与控件析构同一条 DetachOwner 路径，验证活跃数与回调用量都归零。
+			{
+				ui::Animation owned = boxPtr->animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 0.50, .easing = ui::Easing::Linear });
+				int ownedCallbacks = 0;
+				owned.OnFinish([&ownedCallbacks](const ui::AnimationFinish&) { ++ownedCallbacks; });
+				// 先把队列消费掉，保证 track 真的 active（否则 detach 打在一个还没启动的请求上）。
+				ui::AnimationRuntime::Instance().Pump();
+				const size_t activeBefore = ui::AnimationRuntime::Instance().ActiveCount();
+				ui::AnimationRuntime::Instance().DetachOwner(static_cast<void*>(boxPtr->Component()));
+				const size_t activeAfter = ui::AnimationRuntime::Instance().ActiveCount();
+				Log("anim: owner-detach active_before={} active_after={} callbacks={} finished={}\n",
+					activeBefore, activeAfter, ownedCallbacks,
+					static_cast<bool>(owned.finished()) ? 1 : 0);
+				state.ownerDetachOk = (activeAfter == 0 && ownedCallbacks == 0) ? 1 : 0;
+			}
 			state.opacityAnim = ui::animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
 				{ .duration = 0.30, .easing = ui::Easing::Linear });
 			const HWND hwnd = FindWindowW(nullptr, kWindowTitle);
@@ -430,18 +448,18 @@ int main() {
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
 				&& state.finishCountCancelled == 1 && visualTraceOk
 				&& state.reverseFirstOk == 1 && state.cancelFirstOk == 1
-				&& state.stressActiveResidual == 0 && state.over == 0;
+				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1 && state.over == 0;
 			Log("anim-test: intermediate={} increasing={} reverseIntermediate={} decreasing={} "
 				"valueAtReverse={:.4f} valueAtQuarter={:.4f} keyframeSerial={} frozen={:.4f} freezeFrames={} "
 				"finishForward={} finishCancelled={} opacityIntermediate={} lowV={:.3f} fullV={:.3f} "
-				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} peakMs={:.3f} over={} pass={}\n",
+				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} ownerDetach={} peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
 				state.frozenValue, state.freezeFrames,
 				state.finishCountForward, state.finishCountCancelled,
 				state.opacityIntermediate, state.opacityAtLow, state.opacityAtFull,
 				state.pixelDelta, state.reverseFirstOk, state.cancelFirstOk,
-				state.stressActiveResidual, state.peakMs, state.over, pass ? 1 : 0);
+				state.stressActiveResidual, state.ownerDetachOk, state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
 			break;

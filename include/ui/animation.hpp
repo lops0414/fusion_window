@@ -83,13 +83,19 @@ namespace ui {
 					}
 				}
 			}
-			// 轮次接缝会产生同刻重复：后者胜（保证 Alternate 在边界值一致）。
+			// 轮次接缝：上一轮末值与下一轮首值同刻时，把末值挪到 t-ε 保留一帧，
+// 否则 iterations=2 的第一轮永远看不到终点值（a→b 变成 a→a 不动）。
 			std::vector<std::pair<double, double>> deduped;
-			deduped.reserve(expanded.size());
+			deduped.reserve(expanded.size() + 4);
 			for (const auto& key : expanded) {
 				if (!deduped.empty() && key.first - deduped.back().first <= 1e-9) {
-					deduped.back().second = key.second;
-					continue;
+					if (std::fabs(key.second - deduped.back().second) > 1e-12) {
+						deduped.back().first -= 1e-6;
+					}
+					else {
+						deduped.back().second = key.second;
+						continue;
+					}
 				}
 				deduped.push_back(key);
 			}
@@ -202,7 +208,7 @@ namespace ui {
 	// ---- 唯一入口：任意线程、任意 Property<T>（M1：float / int）----
 	template <typename T>
 		requires (std::same_as<T, float> || std::same_as<T, int>)
-	Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+	Animation animate_for(void* owner, Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
 		AnimationRuntime& runtime = AnimationRuntime::Instance();
 		const uint32_t slot = runtime.AcquireSlot();
 		const uint32_t generation = runtime.GenerationOf(slot);
@@ -217,20 +223,34 @@ namespace ui {
 		detail::AnimationRequest request;
 		request.slot = slot;
 		request.generation = generation;
+		request.owner = owner;
 		request.propertyId = &target;
 		request.kind = detail::AnimationKindOf<T>();
 		request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
-		request.duration = timing.duration;
+		// P0-4：总时长 = 单轮 × 轮次（以展开后的末键时刻为准，含 Alternate 取整）。
+		request.duration = request.keys.empty() ? 0.0 : request.keys.back().first;
 		request.delay = timing.delay;
 		request.easing = timing.easing;
 		request.fill = timing.fill;
-		// 写回走属性 setter（帧首、CommitFrame 之前）；T 的转换在这里一次做完。
+
+		// P0-4：kForever 在 M2 不静默降级——显式 Rejected（原生 repeat 在 M3）。
+		if (timing.iterations < 0.0) {
+			runtime.RejectSlot(slot, generation);
+			return Animation(&runtime, slot, generation);
+		}
+
 		auto setter = detail::PropertyAccess::Writer(target);
 		request.write = [setter](const double& value) {
 			setter(static_cast<T>(value));
 		};
 		(void)runtime.Submit(std::move(request));
 		return Animation(&runtime, slot, generation);
+	}
+
+	template <typename T>
+		requires (std::same_as<T, float> || std::same_as<T, int>)
+	Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+		return animate_for(nullptr, target, std::move(keyframes), timing);
 	}
 
 	template <typename T>

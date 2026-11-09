@@ -148,6 +148,7 @@ namespace {
 		ui::Animation cancelAnim;
 		ui::Animation finishAnim;
 		ui::Animation opacityAnim;
+		ui::Animation detachedAnim;
 
 		float lastValue = 0.0f;
 		float valueAtReverse = 0.0f;
@@ -161,11 +162,29 @@ namespace {
 		int stressActiveAfter = -1;
 		int stressActiveResidual = -1;
 		int ownerDetachOk = -1;
+		// P0-D：两线程并发注册 4 个回调，finish 后必须恰好 4 次（CAS 占位不互相覆盖）。
+		int concurrentHits = 0;
+		int concurrentExpected = 0;
+		int concurrentOk = -1;
+		// P0-B：Detached 后连续 3 帧的观测（回调计数在 TestState 上，生命周期覆盖到派发之后，
+		// 不再用栈上局部变量 —— 旧测试的 lambda 捕获局部变量属 UAF）。
+		int ownedCallbacks = 0;
+		int detachFrames = 0;
+		int detachCallbackMax = -1;
+		int detachResidualMax = -1;
+		int detachActiveBefore = -1;
+		int detachActiveAfter = -1;
+		int detachFinished = 0;
+		int detachQueuedDropped = -1;
 		int perfFrames = 0;
 		double perfFirstMs = 0.0;
 		double perfPeakMs = 0.0;
-		double perfWallPeakMs = 0.0;
+		double perfIntervalPeakMs = 0.0;
 		int perfOver = 0;
+		// 预算口径排除帧：压测注入帧（phase7）与 PrintWindow 取证帧（phase9/11）
+		// 是测试装置，单独计数并在 perf.log 写明排除理由。
+		int excludedStressFrames = 0;
+		int excludedCaptureFrames = 0;
 		std::chrono::steady_clock::time_point lastFrameAt{};
 
 		int intermediate = 0;
@@ -223,6 +242,15 @@ int main() {
 		const auto& phases = host.LastFramePhases();
 		const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
 		const bool budgetPhase = state.phase <= 6 || state.phase == 8 || state.phase == 10;
+		if (state.frame > 4) {
+			// 压测注入帧 / PrintWindow 取证帧：单独计数（perf.log 写排除理由），不进 over。
+			if (state.phase == 7) {
+				++state.excludedStressFrames;
+			}
+			else if (state.phase == 9 || state.phase == 11) {
+				++state.excludedCaptureFrames;
+			}
+		}
 		if (state.frame > 4 && budgetPhase) {
 			// 只有"真实动画帧"计入预算判据：压测注入帧(7)、PrintWindow 取证帧(9/11)、
 			// perf 段的首帧建 storyboard(15) 属测试装置；perf 段另有独立 perf.log。
@@ -387,6 +415,27 @@ int main() {
 			}
 			state.stressActiveResidual = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
 			Log("anim: stress residual_active={}\n", state.stressActiveResidual);
+			if (state.concurrentExpected == 0) {
+				// P0-D 取证：两个线程并发注册 4 个回调（每线程 2 个）。旧实现 load+store 会读到
+				// 同一 index 互相覆盖，hits 会 < 4；CAS 占位 + ready 发布后必须恰好 4 次。
+				ui::Animation concurrent = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 1.00, .easing = ui::Easing::Linear });
+				auto registerTwo = [&concurrent, &state] {
+					concurrent.OnFinish([&state](const ui::AnimationFinish&) { ++state.concurrentHits; });
+					concurrent.OnFinish([&state](const ui::AnimationFinish&) { ++state.concurrentHits; });
+				};
+				std::thread first(registerTwo);
+				std::thread second(registerTwo);
+				first.join();
+				second.join();
+				state.concurrentExpected = 4;
+				concurrent.finish();
+				ui::AnimationRuntime::Instance().Pump();
+				ui::AnimationRuntime::Instance().DispatchFrameEnd();
+				state.concurrentOk = (state.concurrentHits == state.concurrentExpected) ? 1 : 0;
+				Log("anim: concurrent-register expected={} hits={} ok={}\n",
+					state.concurrentExpected, state.concurrentHits, state.concurrentOk);
+			}
 			if (state.perfFrames == 0) {
 				// perf：32 条纯标量 track（标准窗口尺寸），本段不做任何 PrintWindow。
 				for (int index = 0; index < 32; ++index) {
@@ -404,24 +453,58 @@ int main() {
 				state.phase = 10;
 				break;
 			}
+			// perf 的 32 条 track 还没跑完时先等干净：owner-detach 的 residual 判据只数本 owner，
+			// 不能被别的动画污染（这不是性能段，空闲帧不计预算）。
+			if (ui::AnimationRuntime::Instance().ActiveCount() != 0) {
+				break;
+			}
 			boxPtr->translateX = 24.0f;   // 同时验证变换：整体右移 24 DIP
-			// 9c3：owner 闭环——用 facade 的 animate()（owner=底层组件），
-			// 然后走与控件析构同一条 DetachOwner 路径，验证活跃数与回调用量都归零。
+			// 9c3/P0-B：owner 闭环——facade animate（owner=底层组件）→ DetachOwner（只标原子墓碑）
+			// → 本帧宿主 Pump 开头统一清理：清该 owner 请求 + 冻结 track + state=Detached + callbacks=0。
 			{
 				ui::Animation owned = boxPtr->animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
 					{ .duration = 0.50, .easing = ui::Easing::Linear });
-				int ownedCallbacks = 0;
-				owned.OnFinish([&ownedCallbacks](const ui::AnimationFinish&) { ++ownedCallbacks; });
-				// 先把队列消费掉，保证 track 真的 active（否则 detach 打在一个还没启动的请求上）。
+				state.detachedAnim = owned;
+				owned.OnFinish([&state](const ui::AnimationFinish&) { ++state.ownedCallbacks; });
+				// 测试装置：先手动 Pump 一次，保证 track 真的 active（而不是还躺在请求队列里）。
 				ui::AnimationRuntime::Instance().Pump();
-				const size_t activeBefore = ui::AnimationRuntime::Instance().ActiveCount();
+				state.detachActiveBefore = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+				// 再提交一条本 owner 的请求、故意不 Pump：墓碑清理必须把它一起丢掉。
+				(void)boxPtr->animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 0.50, .easing = ui::Easing::Linear });
+				// DetachOwner 只落墓碑 + 请求一帧，不碰队列/track/属性 setter（析构期任意线程安全）。
 				ui::AnimationRuntime::Instance().DetachOwner(static_cast<void*>(boxPtr->Component()));
-				const size_t activeAfter = ui::AnimationRuntime::Instance().ActiveCount();
-				Log("anim: owner-detach active_before={} active_after={} callbacks={} finished={}\n",
-					activeBefore, activeAfter, ownedCallbacks,
-					static_cast<bool>(owned.finished()) ? 1 : 0);
-				state.ownerDetachOk = (activeAfter == 0 && ownedCallbacks == 0) ? 1 : 0;
+				Log("anim: owner-detach marked active_before={} callbacks={} finished_before={} (cleanup at Pump)\n",
+					state.detachActiveBefore, state.ownedCallbacks,
+					static_cast<bool>(state.detachedAnim.finished()) ? 1 : 0);
 			}
+			// 下一帧起连续 3 帧取证（本帧宿主 Pump 已做统一清理、帧尾已派发过事件）。
+			state.phase = 16;
+			break;
+		}
+		case 16: {
+			// P0-B：Detached 后连续 3 帧（callbacks=0 / residual=0 / state=Detached）。
+			++state.detachFrames;
+			const int residual = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+			state.detachResidualMax = (std::max)(state.detachResidualMax, residual);
+			state.detachCallbackMax = (std::max)(state.detachCallbackMax, state.ownedCallbacks);
+			state.detachFinished = static_cast<bool>(state.detachedAnim.finished()) ? 1 : 0;
+			if (state.detachFrames == 1) {
+				state.detachActiveAfter = residual;
+				// 队列里那条未消费请求也被墓碑清理丢掉了：这是 residual 归零的判据。
+				state.detachQueuedDropped = residual;
+			}
+			Log("anim: detach-check frame={} callbacks={} residual={} state_detached={}\n",
+				state.detachFrames, state.ownedCallbacks, residual, state.detachFinished);
+			if (state.detachFrames < 3) {
+				break;
+			}
+			state.ownerDetachOk = (state.detachCallbackMax == 0 && state.detachResidualMax == 0
+				&& state.detachFinished == 1) ? 1 : 0;
+			Log("anim: detach-ok frames={} callbackMax={} residualMax={} detached={} ok={}\n",
+				state.detachFrames, state.detachCallbackMax, state.detachResidualMax,
+				state.detachFinished, state.ownerDetachOk);
+			// 取证完成后才进入视觉通道动画（避免污染 residual 判据）。
 			state.opacityAnim = ui::animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
 				{ .duration = 0.30, .easing = ui::Easing::Linear });
 			const HWND hwnd = FindWindowW(nullptr, kWindowTitle);
@@ -483,26 +566,25 @@ int main() {
 		}
 		case 15: {
 			++state.phaseFrames;
+			// peakMs 口径：纯动画帧的阶段 CPU 和（animate+layout+engine+diagnostics+endDraw），
+			// 与 over 判据同源，不含等待。intervalPeakMs 是两帧 onFrame 之间的墙钟间隔，
+			// 主要成分是 HybridWait/Present 等待，**只作参考、不进 over**。
 			const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
 			const auto nowAt = std::chrono::steady_clock::now();
-			const double wallMs = std::chrono::duration<double, std::milli>(nowAt - state.lastFrameAt).count();
+			const double intervalMs = std::chrono::duration<double, std::milli>(nowAt - state.lastFrameAt).count();
 			state.lastFrameAt = nowAt;
 			if (state.phaseFrames == 1) {
 				state.perfFirstMs = frameMs;
 			}
 			state.perfPeakMs = (std::max)(state.perfPeakMs, frameMs);
-			state.perfWallPeakMs = (std::max)(state.perfWallPeakMs, wallMs);
+			state.perfIntervalPeakMs = (std::max)(state.perfIntervalPeakMs, intervalMs);
 			if (state.phaseFrames > 2 && frameMs > 3.0) {
 				++state.perfOver;
 			}
 			if (state.phaseFrames >= 12) {
-#if defined(_DEBUG)
-				const char* config = "debug";
-#else
-				const char* config = "release";
-#endif
-				PerfLog("anim: config={} tracks=32 frames={} firstCpuMs={:.3f} peakMs={:.3f} wallPeakMs={:.3f} over={}\n",
-					config, state.phaseFrames, state.perfFirstMs, state.perfPeakMs, state.perfWallPeakMs, state.perfOver);
+				// perf.log 统一在收尾帧（case 10）写：那时压测注入帧/PrintWindow 取证帧都已计数，
+				// 排除理由才是完整口径。
+				state.perfFrames = state.phaseFrames;   // 参与 perf 口径的帧数（12）
 				state.phase = 7;
 				state.phaseFrames = 0;
 			}
@@ -516,20 +598,42 @@ int main() {
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
 				&& state.finishCountCancelled == 1 && visualTraceOk
 				&& state.reverseFirstOk == 1 && state.cancelFirstOk == 1
-				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1;
+				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1
+				&& state.detachFrames >= 3 && state.detachCallbackMax == 0 && state.detachResidualMax == 0
+				&& state.detachFinished == 1 && state.detachQueuedDropped == 0
+				&& state.concurrentOk == 1;
 			// 预算判据不放在这一行：R1 的权威数字是 perf.log 里"纯动画段"的
 			// peakMs/over（本测试含压测注入与 PrintWindow 取证帧，属测试装置）。
+#if defined(_DEBUG)
+			const char* config = "debug";
+#else
+			const char* config = "release";
+#endif
+			// perf.log 一行一条：peakMs = 纯动画帧的阶段 CPU 和（与 over 同源）；
+			// intervalPeakMs = 相邻 onFrame 的墙钟间隔，主要成分 HybridWait/Present 等待，**不进 over**；
+			// 压测注入帧（phase7 提交/等待）与 PrintWindow 取证帧（phase9/11）单独计数并写排除理由。
+			PerfLog("anim: config={} tracks=32 frames={} peakMs={:.3f} intervalPeakMs={:.3f} over={} "
+				"firstCpuMs={:.3f} excludedStressFrames={} excludedCaptureFrames={} "
+				"intervalNote=HybridWait/Present-wait-not-in-over "
+				"excludeReason=stress-inject/setup(phase7)+PrintWindow-capture(phase9/11)+perf-segment(phase15)\n",
+				config, state.perfFrames, state.perfPeakMs, state.perfIntervalPeakMs, state.perfOver,
+				state.perfFirstMs, state.excludedStressFrames, state.excludedCaptureFrames);
 			Log("anim-test: intermediate={} increasing={} reverseIntermediate={} decreasing={} "
 				"valueAtReverse={:.4f} valueAtQuarter={:.4f} keyframeSerial={} frozen={:.4f} freezeFrames={} "
 				"finishForward={} finishCancelled={} opacityIntermediate={} lowV={:.3f} fullV={:.3f} "
-				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} ownerDetach={} peakMs={:.3f} over={} pass={}\n",
+				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} ownerDetach={} "
+				"detachFrames={} detachCallbacks={} detachResidual={} detachState={} detachQueued={} concurrentHits={} "
+				"peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
 				state.frozenValue, state.freezeFrames,
 				state.finishCountForward, state.finishCountCancelled,
 				state.opacityIntermediate, state.opacityAtLow, state.opacityAtFull,
 				state.pixelDelta, state.reverseFirstOk, state.cancelFirstOk,
-				state.stressActiveResidual, state.ownerDetachOk, state.peakMs, state.over, pass ? 1 : 0);
+				state.stressActiveResidual, state.ownerDetachOk,
+				state.detachFrames, state.detachCallbackMax, state.detachResidualMax,
+				state.detachFinished, state.detachQueuedDropped, state.concurrentHits,
+				state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
 			break;
@@ -562,5 +666,34 @@ int main() {
 	form.Add<ui::TextBlock>({ .text = L"trace: anim_trace.txt", .fontSize = 12 });
 
 	app.Run();
+
+	// P0-A 证据：App::Run 返回 = 渲染线程已 join、UiHost 已 Unbind（宿主与窗口都没了）。
+	// 此时再 Submit 绝不能碰悬垂宿主：唤醒令牌无效 → 显式 Rejected，ActiveCount()==0，不崩。
+	{
+		auto& runtime = ui::AnimationRuntime::Instance();
+		const size_t activeAfterShutdown = runtime.ActiveCount();
+		int submitAfterShutdown = 0;
+		bool allRejectedFinished = true;
+		for (int index = 0; index < 3; ++index) {
+			ui::Animation rejected = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+				{ .duration = 0.10 });
+			if (!static_cast<bool>(rejected.finished())) {
+				allRejectedFinished = false;
+			}
+			++submitAfterShutdown;
+		}
+		runtime.DispatchFrameEnd();   // 没有宿主 Pump 了：帧尾派发也不许崩
+		const size_t activeAfterResubmit = runtime.ActiveCount();
+		const bool postShutdownOk = activeAfterShutdown == 0 && activeAfterResubmit == 0 && allRejectedFinished;
+		Log("anim: post-shutdown submits={} active_before={} active_after={} rejected_finished={} ok={}\n",
+			submitAfterShutdown, activeAfterShutdown, activeAfterResubmit,
+			allRejectedFinished ? 1 : 0, postShutdownOk ? 1 : 0);
+		if (std::ofstream* stream = TraceStream()) {
+			stream->flush();
+		}
+		if (!postShutdownOk) {
+			g_failed = true;
+		}
+	}
 	return g_failed ? 1 : 0;
 }

@@ -1,2 +1,2 @@
-anim: config=release tracks=32 frames=12 firstCpuMs=0.575 peakMs=0.675 wallPeakMs=31.658 over=0
-anim: config=debug tracks=32 frames=12 firstCpuMs=0.697 peakMs=0.803 wallPeakMs=31.965 over=0
+anim: config=release tracks=32 frames=12 peakMs=0.650 intervalPeakMs=31.666 over=0 firstCpuMs=0.489 excludedStressFrames=22 excludedCaptureFrames=6 intervalNote=HybridWait/Present-wait-not-in-over excludeReason=stress-inject/setup(phase7)+PrintWindow-capture(phase9/11)+perf-segment(phase15)
+anim: config=debug tracks=32 frames=12 peakMs=0.866 intervalPeakMs=31.717 over=0 firstCpuMs=0.666 excludedStressFrames=22 excludedCaptureFrames=6 intervalNote=HybridWait/Present-wait-not-in-over excludeReason=stress-inject/setup(phase7)+PrintWindow-capture(phase9/11)+perf-segment(phase15)

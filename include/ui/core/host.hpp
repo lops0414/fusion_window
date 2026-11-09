@@ -1249,9 +1249,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			animationEngine_ = &::ui::AnimationRuntime::Instance();
 			animationEngine_->Bind(&animationSystem_);
 			// P0-3：animate()/cancel() 入队后要能叫醒空闲窗口。
-			animationEngine_->SetFrameRequest([this] {
-				if (frameRequest_) {
-					frameRequest_();
+			// P0-A：唤醒令牌 + 无捕获函数。宿主销毁时 Unbind 先作废令牌并等 in-flight 归零，
+			// 所以 Submit 绝不会在 UiHost 析构之后回调到 this。
+			animationEngine_->SetFrameRequest(this, [](void* context) {
+				auto* host = static_cast<UiHost*>(context);
+				if (host != nullptr && host->frameRequest_) {
+					host->frameRequest_();
 				}
 			});
 			InitializeResources();

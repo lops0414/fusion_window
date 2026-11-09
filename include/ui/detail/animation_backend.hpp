@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -154,15 +155,16 @@ namespace ui {
 			std::function<void(const AnimationFinish&)> callback);
 		[[nodiscard]] float ProgressOf(uint32_t slot, uint32_t generation) const;
 		[[nodiscard]] bool FinishedOf(uint32_t slot, uint32_t generation) const;
-		// owner 级取消：控件析构/窗口关闭时调；冻结当前值、标 Detached、**不派发用户回调**。
+		// owner 级取消：控件析构/窗口关闭时调。
+		// P0-B：只把 owner 写进**原子墓碑数组**（任意线程安全、不碰 track 表、不派发回调）；
+		// 真正的冻结/清队列/state=Detached/callbacks=0 由场景线程在下一帧 Pump 开头统一做。
 		void DetachOwner(void* owner);
 		[[nodiscard]] size_t ActiveCount() const {
 			return active_.load(std::memory_order_acquire);
 		}
-		// 空闲窗口唤醒：animate()/cancel() 入队后必须请求一帧，否则没人来 Pump。
-		void SetFrameRequest(std::function<void()> request) {
-			frameRequest_ = std::move(request);
-		}
+		// 空闲窗口唤醒（P0-A）：宿主用 Bind 生成令牌、SetFrameRequest 发布无捕获函数 + context。
+		// 令牌无效（Unbind 之后）时任何 Submit/Reject 都不会回调宿主；Unbind 会等 in-flight 归零。
+		void SetFrameRequest(void* context, void (*request)(void*));
 		// 上限/非法：显式 Rejected（finished=true + 一件事件），不静默。
 		void RejectSlot(uint32_t slot, uint32_t generation);
 
@@ -195,14 +197,17 @@ namespace ui {
 			Microsoft::WRL::ComPtr<IUIAnimationStoryboard> storyboard;
 		};
 
-		// 回调槽：固定 4 个 + 原子发布（不用 Signal 的 vector，避免 Connect/Emit 竞争）。
-		// 注册是"写 fn[i] 再 store(count=i+1, release)"；派发先 load(count, acquire)。
+		// 回调槽：固定 4 个。
+		// 注册（P0-D）：`callbackCount` 用 CAS **占位**（index 唯一），先写 `callbacks[index]`，
+		// 再 `ready[index].store(1, release)` 发布；未发布的槽绝不会被派发。
+		// 派发顺序固定：`generation → count → ready → fn`（见 DispatchFrameEnd）。
 		struct HandleSlot {
 			std::atomic<float> progress{ 0.0f };
-			std::atomic<uint8_t> state{ 0 };                  // 0=idle 1=running 2=finished
+			std::atomic<uint8_t> state{ 0 };                  // 0=idle 1=running 2=finished（Detached 同态）
 			std::atomic<uint8_t> action{ 0 };                 // 1=cancel 2=finish 3=reverse
 			std::atomic<uint32_t> generation{ 0 };
 			std::atomic<uint32_t> callbackCount{ 0 };
+			std::atomic<uint8_t> ready[4]{};
 			std::function<void(const AnimationFinish&)> callbacks[4];
 		};
 
@@ -280,6 +285,7 @@ namespace ui {
 
 		static constexpr uint32_t kMaxSlots = 256;
 		static constexpr size_t kMaxActiveTracks = 256;
+		static constexpr size_t kMaxTombstones = 32;
 
 		HandleSlot& SlotOf(uint32_t slot);
 		void StartRequest(detail::AnimationRequest&& request, double now);
@@ -294,13 +300,31 @@ namespace ui {
 		void QueueFinishEvent(const Track& track, FinishReason reason, bool byUser);
 		static double ReadVariable(Track& track);
 
+		// P0-B：墓碑查询/落墓碑（任意线程，只有原子操作）。
+		[[nodiscard]] bool Tombstoned(void* owner) const;
+		void AddTombstone(void* owner);
+		// P0-A：只有令牌有效时才回调宿主；与 Unbind 用 in-flight 计数配对。
+		void RequestFrame();
+		void ClearFrameRequest();
+		static bool OwnerIn(const void* owner, const std::array<void*, kMaxTombstones>& owners, size_t count);
+
 		std::array<HandleSlot, kMaxSlots> slots_{};
 		BoundedQueue<detail::AnimationRequest, 16> requests_;
 		BoundedQueue<FinishEvent, 64> finishEvents_;
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<uint32_t> nextSlot_{ 0 };
-		std::vector<Track> tracks_;
-		std::function<void()> frameRequest_{};
+		std::vector<Track> tracks_{};
+
+		// P0-B：原子墓碑数组。DetachOwner 只 store 一个 owner 标记，Pump 开头 exchange 出来统一清理。
+		std::array<std::atomic<void*>, kMaxTombstones> tombstones_{};
+
+		// P0-A：宿主唤醒令牌。bindGeneration_ == 0 表示未绑定；Unbind 先作废令牌，
+		// 再等 frameRequestInFlight_ 归零，保证宿主析构期间不会再有回调打进来。
+		std::atomic<uint32_t> bindGeneration_{ 0 };
+		std::atomic<uint32_t> nextBindGeneration_{ 1 };
+		std::atomic<void*> frameRequestContext_{ nullptr };
+		std::atomic<void (*)(void*)> frameRequestFn_{ nullptr };
+		std::atomic<uint32_t> frameRequestInFlight_{ 0 };
 		fusion::ui::UIAnimationSystem* system_ = nullptr;
 	};
 
@@ -334,9 +358,7 @@ namespace ui {
 		event.generation = generation;
 		event.reason = static_cast<uint8_t>(FinishReason::Rejected);
 		(void)finishEvents_.Push(std::move(event));
-		if (frameRequest_) {
-			frameRequest_();
-		}
+		RequestFrame();
 	}
 
 	inline AnimationRuntime::HandleSlot& AnimationRuntime::SlotOf(uint32_t slot) {
@@ -352,29 +374,97 @@ namespace ui {
 		system_ = system;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
+		// 上一宿主若没走到 Unbind（异常路径），这里兜底清队列与墓碑。
+		detail::AnimationRequest request;
+		while (requests_.Pop(request)) {
+		}
+		FinishEvent event;
+		while (finishEvents_.Pop(event)) {
+		}
+		for (auto& tombstone : tombstones_) {
+			tombstone.store(nullptr, std::memory_order_relaxed);
+		}
 		for (auto& slot : slots_) {
 			slot.state.store(0, std::memory_order_relaxed);
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.progress.store(0.0f, std::memory_order_relaxed);
 			slot.callbackCount.store(0, std::memory_order_release);
+			for (auto& ready : slot.ready) {
+				ready.store(0, std::memory_order_relaxed);
+			}
+		}
+		// P0-A：令牌生效（非 0）。SetFrameRequest 随后发布回调地址。
+		bindGeneration_.store(nextBindGeneration_.fetch_add(1, std::memory_order_relaxed),
+			std::memory_order_release);
+	}
+
+	inline void AnimationRuntime::ClearFrameRequest() {
+		// 先作废令牌再清函数指针：与 RequestFrame 的"先取令牌→in-flight→复查令牌"配对。
+		bindGeneration_.store(0, std::memory_order_release);
+		frameRequestFn_.store(nullptr, std::memory_order_release);
+		frameRequestContext_.store(nullptr, std::memory_order_release);
+		// 已在回调里的线程必须在 Unbind 返回（= 宿主析构继续）前退出。
+		while (frameRequestInFlight_.load(std::memory_order_acquire) != 0) {
+			std::this_thread::yield();
 		}
 	}
 
 	inline void AnimationRuntime::Unbind() {
-		// 宿主销毁：停表 + 句柄变 finished，**不派发用户回调**（析构期回调最容易 UAF）。
+		// 宿主销毁：P0-A 先断唤醒令牌，再清两队列与活跃表；**不派发用户回调**。
+		ClearFrameRequest();
 		system_ = nullptr;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
+		detail::AnimationRequest request;
+		while (requests_.Pop(request)) {
+		}
+		FinishEvent event;
+		while (finishEvents_.Pop(event)) {
+		}
+		for (auto& tombstone : tombstones_) {
+			tombstone.store(nullptr, std::memory_order_relaxed);
+		}
 		for (auto& slot : slots_) {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.state.store(2, std::memory_order_release);
 			slot.callbackCount.store(0, std::memory_order_release);
+			for (auto& ready : slot.ready) {
+				ready.store(0, std::memory_order_relaxed);
+			}
 		}
+	}
+
+	inline void AnimationRuntime::SetFrameRequest(void* context, void (*request)(void*)) {
+		frameRequestContext_.store(context, std::memory_order_relaxed);
+		frameRequestFn_.store(request, std::memory_order_relaxed);
+		// 只发布回调；令牌由 Bind 打开（先 Bind 后 SetFrameRequest）。
+	}
+
+	inline void AnimationRuntime::RequestFrame() {
+		const uint32_t token = bindGeneration_.load(std::memory_order_acquire);
+		if (token == 0) {
+			return;   // 未绑定/已 Unbind：绝不碰宿主
+		}
+		frameRequestInFlight_.fetch_add(1, std::memory_order_acq_rel);
+		// 拿到 in-flight 后复查：Unbind 若已作废令牌，本次直接放弃（且 Unbind 的等待不会漏掉我们）；
+		// 若令牌仍有效，Unbind 会等本计数归零后才允许宿主析构。
+		if (bindGeneration_.load(std::memory_order_acquire) == token) {
+			auto request = frameRequestFn_.load(std::memory_order_acquire);
+			void* context = frameRequestContext_.load(std::memory_order_acquire);
+			if (request != nullptr) {
+				request(context);
+			}
+		}
+		frameRequestInFlight_.fetch_sub(1, std::memory_order_release);
 	}
 
 	inline uint32_t AnimationRuntime::AcquireSlot() {
 		const uint32_t slot = nextSlot_.fetch_add(1, std::memory_order_relaxed) % kMaxSlots;
 		auto& target = slots_[slot];
+		// P0-B：先撤 ready 再换 generation，派发端"generation→count→ready→fn"就不会读到半新槽。
+		for (auto& ready : target.ready) {
+			ready.store(0, std::memory_order_release);
+		}
 		target.callbackCount.store(0, std::memory_order_release);
 		target.generation.fetch_add(1, std::memory_order_acq_rel);
 		target.progress.store(0.0f, std::memory_order_relaxed);
@@ -386,6 +476,16 @@ namespace ui {
 	inline bool AnimationRuntime::Submit(detail::AnimationRequest&& request) {
 		const uint32_t slot = request.slot;
 		const uint32_t generation = request.generation;
+		// P0-A：宿主已解绑 → 不排队、不唤醒，显式 Rejected（下一个宿主绝不能启动旧请求）。
+		if (bindGeneration_.load(std::memory_order_acquire) == 0) {
+			RejectSlot(slot, generation);
+			return false;
+		}
+		// P0-B：owner 已标墓碑 → 同样 Rejected（Detach 之后的新提交不许复活）。
+		if (request.owner != nullptr && Tombstoned(request.owner)) {
+			RejectSlot(slot, generation);
+			return false;
+		}
 		// P0-3：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默。
 		const bool overCapacity = active_.load(std::memory_order_acquire) >= kMaxActiveTracks;
 		if (overCapacity || !requests_.Push(std::move(request))) {
@@ -393,9 +493,7 @@ namespace ui {
 			return false;
 		}
 		// P0-3：入队后必须请求一帧，否则空闲窗口不会醒（onFrame 不再被调用）。
-		if (frameRequest_) {
-			frameRequest_();
-		}
+		RequestFrame();
 		return true;
 	}
 
@@ -422,12 +520,20 @@ namespace ui {
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return {};
 		}
-		const uint32_t index = target.callbackCount.load(std::memory_order_relaxed);
-		if (index >= 4) {
-			return {};
+		// P0-D：CAS 占位拿唯一 index（并发注册不会互相覆盖）。
+		uint32_t index = target.callbackCount.load(std::memory_order_relaxed);
+		for (;;) {
+			if (index >= 4) {
+				return {};   // 4 槽满：显式失败（调用方拿到空 Connection）
+			}
+			if (target.callbackCount.compare_exchange_weak(index, index + 1,
+				std::memory_order_acq_rel, std::memory_order_relaxed)) {
+				break;
+			}
 		}
+		// 占位成功后才写 fn；ready[i] release 发布，派发端 acquire 读 `ready` 后才敢读 `callbacks[i]`。
 		target.callbacks[index] = std::move(callback);
-		target.callbackCount.store(index + 1, std::memory_order_release);
+		target.ready[index].store(1, std::memory_order_release);
 		return {};
 	}
 
@@ -680,37 +786,61 @@ namespace ui {
 		}
 	}
 
+	inline bool AnimationRuntime::Tombstoned(void* owner) const {
+		if (owner == nullptr) {
+			return false;
+		}
+		for (const auto& tombstone : tombstones_) {
+			if (tombstone.load(std::memory_order_acquire) == owner) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	inline void AnimationRuntime::AddTombstone(void* owner) {
+		if (owner == nullptr) {
+			return;
+		}
+		// 已存在则跳过（同一 owner 多次 Detach 只留一个标记）。
+		for (const auto& tombstone : tombstones_) {
+			if (tombstone.load(std::memory_order_acquire) == owner) {
+				return;
+			}
+		}
+		for (auto& tombstone : tombstones_) {
+			void* expected = nullptr;
+			if (tombstone.compare_exchange_strong(expected, owner,
+				std::memory_order_acq_rel, std::memory_order_relaxed)) {
+				return;
+			}
+			if (expected == owner) {
+				return;
+			}
+		}
+		// 表满（32 个 owner 同帧销毁的极端情况）：按地址哈希覆盖一格，保证至少有一个标记。
+		const size_t index = (reinterpret_cast<uintptr_t>(owner) / 16u) % kMaxTombstones;
+		tombstones_[index].store(owner, std::memory_order_release);
+	}
+
+	inline bool AnimationRuntime::OwnerIn(const void* owner, const std::array<void*, kMaxTombstones>& owners,
+		size_t count) {
+		for (size_t index = 0; index < count; ++index) {
+			if (owners[index] == owner) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	inline void AnimationRuntime::DetachOwner(void* owner) {
 		if (owner == nullptr) {
 			return;
 		}
-		// 先把队列里还没被消费的该 owner 请求摘掉（否则 detach 之后它们还会启动）。
-		{
-			std::vector<detail::AnimationRequest> keep;
-			detail::AnimationRequest pending;
-			while (requests_.Pop(pending)) {
-				if (pending.owner != owner) {
-					keep.push_back(std::move(pending));
-				}
-			}
-			for (auto& request : keep) {
-				(void)requests_.Push(std::move(request));
-			}
-		}
-		for (auto& track : tracks_) {
-			if (track.owner != owner || track.finished) {
-				continue;
-			}
-			// 冻结在最后一次提交值；Detached 不派发用户回调（析构期最容易 UAF）。
-			WriteValue(track, track.hasWritten ? track.lastWritten : ReadVariable(track));
-			track.finished = true;
-			if (SlotOf(track.slot).generation.load(std::memory_order_acquire) == track.generation) {
-				SlotOf(track.slot).state.store(2, std::memory_order_release);
-			}
-			QueueFinishEvent(track, FinishReason::Detached, false);
-		}
-		ReapFinishedTracks();
-		active_.store(tracks_.size(), std::memory_order_release);
+		// P0-B：析构可能在任意线程 —— 这里只有一次原子写 + 一次原子读，不碰队列/track/属性 setter。
+		// Detached **不入队完成事件**：用户回调在 detach 后永远是 0 次；句柄只看 state。
+		AddTombstone(owner);
+		RequestFrame();   // 叫醒场景线程做统一清理；宿主已解绑时令牌已作废，什么都不做。
 	}
 
 	inline void AnimationRuntime::StepTrack(Track& track, double now) {
@@ -765,13 +895,50 @@ namespace ui {
 		if (!system_) {
 			return;
 		}
+		// P0-B：帧首统一清理墓碑（DetachOwner 只标脏）。顺序：
+		//   ① 摘下本帧全部墓碑 → ② 清该 owner 未消费请求 → ③ 冻结该 owner 的 track
+		//   → ④ state=Detached（=2）且 callbacks=0（Detached 永不派发用户回调）。
+		std::array<void*, kMaxTombstones> deadOwners{};
+		size_t deadCount = 0;
+		for (auto& tombstone : tombstones_) {
+			void* owner = tombstone.exchange(nullptr, std::memory_order_acq_rel);
+			if (owner != nullptr && deadCount < deadOwners.size()) {
+				deadOwners[deadCount++] = owner;
+			}
+		}
 		const double now = fusion::ui::UIAnimationSystem::NowSeconds();
-		system_->UpdateAt(now);   // 全 host 每帧恰好一次
 
+		// ② 逐条消费请求：死 owner 的请求直接丢弃（= 清空该宿主/该 owner 的队列），
+		// 不 re-push，避免把别的 owner 的请求挤丢。清理期间新落的墓碑也一并拦掉。
 		detail::AnimationRequest request;
 		while (requests_.Pop(request)) {
+			if (request.owner != nullptr
+				&& (OwnerIn(request.owner, deadOwners, deadCount) || Tombstoned(request.owner))) {
+				continue;
+			}
 			StartRequest(std::move(request), now);
 		}
+
+		// ③④ 冻结 + Detached + callbacks=0。
+		for (auto& track : tracks_) {
+			if (track.finished || !OwnerIn(track.owner, deadOwners, deadCount)) {
+				continue;
+			}
+			// 冻结：最后一次已提交值就是属性当前值 —— **不再调 setter**（owner 的 Property 可能已析构）。
+			track.finished = true;
+			auto& slot = SlotOf(track.slot);
+			if (slot.generation.load(std::memory_order_acquire) == track.generation) {
+				slot.state.store(2, std::memory_order_release);
+				slot.callbackCount.store(0, std::memory_order_release);
+				for (auto& ready : slot.ready) {
+					ready.store(0, std::memory_order_release);
+				}
+			}
+		}
+		ReapFinishedTracks();
+
+		system_->UpdateAt(now);   // 全 host 每帧恰好一次
+
 		for (auto& track : tracks_) {
 			if (!track.finished) {
 				StepTrack(track, now);
@@ -784,6 +951,7 @@ namespace ui {
 	inline void AnimationRuntime::DispatchFrameEnd() {
 		// 已完成的 track 早在 Pump 里从活跃表摘除（先摘表、再派发），
 		// 所以 finished 只会派一次，回调里再 cancel 也不会二次触发。
+		// 派发顺序固定（P0-B/P0-D）：generation → count → ready → fn。
 		FinishEvent event;
 		while (finishEvents_.Pop(event)) {
 			if (event.slot >= kMaxSlots) {
@@ -796,6 +964,13 @@ namespace ui {
 			const uint32_t count = slot.callbackCount.load(std::memory_order_acquire);
 			AnimationFinish payload{ static_cast<FinishReason>(event.reason), event.byUser != 0 };
 			for (uint32_t index = 0; index < count && index < 4; ++index) {
+				if (slot.ready[index].load(std::memory_order_acquire) == 0) {
+					continue;   // 占位了但 fn 还没发布：本帧跳过，绝不去读 callbacks[index]
+				}
+				// 派发前复查 generation：槽已被复用则旧事件不许打给新回调。
+				if (slot.generation.load(std::memory_order_acquire) != event.generation) {
+					break;
+				}
 				if (slot.callbacks[index]) {
 					slot.callbacks[index](payload);
 				}

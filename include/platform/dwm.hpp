@@ -588,20 +588,38 @@ namespace fusion::platform::dwm {
 		// 扩展帧把 caption 变成客户区后，DefWindowProc 对整条带都只给 HTCLIENT，
 		// 若这里再返回 HTCAPTION，DWM 三键的点击就会被吃成拖拽。
 		// 三键宽度用系统度量（SM_CXSIZE），从客户区右缘往左排：close/max/min。
-		{
-			const UINT dpi = hwnd != nullptr ? GetDpiForWindow(hwnd) : USER_DEFAULT_SCREEN_DPI;
-			const float buttonDip = static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZE, dpi)) / scale;
-			const float captionDip = static_cast<float>(fallbackCaptionHeightPx) / scale;
-			const float rightDip = static_cast<float>(client.right) / scale;
-			if (captionDip > 0.0f && ly < captionDip && buttonDip > 0.0f) {
-				if (lx >= rightDip - buttonDip) return HTCLOSE;
-				if (lx >= rightDip - 2.0f * buttonDip) return HTMAXBUTTON;
-				if (lx >= rightDip - 3.0f * buttonDip) return HTMINBUTTON;
-			}
-		}
 		LRESULT dwmHit = 0;
 		if (msg == WM_NCHITTEST && DefWindowProc(hwnd, msg, wParam, lParam, dwmHit)) {
 			return dwmHit;
+		}
+		// R14：System 的三键位置以 **DWM 实际绘制矩形**为准（DWMWA_CAPTION_BUTTON_BOUNDS），
+		// 不再用 SM_CXSIZE 估：估出来的按钮宽/起点和 DWM 不一致时，鼠标明明悬在关闭键上，
+		// 命中却落到最大化区（表现为"悬停无高亮、点击没反应"）。
+		// DWM 返回的是"窗口左上角为原点的物理像素"，这里换算到客户区坐标再三等分。
+		{
+			RECT buttons{};
+			if (hwnd != nullptr
+				&& SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons)))
+				&& buttons.right > buttons.left && buttons.bottom > buttons.top) {
+				POINT clientOrigin{ 0, 0 };
+				ClientToScreen(hwnd, &clientOrigin);
+				RECT windowRect{};
+				GetWindowRect(hwnd, &windowRect);
+				const LONG dx = clientOrigin.x - windowRect.left;
+				const LONG dy = clientOrigin.y - windowRect.top;
+				const LONG bx0 = buttons.left - dx;
+				const LONG bx1 = buttons.right - dx;
+				const LONG by0 = buttons.top - dy;
+				const LONG by1 = buttons.bottom - dy;
+				if (clientPointToTest.y >= by0 && clientPointToTest.y < by1
+					&& clientPointToTest.x >= bx0 && clientPointToTest.x < bx1) {
+					const LONG width = (std::max)(bx1 - bx0, 1L);
+					LONG index = (clientPointToTest.x - bx0) * 3 / width;
+					if (index < 0) index = 0;
+					if (index > 2) index = 2;
+					return index == 0 ? HTMINBUTTON : (index == 1 ? HTMAXBUTTON : HTCLOSE);
+				}
+			}
 		}
 		const int captionPx = fallbackCaptionHeightPx;
 		if (captionPx > 0 && clientPointToTest.y < captionPx) {

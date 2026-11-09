@@ -1244,7 +1244,20 @@ uiwin::UiWindowHooks BuildHooks() {
 		// R36：caption 带的命中矩形按菜单控件实际 bounds 动态发布（不写死）。
 		if (g_app != nullptr && g_demoScene.menu != nullptr) {
 			if (auto* menuComponent = g_demoScene.menu->Component()) {
-				const D2D1_RECT_F menuBounds = menuComponent->Bounds();
+				D2D1_RECT_F menuBounds = menuComponent->Bounds();
+				// R14：菜单命中带不得覆盖 DWM 三键区（否则悬停无高亮、点击变拖拽）。
+				{
+					const UINT dpiPx = GetDpiForWindow(g_hMainWindow);
+					const float scale = dpiPx > 0 ? static_cast<float>(dpiPx) / 96.0f : 1.0f;
+					RECT clientRect{};
+					GetClientRect(g_hMainWindow, &clientRect);
+					const int clientW = static_cast<int>(static_cast<float>(clientRect.right) / scale);
+					const int buttonW = GetSystemMetricsForDpi(SM_CXSIZE, dpiPx == 0 ? USER_DEFAULT_SCREEN_DPI : dpiPx);
+					const float buttonsLeft = static_cast<float>(clientW - 3 * buttonW);
+					if (menuBounds.right > buttonsLeft) {
+						menuBounds.right = buttonsLeft;
+					}
+				}
 				ui::FrameStyle frame = g_app->frame;
 				const D2D1_RECT_F& old = frame.captionContentRect;
 				if (old.left != menuBounds.left || old.top != menuBounds.top

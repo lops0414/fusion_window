@@ -155,6 +155,14 @@ target_link_options(ui_animation_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainC
 target_compile_options(ui_animation_test PRIVATE "/bigobj")
 set_property(TARGET ui_animation_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== v2 10/10：极简打靶场（ui_target_range） ====================
+# 只用公开 facade + ui::animate；真实窗口 + 真实鼠标命中，trace 见 FUSION_TARGET_TRACE。
+add_executable(ui_target_range WIN32 "${FUSION_SRC_DIR}/target_range.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_target_range PRIVATE fusion_ui)
+target_link_options(ui_target_range PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_target_range PRIVATE "/bigobj")
+set_property(TARGET ui_target_range PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

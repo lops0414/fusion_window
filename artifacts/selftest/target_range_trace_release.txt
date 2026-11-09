@@ -1,0 +1,51 @@
+﻿target_range trace [release]
+window hwnd=0x6F08BA dpi=192 scale=2.00
+frame t=93 x=0.0 y=0.0 cx=30.0 cy=30.0 r=30.0 cxp=60 cyp=60 rp=60 bx=0.0 by=0.0 bw=1.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=125 x=322.0 y=165.0 cx=352.0 cy=195.0 r=30.0 cxp=704 cyp=390 rp=60 bx=322.0 by=165.0 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=140 x=333.4 y=174.2 cx=363.4 cy=204.2 r=30.0 cxp=727 cyp=408 rp=60 bx=333.4 by=174.2 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=156 x=339.9 y=179.4 cx=369.9 cy=209.4 r=30.0 cxp=740 cyp=419 rp=60 bx=339.9 by=179.4 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=172 x=346.5 y=184.8 cx=376.5 cy=214.8 r=30.0 cxp=753 cyp=430 rp=60 bx=346.5 by=184.8 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=187 x=353.0 y=190.1 cx=383.0 cy=220.1 r=30.0 cxp=766 cyp=440 rp=60 bx=353.0 by=190.1 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=203 x=359.4 y=195.2 cx=389.4 cy=225.2 r=30.0 cxp=779 cyp=450 rp=60 bx=359.4 by=195.2 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+frame t=234 x=365.8 y=200.4 cx=395.8 cy=230.4 r=30.0 cxp=792 cyp=461 rp=60 bx=365.8 by=200.4 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=0 cycle=1 durMs=4000 plus=0
+cycle begin index=1 t=93 durMs=4000
+pointer down px=457.0 py=274.5 inside=1
+click t=468 x=914 y=549
+pointer up px=457.0 py=274.5 inside=1 fire=1
+hit id=1 t=484 cx=481.4 cy=284.1 hits=1 border=#C42B1C
+flash revert t=797 border=#1B2A53
+click t=1156 x=1152 y=519
+cycle end index=1 t=4109 durMs=4000 hitsInCycle=1
+cycle begin index=2 t=4109 durMs=3680
+click t=4172 x=704 y=390
+click t=4328 x=807 y=473
+click t=4515 x=924 y=553
+click t=4672 x=1049 y=597
+pointer down px=524.5 py=298.5 inside=1
+pointer up px=524.5 py=298.5 inside=1 fire=1
+hit id=1 t=4687 cx=543.4 cy=287.2 hits=2 border=#C42B1C
+click t=4797 x=1110 y=560
+pointer down px=555.0 py=280.0 inside=1
+pointer up px=555.0 py=280.0 inside=1 fire=1
+hit id=1 t=4797 cx=571.4 cy=270.6 hits=3 border=#C42B1C
+click t=4968 x=1154 y=511
+flash revert t=5109 border=#1B2A53
+click t=5156 x=1184 y=391
+pointer down px=578.5 py=140.5 inside=1
+click t=5328 x=1157 y=281
+pointer up px=578.5 py=140.5 inside=0 fire=0
+click t=5468 x=1090 y=208
+pointer down px=545.0 py=104.0 inside=1
+pointer up px=545.0 py=104.0 inside=1 fire=1
+hit id=1 t=5484 cx=529.3 cy=94.5 hits=4 border=#C42B1C
+flash revert t=5797 border=#1B2A53
+cycle end index=2 t=7797 durMs=3680 hitsInCycle=3
+cycle begin index=3 t=7797 durMs=2866
+cycle end index=3 t=10703 durMs=2866 hitsInCycle=0
+cycle begin index=4 t=10703 durMs=2866
+perf firstMs=1.76 peakMs=0.90 wallPeakMs=0.92 over=0
+exit code=0
+frame t=10812 x=357.2 y=193.5 cx=387.2 cy=223.5 r=30.0 cxp=774 cyp=447 rp=60 bx=357.2 by=193.5 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=4 cycle=4 durMs=2866 plus=0
+frame t=10828 x=366.3 y=200.8 cx=396.3 cy=230.8 r=30.0 cxp=793 cyp=462 rp=60 bx=366.3 by=200.8 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=4 cycle=4 durMs=2866 plus=0
+frame t=10843 x=375.2 y=208.0 cx=405.2 cy=238.0 r=30.0 cxp=810 cyp=476 rp=60 bx=375.2 by=208.0 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=4 cycle=4 durMs=2866 plus=0
+frame t=10843 x=383.9 y=215.0 cx=413.9 cy=245.0 r=30.0 cxp=828 cyp=490 rp=60 bx=383.9 by=215.0 bw=60.0 bh=60.0 lm=0 border=#1B2A53 hits=4 cycle=4 durMs=2866 plus=0

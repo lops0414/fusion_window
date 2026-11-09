@@ -365,6 +365,32 @@ namespace ui {
 				RequestLayoutAfterPropertyChange();
 			});
 
+		// 9f/10：绝对定位通道（docs/ANIMATION_API.md §4.3 的 x/y 属性）。
+		// 对**非 layout-managed** 控件（floating lane / Layer 里手工定位的控件）写 x/y
+		// 会同步 bounds；被父布局 Arrange 的控件仍由布局覆盖（不静默：控件会标脏）。
+		// 只请求重绘、不请求重排——纯位移不该触发整树布局。
+		Property<float> x = Property<float>(
+			[this] { return component_ ? static_cast<float>(component_->x) : 0.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->x = value;
+					if (requestRedraw_) {
+						requestRedraw_();
+					}
+				}
+			});
+
+		Property<float> y = Property<float>(
+			[this] { return component_ ? static_cast<float>(component_->y) : 0.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->y = value;
+					if (requestRedraw_) {
+						requestRedraw_();
+					}
+				}
+			});
+
 		// 水平对齐（见文件头的 ui::Align）；父布局在 Arrange 时读它。
 		Property<Align> align = Property<Align>(
 			[this] { return alignValue_; },

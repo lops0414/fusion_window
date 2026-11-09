@@ -1,0 +1,44 @@
+10/10-mvp 验收摘要：ui_target_range（极简打靶场 MVP）
+
+改动
+- 新增 src/target_range.cpp + CMake target `ui_target_range`（WIN32）。
+- 只用公开 facade/API（grep `detail::` = 0）：TargetFacade 继承 ui::WidgetFacade，
+  TargetComponent 继承 fusion::ui::UIComponent（公开基类），属性全部是 ui::Property。
+- include/ui/widgets.hpp：WidgetFacade 新增公开 x/y（Property<float>，绝对定位通道；
+  非 layout-managed 控件写 x/y 同步 bounds，纯位移只请求重绘不重排）。
+- 目标与 "+1" 放在 app.CreateLayer 的独立控件层（root 容器里的控件会被 Arrange 覆盖 x/y），
+  两者 floatingLane=true 以退出卡片布局。
+- 轨迹：x=sin(2πt), y=sin(4πt)，17 个关键帧、duration=4s、iterations=1 + OnFinish 重建
+  （kForever 被 M2 Rejected，注释已说明）。
+- 命中：椭圆命中几何（角上不算）；边框 #C42B1C 300ms 回主题色；"+1" 跟随目标
+  opacity 0→1→0 + scale 0.65→1.2→1.0（0.7s）；HUD "命中 N"；
+  下一圈 duration = 本圈 duration × 0.92^(本圈命中数)，下限 120ms。
+
+验收数字（FUSION_TARGET_TRACE 数值 trace，真实鼠标注入）
+Release（target_range_probe_release.txt / target_range_trace_release.txt）
+- 点当前位置命中：hit id=1 t=484 cx=481.4 cy=284.1 hits=1 border=#C42B1C；
+  pointer down/up 都 inside=1 fire=1。
+- 点 200ms 前位置：old t=890 age=203ms、距当前 128px（rp=60）、hits 1->1（未命中）。
+- 边框两点采样：t=484 border=#C42B1C；t=797（+313ms）border=#1B2A53（主题色）。
+  300ms 内红帧 trace 与 revert 帧 trace 均在 target_range_trace_release.txt。
+- 加速：cycle=2 hitsInCycle=3（t=4687/4797/5484）→ cycle=3 durMs=2866（4000×0.92³ 链式），
+  实测 cycle 3 墙钟 2906ms（t=7797→10703），≤3400ms。
+- 关窗：WM_CLOSE 60ms，exitCode=0。
+- 性能：firstMs=1.76 peakMs=0.90 wallPeakMs=0.92 budget=3.00 over=0。
+
+Debug（target_range_probe_debug.txt / target_range_trace_debug.txt）
+- 首次点击重试 1 次后命中：hit id=1 t=938 cx=580.4 cy=242.1 hits=1 border=#C42B1C。
+- 200ms 前位置：age=203ms、距离 102px、hits 1->1（未命中）。
+- 边框：t=938 #C42B1C → t=1250（+312ms）#1B2A53。
+- 加速：cycle=2 hitsInCycle=3 → cycle=3 durMs=2866，实测 2906ms。
+- 关窗：52ms，exitCode=0。
+- 性能：firstMs=2.08 peakMs=1.36 wallPeakMs=1.37 over=0。
+
+构建
+- Release 全 target：exit=0（build_10_mvp_release.txt）
+- Debug 全 target：exit=0（build_10_mvp_debug.txt）
+
+截图（调试用，未提交）：artifacts/target_range/target_range_screen.png
+（窗口 System DWM；目标圆 + 内环 + 十字可见；HUD "命中 0" 与提示可见。）
+连点 5 次后的 HUD 截图：artifacts/target_range/target_range_hits.png
+（HUD "命中 5"、目标旁红色 "+1" 可见，证明计分与 +1 文本都在画面上。）

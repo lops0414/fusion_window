@@ -1,0 +1,21 @@
+﻿target_range probe [Release] exe=D:\contribute\fusion_window\build\Release\ui_target_range.exe
+startup frames=15 themeBorder=#1B2A53 origin=(356,401) foreground=True
+hit-current attempt=0 clicked current t=406 px=(914,549) screen=(1270,950) hits 0->1
+hit line: hit id=1 t=484 cx=481.4 cy=284.1 hits=1 border=#C42B1C
+flash trace-color t=656 border=#C42B1C
+after-300ms trace-color t=1031 border=#1B2A53
+border trace redFrame t=484 border=#C42B1C; revertFrame t=797 border=#1B2A53 theme=#1B2A53
+miss-old attempt=0 clicked old t=890 age=203ms px=(1152,519) distPx=128 rp=60 screen=(1508,920) hits 1->1
+speed-click 1 clicked current t=4125 px=(704,390) screen=(1060,791)
+speed-click 2 clicked current t=4265 px=(807,473) screen=(1163,874)
+speed-click 3 clicked current t=4422 px=(924,553) screen=(1280,954)
+speed-click 4 clicked current t=4609 px=(1049,597) screen=(1405,998)
+speed-click 5 clicked current t=4750 px=(1110,560) screen=(1466,961)
+speed-click 6 clicked current t=4875 px=(1154,511) screen=(1510,912)
+speed-click 7 clicked current t=5062 px=(1184,391) screen=(1540,792)
+speed-click 8 clicked current t=5218 px=(1157,281) screen=(1513,682)
+speed-click 9 clicked current t=5422 px=(1090,208) screen=(1446,609)
+speed-run cycle=2 attempts=9 hits 1->4
+speed cycle end index=2 t=7797 durMs=3680 hitsInCycle=3 -> speed-up cycle=3 durMs=2866 measuredMs=2906
+close closeMs=60 exited=True exitCode=0
+perf perf firstMs=1.76 peakMs=0.90 wallPeakMs=0.92 over=0

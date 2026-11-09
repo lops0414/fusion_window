@@ -1,0 +1,18 @@
+﻿target_range probe [Debug] exe=D:\contribute\fusion_window\build\Debug\ui_target_range.exe
+startup frames=16 themeBorder=#1B2A53 origin=(111,156) foreground=True
+hit-current attempt=0 clicked current t=391 px=(915,549) screen=(1026,705) hits 0->0 (miss, retry)
+hit-current attempt=1 clicked current t=860 px=(1148,535) screen=(1259,691) hits 0->1
+hit line: hit id=1 t=938 cx=580.4 cy=242.1 hits=1 border=#C42B1C
+flash trace-color t=1125 border=#C42B1C
+after-300ms trace-color t=1469 border=#1B2A53
+border trace redFrame t=938 border=#C42B1C; revertFrame t=1250 border=#1B2A53 theme=#1B2A53
+miss-old attempt=0 clicked old t=1344 age=203ms px=(1149,246) distPx=102 rp=60 screen=(1260,402) hits 1->1
+speed-click 1 clicked current t=4172 px=(732,412) screen=(843,568)
+speed-click 2 clicked current t=4375 px=(903,545) screen=(1014,701)
+speed-click 3 clicked current t=4532 px=(1007,586) screen=(1118,742)
+speed-click 4 clicked current t=4688 px=(1088,574) screen=(1199,730)
+speed-click 5 clicked current t=4844 px=(1152,521) screen=(1263,677)
+speed-run cycle=2 attempts=5 hits 1->4
+speed cycle end index=2 t=7797 durMs=3680 hitsInCycle=3 -> speed-up cycle=3 durMs=2866 measuredMs=2906
+close closeMs=52 exited=True exitCode=0
+perf perf firstMs=2.08 peakMs=1.36 wallPeakMs=1.37 over=0

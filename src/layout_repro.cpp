@@ -65,6 +65,8 @@ int main() {
 	// 取证开关：不依赖鼠标也能验证"scrollOffset 属性 -> 下一帧重排"。
 	if (std::getenv("FUSION_LAYOUT_AUTOSCROLL")) {
 		std::thread([&left] {
+			// 测试等待，不是动画：900ms 后模拟一次滚轮 autoscroll，验证
+			// scrollOffset 属性写入 -> 下一帧重排（没有 ui::animate 语义）。
 			std::this_thread::sleep_for(std::chrono::milliseconds(900));
 			left.scrollOffset = 160.0f;
 		}).detach();

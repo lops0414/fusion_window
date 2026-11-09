@@ -1,0 +1,24 @@
+﻿9f progress trace comparison (same 8s wall window, 500ms sampling, both Release)
+before: onFrame hand-written fmod triangle (HEAD 8ec8ca1)
+after : ui::animate keyframes {0,0}{0.5,1}{1,0}, duration=4s, iterations=4 + OnFinish rebuild
+
+  t(ms)   before   after   running(before/after)
+      0   0.1480   0.0000   1/1
+    500   0.3980   0.2464   1/1
+   1000   0.6480   0.4951   1/1
+   1500   0.8980   0.7436   1/1
+   2000   0.8520   0.9923   1/1
+   2500   0.6020   0.7524   1/1
+   3000   0.3520   0.5030   1/1
+   3500   0.1020   0.2529   1/1
+   4000   0.1480   0.0032   1/1
+   4500   0.3980   0.2456   1/1
+   5000   0.6480   0.4957   1/1
+   5500   0.8980   0.7441   1/1
+   6000   0.8520   0.9923   1/1
+   6500   0.6020   0.7515   1/1
+   7000   0.3520   0.5028   1/1
+   7500   0.1020   0.2533   1/1
+
+before: valueMin=0.0000 valueMax=1.0000 period=4000ms running=1
+after : valueMin=0.0000 valueMax=1.0000 period=4000ms running=1 (loop re-arm at 16s verified in progress_trace_loop18s.txt)

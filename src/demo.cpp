@@ -281,6 +281,12 @@ std::atomic<bool> g_bMouseInCanvas(false);
 // 5e：场景由 App 拥有。渲染线程初始化挪到帧首一次；进度条由 UIAnimation 驱动。
 bool g_rendererInitialized = false;
 demo::SceneHandles g_demoScene{};
+// App 门面由 main 创建；窗口过程/菜单命令需要读它（title 占位提示等）。
+ui::App* g_app = nullptr;
+// 9f：progress 的 4s 三角波循环由 ui::animate 驱动（不再是 onFrame 里手写值）。
+ui::Animation g_progressAnimation{};
+bool g_progressAnimationStarted = false;
+bool g_progressAnimationRunning = false;
 std::atomic<uint64_t> g_LastMousePosPacked(0);
 std::atomic<bool> g_ImGuiWantCaptureMouse(false);
 
@@ -927,6 +933,9 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	case WM_COMMAND: {
 		if (LOWORD(wParam) == 3004 || LOWORD(wParam) == 2001) { PostDemoCommand(WM_APP_DEMO_RESET_CANVAS); RequestRedraw(); }
 		if (LOWORD(wParam) == 2002) { DestroyWindow(hwnd); }
+		// 9f：3003「极简打靶场」还没有 ui_target_range 实现，先给可见占位提示，
+		// 不留空分支（标题栏文字就是探针可读的反馈）。
+		if (LOWORD(wParam) == 3003 && g_app != nullptr) { g_app->title = L"打靶场：待 ui_target_range 实现"; }
 		result = 0; return true;
 	}
 	case WM_MOUSEMOVE: {
@@ -1184,6 +1193,51 @@ std::ostream* DemoStatsStream() {
 	return stream.is_open() ? &stream : nullptr;
 }
 
+// 9f：progress 数值 trace（R45 / R7）。环境变量 FUSION_PROGRESS_TRACE 指定路径，
+// 未设置时零成本关闭；写文件走「函数内静态对象 + 返回地址」+ utils::console 异步队列（R2）。
+std::ostream* DemoProgressTraceStream() {
+	static std::ofstream stream = [] {
+		const char* path = std::getenv("FUSION_PROGRESS_TRACE");
+		if (!path) {
+			return std::ofstream{};
+		}
+		return std::ofstream(path, std::ios::binary | std::ios::trunc);
+	}();
+	return stream.is_open() ? &stream : nullptr;
+}
+
+// 每帧一行：本帧提交给 ProgressBar 的值 + 动画是否仍在跑。
+void LogProgressTrace(float value, bool running) {
+	std::ostream* stream = DemoProgressTraceStream();
+	if (!stream) {
+		return;
+	}
+	static const ULONGLONG start = GetTickCount64();
+	utils::console(*stream, "progress t={}ms value={:.4f} running={}\n",
+		GetTickCount64() - start, value, running ? 1 : 0);
+}
+
+// 9f：demo 的 ProgressBar 改由 ui::animate 驱动 —— 4s 三角波 0 →(2s) 1 →(2s) 0，
+// 值域 [0,1]、Linear，观感与原来的手写 fmod 三角波一致。
+// M2 的 kForever 会被 animate_for 显式 Rejected（animation.hpp：iterations < 0 → RejectSlot），
+// 所以这里按 4 轮展开（总 16s）构建一次，OnFinish(Completed) 再重建，等价于无限循环。
+void StartDemoProgressAnimation(ui::Property<float>& value) {
+	if (ui::AnimationRuntime::ReducedMotion()) {
+		// reduced-motion：animate 会以 0 时长直接完成；重建会变成每帧空转，故不启动循环。
+		return;
+	}
+	// offsets 是归一化的：0.5 * 4s = 2s 到顶点，1.0 * 4s = 4s 回到底部。
+	g_progressAnimation = ui::animate(value,
+		{ { 0.0f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 0.0f } },
+		ui::Timing{ .duration = 4.0, .easing = ui::Easing::Linear, .iterations = 4.0 });
+	g_progressAnimationRunning = true;
+	g_progressAnimation.OnFinish([&value](const ui::AnimationFinish& finish) {
+		if (finish.reason == ui::FinishReason::Completed) {
+			StartDemoProgressAnimation(value);
+		}
+	});
+}
+
 
 
 void LogFrameDrawStats() {
@@ -1215,8 +1269,6 @@ void LogFrameDrawStats() {
 // =========================================================
 // 11. 组装层的 hooks：三层绘制 + 窗口过程 + 业务命令
 // =========================================================
-ui::App* g_app = nullptr;
-
 uiwin::UiWindowHooks BuildHooks() {
 	uiwin::UiWindowHooks hooks;
 
@@ -1270,13 +1322,15 @@ uiwin::UiWindowHooks BuildHooks() {
 		// UIAnimation bridge：旧场景的 ProgressBar 由 IUIAnimation 变量驱动；
 		// 现在写进 facade 的 value（帧首 commit 后下一帧生效）。
 		// R46 #5：迁移后 UIAnimation 定时器链路可能不再推进（变量停在 0），
-		// 用户实测 "UIAnimation bridge 0%" 不再动。这里改为每帧用帧时钟写一个
-		// 0→1→0 的往返值，填充条与百分比文字由同一个 value 驱动。
+		// 用户实测 "UIAnimation bridge 0%" 不再动；9f 起改由 ui::animate 的
+		// 4s 三角波循环驱动（启动一次，之后 OnFinish 重建）。
+		// 9f：onFrame 只负责启动/读值取证，不再每帧手写 progress.value。
 		if (g_demoScene.progress) {
-			const double seconds = static_cast<double>(GetTickCount64()) * 0.001;
-			const double phase = std::fmod(seconds, 4.0);   // 4s 一个完整来回
-			const float value = static_cast<float>(phase < 2.0 ? phase * 0.5 : (4.0 - phase) * 0.5);
-			g_demoScene.progress->value = value;
+			if (!g_progressAnimationStarted) {
+				g_progressAnimationStarted = true;
+				StartDemoProgressAnimation(g_demoScene.progress->value);
+			}
+			LogProgressTrace(g_demoScene.progress->value, g_progressAnimationRunning);
 		}
 	};
 
@@ -1527,6 +1581,8 @@ int main() {
 			if (command == 3007 && g_app != nullptr) {
 				g_app->title = L"menu: About D2D triggered";
 			}
+			// 9f：3003「极简打靶场」的占位提示在 DemoWindowProc 的 WM_COMMAND 里统一处理
+			// （菜单点击与外部探针 PostMessage(WM_COMMAND, 3003) 走同一条路径）。
 			PostMessageW(g_hMainWindow, WM_COMMAND, MAKEWPARAM(command, 0), 0);
 		},
 		.captionHeight = static_cast<float>(g_CaptionHeight.load(std::memory_order_relaxed)) / (g_dpiScale > 0.0f ? g_dpiScale : 1.0f),

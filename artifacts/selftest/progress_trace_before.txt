@@ -1,0 +1,25 @@
+﻿trace: before (hand-written fmod in onFrame)
+window: 7985ms  samples=515  valueMin=0.0000  valueMax=1.0000  runningValues=1
+
+sample every 500ms (first frame at/after each mark):
+  t(ms)   value   running
+      0   0.1480   1
+    500   0.3980   1
+   1000   0.6480   1
+   1500   0.8980   1
+   2000   0.8520   1
+   2500   0.6020   1
+   3000   0.3520   1
+   3500   0.1020   1
+   4000   0.1480   1
+   4500   0.3980   1
+   5000   0.6480   1
+   5500   0.8980   1
+   6000   0.8520   1
+   6500   0.6020   1
+   7000   0.3520   1
+   7500   0.1020   1
+
+trough crossings (value < 0.01): 3688ms, 7688ms
+peak crossings   (value > 0.99): 1688ms, 5688ms
+period between consecutive peaks/troughs: 4000ms, 4000ms

@@ -1,0 +1,34 @@
+9f 验收摘要（demo progress -> ui::animate）
+
+改动
+- src/demo.cpp：onFrame 里手写 fmod 三角波（value = phase*0.5 …）删除，改
+  ui::animate(progress.value, {{0,0},{0.5,1},{1,0}},
+              {duration=4.0, easing=Linear, iterations=4.0})
+  并在 OnFinish(Completed) 重新构建，等价无限 0→1→0 循环（kForever 在 M2 被显式 Rejected）。
+- src/demo.cpp：菜单 3003「极简打靶场」在 WM_COMMAND 里给占位提示
+  title = "打靶场：待 ui_target_range 实现"（不再空分支；外部 PostMessage(WM_COMMAND,3003) 可探针）。
+- src/layout_repro.cpp：900ms sleep_for 确认是测试等待（autoscroll 触发），保留并注释
+  "测试等待，不是动画"。
+- src/demo.cpp：新增 env-gated FUSION_PROGRESS_TRACE（utils::console 异步写，函数内静态 ofstream）。
+
+progress trace 对照（Release，同一 8s 墙钟窗口，500ms 采样，共 16 行见 progress_trace_compare.txt）
+- before（HEAD 8ec8ca1，手写三角波）：samples=515 valueMin=0.0000 valueMax=1.0000
+  peak 间隔 4000ms，trough 间隔 4000ms，running=1
+- after（ui::animate 循环）      ：samples=517 valueMin=0.0000 valueMax=1.0000
+  peak 间隔 4000ms，trough 间隔 4000ms，running=1
+- 16s 重建点：trough crossings 4015/8015/12015/16015ms，peak 2015/6015/10015/14015/18031ms，
+  重建后仍在动（progress_trace_loop18s.txt）。
+
+demo 双配置（demo_9f_checks.txt）
+- Release: traceSamples=193 distinct=192 valueMin=0.0000 valueMax=0.9981 running=1
+           title3003=True closeMs=65 exited=True exitCode=0
+- Debug  : traceSamples=190 distinct=189 valueMin=0.0000 valueMax=0.9974 running=1
+           title3003=True closeMs=68 exited=True exitCode=0
+
+ui_gallery FUSION_GALLERY_SELFTEST=1（gallery_selftest_release.txt / gallery_selftest_debug.txt）
+- Release: pages=17 failures=0 PASS  draw firstMs=0.48 peakMs=1.58 wallPeakMs=1.61 over=0
+- Debug  : pages=17 failures=0 PASS  draw firstMs=0.95 peakMs=2.95 wallPeakMs=3.15 over=0
+
+构建
+- cmake --build build --config Release：exit=0（build_9f_release.txt）
+- cmake --build build --config Debug  ：exit=0（build_9f_debug.txt）

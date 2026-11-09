@@ -81,7 +81,8 @@ Rebuild(components, viewport):
 2. `rootBounds_` 必须包含视口（否则 `ContainsBounds` 失败 → 触发重建）；
 3. 条目 bounds 用 **`VisualBounds()`（变换后 AABB）**，不是本地 bounds——否则移出静态区域的动画控件查不到；
 4. 插入时的 z 排序与查询的 `bestZ` 剪枝必须一致，否则会漏掉上层控件；
-5. 构建/更新只在**场景线程**帧内进行；查询可在输入线程/渲染线程读同一结构（目前单线程串行，见 §9）；
+5. **单写者、多读者**：只有场景线程发布新快照（写）；查询只能读**已发布的只读快照**，绝不读正在构建的树。
+   当前实现是单线程串行（查询与发布在同一线程）；§9 的并行化以「原子换根 + 只读快照」为前提，**不是**对同一棵树原地打补丁；
 6. 帧内"Arrange 已重建"时，几何 epoch 分支只记账不重建（实测从 2 次/帧降到 1 次）。
 
 ## 7. 性能现状（实测）
@@ -109,52 +110,56 @@ Rebuild(components, viewport):
 - `subtreeBounds` 只扩不缩 + 定期压缩，避免每次删除全路径重算；
 - 批量移动走"多 Upsert + 一次 Flush"，不再触发全量。
 
-### 阶段 B：异步 **与** 增量组合（semaphore 同步，不做 GC/RCU）
+### 阶段 B：读写并行 = **路径复制 + 原子换根**（semaphore 管快照，不做 GC/RCU）
 
-> 纠正早先方案的一个错误：把"异步"和"全量重建"绑定。异步只是**执行器**，工作单元可以是
-> "整树重建"，也可以是"若干脏子树的补丁"；绝大多数时候应该是后者。
+> 修正上一版的模型错误：**「按 nodeIndex 原地写回补丁」天然要求查询与写回串行**，那不是读写并行。
+> 要做到「读者读的同时写者在改」，树必须是**不可变节点 + 路径复制**，发布只做**一次原子换根**。
 
-#### B.1 工作单元分级（按改动规模选粒度，不是按是否异步选）
+#### B.1 数据模型（不可变节点）
 
-| 改动 | 粒度 | 执行方式 |
-| --- | --- | --- |
-| 单个/少量控件移动（动画、hover、拖动） | **单条 `Upsert`**（O(depth)） | **同步**，当帧完成——R15 要求命中不落后一帧，这类绝不允许异步等待 |
-| 中等批量（≤ `kSyncOpBudget`，如 32 条，或脏子树条目 ≤ 256） | **脏子树补丁** | 同步应用（成本已很小），不进异步队列 |
-| 大规模批量移动/增删（几百~几万条） | **脏子树补丁（多块）** | 异步：worker 只重算脏子树，发布补丁，帧界应用 |
-| 结构/配置/视口变化导致树形不成立（rootBounds 不再包含视口、maxDepth 需重算、增删比例过大） | **整树重建** | 异步（或同步兜底）；**这是唯一需要全量的情形** |
+- `Node` 构建后**不再修改**（items/children/subtree* 都是常量）；更新 = 从根到脏叶**复制路径上的节点**，
+  未触及的子树**共享**（指针复用），成本 O(depth × 脏路径数)，与原地写回同阶；
+- 每个节点带 `nodeGen`（所属发布代际）；读者拿到的快照内部自洽（见 B.3）；
+- 更新分两档（与「是否异步」解耦）：
+  - **小改动**（单条/少量 Upsert、动画帧）：**同步**路径复制 + 换根，当帧生效（R15 不允许落后一帧）；
+  - **大改动**（批量搬迁、增删、结构/视口变化）：worker **异步**做路径复制，产出新根，帧界换根；
+    整树重建只保留给「rootBounds 不再包含视口 / 配置需重算 / 增删比例过大」。
 
-#### B.2 增量补丁模型（避免整树替换）
+#### B.2 发布：原子换根（唯一写点）
 
-- **脏标记**：`Upsert/Remove/Insert` 命中的叶节点与路径上的祖先打 `dirty`，并累加 `dirtyEntryCount`；
-- **补丁 = 脏子树的局部结果**：`struct NodePatch { int nodeIndex; std::vector<UIComponent*> items; int subtreeCount; int subtreeMaxZ; D2D1_RECT_F subtreeBounds; uint32_t nodeGen; }`；
-  只包含"重算后与当前不同"的节点；父节点只在 `subtree*` 聚合值变化时进补丁；
-- **应用点**：帧首（`Arrange()` 之后、命中查询之前）一次性应用补丁：按 `nodeIndex` 写回 items 与聚合值，O(脏节点数)，
-  不触碰未脏节点——**不存在"整树替换/整树拷贝"**；
-- **代际防陈旧**：每节点 `nodeGen`；worker 读取时的 `nodeGen` 与补丁一致才应用，否则丢该补丁并按最新状态重算；
-- **新增/删除节点**：节点对象来自**固定池**（每槽一个 arena），槽由 semaphore 归还后整块 reset——**不是逐对象 GC**；
-- **不变量**：应用补丁的帧，命中查询必须看到补丁后的树（R15），因此补丁应用在查询之前、绘制之前。
+```cpp
+struct Snapshot { const Node* root; D2D1_RECT_F rootBounds; Config config; uint64_t gen; Arena* arena; };
+std::atomic<const Snapshot*> published_;   // 只存指针；release 发布、acquire 读取
+```
 
-#### B.3 双槽与 semaphore 的用途（只保护"发布"，不承担回收）
+- 场景线程：`newRoot = PathCopy(oldRoot, dirtyPaths...)` → 构造 `Snapshot`（指向新根 + 所属 arena）→
+  `published_.store(newSnapshot, release)`；**这是唯一的原子写**；
+- 读取端：`const Snapshot* s = published_.load(acquire);` 之后 `s->root` 与整棵子树**不可变**，
+  查询期间不受写者影响——读写真并行成立；
+- 每个快照的 `gen` 单调递增，读者可回报 `lastSeenGen` 用于诊断「命中用了哪一代」。
 
-- 双槽不是"每次换整棵树"，而是**补丁缓冲区**的双缓冲：worker 写 `back` 槽的补丁列表，场景线程从 `front` 取；
-- `freeSlots(2)` + 每槽 `ready`：worker `Wait(freeSlots,0)` 拿空槽 → 写补丁 → `Release(ready)`；场景线程帧首 `Wait(ready,0)`
-  有就取走补丁、`Release(freeSlots)`；取不到就本帧不应用（下一帧再取），**绝不阻塞渲染线程**；
-- 补丁应用后场景线程调用 `Release(freeSlots)` 归还槽——旧槽里只有补丁数组，**没有对象生命周期问题**，不需要引用计数/epoch/RCU；
-- 明确禁止：`atomic<shared_ptr>`、逐对象延迟回收、GC。
+#### B.3 内存：固定 arena 环 + semaphore，不做逐对象回收
 
-#### B.4 调度与预算
+- **K 个 arena**（K=4），`freeArenas(K)` 计数信号量保护归属：写者 `Wait(freeArenas,0)` 拿一个 arena 建新节点；
+  读者用完后 `Release(freeArenas)`；
+- 读者取快照：`AcquireSnapshotForRead()` 取 tokens（按快照归属 arena 计数），查询结束归还；
+- **arena 不逐对象释放、不 reset 正在被引用的块**：背包式单调追加，`arenaBytes` 计入诊断；
+- 只有当 **K 个 token 全部被写者拿走**（说明没有读者）时才允许**整块 compaction**：深拷贝当前根到新 arena、重置旧 arena
+  ——这是一次微停顿（µs 级），不是 GC；若拿不到 token 就跳过本帧的 compaction，不影响正确性；
+- 这样既没有 `atomic<shared_ptr>`、没有引用计数、没有 epoch/RCU 延迟回收，也没有「补丁原地写」的读写竞争。
 
-- worker 1–2 个；每帧允许开工的任务数用信号量计数（例如每帧最多 2 个补丁任务），单任务切片 ≤1ms；
-- 若本帧同步操作数超过 `kSyncOpBudget`，把剩余批次**合并成一个补丁任务**投给 worker，而不是退化全量；
-- **动画/布局改几何的帧永远走同步增量**：异步补丁只用于"结构大改/批量搬迁/视口变化"，避免命中落后；
-- 异步补丁未及时应用时，查询照旧用当前（旧的、但自洽的）树，并记录 `asyncPending`，不影响正确性，只影响"新旧"。
+#### B.4 收尾
 
-#### B.5 验收
+- 快照 `Snapshot` 对象本身来自固定池（K 个），随 arena 一起复用；
+- 窗口关闭/场景清空：`Quiesce()` 拿满 K 个 token（此时无读者）→ 释放全部 arena → 重建空根；
+- 若某帧 `freeArenas` 拿不到（读者长期持有），写者**跳过异步发布**（记录 `asyncSkipped`），当帧继续用旧快照。
 
-- 1 万控件批量移动：同步预算内直接完成；超预算时生成 ≤ 脏节点数的补丁，**应用耗时 O(脏节点)**（给 `patchedNodes/totalNodes` 比例，应远小于 1）；
-- 不出现"某次异步 = 全量替换"的日志；只有结构/配置/视口变化才出现 `fullRebuild=1`；
-- 随机 1 万点查询与暴力遍历 100% 一致；
-- 补丁陈旧丢弃计数 `stalePatches` 可观测，且不影响最终一致性（下一帧重算）。
+#### B.5 验收（真读写并行）
+
+- 8 个读线程持续 `QueryTopHit` + 1 个写线程每帧路径复制换根：无崩溃、无 TSan 报告、查询结果始终自洽；
+- 路径复制成本：`copiedNodes / totalNodes` 应 ≈ O(depth×脏路径)/n，远小于 1；
+- `gen` 单调、`arenaBytes` 有上限告警、`compactions` 计数可见；
+- 随机 1 万点查询与暴力遍历 100% 一致（含旋转/缩放控件）。
 
 ### 阶段 C：并行查询与退化场景
 - 查询端只读快照、零分配（线程局部 scratch）；

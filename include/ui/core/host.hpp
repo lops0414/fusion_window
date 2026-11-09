@@ -1486,6 +1486,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return hitIndexRebuilds_.load(std::memory_order_acquire);
 		}
 
+		// 读写并行快照诊断（R15/§9B 验收）：发布次数、arena 字节、整块 compaction、跳过/重试。
+		[[nodiscard]] QuadtreeHitIndex::Stats HitIndexStats() const {
+			return hitIndex_.HitIndexStats();
+		}
+
 		// R15 自检探针（只读）：与真实点击同一个 Pick 路径，用于比对"渲染几何=命中几何"。
 		// 不改状态、不派发事件；探针坐标一律客户端逻辑坐标（R19）。
 		UIComponent* PickForTest(D2D1_POINT_2F point) {
@@ -2303,6 +2308,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					hitIndex_.Upsert(component);
 				}
 			}
+			// 增量改完 staging 后立刻发一次新快照：读端从这一刻起并行读新几何（R15）。
+			// 拿不到 arena token（只可能在并发读者长期占用时）则保持旧快照，改动留在 staging，
+			// 下一次 Flush/Publish 会一起带上。
+			hitIndex_.Publish();
 			pendingHitIndexUpdates_.clear();
 			hitIndexDirty_ = false;
 		}
@@ -2538,6 +2547,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				}
 			}
 			hitIndex_.Rebuild(hittable, viewport_);
+			// 全量构建完成 → 深拷贝进 arena 并原子换根（读写并行 MVP）。
+			hitIndex_.Publish();
 			pendingHitIndexUpdates_.clear();
 			hitIndexDirty_ = false;
 		}

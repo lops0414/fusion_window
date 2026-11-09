@@ -75,6 +75,14 @@ set_property(TARGET ui_frameless PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_
 add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 
+# ==================== 四叉树命中索引：读快照读写并行验收（控制台工具） ====================
+# 8 读 1 写并发 + 与 HEAD 单树实现的新旧对比 + 无 UAF / 无堆积 / 无泄漏；
+# 表格落 artifacts/selftest/hitindex_compare.txt（用源码目录宏定位）。
+add_executable(ui_hitindex_concurrency_test "${FUSION_SRC_DIR}/hitindex_concurrency_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_hitindex_concurrency_test PRIVATE fusion_ui d2d1)
+target_compile_definitions(ui_hitindex_concurrency_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")
+
 # ==================== 第 5a 步 24 facade 的冒烟窗口（两屏 = 24 个控件） ====================
 add_executable(ui_widgets_smoke WIN32 "${FUSION_SRC_DIR}/widgets_smoke.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_widgets_smoke PRIVATE fusion_ui)

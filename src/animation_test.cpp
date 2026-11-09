@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -133,6 +134,12 @@ namespace {
 		float lastReverseValue = 1.0f;
 		float frozenValue = 0.0f;
 		float valueAtQuarter = -1.0f;
+		float reverseBefore = -1.0f;
+		float cancelBefore = -1.0f;
+		int reverseFirstOk = 0;
+		int cancelFirstOk = 0;
+		int stressActiveAfter = -1;
+		int stressActiveResidual = -1;
 
 		int intermediate = 0;
 		int increasing = 0;
@@ -239,6 +246,7 @@ int main() {
 			if (state.valueAtReverse == 0.0f && progress >= 0.45f) {
 				state.valueAtReverse = value;
 				state.lastReverseValue = value;
+				state.reverseBefore = value;
 				state.forward.reverse();
 				Log("anim: action=reverse from={:.4f} to=0.0000 (progress={:.3f})\n", value, progress);
 				state.phase = 2;
@@ -249,6 +257,12 @@ int main() {
 		case 2: {
 			const float value = g_value;
 			++state.phaseFrames;
+			if (state.phaseFrames == 1) {
+				// P0-1 判据：动作当帧的值必须等于动作前值（不许再推进一段）。
+				state.reverseFirstOk = std::fabs(value - state.reverseBefore) <= 0.01f ? 1 : 0;
+				Log("anim: action=reverse before={:.4f} first={:.4f} ok={}\n",
+					state.reverseBefore, value, state.reverseFirstOk);
+			}
 			Log("anim: frame={} phase=reverse prog={:.3f} v={:.4f} target=0.0000\n",
 				state.frame, static_cast<float>(state.forward.progress()), value);
 			if (value > 0.02f && value < 0.98f) {
@@ -274,6 +288,7 @@ int main() {
 		case 4: {
 			++state.phaseFrames;
 			if (state.phaseFrames >= 5) {
+				state.cancelBefore = g_value;
 				state.cancelAnim.cancel();
 				Log("anim: action=cancel\n");
 				state.phase = 5;
@@ -284,8 +299,11 @@ int main() {
 		case 5: {
 			++state.phaseFrames;
 			if (state.phaseFrames == 1) {
-				// cancel 在同一帧 Pump 里落地，冻结值要在落地后取。
+				// cancel 在同一帧 Pump 里落地；P0-1：落地值必须等于动作前值。
 				state.frozenValue = g_value;
+				state.cancelFirstOk = std::fabs(g_value - state.cancelBefore) <= 0.01f ? 1 : 0;
+				Log("anim: action=cancel before={:.4f} first={:.4f} ok={}\n",
+					state.cancelBefore, g_value, state.cancelFirstOk);
 				++state.freezeFrames;
 			}
 			else if (std::fabs(g_value - state.frozenValue) <= 1e-6f) {
@@ -316,6 +334,29 @@ int main() {
 			if (state.phaseFrames < 10) {
 				break;
 			}
+			if (state.stressActiveAfter < 0) {
+				// P0-2 压测：两个线程并发 animate()/cancel()（只入队、不碰 COM），
+				// 之后看活跃 track 是否收敛到 0（不崩、无残留）。
+				std::thread workers[2];
+				for (auto& worker : workers) {
+					worker = std::thread([&animated] {
+						for (int index = 0; index < 100; ++index) {
+							ui::Animation animation = ui::animate(animated,
+								{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.20, .easing = ui::Easing::Linear });
+							animation.cancel();
+						}
+					});
+				}
+				for (auto& worker : workers) {
+					worker.join();
+				}
+				state.stressActiveAfter = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+				Log("anim: stress submitted=200 threads=2 active_after_join={}\n", state.stressActiveAfter);
+				state.phaseFrames = 8;   // 再等几帧让 pump 把残留收干净
+				break;
+			}
+			state.stressActiveResidual = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+			Log("anim: stress residual_active={}\n", state.stressActiveResidual);
 			// 9c：视觉通道——opacity 0→1（真实控件、真实渲染路径）。
 			if (boxPtr == nullptr) {
 				state.phase = 10;
@@ -387,17 +428,20 @@ int main() {
 			const bool visualTraceOk = state.opacityIntermediate >= 1;
 			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
-				&& state.finishCountCancelled == 1 && visualTraceOk && state.over == 0;
+				&& state.finishCountCancelled == 1 && visualTraceOk
+				&& state.reverseFirstOk == 1 && state.cancelFirstOk == 1
+				&& state.stressActiveResidual == 0 && state.over == 0;
 			Log("anim-test: intermediate={} increasing={} reverseIntermediate={} decreasing={} "
 				"valueAtReverse={:.4f} valueAtQuarter={:.4f} keyframeSerial={} frozen={:.4f} freezeFrames={} "
 				"finishForward={} finishCancelled={} opacityIntermediate={} lowV={:.3f} fullV={:.3f} "
-				"pixelDelta={} peakMs={:.3f} over={} pass={}\n",
+				"pixelDelta={} reverseFirst={} cancelFirst={} stressResidual={} peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
 				state.frozenValue, state.freezeFrames,
 				state.finishCountForward, state.finishCountCancelled,
 				state.opacityIntermediate, state.opacityAtLow, state.opacityAtFull,
-				state.pixelDelta, state.peakMs, state.over, pass ? 1 : 0);
+				state.pixelDelta, state.reverseFirstOk, state.cancelFirstOk,
+				state.stressActiveResidual, state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
 			break;

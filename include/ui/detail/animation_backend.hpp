@@ -120,6 +120,7 @@ namespace ui {
 		struct AnimationRequest {
 			uint32_t slot = 0;
 			uint32_t generation = 0;
+			void* owner = nullptr;                                // facade/UIComponent 身份（不解引用）
 			void* propertyId = nullptr;
 			int kind = 0;                                     // 0=float, 1=int
 			std::function<void(const double&)> write;
@@ -153,6 +154,11 @@ namespace ui {
 			std::function<void(const AnimationFinish&)> callback);
 		[[nodiscard]] float ProgressOf(uint32_t slot, uint32_t generation) const;
 		[[nodiscard]] bool FinishedOf(uint32_t slot, uint32_t generation) const;
+		// owner 级取消：控件析构/窗口关闭时调；冻结当前值、标 Detached、**不派发用户回调**。
+		void DetachOwner(void* owner);
+		[[nodiscard]] size_t ActiveCount() const {
+			return active_.load(std::memory_order_acquire);
+		}
 
 		// ---- 场景线程 ----
 		void Pump();                                           // 帧首，CommitFrame 之前
@@ -164,6 +170,7 @@ namespace ui {
 		struct Track {
 			uint32_t slot = 0;
 			uint32_t generation = 0;
+			void* owner = nullptr;
 			void* propertyId = nullptr;
 			int kind = 0;
 			std::function<void(const double&)> write;
@@ -182,12 +189,15 @@ namespace ui {
 			Microsoft::WRL::ComPtr<IUIAnimationStoryboard> storyboard;
 		};
 
+		// 回调槽：固定 4 个 + 原子发布（不用 Signal 的 vector，避免 Connect/Emit 竞争）。
+		// 注册是"写 fn[i] 再 store(count=i+1, release)"；派发先 load(count, acquire)。
 		struct HandleSlot {
 			std::atomic<float> progress{ 0.0f };
 			std::atomic<uint8_t> state{ 0 };                  // 0=idle 1=running 2=finished
 			std::atomic<uint8_t> action{ 0 };                 // 1=cancel 2=finish 3=reverse
 			std::atomic<uint32_t> generation{ 0 };
-			ui::Signal<const AnimationFinish&> finishSignal;
+			std::atomic<uint32_t> callbackCount{ 0 };
+			std::function<void(const AnimationFinish&)> callbacks[4];
 		};
 
 		struct FinishEvent {
@@ -270,7 +280,7 @@ namespace ui {
 		bool CreateTransition(const Easing& easing, double duration, double finalValue,
 			Microsoft::WRL::ComPtr<IUIAnimationTransition>& out);
 		void StepTrack(Track& track, double now);
-		void ReverseTrack(Track& track, double now);
+		void ReverseTrack(Track& track, double now, double beforeValue);
 		void FinishTrack(Track& track, FinishReason reason, bool byUser);
 		void WriteValue(Track& track, double value);
 		void ReapFinishedTracks();
@@ -314,7 +324,7 @@ namespace ui {
 			slot.state.store(0, std::memory_order_relaxed);
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.progress.store(0.0f, std::memory_order_relaxed);
-			slot.finishSignal.DisconnectAll();
+			slot.callbackCount.store(0, std::memory_order_release);
 		}
 	}
 
@@ -326,14 +336,14 @@ namespace ui {
 		for (auto& slot : slots_) {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.state.store(2, std::memory_order_release);
-			slot.finishSignal.DisconnectAll();
+			slot.callbackCount.store(0, std::memory_order_release);
 		}
 	}
 
 	inline uint32_t AnimationRuntime::AcquireSlot() {
 		const uint32_t slot = nextSlot_.fetch_add(1, std::memory_order_relaxed) % kMaxSlots;
 		auto& target = slots_[slot];
-		target.finishSignal.DisconnectAll();
+		target.callbackCount.store(0, std::memory_order_release);
 		target.generation.fetch_add(1, std::memory_order_acq_rel);
 		target.progress.store(0.0f, std::memory_order_relaxed);
 		target.action.store(0, std::memory_order_relaxed);
@@ -379,7 +389,13 @@ namespace ui {
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return {};
 		}
-		return target.finishSignal.Connect(std::move(callback));
+		const uint32_t index = target.callbackCount.load(std::memory_order_relaxed);
+		if (index >= 4) {
+			return {};
+		}
+		target.callbacks[index] = std::move(callback);
+		target.callbackCount.store(index + 1, std::memory_order_release);
+		return {};
 	}
 
 	inline float AnimationRuntime::ProgressOf(uint32_t slot, uint32_t generation) const {
@@ -534,6 +550,7 @@ namespace ui {
 		Track track;
 		track.slot = request.slot;
 		track.generation = request.generation;
+		track.owner = request.owner;
 		track.propertyId = request.propertyId;
 		track.kind = request.kind;
 		track.write = std::move(request.write);
@@ -585,13 +602,14 @@ namespace ui {
 		QueueFinishEvent(track, reason, byUser);
 	}
 
-	inline void AnimationRuntime::ReverseTrack(Track& track, double now) {
+	inline void AnimationRuntime::ReverseTrack(Track& track, double now, double beforeValue) {
 		const double elapsed = now - (track.start + track.delay);
 		if (elapsed <= 1e-6) {
 			return;   // delay 期间反向：等它真正开始
 		}
 		const double played = (std::min)(elapsed, track.duration);
-		const double current = ReadVariable(track);
+		// P0-1：起点固定为"动作前最后一次提交值"，不是本帧已推进的变量值。
+		const double current = beforeValue;
 		// 时间镜像：newT = played - oldT（τ ∈ [0, played]），即"从当前值沿原路退回起点"。
 		std::vector<std::pair<double, double>> reversed;
 		reversed.emplace_back(0.0, current);
@@ -622,10 +640,31 @@ namespace ui {
 		track.startValue = current;
 		track.finalValue = track.keys.back().second;
 		track.hasWritten = false;
+		WriteValue(track, current);   // P0-1：当帧值 = 动作前值（ReverseTrack 内先 Reset 了 hasWritten）
 		SlotOf(track.slot).progress.store(0.0f, std::memory_order_release);
 		if (!BuildStoryboard(track, now)) {
 			FinishTrack(track, FinishReason::Rejected, false);
 		}
+	}
+
+	inline void AnimationRuntime::DetachOwner(void* owner) {
+		if (owner == nullptr) {
+			return;
+		}
+		for (auto& track : tracks_) {
+			if (track.owner != owner || track.finished) {
+				continue;
+			}
+			// 冻结在最后一次提交值；Detached 不派发用户回调（析构期最容易 UAF）。
+			WriteValue(track, track.hasWritten ? track.lastWritten : ReadVariable(track));
+			track.finished = true;
+			if (SlotOf(track.slot).generation.load(std::memory_order_acquire) == track.generation) {
+				SlotOf(track.slot).state.store(2, std::memory_order_release);
+			}
+			QueueFinishEvent(track, FinishReason::Detached, false);
+		}
+		ReapFinishedTracks();
+		active_.store(tracks_.size(), std::memory_order_release);
 	}
 
 	inline void AnimationRuntime::StepTrack(Track& track, double now) {
@@ -633,18 +672,24 @@ namespace ui {
 			return;
 		}
 		const uint8_t action = SlotOf(track.slot).action.exchange(0, std::memory_order_acq_rel);
-		if (action == 1) {   // cancel：冻结在当前值
-			WriteValue(track, ReadVariable(track));
-			FinishTrack(track, FinishReason::Cancelled, true);
-			return;
-		}
-		if (action == 2) {   // finish：跳终值
-			FinishTrack(track, FinishReason::Completed, true);
-			return;
-		}
-		if (action == 3) {   // reverse
-			ReverseTrack(track, now);
-			if (track.finished) {
+		if (action != 0) {
+			// P0-1：动作当帧的值 = **动作前最后一次提交值**（lastWritten），
+			// 不能再用本帧 manager 已推进过的变量值，否则 reverse/cancel 会跳一段。
+			const double before = track.hasWritten ? track.lastWritten : ReadVariable(track);
+			if (action == 1) {   // cancel：冻结在动作前值
+				WriteValue(track, before);
+				FinishTrack(track, FinishReason::Cancelled, true);
+				SlotOf(track.slot).progress.store(
+					SlotOf(track.slot).progress.load(std::memory_order_acquire), std::memory_order_release);
+				return;
+			}
+			if (action == 2) {   // finish：跳终值
+				FinishTrack(track, FinishReason::Completed, true);
+				return;
+			}
+			if (action == 3) {   // reverse：先从动作前值冻住，再从它反向重建
+				WriteValue(track, before);
+				ReverseTrack(track, now, before);
 				return;
 			}
 		}
@@ -702,8 +747,13 @@ namespace ui {
 			if (slot.generation.load(std::memory_order_acquire) != event.generation) {
 				continue;
 			}
+			const uint32_t count = slot.callbackCount.load(std::memory_order_acquire);
 			AnimationFinish payload{ static_cast<FinishReason>(event.reason), event.byUser != 0 };
-			slot.finishSignal.Emit(payload);
+			for (uint32_t index = 0; index < count && index < 4; ++index) {
+				if (slot.callbacks[index]) {
+					slot.callbacks[index](payload);
+				}
+			}
 		}
 	}
 

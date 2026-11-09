@@ -69,7 +69,7 @@ struct Timing {
 
 - 循环**不标 TODO**：优先用 Manager2 的 `RepeatBetweenKeyframes`（原生、无限、Alternate）；
   接口不可用则构建期按轮次展开（R≤8）+ `kForever` 双 storyboard 交叠（边界不停帧）。
-- `Seek` 不做（§9）；`reverse()` **做**，但语义是"等价实现"而非时间反演（§6）。
+- `Seek` 不做（§9）；`reverse()` **v1 必须有**（语义见 §1.6）。
 
 ### 1.5 句柄 / 分组
 
@@ -212,11 +212,11 @@ Column 重排会移动**所有后续兄弟**，它们的段 `recordedBounds` 全
 |---|---|---|---|
 | `animate(Property<T>&, kf, t)` | 任意（含 `Run()` 前） | 无锁 MPSC 入队（64）+ 原子请求帧 | 一次 CAS + 定长拷贝（kf≤32、车道≤16） |
 | 读 `a.progress`/`a.finished` | 任意 | 原子 load | 一次原子操作 |
-| `a.cancel()`/`finish()` | 任意 | 原子 `fetch_or` + 请求帧 | 一次原子操作 |
+| `a.cancel()`/`finish()`/`reverse()` | 任意 | 原子 `fetch_or` + 请求帧 | 一次原子操作 |
 | `OnFinish` 订阅/退订 | 任意 | 现有 `Signal`（原子槽表） | 一次原子操作 |
 | `engine.Pump()`（建 storyboard/取样/写回） | 场景线程（单写者） | track 表不加锁 | 0 |
 | 写回 `Property` | 场景线程（Pump/CommitFrame 内） | setter 既有契约 | 一次赋值 |
-| 帧尾回调 | 场景线程（`CommitFrame` 之后、绘制之外） | 固定容量队列，派发不持锁 | 0（用户耗时自担） |
+| 帧尾回调 | 场景线程（`EndDraw` 之后、下一轮消息之前；先摘表再派发） | 固定容量队列，派发不持锁 | 0（用户耗时自担） |
 | 渲染/命中读 | 渲染线程 | 已提交裸值 | 0 |
 
 `animate()` 不碰 COM（manager 非线程安全）：调用线程只写队列，建 storyboard 在帧首；
@@ -229,11 +229,19 @@ Column 重排会移动**所有后续兄弟**，它们的段 `recordedBounds` 全
 - **自动取消**：`UIComponent` 析构 + `WidgetFacade::OnHostDestroyed()` 两处都调 `DetachOwner`
   （覆盖组件先死 / facade 先死 / 宿关闭）。`Detached` **不派发用户回调**，句柄只变 `finished = true`。
 - **完成恰好一次**：五条路径（Completed/Cancelled/Replaced/Detached/Rejected）收敛到一个 `FinishOnce(reason)`；
-  完成瞬间再 `cancel()`、`cancel()` 两次、`OnFinish` 里再 cancel，都只回调一次。
+  **帧尾派发前先把该 track 从活跃表摘除**，因此完成瞬间再 `cancel()`、`cancel()` 两次、`OnFinish` 里再 cancel，
+  都只回调一次，且不会在派发过程中被再次触发。
 - **取消 = 冻结**（裁定 3）：停在最后提交值，不回底层值、不复位。`finish()` 才写末值。
   将来要 JS 的 revert 语义用 `cancel({.revert=true})` 增补，v1 不做。
+- **反向 `reverse()`（v1 必须有，语义是"等价实现"）**：不是时间反演（storyboard 不能倒放），而是
+  **以当前已提交值为起点、把本车道仍剩余的关键帧反序展开、跑剩余时长**（`duration × (1-progress)`）的新动画，
+  挂在同一个句柄上（`progress` 归零重算，`finished` 仍只在最终完成时派一次）。
+  可多次调用 = 来回：每次都对"当前车道剩余关键帧"再反序。`cancel()` 仍冻结。
+  与 JS 的差异（写清，避免当 bug）：不保留原 `currentTime` 轴（`progress` 会重置），
+  且 easing 不是时间镜像（每段仍按原 easing 正向跑，只有对称 easing 才与 JS 视觉一致）。
 - **替换**：同车道新动画顶掉旧的 → 旧的立刻停写、`Replaced`；新动画首帧起点 = 当前已提交值（= R7 反向从当前进度）。
-- **回调重入**：回调里可 `animate()`/`cancel()`（只入队/置位）；**禁止**结构变更（`Add/Remove`），走 `ui::Post<E>`。
+- **回调重入**：回调里可 `animate()`/`reverse()`/`cancel()`（只入队/置位，下一帧生效）；
+  **禁止**结构变更（`Add/Remove`），走 `ui::Post<E>`。
 
 ## 7. 性能上限（超限 `Rejected`，不 assert）
 
@@ -261,16 +269,21 @@ Column 重排会移动**所有后续兄弟**，它们的段 `recordedBounds` 全
 3. **R15 命中**：`x` 0→200 动画到 ~50% 时点**新**位置命中、点**旧**位置不命中；
    `preferredWidth` 动画中按新边缘判定；`translate/scale` 动画中命中点跟随；动画结束后与静止态同点为同一 id。
 4. **反向从当前进度**：t≈50% 反向 → 首帧值 = 反向瞬间值（差 ≤0.01），此后单调反走。
-5. **取消冻结**：`cancel()` 后连续 3 帧读数完全相同（diff=0），且不再 `#5`。
-6. **回调恰好一次**：覆盖"完成瞬间 cancel"、"cancel 两次"、"`OnFinish` 里再 cancel"，均为 1；`Detached` 为 0。
-7. **`over=0`** 双配置，报 静止/滚动/切页/布局动画/命中重建 五组 `firstMs/peakMs/wallPeakMs/over`。
-8. 关窗 <2s；`aver::verify` 不触发；demo 自带 `ProgressBar` 仍在动（R7）。
+5. **`reverse()`（v1 必测）**：正向跑到 50% 调 `reverse()` → 值单调回落且**不从 0 重启**；
+   再调一次 `reverse()` → 重新朝终点走（可来回）；期间 `cancel()` 仍冻结。trace 里每次 `reverse`
+   记一行 `anim: id=.. action=reverse from=0.42 to=0.00 dur=0.09`。
+6. **取消冻结**：`cancel()` 后连续 3 帧读数完全相同（diff=0），且不再 `#5`。
+7. **回调恰好一次**：覆盖"完成瞬间 cancel"、"cancel 两次"、"`OnFinish` 里再 cancel"，均为 1；`Detached` 为 0；
+   回调里写属性/起动画 → 下一帧生效，`callbacksInsideDraw == 0`。
+8. **`over=0`** 双配置，报 静止/滚动/切页/布局动画/命中重建 五组 `firstMs/peakMs/wallPeakMs/over`。
+9. 关窗 <2s；`aver::verify` 不触发；demo 自带 `ProgressBar` 仍在动（R7）。
 
 ## 9. 不做 / 延后
 
 | 项 | 理由 |
 |---|---|
-| `Seek(t)` / 运行期 `playbackRate` / `reverse()` | storyboard 不支持 seek；等价能力=新动画从当前值到目标 |
+| `Seek(t)` / 运行期 `playbackRate` | storyboard 不支持 seek/变速；重建成本 = 一次完整创建 |
+| `reverse()` 的**时间反演**语义（保留 currentTime、playbackRate=-1） | v1 的 `reverse()` 是等价实现（§6）；要真反演得自建采样时钟 |
 | `OnUpdate` 每帧回调 | 等于把任意用户代码塞进 3ms；只读 `progress` |
 | `composite: add/accumulate` | v1 只 replace；加法合成需多轨求和 |
 | presentation overlay（B 的隔离方案） | v1 写 `Property`（裁定 2）；overlay 只作为未来性能优化，且必须先解决 R15 同帧一致 |
@@ -310,9 +323,9 @@ overlay 会让渲染/命中与属性脱节，违反 R4 与 R15；overlay 只能�
 | B2 | 升级 Manager2/Interpolator2，每通道 1 transition，变量复用，每帧 1 次 Update | **接受** | 写入 §3.2/§7；落地前验证 SDK 代际，不可用则退回"每通道多段 transition"（上限不变） |
 | B3 | 动画只写 overlay，不写用户 `Property` | **否决（裁定 b）** | 写 `Property`；`epoch` 检测用户写（§3.1）保留 |
 | B4 | 布局几何 v1 静态拒绝 | **否决（裁定 a）** | §4 全节；`avg layout ≤0.8ms` + 降级 |
-| B5 | 回调"下一帧帧首、`CommitFrame` 之前" | **部分接受** | 改**帧尾**队列（父要求）：同样在 `BeginDraw` 之外、锁外；差别是回调里新起的动画同帧生效而不是下一帧 |
+| B5 | 回调"下一帧帧首、`CommitFrame` 之前" | **驳回时机、接受约束** | 改**帧尾**（`EndDraw` 之后，父定稿）：不持锁、派发前先摘表、回调里可 `animate()`/写属性（下一帧生效）；`callbacksInsideDraw == 0` |
 | B6 | `offset` 缺失用 underlying、`fill` 四相、`duration==0` 落终值 | **接受** | §1.3/§1.4 |
-| B7 | `reverse()` = 时间反演；`cancel` 回 underlying | **否决 reverse/cancel 语义** | v1 无 `reverse()`（等价=新动画从当前值到目标）；`cancel` 冻结（裁定 c） |
+| B7 | `reverse()` = 时间反演；`cancel` 回 underlying | **否决其 reverse 语义、保留 reverse 能力** | v1 有 `reverse()`，但=以当前值起步、剩余时长反序关键帧（§6）；`cancel` 冻结（裁定 c） |
 | B8 | 用户写动画通道 → 取消该 track（epoch） | **接受** | 写入 §3.1；记为 `Cancelled{byUser}`，不派发 finish |
 | B9 | 动画值只 `MarkDirty`，**不** `MarkContentChanged`、**不** `RequestLayout` | **分档接受** | 视觉通道：只 `MarkDirty` + `#5` 直绘；布局通道：必须 `RequestLayout`（用户要求），走 §4 预算 |
 | B10 | `Schedule` 返回值必须查 `INSUFFICIENT_PRIORITY/DEFERRED` | **接受** | 写入 §3.2，降级计数不静默 |

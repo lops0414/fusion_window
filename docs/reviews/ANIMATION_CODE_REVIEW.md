@@ -1,10 +1,10 @@
-# 动画 API M1 代码评审（`6f5c243`）
+# 动画 API M1/M2 代码评审（`6f5c243` → `e76ff28`）
 
 > 范围：`include/ui/animation.hpp`、`include/ui/detail/animation_backend.hpp`、`src/animation_test.cpp`、
 > `host.hpp`/`ui_window.hpp`/`app.hpp`/`ui_component.hpp`/`property.hpp`/`CMakeLists.txt` 与自检 trace。
 > 结论：**需返工（P0 四项）**；架构方向已通过（一次 storyboard、每帧一次 `Update+GetValue`、Property 写回在
-> `CommitFrame` 之前、帧尾在 `EndDraw` 之后且先摘表）。工作区有未提交 WIP（多关键帧链式 / iterations 展开），
-> 本文以 `6f5c243` 为准；WIP 里 `kForever→4 轮` 的近似不得提交。
+> `CommitFrame` 之前、帧尾在 `EndDraw` 之后且先摘表）。`9b (e76ff28)` 已解除多关键帧限制（链式串行成立），
+> 但轮次时长/完成判据与 `kForever` 仍是错的；下面以 `9b` 为最新基准，`6f5c243` 遗留问题标注。
 
 ## 0. 红线核对
 
@@ -15,7 +15,7 @@
 | 3 | 帧尾派发、先摘表、finished 恰好一次 | **部分通过** | `ui_window.hpp:877` 在 `EndDraw/ReportFrameDrawTime` 之后；`Pump` 先 `ReapFinishedTracks` 再帧尾 `DispatchFrameEnd`；正常路径 `FinishTrack` 有 `finished` 守卫。异常路径见 P0-3。 |
 | 4 | 生命周期：销毁自动 cancel、无悬垂 | **失败** | 只在 `UiHost::~UiHost` 调 `Unbind`；无组件/owner 级 cancel，`write` 捕获 facade `this`；见 P0-2。 |
 | 5 | R15 几何命中同帧 | **M2 必须** | 无 `geometryVersion`/hitIndex 失效；M1 已允许 `Property<float>`（含 `preferredHeight`/`x`），见 P1-4。 |
-| 6 | R1：`over=0`、数字可信 | **部分** | gallery 标准尺寸 Release `1.88` / Debug `2.57`、`over=0`（selftest 文本）；无 `perf.log`；anim test 640×420、`peak=0.780/0.868`，且 Pump 在 `phases` 之外，不能当动画成本证据。 |
+| 6 | R1：`over=0`、数字可信 | **部分** | gallery 标准尺寸 Release `1.88` / Debug `2.57`、`over=0`（selftest 文本）；无 `perf.log`；anim test 640×420、`peak=0.651/0.807`（9b），且 Pump 在 `phases` 之外，不能当动画成本证据。 |
 | 7 | reverse 时间反演、cancel 冻结 | **失败** | 机制是反序重展开（不是假反演），但动作帧取值错，见 P0-1。 |
 
 ## 1. P0（不修会返工/可见回归）
@@ -25,8 +25,9 @@
 `StepTrack` 先 `UpdateAt(now)`，再处理 action；action 里用 `ReadVariable()`（**已推进到本帧**的 variable）作为
 起点/冻结值，而用户上一帧看到的是 `lastWritten`（上一帧 GetValue）。trace 已证：
 
-- reverse：`frame=10 v=0.5252` → `action=reverse` → `frame=11 v=0.6743`（首帧 +0.149，约 28% 量程）；
-- cancel：`action=cancel frozen=0.3123` → `frame=24 v=0.387196`（+0.075）。
+- reverse：`frame=10 v=0.9004` → `action=reverse` → `frame=11 v=0.9148`（首帧仍 +0.014，且是从 variable 新值起算）；
+- cancel：`action=cancel frozen=0.3079` → `frame=24 v=0.381806`（+0.074，约 7% 量程）。
+（`6f5c243` 同样：reverse 0.5252→0.6743、cancel 0.3123→0.387196。）
 
 修法：action 帧用 `track.lastWritten`（或先把 variable `SetValue(lastWritten)` 再取样）作为 reverse 起点/cancel
 冻结值；`reverse` 的 `played` 用与 `lastWritten` 同一采样时刻。自检必须新增判据：动作帧
@@ -57,12 +58,19 @@
   finished，`StartRequest` 也不校验 `request.generation`。修法：活跃 track 上限（定稿 64）+ 满则 Rejected；
   `StartRequest`/`StepTrack` 校验 generation。
 
-### P0-4 M1 合同：`iterations>1`/`Alternate` 被静默忽略（不是 Rejected）
+### P0-4 多轮展开的**时长与完成判据**错，`kForever` 静默近似
 
-`Timing.iterations` 没有进 `AnimationRequest`，`StartRequest` 也不读；`Alternate` 在 `ExpandKeyframes` 中未处理
-（只有 Reverse/AlternateReverse）→ 用户写 `iterations=5` / `Alternate` 得到"一次 Normal"，无事件、无日志。
-这与定稿"超额一律 Rejected"直接冲突，比"不支持"更糟（用户以为生效）。
-修法：M1 入口对 `iterations>1 || direction==Alternate/AlternateReverse || kForever` 明确 `Rejected`；或按 §3 实现。
+`9b` 在 `ExpandKeyframes` 里展开 `iterations`（rounds=clamp(ceil(iterations),1,8)），但 `track.duration` 仍是
+**单轮** `timing.duration`，`StepTrack` 用 `progress = elapsed/track.duration`、`progress>=1` 即 `Completed`：
+实际关键帧跨度是 `rounds×duration`，**第一轮结束就 finished + 写 `finalValue`（末轮值）→ 中途跳终值**；剩余
+storyboard 还在 manager 里跑，没人采样，`HasRunningAnimations` 继续出帧。`kForever` 被压成 4 轮（不是无限、
+不是 Rejected）；`iterations=0` 被 clamp 成 1 轮；`1.5` 被 `ceil` 成 2 轮。全部无日志。
+修法：`track.duration = timing.duration × rounds`（或在 StepTrack 里用总时长），finish 判据按总时长；
+`kForever`/fractional/0 在原生 repeat 到位前一律 `Rejected` 并计数。测试必须覆盖 `iterations=3`（总时长
+0.9s）与 `kForever`，现在只测 `iterations=1`，掩盖了这个问题。
+另：轮次接缝的去重是"同刻后者胜"，会丢掉上一轮末关键帧：`{0,a}{1,b}` 展开成 `(0,a)(D,b)(D,a)(2D,b)` 后
+去重为 `(0,a)(D,a)(2D,b)` → **第一轮 a→a 不动**，b 只在第二轮末出现。Alternate 因接缝同值不受影响；
+普通多轮必须改成"末帧保留 + 下一轮从首帧重新起一段"（或用 `Storyboard2` keyframe 分段）。
 
 ## 2. P1（不阻塞 M1，但 M2 前必须处理）
 
@@ -87,21 +95,21 @@
 
 ## 3. M1 限制判定（必答）
 
-> **M1 的"≤2 关键帧 / 无循环 / 无 Alternate"本身不是阻塞 JS-like API 的硬伤**（分阶段可接受）。
-> 但"接受后静默忽略"是硬伤；且 `>2 关键帧` 不需要等 Storyboard2。
+> **M1 的"≤2 关键帧 / 无循环 / 无 Alternate"本身不是阻塞 JS-like API 的硬伤**（分阶段可接受）；
+> 但"接受后静默忽略/近似"是硬伤。`9b` 已证明 `>2 关键帧` 不需要等 Storyboard2。
 
-- **>2 关键帧：不是硬伤，应直接补。** 同一 `IUIAnimationVariable` 上顺序 `AddTransition(variable, transition)`
-  在 v1 storyboard 里会按序串接（前段结束才启动后段），一条 storyboard、每帧仍只 `Update+GetValue`。A 的工作区
-  WIP 已用 `{0,0}{0.5,0.9}{1,1}` 证明串行（25–35% 处值 ≈0.59，非线性 0.3），所以"多关键帧需要 Storyboard2"的
-  理由不成立；M2 甚至 M1 补丁都应先做这个。实现时把 `track.duration` 改为**总时长**、`progress/finish` 按总时长算。
-- **`iterations>1` / `Alternate`：** 有限轮次可在构建期展开（R≤8），但必须同时改总时长与完成判据；`kForever`
-  必须用 Manager2 的 `RepeatBetweenKeyframes`（或双 storyboard 交叠），**不能"4 轮近似"**（WIP 现状）；M1 不实现就
-  `Rejected`，不许静默。
-- **结论：** 可以继续 M2，但 M1 合入前必须把"限额 → Rejected"做成可观测契约；多关键帧链式串接建议提前到 M1 补丁。
+- **>2 关键帧：已解决，不是硬伤。** 同一 `IUIAnimationVariable` 上顺序 `AddTransition(variable, transition)`
+  在 v1 storyboard 里天然串行（9b trace：`{0,0}{0.5,0.9}{1,1}` 在 50% 处精确停在 0.900，`keyframeSerial=1`），
+  一条 storyboard、每帧仍只 `Update+GetValue`；"需要 Storyboard2 keyframe API"的理由不成立。已落地，保留。
+- **`iterations>1` / `Alternate`：** 构建期展开可行，但 9b 只改了关键帧、没改总时长/完成判据（P0-4），
+  等于"动画只跑第一轮就结束"；`kForever` 的 4 轮近似必须删掉。要么按总时长修正并补 `iterations=3` 测试，
+  要么在 M2 前明确 Rejected。
+- **结论：** 可以继续 M2；M1/M2 合入前必须修 P0-4（总时长/finish/`kForever`），并把测试从 `iterations=1`
+  扩到 `3`/`kForever` 的 Rejected 路径。
 
 ## 4. 结论 / 先修两条
 
 - **可继续做 M2，但 M1 需返工（P0×4）**；已通过的部分不要回退：一次 storyboard、每帧一次 `UpdateAt`、
   只 `GetValue`、Property 写回在 `CommitFrame` 前、帧尾在 `EndDraw` 后且先摘表。
 - **先修：P0-1（reverse/cancel 动作帧跳变，trace 已证）与 P0-2（生命周期 UAF / 单例 Bind 互踩 / Signal 竞态）。**
-  随后 P0-3（唤醒、Rejected 终态、活跃上限/代际校验）、P0-4（iterations/Alternate 显式 Rejected）。
+  随后 P0-3（唤醒、Rejected 终态、活跃上限/代际校验）、P0-4（多轮总时长/finish、`kForever` 不得近似）。

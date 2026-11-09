@@ -636,7 +636,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		// IsDynamic() 会在动画停/启的一瞬间翻成 false —— 那一刻它会被录进静态段，
 		// 之后几帧重放的是那一帧的旧值，表现为扇区内容闪一下。
 		static bool IsDrawTimeDynamic(const UIComponent& component) {
-			return component.IsDynamic() || !component.SupportsCachedRendering();
+			// 9c：有视觉通道覆盖（opacity/transform）的控件也不能进静态段——
+			// 段是整段命令列表重放，无法对单个条目施加变换/透明度。
+			return component.IsDynamic() || !component.SupportsCachedRendering() || component.HasVisualOverride();
 		}
 
 		static Generator<DrawTask> GenerateDrawTasks(

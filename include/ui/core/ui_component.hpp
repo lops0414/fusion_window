@@ -809,6 +809,17 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		virtual void CancelFrameAt(const UIComponent* component) = 0;
 	};
 
+	// 视觉通道（9c）：opacity/translate/scale/rotate 统一由渲染路径施加，
+	// 24 个控件零改动即可被动画。值在帧首提交（场景线程写、渲染线程读裸值），
+	// 只要不是恒等状态，该控件就不进静态段（否则段重放会丢掉变换/透明度）。
+	struct VisualState {
+		float opacity = 1.0f;
+		float translateX = 0.0f;
+		float translateY = 0.0f;
+		float scale = 1.0f;
+		float rotate = 0.0f;
+	};
+
 	class UIComponent {
 	public:
 		UIComponent()
@@ -971,6 +982,63 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return false;
 		}
 
+		// ---- 9c 视觉通道 ----
+		[[nodiscard]] const VisualState& Visual() const {
+			return visual_;
+		}
+
+		[[nodiscard]] bool HasVisualOverride() const {
+			return visual_.opacity < 0.999f
+				|| visual_.translateX != 0.0f || visual_.translateY != 0.0f
+				|| visual_.scale != 1.0f || visual_.rotate != 0.0f;
+		}
+
+		void SetVisualOpacity(float value) {
+			visual_.opacity = (std::clamp)(value, 0.0f, 1.0f);
+		}
+
+		void SetVisualTranslate(float x, float y) {
+			visual_.translateX = x;
+			visual_.translateY = y;
+		}
+
+		void SetVisualScale(float value) {
+			visual_.scale = value > 0.001f ? value : 0.001f;
+		}
+
+		void SetVisualRotate(float degrees) {
+			visual_.rotate = degrees;
+		}
+
+		// 施加视觉通道后直接画（不走缓存/静态段）：PushLayer/PopLayer 严格成对，
+		// 不碰调用方已推入的裁剪层（卡片 AxisAlignedClip 与弹层层数保持平衡）。
+		void RenderWithVisual(ID2D1DeviceContext* context) {
+			if (!context) {
+				return;
+			}
+			const bool layered = visual_.opacity < 0.999f;
+			D2D1_MATRIX_3X2_F previous{};
+			context->GetTransform(&previous);
+			const D2D1_POINT_2F center = D2D1::Point2F(
+				(bounds_.left + bounds_.right) * 0.5f, (bounds_.top + bounds_.bottom) * 0.5f);
+			const D2D1_MATRIX_3X2_F visual =
+				D2D1::Matrix3x2F::Scale(visual_.scale, visual_.scale, center)
+				* D2D1::Matrix3x2F::Rotation(visual_.rotate, center)
+				* D2D1::Matrix3x2F::Translation(visual_.translateX, visual_.translateY);
+			context->SetTransform(visual * previous);
+			if (layered) {
+				const D2D1_LAYER_PARAMETERS1 parameters = D2D1::LayerParameters1(
+					D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+					D2D1::IdentityMatrix(), visual_.opacity, nullptr, D2D1_LAYER_OPTIONS1_NONE);
+				context->PushLayer(&parameters, nullptr);
+			}
+			Render(context);
+			if (layered) {
+				context->PopLayer();   // 与上面的 PushLayer 严格配对
+			}
+			context->SetTransform(previous);
+		}
+
 		virtual bool IsFocusable() const {
 			return false;
 		}
@@ -1080,6 +1148,16 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		bool RenderCached(ID2D1DeviceContext* context) {
 			if (!context || !visible_) {
 				return false;
+			}
+			// 9c：有视觉通道覆盖（opacity/translate/scale/rotate）的控件不进静态段，
+			// 逐帧直接画并施加变换/透明度；缓存内容与视觉通道无关，恢复恒等后再重录。
+			if (HasVisualOverride()) {
+				lastRebuildReason_ = 5;
+				RenderWithVisual(context);
+				dirty_ = false;
+				cacheDirty_ = true;
+				ResetContentChanged();
+				return true;
 			}
 			bool rebuilt = false;
 			lastRebuildReason_ = 0;
@@ -1472,6 +1550,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		UIAnimation pressAnimation_{};
 		UIAnimation focusAnimation_{};
 		std::unordered_map<std::wstring, UIAnimation> customAnimations_;
+		VisualState visual_{};
 		bool dirty_ = true;
 		bool cacheDirty_ = true;
 		bool contentChanged_ = true;

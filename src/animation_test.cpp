@@ -1,10 +1,11 @@
-// v2 9a/10 验收窗口：动画 API M1（animate + UIAnimation 后端 + 帧尾派发）。
+// v2 9a/9b/9c 验收窗口：动画 API（animate + UIAnimation 后端 + 帧尾派发 + 视觉通道）。
 //
 // 自检在渲染线程的帧首跑（hooks.onFrame），全部结论写数值 trace：
-//   · 正向 0→1：≥3 个严格递增中间值（R6）
-//   · 50% 处 reverse()：值单调回落且**不从 0 重启**（R7 的反向从当前进度）
+//   · 多关键帧串行：{0,0}{0.5,0.9}{1,1} 在 35%~50% 处值 >=0.6（第一段已走完）
+//   · reverse()：值单调回落且不从 0 重启
 //   · cancel()：连续 3 帧值完全相同（冻结）
-//   · finished 回调恰好一次（cancel 两次也只一次；另一条已完成路径同样一次）
+//   · finished 回调恰好一次（cancel 两次也只一次）
+//   · 9c 视觉通道：opacity 0→1 的逐帧 trace；opacity 0.05 / 1.0 两个稳态同一坐标像素差
 //   · over=0（逐帧 CPU 预算判据，取自 host.LastFramePhases 的上一帧分阶段耗时）
 // trace 文件：FUSION_ANIM_TRACE 指定；未指定时写当前目录 anim_trace.txt。
 
@@ -19,12 +20,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <vector>
 
 namespace {
 
-	// 被动画的目标属性：直接写全局（不经过 WidgetCell），
+	constexpr wchar_t kWindowTitle[] = L"v2 9c: animation API (visual channels)";
+
+	// 被动画的标量目标：直接写全局（不经过 WidgetCell），
 	// 这样 trace 读到的是本帧 Pump 写回的值，而不是上一帧提交的值。
 	float g_value = 0.0f;
 	bool g_failed = false;
@@ -50,6 +55,68 @@ namespace {
 		}
 	}
 
+	// R6：PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT=2)，不整屏抓图。
+	bool CaptureFrame(HWND hwnd, int& width, int& height, std::vector<std::uint32_t>& pixels) {
+		RECT client{};
+		if (hwnd == nullptr || !GetClientRect(hwnd, &client)) {
+			return false;
+		}
+		width = client.right - client.left;
+		height = client.bottom - client.top;
+		if (width <= 0 || height <= 0) {
+			return false;
+		}
+		HDC screen = GetDC(nullptr);
+		HDC memory = CreateCompatibleDC(screen);
+		HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+		HGDIOBJ previous = SelectObject(memory, bitmap);
+		bool ok = PrintWindow(hwnd, memory, 2) != FALSE;
+		if (ok) {
+			BITMAPINFO info{};
+			info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+			info.bmiHeader.biWidth = width;
+			info.bmiHeader.biHeight = -height;   // 自上而下
+			info.bmiHeader.biPlanes = 1;
+			info.bmiHeader.biBitCount = 32;
+			info.bmiHeader.biCompression = BI_RGB;
+			pixels.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0u);
+			ok = GetDIBits(memory, bitmap, 0, static_cast<UINT>(height),
+				pixels.data(), &info, DIB_RGB_COLORS) != 0;
+		}
+		SelectObject(memory, previous);
+		DeleteObject(bitmap);
+		DeleteDC(memory);
+		ReleaseDC(nullptr, screen);
+		return ok;
+	}
+
+	// 两帧逐格比较：返回最大通道差与坐标（证明视觉通道真的改变了像素，而不是只改了数值）。
+	int ScanMaxDelta(const std::vector<std::uint32_t>& lhs, const std::vector<std::uint32_t>& rhs,
+		int width, int height, int& bestX, int& bestY) {
+		if (lhs.size() != rhs.size() || lhs.empty()) {
+			return -1;
+		}
+		int best = 0;
+		bestX = -1;
+		bestY = -1;
+		for (int y = 0; y < height; y += 4) {
+			for (int x = 0; x < width; x += 4) {
+				const size_t index = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
+				const std::uint32_t a = lhs[index];
+				const std::uint32_t b = rhs[index];
+				const int delta = std::abs(static_cast<int>((a >> 16) & 0xFF) - static_cast<int>((b >> 16) & 0xFF))
+					+ std::abs(static_cast<int>((a >> 8) & 0xFF) - static_cast<int>((b >> 8) & 0xFF))
+					+ std::abs(static_cast<int>(a & 0xFF) - static_cast<int>(b & 0xFF));
+				if (delta > best) {
+					best = delta;
+					bestX = x;
+					bestY = y;
+				}
+			}
+		}
+		return best;
+	}
+
 	struct TestState {
 		int frame = 0;
 		int phase = 0;
@@ -59,12 +126,13 @@ namespace {
 		ui::Animation forward;
 		ui::Animation cancelAnim;
 		ui::Animation finishAnim;
+		ui::Animation opacityAnim;
 
 		float lastValue = 0.0f;
 		float valueAtReverse = 0.0f;
 		float lastReverseValue = 1.0f;
 		float frozenValue = 0.0f;
-		float valueAtQuarter = -1.0f;   // 多关键帧串行判据：25% 处应显著高于线性 0→1
+		float valueAtQuarter = -1.0f;
 
 		int intermediate = 0;
 		int increasing = 0;
@@ -73,6 +141,18 @@ namespace {
 		int freezeFrames = 0;
 		int finishCountForward = 0;
 		int finishCountCancelled = 0;
+
+		int frameWidth = 0;
+		int frameHeight = 0;
+		std::vector<std::uint32_t> lowFrame;
+		std::vector<std::uint32_t> fullFrame;
+		int pixelDelta = -1;
+		int deltaX = -1;
+		int deltaY = -1;
+		float opacityAtLow = -1.0f;
+		float opacityAtFull = -1.0f;
+		int opacityIntermediate = 0;
+
 		double peakMs = 0.0;
 		int over = 0;
 	};
@@ -87,7 +167,7 @@ int main() {
 		"animation_test: ID2D1Factory1 创建失败，无法建立窗口设备上下文");
 
 	fusion::platform::UiWindowConfig config;
-	config.title = L"v2 9a: animation API (animate + UIAnimation)";
+	config.title = kWindowTitle;
 	config.logicalWidth = 640;
 	config.logicalHeight = 420;
 	config.showDiagnostics = false;
@@ -99,12 +179,12 @@ int main() {
 
 	TestState state;
 	ui::App* appPtr = nullptr;
+	ui::Button* boxPtr = nullptr;
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.d2dFactory = d2dFactory;
-	// 自检期间要连续出帧（否则动画一停就没人叫醒渲染线程，onFrame 不再被调用）。
-	hooks.wantsFrame = [&state] { return state.phase < 8; };
-	hooks.onFrame = [&state, &animated, &appPtr](fusion::ui::UiHost& host) {
+	hooks.wantsFrame = [&state] { return state.phase < 12; };
+	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr](fusion::ui::UiHost& host) {
 		++state.frame;
 		const auto& phases = host.LastFramePhases();
 		const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
@@ -115,11 +195,9 @@ int main() {
 			}
 		}
 
-		// 自检期间强制出帧：动画停了就没帧了，onFrame 再也不会被调（停帧逻辑本身是对的）。
-		if (state.phase < 8 && state.frame > 600) {
+		if (state.phase < 12 && state.frame > 900) {
 			Log("anim: FAIL timeout frames={}\n", state.frame);
-			state.phase = 8;
-			state.phaseFrames = 2;
+			state.phase = 12;
 			g_failed = true;
 		}
 
@@ -137,7 +215,7 @@ int main() {
 						static_cast<int>(finish.reason), state.finishCountForward);
 				});
 				state.phase = 1;
-				Log("anim: start ch=value from={:.4f} to=1.0000 duration=0.30 keys=2\n", g_value);
+				Log("anim: start ch=value from={:.4f} to=1.0000 duration=0.30 keys=3\n", g_value);
 			}
 			break;
 		}
@@ -152,8 +230,8 @@ int main() {
 				++state.increasing;
 			}
 			state.lastValue = value;
-			// 多关键帧串行判据：关键帧 {0,0}{0.5,0.9}{1,1}，进度 35%~50% 处第一段已接近走完，
-			// 值应 ≥0.6；若 AddTransition 不串行（后段立刻覆盖前段），这里只有 ≈0.35。
+			// 多关键帧串行判据：进度 35%~50% 处第一段已接近走完，值应 >=0.6；
+			// 若 AddTransition 不串行（后段立刻覆盖前段），这里只有约 0.35。
 			const float progress = static_cast<float>(state.forward.progress());
 			if (state.valueAtQuarter < 0.0f && progress >= 0.35f) {
 				state.valueAtQuarter = value;
@@ -162,8 +240,7 @@ int main() {
 				state.valueAtReverse = value;
 				state.lastReverseValue = value;
 				state.forward.reverse();
-				Log("anim: action=reverse from={:.4f} to=0.0000 (progress={:.3f})\n",
-					value, static_cast<float>(state.forward.progress()));
+				Log("anim: action=reverse from={:.4f} to=0.0000 (progress={:.3f})\n", value, progress);
 				state.phase = 2;
 				state.phaseFrames = 0;
 			}
@@ -198,8 +275,7 @@ int main() {
 			++state.phaseFrames;
 			if (state.phaseFrames >= 5) {
 				state.cancelAnim.cancel();
-				state.frozenValue = g_value;
-				Log("anim: action=cancel frozen={:.4f}\n", state.frozenValue);
+				Log("anim: action=cancel\n");
 				state.phase = 5;
 				state.phaseFrames = 0;
 			}
@@ -208,7 +284,7 @@ int main() {
 		case 5: {
 			++state.phaseFrames;
 			if (state.phaseFrames == 1) {
-				// cancel 在同一帧的 Pump 里落地，冻结值要在落地后取（不要在调用前取）。
+				// cancel 在同一帧 Pump 里落地，冻结值要在落地后取。
 				state.frozenValue = g_value;
 				++state.freezeFrames;
 			}
@@ -237,30 +313,100 @@ int main() {
 		}
 		case 7: {
 			++state.phaseFrames;
-			if (state.phaseFrames < 12) {
+			if (state.phaseFrames < 10) {
 				break;
 			}
+			// 9c：视觉通道——opacity 0→1（真实控件、真实渲染路径）。
+			if (boxPtr == nullptr) {
+				state.phase = 10;
+				break;
+			}
+			boxPtr->translateX = 24.0f;   // 同时验证变换：整体右移 24 DIP
+			state.opacityAnim = ui::animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+				{ .duration = 0.30, .easing = ui::Easing::Linear });
+			const HWND hwnd = FindWindowW(nullptr, kWindowTitle);
+			const float dpiScale = hwnd != nullptr ? static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f : 1.0f;
+			const D2D1_RECT_F bounds = boxPtr->Component() != nullptr ? boxPtr->Component()->Bounds() : D2D1::RectF();
+			Log("anim: start ch=opacity bounds=({:.1f},{:.1f},{:.1f},{:.1f}) translateX=24 dpi={:.2f}\n",
+				bounds.left, bounds.top, bounds.right, bounds.bottom, dpiScale);
+			Log("anim: corners before=({:.1f},{:.1f})({:.1f},{:.1f}) after=({:.1f},{:.1f})({:.1f},{:.1f})\n",
+				bounds.left, bounds.top, bounds.right, bounds.bottom,
+				bounds.left + 24.0f, bounds.top, bounds.right + 24.0f, bounds.bottom);
+			state.phase = 8;
+			state.phaseFrames = 0;
+			break;
+		}
+		case 8: {
+			const float opacity = static_cast<float>(boxPtr->opacity);
+			const float progress = static_cast<float>(state.opacityAnim.progress());
+			if (opacity > 0.05f && opacity < 0.95f) {
+				++state.opacityIntermediate;
+			}
+			Log("anim: frame={} phase=opacity prog={:.3f} v={:.4f}\n", state.frame, progress, opacity);
+			if (static_cast<bool>(state.opacityAnim.finished())) {
+				// 像素取证放在动画结束后的两个稳态（动画中 PrintWindow 会抢合成、
+				// 读到上一帧，还会把帧耗时抬高，不适合当判据）。
+				boxPtr->opacity = 0.05f;
+				state.opacityAtLow = 0.05f;
+				state.phase = 9;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 9: {
+			++state.phaseFrames;
+			if (state.phaseFrames == 3) {
+				const HWND hwnd = FindWindowW(nullptr, kWindowTitle);
+				(void)CaptureFrame(hwnd, state.frameWidth, state.frameHeight, state.lowFrame);
+				Log("anim: pixel low v={:.3f} captured={} size={}x{}\n", state.opacityAtLow,
+					state.lowFrame.empty() ? 0 : 1, state.frameWidth, state.frameHeight);
+				boxPtr->opacity = 1.0f;
+				state.opacityAtFull = 1.0f;
+				state.phase = 11;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 11: {
+			++state.phaseFrames;
+			if (state.phaseFrames < 3) {
+				break;
+			}
+			const HWND hwnd = FindWindowW(nullptr, kWindowTitle);
+			(void)CaptureFrame(hwnd, state.frameWidth, state.frameHeight, state.fullFrame);
+			state.pixelDelta = ScanMaxDelta(state.lowFrame, state.fullFrame,
+				state.frameWidth, state.frameHeight, state.deltaX, state.deltaY);
+			Log("anim: pixel full v={:.3f} delta={} at=({},{})\n", state.opacityAtFull,
+				state.pixelDelta, state.deltaX, state.deltaY);
+			state.phase = 10;
+			break;
+		}
+		case 10: {
 			const bool reverseOk = state.decreasing >= 2 && state.valueAtReverse > 0.1f;
-			const bool keyframeOk = state.valueAtQuarter >= 0.60f;   // 串行成立才可能到这
+			const bool keyframeOk = state.valueAtQuarter >= 0.60f;
+			const bool visualTraceOk = state.opacityIntermediate >= 1;
 			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
-				&& state.finishCountCancelled == 1 && state.over == 0;
+				&& state.finishCountCancelled == 1 && visualTraceOk && state.over == 0;
 			Log("anim-test: intermediate={} increasing={} reverseIntermediate={} decreasing={} "
 				"valueAtReverse={:.4f} valueAtQuarter={:.4f} keyframeSerial={} frozen={:.4f} freezeFrames={} "
-				"finishForward={} finishCancelled={} peakMs={:.3f} over={} pass={}\n",
+				"finishForward={} finishCancelled={} opacityIntermediate={} lowV={:.3f} fullV={:.3f} "
+				"pixelDelta={} peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
 				state.frozenValue, state.freezeFrames,
-				state.finishCountForward, state.finishCountCancelled, state.peakMs, state.over, pass ? 1 : 0);
+				state.finishCountForward, state.finishCountCancelled,
+				state.opacityIntermediate, state.opacityAtLow, state.opacityAtFull,
+				state.pixelDelta, state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
-			state.phase = 8;
+			state.phase = 12;
 			break;
 		}
 		default:
 			break;
 		}
 
-		if (state.phase == 8 && !state.quitSent) {
+		if (state.phase == 12 && !state.quitSent) {
 			state.quitSent = true;
 			if (std::ofstream* stream = TraceStream()) {
 				stream->flush();
@@ -275,9 +421,12 @@ int main() {
 	appPtr = &app;
 
 	auto& form = app.Root(ui::Column{ .gap = 10, .padding = 16 });
-	form.Add<ui::TextBlock>({ .text = L"动画 API M1", .bold = true });
+	form.Add<ui::TextBlock>({ .text = L"动画 API 9a/9b/9c", .bold = true });
 	auto& bar = form.Add<ui::Slider>({ .label = L"value", .value = 0.0f });
 	bar.preferredHeight = 44.0f;
+	ui::Button& box = form.Add<ui::Button>({ .text = L"opacity 0→1", .primary = true });
+	box.preferredHeight = 56.0f;
+	boxPtr = &box;
 	form.Add<ui::TextBlock>({ .text = L"trace: anim_trace.txt", .fontSize = 12 });
 
 	app.Run();

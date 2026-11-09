@@ -291,6 +291,53 @@ namespace ui {
 				}
 			});
 
+		// ---- 9c：视觉通道（动画直接写这些 Property；帧首提交后由渲染路径施加）----
+		// 只要不是恒等状态，该控件就不进静态段（逐帧直绘 + PushLayer/变换）。
+		Property<float> opacity = Property<float>(
+			[this] { return component_ ? component_->Visual().opacity : 1.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->SetVisualOpacity(value);
+					component_->MarkDirty();
+				}
+			});
+
+		Property<float> translateX = Property<float>(
+			[this] { return component_ ? component_->Visual().translateX : 0.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->SetVisualTranslate(value, component_->Visual().translateY);
+					component_->MarkDirty();
+				}
+			});
+
+		Property<float> translateY = Property<float>(
+			[this] { return component_ ? component_->Visual().translateY : 0.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->SetVisualTranslate(component_->Visual().translateX, value);
+					component_->MarkDirty();
+				}
+			});
+
+		Property<float> scale = Property<float>(
+			[this] { return component_ ? component_->Visual().scale : 1.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->SetVisualScale(value);
+					component_->MarkDirty();
+				}
+			});
+
+		Property<float> rotate = Property<float>(
+			[this] { return component_ ? component_->Visual().rotate : 0.0f; },
+			[this](float value) {
+				if (component_) {
+					component_->SetVisualRotate(value);
+					component_->MarkDirty();
+				}
+			});
+
 		// Overlay 的绝对定位：显式写 bounds 后，Overlay 布局不再把它拉伸填满。
 		// 其余布局忽略这个值（仍按流式排版）。
 		[[nodiscard]] bool HasExplicitBounds() const {

@@ -26,6 +26,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -121,6 +122,7 @@ namespace ui {
 		struct AnimationRequest {
 			uint32_t slot = 0;
 			uint32_t generation = 0;
+			uint64_t bindToken = 0;                           // 提交时的绑定代际（P0-A2）
 			void* owner = nullptr;                                // facade/UIComponent 身份（不解引用）
 			void* propertyId = nullptr;
 			int kind = 0;                                     // 0=float, 1=int
@@ -149,24 +151,38 @@ namespace ui {
 		// ---- 任意线程 ----
 		[[nodiscard]] uint32_t AcquireSlot();                  // 取句柄槽（gen 自增，旧句柄失效）
 		[[nodiscard]] uint32_t GenerationOf(uint32_t slot) const;
+		// P0-A2：绑定代际令牌。Bind 只登记待发布代际，SetFrameRequest 最后 release 发布；
+		// 句柄记住创建时的令牌，所有操作先校验令牌，旧宿主/旧句柄永远控制不到新宿主。
+		[[nodiscard]] uint64_t BindToken() const {
+			return bindGeneration_.load(std::memory_order_acquire);
+		}
 		bool Submit(detail::AnimationRequest&& request);       // 队列满/非法 → false（Rejected）
-		void RequestControl(uint32_t slot, uint32_t generation, int action); // 1=cancel 2=finish 3=reverse
-		ui::Connection RegisterFinishCallback(uint32_t slot, uint32_t generation,
+		void RequestControl(uint32_t slot, uint32_t generation, uint64_t bindToken, int action); // 1=cancel 2=finish 3=reverse
+		ui::Connection RegisterFinishCallback(uint32_t slot, uint32_t generation, uint64_t bindToken,
 			std::function<void(const AnimationFinish&)> callback);
-		[[nodiscard]] float ProgressOf(uint32_t slot, uint32_t generation) const;
-		[[nodiscard]] bool FinishedOf(uint32_t slot, uint32_t generation) const;
+		[[nodiscard]] float ProgressOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const;
+		[[nodiscard]] bool FinishedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const;
 		// owner 级取消：控件析构/窗口关闭时调。
-		// P0-B：只把 owner 写进**原子墓碑数组**（任意线程安全、不碰 track 表、不派发回调）；
-		// 真正的冻结/清队列/state=Detached/callbacks=0 由场景线程在下一帧 Pump 开头统一做。
+		// P0-B1：只把 (owner, 当前绑定代际) 写进**持久原子墓碑**（任意线程安全、不碰 track 表、
+		// 不派发回调、Pump 不清表）；真正的冻结/清队列/state=Detached/callbacks=0 由场景线程
+		// 在 Pump/StepTrack 里按实时 Tombstoned 位统一做，并 Abandon storyboard。
 		void DetachOwner(void* owner);
 		[[nodiscard]] size_t ActiveCount() const {
 			return active_.load(std::memory_order_acquire);
 		}
-		// 空闲窗口唤醒（P0-A）：宿主用 Bind 生成令牌、SetFrameRequest 发布无捕获函数 + context。
-		// 令牌无效（Unbind 之后）时任何 Submit/Reject 都不会回调宿主；Unbind 会等 in-flight 归零。
+		// 空闲窗口唤醒（P0-A2）：宿主用 Bind 登记代际、SetFrameRequest 发布无捕获函数 + context，
+		// **令牌最后发布**；令牌无效时任何 Submit/Reject 都不会回调宿主。
 		void SetFrameRequest(void* context, void (*request)(void*));
 		// 上限/非法：显式 Rejected（finished=true + 一件事件），不静默。
-		void RejectSlot(uint32_t slot, uint32_t generation);
+		void RejectSlot(uint32_t slot, uint32_t generation, uint64_t bindToken);
+		// 验收计数（只读）：Unbind 等 in-flight 超时的次数（应为 0）；
+		// 墓碑表满覆盖次数（正常为 0，非 0 只可能是同一宿主 256 个 owner 同帧销毁）。
+		[[nodiscard]] uint64_t UnbindTimeouts() const {
+			return unbindTimeouts_.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] uint64_t TombstoneOverflows() const {
+			return tombstoneOverflows_.load(std::memory_order_acquire);
+		}
 
 		// ---- 场景线程 ----
 		void Pump();                                           // 帧首，CommitFrame 之前
@@ -285,14 +301,17 @@ namespace ui {
 
 		static constexpr uint32_t kMaxSlots = 256;
 		static constexpr size_t kMaxActiveTracks = 256;
-		static constexpr size_t kMaxTombstones = 32;
+		// P0-B1：持久墓碑表（开放寻址线性探测；256 格，正常场景只用到个位数）。
+		static constexpr size_t kMaxTombstones = 256;
+		// 墓碑"正在插入"占位位：owner 指针至少 4 字节对齐，低 2 位空闲。
+		static constexpr uintptr_t kTombstoneClaim = 1;
 
 		HandleSlot& SlotOf(uint32_t slot);
 		void StartRequest(detail::AnimationRequest&& request, double now);
 		bool BuildStoryboard(Track& track, double now);
 		bool CreateTransition(const Easing& easing, double duration, double finalValue,
 			Microsoft::WRL::ComPtr<IUIAnimationTransition>& out);
-		void StepTrack(Track& track, double now);
+		void StepTrack(Track& track, double now, uint64_t bindToken);
 		void ReverseTrack(Track& track, double now, double beforeValue);
 		void FinishTrack(Track& track, FinishReason reason, bool byUser);
 		void WriteValue(Track& track, double value);
@@ -300,13 +319,22 @@ namespace ui {
 		void QueueFinishEvent(const Track& track, FinishReason reason, bool byUser);
 		static double ReadVariable(Track& track);
 
-		// P0-B：墓碑查询/落墓碑（任意线程，只有原子操作）。
-		[[nodiscard]] bool Tombstoned(void* owner) const;
+		// P0-B1：持久墓碑（owner + 绑定代际）。Pump 不清表；代际不同→历史墓碑不拦新宿主。
+		struct Tombstone {
+			std::atomic<void*> owner{ nullptr };
+			std::atomic<uint64_t> bind{ 0 };
+		};
+		[[nodiscard]] bool Tombstoned(void* owner, uint64_t bindToken) const;
 		void AddTombstone(void* owner);
-		// P0-A：只有令牌有效时才回调宿主；与 Unbind 用 in-flight 计数配对。
+		void ClearTombstones();
+		void DiscardPendingRequests();
+		// 冻结一个被 Detach 的 track：不写 setter、Abandon storyboard、state=Detached、callbacks=0。
+		void FreezeTrack(Track& track);
+		// 只把槽标成 Detached（句柄看 finished）+ 清回调，不碰 track 表（供丢弃的请求用）。
+		void MarkSlotDetached(uint32_t slot, uint32_t generation);
+		// P0-A2：只有令牌有效时才回调宿主；Unbind 用**有界** in-flight 等待配对。
 		void RequestFrame();
 		void ClearFrameRequest();
-		static bool OwnerIn(const void* owner, const std::array<void*, kMaxTombstones>& owners, size_t count);
 
 		std::array<HandleSlot, kMaxSlots> slots_{};
 		BoundedQueue<detail::AnimationRequest, 16> requests_;
@@ -315,16 +343,20 @@ namespace ui {
 		std::atomic<uint32_t> nextSlot_{ 0 };
 		std::vector<Track> tracks_{};
 
-		// P0-B：原子墓碑数组。DetachOwner 只 store 一个 owner 标记，Pump 开头 exchange 出来统一清理。
-		std::array<std::atomic<void*>, kMaxTombstones> tombstones_{};
+		// P0-B1：持久墓碑表；tombstoneCount_ 让"没有墓碑"的常见路径只花一次 load。
+		std::array<Tombstone, kMaxTombstones> tombstones_{};
+		std::atomic<size_t> tombstoneCount_{ 0 };
+		std::atomic<uint64_t> tombstoneOverflows_{ 0 };
 
-		// P0-A：宿主唤醒令牌。bindGeneration_ == 0 表示未绑定；Unbind 先作废令牌，
-		// 再等 frameRequestInFlight_ 归零，保证宿主析构期间不会再有回调打进来。
-		std::atomic<uint32_t> bindGeneration_{ 0 };
-		std::atomic<uint32_t> nextBindGeneration_{ 1 };
+		// P0-A2：宿主唤醒令牌。bindGeneration_ == 0 表示未绑定或令牌未发布；
+		// Bind 只登记 pendingBindGeneration_，SetFrameRequest 先写 fn/context 再 release 发布令牌。
+		std::atomic<uint64_t> bindGeneration_{ 0 };
+		std::atomic<uint64_t> nextBindGeneration_{ 1 };
+		uint64_t pendingBindGeneration_ = 0;   // 仅 Bind/SetFrameRequest（宿主线程）读写
 		std::atomic<void*> frameRequestContext_{ nullptr };
 		std::atomic<void (*)(void*)> frameRequestFn_{ nullptr };
 		std::atomic<uint32_t> frameRequestInFlight_{ 0 };
+		std::atomic<uint64_t> unbindTimeouts_{ 0 };
 		fusion::ui::UIAnimationSystem* system_ = nullptr;
 	};
 
@@ -343,9 +375,12 @@ namespace ui {
 
 	inline AnimationRuntime::AnimationRuntime() = default;
 
-	inline void AnimationRuntime::RejectSlot(uint32_t slot, uint32_t generation) {
-		if (slot >= kMaxSlots) {
+	inline void AnimationRuntime::RejectSlot(uint32_t slot, uint32_t generation, uint64_t bindToken) {
+		if (slot >= kMaxSlots || bindToken == 0) {
 			return;
+		}
+		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
+			return;   // 令牌已失效（宿主换了/已解绑）：不许写新宿主的槽
 		}
 		auto& target = slots_[slot];
 		if (target.generation.load(std::memory_order_acquire) != generation) {
@@ -370,20 +405,23 @@ namespace ui {
 		return slot < kMaxSlots ? slots_[slot].generation.load(std::memory_order_acquire) : 0;
 	}
 
-	inline void AnimationRuntime::Bind(fusion::ui::UIAnimationSystem* system) {
-		system_ = system;
-		tracks_.clear();
-		active_.store(0, std::memory_order_release);
-		// 上一宿主若没走到 Unbind（异常路径），这里兜底清队列与墓碑。
+	inline void AnimationRuntime::DiscardPendingRequests() {
 		detail::AnimationRequest request;
 		while (requests_.Pop(request)) {
 		}
 		FinishEvent event;
 		while (finishEvents_.Pop(event)) {
 		}
-		for (auto& tombstone : tombstones_) {
-			tombstone.store(nullptr, std::memory_order_relaxed);
-		}
+	}
+
+	inline void AnimationRuntime::Bind(fusion::ui::UIAnimationSystem* system) {
+		system_ = system;
+		tracks_.clear();
+		active_.store(0, std::memory_order_release);
+		// 上一宿主残留的队列/墓碑一律清掉（新宿主是全新场景，旧 owner 指针不再有效）。
+		DiscardPendingRequests();
+		ClearTombstones();
+		// P0-A2 ①：换**槽代际**——旧句柄的 (slot,generation) 全部失效，控制不到新宿主。
 		for (auto& slot : slots_) {
 			slot.state.store(0, std::memory_order_relaxed);
 			slot.action.store(0, std::memory_order_relaxed);
@@ -392,10 +430,14 @@ namespace ui {
 			for (auto& ready : slot.ready) {
 				ready.store(0, std::memory_order_relaxed);
 			}
+			slot.generation.fetch_add(1, std::memory_order_acq_rel);
 		}
-		// P0-A：令牌生效（非 0）。SetFrameRequest 随后发布回调地址。
-		bindGeneration_.store(nextBindGeneration_.fetch_add(1, std::memory_order_relaxed),
-			std::memory_order_release);
+		// P0-A2 ②：只登记待发布代际，令牌保持无效；SetFrameRequest 先写 fn/context 再 release 发布。
+		const uint64_t next = nextBindGeneration_.fetch_add(1, std::memory_order_relaxed);
+		pendingBindGeneration_ = next;
+		bindGeneration_.store(0, std::memory_order_release);
+		frameRequestFn_.store(nullptr, std::memory_order_relaxed);
+		frameRequestContext_.store(nullptr, std::memory_order_relaxed);
 	}
 
 	inline void AnimationRuntime::ClearFrameRequest() {
@@ -403,27 +445,27 @@ namespace ui {
 		bindGeneration_.store(0, std::memory_order_release);
 		frameRequestFn_.store(nullptr, std::memory_order_release);
 		frameRequestContext_.store(nullptr, std::memory_order_release);
-		// 已在回调里的线程必须在 Unbind 返回（= 宿主析构继续）前退出。
+		// P0-A2 ③：有界等待 in-flight（≤2ms）。UI 线程绝不能被回调拖过 2s（R23）；
+		// 超时只计数、继续清理（回调本身只是 Notify，正常 0 次超时）。
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
 		while (frameRequestInFlight_.load(std::memory_order_acquire) != 0) {
+			if (std::chrono::steady_clock::now() >= deadline) {
+				unbindTimeouts_.fetch_add(1, std::memory_order_acq_rel);
+				break;
+			}
 			std::this_thread::yield();
 		}
 	}
 
 	inline void AnimationRuntime::Unbind() {
-		// 宿主销毁：P0-A 先断唤醒令牌，再清两队列与活跃表；**不派发用户回调**。
+		// 宿主销毁：P0-A2 先断唤醒令牌，再清两队列与活跃表；**不派发用户回调**。
 		ClearFrameRequest();
+		pendingBindGeneration_ = 0;
 		system_ = nullptr;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
-		detail::AnimationRequest request;
-		while (requests_.Pop(request)) {
-		}
-		FinishEvent event;
-		while (finishEvents_.Pop(event)) {
-		}
-		for (auto& tombstone : tombstones_) {
-			tombstone.store(nullptr, std::memory_order_relaxed);
-		}
+		DiscardPendingRequests();
+		ClearTombstones();
 		for (auto& slot : slots_) {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.state.store(2, std::memory_order_release);
@@ -435,19 +477,22 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::SetFrameRequest(void* context, void (*request)(void*)) {
+		// P0-A2 ②：先写 fn/context，**最后** release 发布有效令牌。
 		frameRequestContext_.store(context, std::memory_order_relaxed);
 		frameRequestFn_.store(request, std::memory_order_relaxed);
-		// 只发布回调；令牌由 Bind 打开（先 Bind 后 SetFrameRequest）。
+		if (pendingBindGeneration_ != 0) {
+			bindGeneration_.store(pendingBindGeneration_, std::memory_order_release);
+		}
 	}
 
 	inline void AnimationRuntime::RequestFrame() {
-		const uint32_t token = bindGeneration_.load(std::memory_order_acquire);
+		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
 		if (token == 0) {
-			return;   // 未绑定/已 Unbind：绝不碰宿主
+			return;   // 未绑定/令牌未发布/已 Unbind：绝不碰宿主
 		}
 		frameRequestInFlight_.fetch_add(1, std::memory_order_acq_rel);
 		// 拿到 in-flight 后复查：Unbind 若已作废令牌，本次直接放弃（且 Unbind 的等待不会漏掉我们）；
-		// 若令牌仍有效，Unbind 会等本计数归零后才允许宿主析构。
+		// 若令牌仍有效，Unbind 会（有界地）等本计数归零后才允许宿主析构。
 		if (bindGeneration_.load(std::memory_order_acquire) == token) {
 			auto request = frameRequestFn_.load(std::memory_order_acquire);
 			void* context = frameRequestContext_.load(std::memory_order_acquire);
@@ -476,20 +521,26 @@ namespace ui {
 	inline bool AnimationRuntime::Submit(detail::AnimationRequest&& request) {
 		const uint32_t slot = request.slot;
 		const uint32_t generation = request.generation;
-		// P0-A：宿主已解绑 → 不排队、不唤醒，显式 Rejected（下一个宿主绝不能启动旧请求）。
-		if (bindGeneration_.load(std::memory_order_acquire) == 0) {
-			RejectSlot(slot, generation);
+		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
+		// P0-A2：未绑定/令牌未发布 → 不排队、不唤醒。句柄按"令牌 0"报 finished。
+		if (token == 0) {
 			return false;
 		}
-		// P0-B：owner 已标墓碑 → 同样 Rejected（Detach 之后的新提交不许复活）。
-		if (request.owner != nullptr && Tombstoned(request.owner)) {
-			RejectSlot(slot, generation);
+		request.bindToken = token;
+		// P0-B1：owner 已墓碑（同一绑定代际）→ 同样 Rejected（Detach 之后的新提交不许复活）。
+		if (request.owner != nullptr && Tombstoned(request.owner, token)) {
+			RejectSlot(slot, generation, token);
 			return false;
 		}
 		// P0-3：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默。
 		const bool overCapacity = active_.load(std::memory_order_acquire) >= kMaxActiveTracks;
 		if (overCapacity || !requests_.Push(std::move(request))) {
-			RejectSlot(slot, generation);
+			RejectSlot(slot, generation, token);
+			return false;
+		}
+		// P0-A2 ②：Push 之后复查令牌；失效则丢弃并清队列（旧请求绝不能在下一个宿主启动）。
+		if (bindGeneration_.load(std::memory_order_acquire) != token) {
+			DiscardPendingRequests();
 			return false;
 		}
 		// P0-3：入队后必须请求一帧，否则空闲窗口不会醒（onFrame 不再被调用）。
@@ -497,8 +548,12 @@ namespace ui {
 		return true;
 	}
 
-	inline void AnimationRuntime::RequestControl(uint32_t slot, uint32_t generation, int action) {
-		if (slot >= kMaxSlots) {
+	inline void AnimationRuntime::RequestControl(uint32_t slot, uint32_t generation, uint64_t bindToken, int action) {
+		if (slot >= kMaxSlots || bindToken == 0) {
+			return;
+		}
+		// 旧绑定代际的句柄不许控制新宿主。
+		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return;
 		}
 		auto& target = slots_[slot];
@@ -512,8 +567,11 @@ namespace ui {
 	}
 
 	inline ui::Connection AnimationRuntime::RegisterFinishCallback(uint32_t slot, uint32_t generation,
-		std::function<void(const AnimationFinish&)> callback) {
-		if (slot >= kMaxSlots) {
+		uint64_t bindToken, std::function<void(const AnimationFinish&)> callback) {
+		if (slot >= kMaxSlots || bindToken == 0) {
+			return {};
+		}
+		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return {};
 		}
 		auto& target = slots_[slot];
@@ -537,9 +595,13 @@ namespace ui {
 		return {};
 	}
 
-	inline float AnimationRuntime::ProgressOf(uint32_t slot, uint32_t generation) const {
+	inline float AnimationRuntime::ProgressOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
 		if (slot >= kMaxSlots) {
 			return 0.0f;
+		}
+		// 令牌 0 / 令牌不符（宿主已换）→ 旧句柄一律报"已结束"。
+		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
+			return 1.0f;
 		}
 		const auto& target = slots_[slot];
 		if (target.generation.load(std::memory_order_acquire) != generation) {
@@ -548,8 +610,11 @@ namespace ui {
 		return target.progress.load(std::memory_order_acquire);
 	}
 
-	inline bool AnimationRuntime::FinishedOf(uint32_t slot, uint32_t generation) const {
+	inline bool AnimationRuntime::FinishedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
 		if (slot >= kMaxSlots) {
+			return true;
+		}
+		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return true;
 		}
 		const auto& target = slots_[slot];
@@ -686,6 +751,20 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::StartRequest(detail::AnimationRequest&& request, double now) {
+		// P0-A2/P0-B1：启动前**双重校验**——令牌必须仍是提交时那个宿主，owner 必须没有墓碑
+		// （Pump 处理期间也可能刚落墓碑）。任一不成立就丢弃：不写属性、不建 storyboard。
+		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
+		if (request.bindToken != token || token == 0) {
+			return;
+		}
+		if (request.slot >= kMaxSlots
+			|| slots_[request.slot].generation.load(std::memory_order_acquire) != request.generation) {
+			return;
+		}
+		if (request.owner != nullptr && Tombstoned(request.owner, token)) {
+			MarkSlotDetached(request.slot, request.generation);
+			return;
+		}
 		Track track;
 		track.slot = request.slot;
 		track.generation = request.generation;
@@ -786,12 +865,24 @@ namespace ui {
 		}
 	}
 
-	inline bool AnimationRuntime::Tombstoned(void* owner) const {
-		if (owner == nullptr) {
+	inline bool AnimationRuntime::Tombstoned(void* owner, uint64_t bindToken) const {
+		if (owner == nullptr || bindToken == 0) {
 			return false;
 		}
+		if (tombstoneCount_.load(std::memory_order_acquire) == 0) {
+			return false;   // 常见路径：本次绑定还没有任何 owner 销毁
+		}
+		const uintptr_t target = reinterpret_cast<uintptr_t>(owner);
 		for (const auto& tombstone : tombstones_) {
-			if (tombstone.load(std::memory_order_acquire) == owner) {
+			const uintptr_t current = reinterpret_cast<uintptr_t>(tombstone.owner.load(std::memory_order_acquire));
+			if (current == 0 || (current & ~kTombstoneClaim) != target) {
+				continue;
+			}
+			if ((current & kTombstoneClaim) != 0) {
+				return true;   // 正在插入：保守视为墓碑（窗口只有几条指令）
+			}
+			// 代际不同的历史墓碑不拦新宿主（指针复用/宿主换代）。
+			if (tombstone.bind.load(std::memory_order_acquire) == bindToken) {
 				return true;
 			}
 		}
@@ -799,52 +890,95 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::AddTombstone(void* owner) {
-		if (owner == nullptr) {
+		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
+		if (owner == nullptr || token == 0) {
 			return;
 		}
-		// 已存在则跳过（同一 owner 多次 Detach 只留一个标记）。
-		for (const auto& tombstone : tombstones_) {
-			if (tombstone.load(std::memory_order_acquire) == owner) {
-				return;
-			}
+		if (Tombstoned(owner, token)) {
+			return;
 		}
+		const uintptr_t target = reinterpret_cast<uintptr_t>(owner);
+		// 开放寻址：找空槽；CAS 占位（低位置 1）→ 写代际 → 发布 owner。
 		for (auto& tombstone : tombstones_) {
 			void* expected = nullptr;
-			if (tombstone.compare_exchange_strong(expected, owner,
+			if (tombstone.owner.compare_exchange_strong(expected, reinterpret_cast<void*>(target | kTombstoneClaim),
 				std::memory_order_acq_rel, std::memory_order_relaxed)) {
-				return;
-			}
-			if (expected == owner) {
+				tombstone.bind.store(token, std::memory_order_release);
+				tombstone.owner.store(owner, std::memory_order_release);
+				tombstoneCount_.fetch_add(1, std::memory_order_release);
 				return;
 			}
 		}
-		// 表满（32 个 owner 同帧销毁的极端情况）：按地址哈希覆盖一格，保证至少有一个标记。
-		const size_t index = (reinterpret_cast<uintptr_t>(owner) / 16u) % kMaxTombstones;
-		tombstones_[index].store(owner, std::memory_order_release);
+		// 表满：优先覆盖"非本代"的历史墓碑（不会覆盖本代仍有效的墓碑）。
+		for (auto& tombstone : tombstones_) {
+			if (tombstone.bind.load(std::memory_order_acquire) != token) {
+				tombstone.bind.store(token, std::memory_order_relaxed);
+				tombstone.owner.store(owner, std::memory_order_release);
+				return;
+			}
+		}
+		// 极端：256 个本代 owner 同帧销毁。按地址哈希覆盖一格并计数（不静默）。
+		tombstoneOverflows_.fetch_add(1, std::memory_order_acq_rel);
+		const size_t index = (target / 16u) % kMaxTombstones;
+		tombstones_[index].bind.store(token, std::memory_order_relaxed);
+		tombstones_[index].owner.store(owner, std::memory_order_release);
 	}
 
-	inline bool AnimationRuntime::OwnerIn(const void* owner, const std::array<void*, kMaxTombstones>& owners,
-		size_t count) {
-		for (size_t index = 0; index < count; ++index) {
-			if (owners[index] == owner) {
-				return true;
-			}
+	inline void AnimationRuntime::ClearTombstones() {
+		for (auto& tombstone : tombstones_) {
+			tombstone.owner.store(nullptr, std::memory_order_release);
+			tombstone.bind.store(0, std::memory_order_relaxed);
 		}
-		return false;
+		tombstoneCount_.store(0, std::memory_order_release);
 	}
 
 	inline void AnimationRuntime::DetachOwner(void* owner) {
 		if (owner == nullptr) {
 			return;
 		}
-		// P0-B：析构可能在任意线程 —— 这里只有一次原子写 + 一次原子读，不碰队列/track/属性 setter。
-		// Detached **不入队完成事件**：用户回调在 detach 后永远是 0 次；句柄只看 state。
+		// P0-B1：析构可能在任意线程 —— 这里只有原子写 + 原子读，不碰队列/track/属性 setter。
+		// 墓碑**持久**（Pump 不清），同一绑定代际内永久拦死该 owner；Detached 不入队完成事件。
 		AddTombstone(owner);
 		RequestFrame();   // 叫醒场景线程做统一清理；宿主已解绑时令牌已作废，什么都不做。
 	}
 
-	inline void AnimationRuntime::StepTrack(Track& track, double now) {
+	inline void AnimationRuntime::MarkSlotDetached(uint32_t slot, uint32_t generation) {
+		if (slot >= kMaxSlots) {
+			return;
+		}
+		auto& target = slots_[slot];
+		if (target.generation.load(std::memory_order_acquire) != generation) {
+			return;
+		}
+		target.state.store(2, std::memory_order_release);
+		target.callbackCount.store(0, std::memory_order_release);
+		for (auto& ready : target.ready) {
+			ready.store(0, std::memory_order_release);
+		}
+	}
+
+	inline void AnimationRuntime::FreezeTrack(Track& track) {
 		if (track.finished) {
+			return;
+		}
+		track.finished = true;
+		// P0-B1：Detached 必须真正停掉 UIAnimation（只标记 finished 的话 storyboard 还在跑，
+		// 变量仍会被推进）。Abandon 后释放 variable/storyboard。
+		if (track.storyboard) {
+			track.storyboard->Abandon();
+		}
+		track.storyboard.Reset();
+		track.variable.Reset();
+		MarkSlotDetached(track.slot, track.generation);   // state=Detached（=2）+ callbacks=0
+	}
+
+	inline void AnimationRuntime::StepTrack(Track& track, double now, uint64_t bindToken) {
+		if (track.finished) {
+			return;
+		}
+		// P0-B1 双校验①：进门先看实时墓碑（Detach 可能在上一次 Pump 之后才落）。
+		if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
+			FreezeTrack(track);
 			return;
 		}
 		const uint8_t action = SlotOf(track.slot).action.exchange(0, std::memory_order_acq_rel);
@@ -872,6 +1006,11 @@ namespace ui {
 
 		const double elapsed = now - (track.start + track.delay);
 		if (elapsed < 0.0) {
+			// P0-B1 双校验②：写 setter 前再查一次墓碑（Detach 并发撞进本帧）。
+			if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
+				FreezeTrack(track);
+				return;
+			}
 			if (track.fill == Fill::Backwards || track.fill == Fill::Both) {
 				WriteValue(track, track.keys.front().second);
 			}
@@ -883,6 +1022,11 @@ namespace ui {
 			FinishTrack(track, FinishReason::Completed, false);
 			return;
 		}
+		// P0-B1 双校验②：真正写值前再查一次墓碑，命中就冻结、绝不调已析构 owner 的 setter。
+		if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
+			FreezeTrack(track);
+			return;
+		}
 		WriteValue(track, ReadVariable(track));
 		SlotOf(track.slot).progress.store(static_cast<float>(progress), std::memory_order_release);
 	}
@@ -892,47 +1036,30 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::Pump() {
-		if (!system_) {
-			return;
-		}
-		// P0-B：帧首统一清理墓碑（DetachOwner 只标脏）。顺序：
-		//   ① 摘下本帧全部墓碑 → ② 清该 owner 未消费请求 → ③ 冻结该 owner 的 track
-		//   → ④ state=Detached（=2）且 callbacks=0（Detached 永不派发用户回调）。
-		std::array<void*, kMaxTombstones> deadOwners{};
-		size_t deadCount = 0;
-		for (auto& tombstone : tombstones_) {
-			void* owner = tombstone.exchange(nullptr, std::memory_order_acq_rel);
-			if (owner != nullptr && deadCount < deadOwners.size()) {
-				deadOwners[deadCount++] = owner;
-			}
+		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
+		if (!system_ || token == 0) {
+			return;   // 未绑定 / 令牌尚未发布（Bind 与 SetFrameRequest 之间）
 		}
 		const double now = fusion::ui::UIAnimationSystem::NowSeconds();
 
-		// ② 逐条消费请求：死 owner 的请求直接丢弃（= 清空该宿主/该 owner 的队列），
-		// 不 re-push，避免把别的 owner 的请求挤丢。清理期间新落的墓碑也一并拦掉。
+		// P0-B1：墓碑**持久**（不再 exchange 清空）。逐条消费请求时按实时墓碑 + 代际双重校验；
+		// 死 owner 的未消费请求直接丢弃（= 清空该 owner 队列），不 re-push，避免挤丢别人的请求。
 		detail::AnimationRequest request;
 		while (requests_.Pop(request)) {
-			if (request.owner != nullptr
-				&& (OwnerIn(request.owner, deadOwners, deadCount) || Tombstoned(request.owner))) {
+			if (request.bindToken != token) {
+				continue;
+			}
+			if (request.owner != nullptr && Tombstoned(request.owner, token)) {
+				MarkSlotDetached(request.slot, request.generation);
 				continue;
 			}
 			StartRequest(std::move(request), now);
 		}
 
-		// ③④ 冻结 + Detached + callbacks=0。
+		// 已启动的 track：按实时墓碑冻结（Abandon storyboard + state=Detached + callbacks=0）。
 		for (auto& track : tracks_) {
-			if (track.finished || !OwnerIn(track.owner, deadOwners, deadCount)) {
-				continue;
-			}
-			// 冻结：最后一次已提交值就是属性当前值 —— **不再调 setter**（owner 的 Property 可能已析构）。
-			track.finished = true;
-			auto& slot = SlotOf(track.slot);
-			if (slot.generation.load(std::memory_order_acquire) == track.generation) {
-				slot.state.store(2, std::memory_order_release);
-				slot.callbackCount.store(0, std::memory_order_release);
-				for (auto& ready : slot.ready) {
-					ready.store(0, std::memory_order_release);
-				}
+			if (!track.finished && track.owner != nullptr && Tombstoned(track.owner, token)) {
+				FreezeTrack(track);
 			}
 		}
 		ReapFinishedTracks();
@@ -941,7 +1068,7 @@ namespace ui {
 
 		for (auto& track : tracks_) {
 			if (!track.finished) {
-				StepTrack(track, now);
+				StepTrack(track, now, token);
 			}
 		}
 		ReapFinishedTracks();

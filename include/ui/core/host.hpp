@@ -1465,6 +1465,18 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 
 		// 给库外宿主的只读场景统计（自检/调试用）。
 		size_t SceneComponentCount() const { return components_.size(); }
+
+		// R15 自检探针（只读）：命中索引总重建次数。几何变化帧（动画/布局/变换）才 +1，
+		// 静止帧不重建 → 自检用它证明"没有每帧乱重建"。
+		[[nodiscard]] uint64_t HitIndexRebuilds() const {
+			return hitIndexRebuilds_.load(std::memory_order_acquire);
+		}
+
+		// R15 自检探针（只读）：与真实点击同一个 Pick 路径，用于比对"渲染几何=命中几何"。
+		// 不改状态、不派发事件；探针坐标一律客户端逻辑坐标（R19）。
+		UIComponent* PickForTest(D2D1_POINT_2F point) {
+			return Pick(point);
+		}
 		size_t LeftLaneCount() const { return leftLayoutOrder_.size(); }
 		size_t RightLaneCount() const { return rightLayoutOrder_.size(); }
 		size_t FocusLaneCount() const { return focusOrder_.size(); }
@@ -2498,6 +2510,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		void RebuildHitIndex() {
+			hitIndexRebuilds_.fetch_add(1, std::memory_order_acq_rel);
 			std::vector<UIComponent*> hittable;
 			for (const auto& component : components_) {
 				if (component) {
@@ -2897,6 +2910,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		std::unordered_map<CardSurface*, float> lastCardContentHeight_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};
+		std::atomic<uint64_t> hitIndexRebuilds_{ 0 };
 		EventDispatcher<UiHost> eventDispatcher_{};
 		RenderEngine<UiHost> renderEngine_{};
 		bool hitIndexDirty_ = true;

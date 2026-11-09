@@ -19,6 +19,7 @@
 #include <wrl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -181,6 +182,17 @@ namespace {
 		double perfPeakMs = 0.0;
 		double perfIntervalPeakMs = 0.0;
 		int perfOver = 0;
+		// P0-A2/P0-B1 验收：关窗耗时、销毁后并发 Submit、Bind/Unbind 轮次、超时/溢出计数。
+		std::chrono::steady_clock::time_point quitAt{};
+		double closeMs = -1.0;
+		int postShutdownSubmits = 0;
+		int postShutdownFinished = 0;
+		int postShutdownOk = -1;
+		int bindRounds = 0;
+		int bindRoundsOk = 0;
+		int bindOldHandleOk = -1;
+		uint64_t unbindTimeouts = 0;
+		uint64_t tombstoneOverflows = 0;
 		// 预算口径排除帧：压测注入帧（phase7）与 PrintWindow 取证帧（phase9/11）
 		// 是测试装置，单独计数并在 perf.log 写明排除理由。
 		int excludedStressFrames = 0;
@@ -648,6 +660,7 @@ int main() {
 				stream->flush();
 			}
 			if (appPtr != nullptr) {
+				state.quitAt = std::chrono::steady_clock::now();
 				appPtr->Quit();   // WM_CLOSE：关窗 <2s
 			}
 		}
@@ -667,33 +680,108 @@ int main() {
 
 	app.Run();
 
-	// P0-A 证据：App::Run 返回 = 渲染线程已 join、UiHost 已 Unbind（宿主与窗口都没了）。
-	// 此时再 Submit 绝不能碰悬垂宿主：唤醒令牌无效 → 显式 Rejected，ActiveCount()==0，不崩。
+	// 关窗耗时（P0-A2 验收②）：从 Quit() 到 Run() 返回（渲染线程 join、宿主 Unbind 完成）。
+	state.closeMs = std::chrono::duration<double, std::milli>(
+		std::chrono::steady_clock::now() - state.quitAt).count();
+	const bool closeOk = state.closeMs >= 0.0 && state.closeMs < 2000.0;
+	Log("anim: close quit_to_run_return_ms={:.1f} ok={}\n", state.closeMs, closeOk ? 1 : 0);
+
+	auto& runtime = ui::AnimationRuntime::Instance();
+
+	// P0-A2 验收①：宿主/窗口销毁后 4 线程并发 Submit 100 次 → 不崩、无死 owner 启动、ActiveCount=0。
 	{
-		auto& runtime = ui::AnimationRuntime::Instance();
-		const size_t activeAfterShutdown = runtime.ActiveCount();
-		int submitAfterShutdown = 0;
-		bool allRejectedFinished = true;
-		for (int index = 0; index < 3; ++index) {
-			ui::Animation rejected = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
-				{ .duration = 0.10 });
-			if (!static_cast<bool>(rejected.finished())) {
-				allRejectedFinished = false;
-			}
-			++submitAfterShutdown;
+		const size_t activeBefore = runtime.ActiveCount();
+		std::atomic<int> submitted{ 0 };
+		std::atomic<int> finishedOk{ 0 };
+		std::vector<std::thread> workers;
+		for (int worker = 0; worker < 4; ++worker) {
+			workers.emplace_back([&animated, &submitted, &finishedOk] {
+				for (int index = 0; index < 25; ++index) {
+					ui::Animation rejected = ui::animate(animated,
+						{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.10 });
+					if (static_cast<bool>(rejected.finished())) {
+						finishedOk.fetch_add(1, std::memory_order_relaxed);
+					}
+					submitted.fetch_add(1, std::memory_order_relaxed);
+				}
+			});
+		}
+		for (auto& worker : workers) {
+			worker.join();
 		}
 		runtime.DispatchFrameEnd();   // 没有宿主 Pump 了：帧尾派发也不许崩
-		const size_t activeAfterResubmit = runtime.ActiveCount();
-		const bool postShutdownOk = activeAfterShutdown == 0 && activeAfterResubmit == 0 && allRejectedFinished;
-		Log("anim: post-shutdown submits={} active_before={} active_after={} rejected_finished={} ok={}\n",
-			submitAfterShutdown, activeAfterShutdown, activeAfterResubmit,
-			allRejectedFinished ? 1 : 0, postShutdownOk ? 1 : 0);
-		if (std::ofstream* stream = TraceStream()) {
-			stream->flush();
+		state.postShutdownSubmits = submitted.load();
+		state.postShutdownFinished = finishedOk.load();
+		const size_t activeAfter = runtime.ActiveCount();
+		state.postShutdownOk = (activeBefore == 0 && activeAfter == 0
+			&& state.postShutdownSubmits == 100 && state.postShutdownFinished == 100) ? 1 : 0;
+		Log("anim: post-shutdown concurrent_submits={} finished={} active_before={} active_after={} ok={}\n",
+			state.postShutdownSubmits, state.postShutdownFinished, activeBefore, activeAfter,
+			state.postShutdownOk);
+	}
+
+	// P0-A2 验收④：重复 Bind/Unbind 100 轮无残留；旧句柄/旧令牌控制不到新宿主。
+	{
+		fusion::ui::UIAnimationSystem probeSystem;
+		probeSystem.Initialize();
+		std::atomic<int> wakeCount{ 0 };
+		const auto wake = [](void* context) {
+			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
+		};
+		for (int round = 0; round < 100; ++round) {
+			runtime.Bind(&probeSystem);
+			runtime.SetFrameRequest(&wakeCount, wake);
+			ui::Animation stale = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+				{ .duration = 0.05 });
+			const int wakeAfterSubmit = wakeCount.load(std::memory_order_relaxed);
+			runtime.Unbind();
+			const int wakeAfterUnbind = wakeCount.load(std::memory_order_relaxed);
+			// 新宿主：上一轮未消费的请求必须已被 Unbind 清掉，Pump 不能启动它。
+			runtime.Bind(&probeSystem);
+			runtime.SetFrameRequest(&wakeCount, wake);
+			runtime.Pump();
+			bool ok = runtime.ActiveCount() == 0 && wakeAfterUnbind == wakeAfterSubmit
+				&& static_cast<bool>(stale.finished());
+			if (round == 0) {
+				// 旧代际句柄不得控制新宿主：fresh 跑着时 stale.cancel() 必须是 no-op。
+				ui::Animation fresh = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 2.0 });
+				runtime.Pump();
+				stale.cancel();
+				runtime.Pump();
+				state.bindOldHandleOk = (runtime.ActiveCount() == 1
+					&& !static_cast<bool>(fresh.finished())) ? 1 : 0;
+				ok = ok && state.bindOldHandleOk == 1;
+				fresh.cancel();
+				runtime.Pump();
+				ok = ok && runtime.ActiveCount() == 0;
+			}
+			if (ok) {
+				++state.bindRoundsOk;
+			}
+			++state.bindRounds;
+			runtime.Unbind();
 		}
-		if (!postShutdownOk) {
-			g_failed = true;
-		}
+		state.unbindTimeouts = runtime.UnbindTimeouts();
+		state.tombstoneOverflows = runtime.TombstoneOverflows();
+		Log("anim: bind-unbind rounds={} ok={} old_handle_ok={} unbind_timeouts={} "
+			"tombstone_overflows={} active={}\n",
+			state.bindRounds, state.bindRoundsOk, state.bindOldHandleOk, state.unbindTimeouts,
+			state.tombstoneOverflows, runtime.ActiveCount());
+	}
+
+	if (std::ofstream* stream = TraceStream()) {
+		stream->flush();
+	}
+	const bool postOk = state.postShutdownOk == 1 && state.bindRoundsOk == state.bindRounds
+		&& state.bindOldHandleOk == 1 && state.unbindTimeouts == 0
+		&& state.tombstoneOverflows == 0 && closeOk;
+	Log("anim: acceptance closeMs={:.1f} post_shutdown_ok={} bind_rounds_ok={}/{} old_handle_ok={} "
+		"unbind_timeouts={} tombstone_overflows={} ok={}\n",
+		state.closeMs, state.postShutdownOk, state.bindRoundsOk, state.bindRounds,
+		state.bindOldHandleOk, state.unbindTimeouts, state.tombstoneOverflows, postOk ? 1 : 0);
+	if (!postOk) {
+		g_failed = true;
 	}
 	return g_failed ? 1 : 0;
 }

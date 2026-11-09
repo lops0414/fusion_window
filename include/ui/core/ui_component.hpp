@@ -345,6 +345,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		~UIAnimationSystem() {
+			// COM 对象必须先于 CoUninitialize 释放：反过来（先 CoUninitialize 再析构
+			// ComPtr）在 MTA 下会访问已拆除的 COM 运行时（实测 exit 0xC0000005）。
+			manager_.Reset();
+			library_.Reset();
 			if (coInitialized_) {
 				CoUninitialize();
 			}

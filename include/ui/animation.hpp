@@ -114,9 +114,9 @@ namespace ui {
 	public:
 		Animation() = default;
 
-		Animation(AnimationRuntime* runtime, uint32_t slot, uint32_t generation)
-			: state_(std::make_shared<State>(runtime, slot, generation)),
-			  runtime_(runtime), slot_(slot), generation_(generation) {
+		Animation(AnimationRuntime* runtime, uint32_t slot, uint32_t generation, uint64_t bindToken)
+			: state_(std::make_shared<State>(runtime, slot, generation, bindToken)),
+			  runtime_(runtime), slot_(slot), generation_(generation), bindToken_(bindToken) {
 		}
 
 		[[nodiscard]] Property<float>& progress() const {
@@ -130,21 +130,21 @@ namespace ui {
 		// 任意线程；冻结在当前提交值（不回底层值）。
 		void cancel() {
 			if (runtime_ != nullptr) {
-				runtime_->RequestControl(slot_, generation_, 1);
+				runtime_->RequestControl(slot_, generation_, bindToken_, 1);
 			}
 		}
 
 		// 任意线程；跳终值并完成。
 		void finish() {
 			if (runtime_ != nullptr) {
-				runtime_->RequestControl(slot_, generation_, 2);
+				runtime_->RequestControl(slot_, generation_, bindToken_, 2);
 			}
 		}
 
 		// 任意线程；以当前值为起点、沿原路退回（剩余时长 = 已播放时长），可反复调用。
 		void reverse() {
 			if (runtime_ != nullptr) {
-				runtime_->RequestControl(slot_, generation_, 3);
+				runtime_->RequestControl(slot_, generation_, bindToken_, 3);
 			}
 		}
 
@@ -153,14 +153,18 @@ namespace ui {
 			if (runtime_ == nullptr) {
 				return {};
 			}
-			return runtime_->RegisterFinishCallback(slot_, generation_, std::move(callback));
+			return runtime_->RegisterFinishCallback(slot_, generation_, bindToken_, std::move(callback));
 		}
 
 	private:
 		struct State {
-			State(AnimationRuntime* runtime, uint32_t slot, uint32_t generation)
-				: progress([runtime, slot, generation] { return runtime->ProgressOf(slot, generation); }),
-				  finished([runtime, slot, generation] { return runtime->FinishedOf(slot, generation); }) {
+			State(AnimationRuntime* runtime, uint32_t slot, uint32_t generation, uint64_t bindToken)
+				: progress([runtime, slot, generation, bindToken] {
+					  return runtime->ProgressOf(slot, generation, bindToken);
+				  }),
+				  finished([runtime, slot, generation, bindToken] {
+					  return runtime->FinishedOf(slot, generation, bindToken);
+				  }) {
 			}
 
 			Property<float> progress;
@@ -171,6 +175,7 @@ namespace ui {
 		AnimationRuntime* runtime_ = nullptr;
 		uint32_t slot_ = 0;
 		uint32_t generation_ = 0;
+		uint64_t bindToken_ = 0;
 	};
 
 	// 分组壳（M1 只做"一起取消 / 一起订阅"；时间轴交错在 M3）。
@@ -212,6 +217,7 @@ namespace ui {
 		AnimationRuntime& runtime = AnimationRuntime::Instance();
 		const uint32_t slot = runtime.AcquireSlot();
 		const uint32_t generation = runtime.GenerationOf(slot);
+		const uint64_t bindToken = runtime.BindToken();
 
 		std::vector<std::pair<float, double>> raw;
 		raw.reserve(keyframes.size());
@@ -223,6 +229,7 @@ namespace ui {
 		detail::AnimationRequest request;
 		request.slot = slot;
 		request.generation = generation;
+		request.bindToken = bindToken;
 		request.owner = owner;
 		request.propertyId = &target;
 		request.kind = detail::AnimationKindOf<T>();
@@ -235,8 +242,8 @@ namespace ui {
 
 		// P0-4：kForever 在 M2 不静默降级——显式 Rejected（原生 repeat 在 M3）。
 		if (timing.iterations < 0.0) {
-			runtime.RejectSlot(slot, generation);
-			return Animation(&runtime, slot, generation);
+			runtime.RejectSlot(slot, generation, bindToken);
+			return Animation(&runtime, slot, generation, bindToken);
 		}
 
 		auto setter = detail::PropertyAccess::Writer(target);
@@ -244,7 +251,7 @@ namespace ui {
 			setter(static_cast<T>(value));
 		};
 		(void)runtime.Submit(std::move(request));
-		return Animation(&runtime, slot, generation);
+		return Animation(&runtime, slot, generation, bindToken);
 	}
 
 	template <typename T>

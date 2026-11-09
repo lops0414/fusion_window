@@ -32,6 +32,9 @@ add_library(fusion_ui INTERFACE)
 target_include_directories(fusion_ui INTERFACE ${FUSION_INCLUDE_DIR} ${FUSION_DEPS_DIR})
 target_compile_features(fusion_ui INTERFACE cxx_std_20)
 target_compile_options(fusion_ui INTERFACE "/utf-8")
+# 动画 API 增大后 Debug 对象文件可能超过节数上限：统一加 /bigobj
+target_compile_options(fusion_ui INTERFACE "/bigobj")
+
 
 # ==================== 并行编译 ====================
 # /MP 必须写在 add_executable 之前：add_compile_options 只对"之后创建"的 target 生效，
@@ -42,6 +45,9 @@ target_compile_options(fusion_ui INTERFACE "/utf-8")
 if(MSVC)
     cmake_host_system_information(RESULT FUSION_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP${FUSION_LOGICAL_CORES}>")
+    # header-heavy 模板展开会超对象节数上限（C1128）→ /bigobj；
+    # /MP 并行写 PDB 会撞 C1041 → /FS 强制串行写 PDB。
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/bigobj>" "$<$<COMPILE_LANGUAGE:CXX>:/FS>")
 endif()
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================

@@ -1,58 +1,57 @@
 anim: start ch=value from=0.0000 to=1.0000 duration=0.30 keys=3
 anim: frame=5 phase=forward prog=0.000 v=0.0000 target=1.0000
-anim: frame=6 phase=forward prog=0.063 v=0.0343 target=1.0000
-anim: frame=7 phase=forward prog=0.123 v=0.1305 target=1.0000
-anim: frame=8 phase=forward prog=0.182 v=0.2749 target=1.0000
-anim: frame=9 phase=forward prog=0.243 v=0.4317 target=1.0000
-anim: frame=10 phase=forward prog=0.300 v=0.5785 target=1.0000
-anim: frame=11 phase=forward prog=0.360 v=0.7319 target=1.0000
-anim: frame=12 phase=forward prog=0.418 v=0.8421 target=1.0000
-anim: frame=13 phase=forward prog=0.477 v=0.8954 target=1.0000
-anim: action=reverse from=0.8954 to=0.0000 (progress=0.477)
-anim: action=reverse before=0.8954 first=0.8954 ok=1
-anim: frame=14 phase=reverse prog=0.000 v=0.8954 target=0.0000
-anim: frame=15 phase=reverse prog=0.110 v=0.8947 target=0.0000
-anim: frame=16 phase=reverse prog=0.217 v=0.8418 target=0.0000
-anim: frame=17 phase=reverse prog=0.327 v=0.7303 target=0.0000
-anim: frame=18 phase=reverse prog=0.438 v=0.5779 target=0.0000
-anim: frame=19 phase=reverse prog=0.550 v=0.4247 target=0.0000
-anim: frame=20 phase=reverse prog=0.660 v=0.2732 target=0.0000
-anim: frame=21 phase=reverse prog=0.769 v=0.1301 target=0.0000
-anim: frame=22 phase=reverse prog=0.877 v=0.0370 target=0.0000
-anim: frame=23 phase=reverse prog=0.989 v=0.0003 target=0.0000
+anim: frame=6 phase=forward prog=0.060 v=0.0306 target=1.0000
+anim: frame=7 phase=forward prog=0.116 v=0.1155 target=1.0000
+anim: frame=8 phase=forward prog=0.176 v=0.2605 target=1.0000
+anim: frame=9 phase=forward prog=0.233 v=0.4060 target=1.0000
+anim: frame=10 phase=forward prog=0.290 v=0.5521 target=1.0000
+anim: frame=11 phase=forward prog=0.347 v=0.7000 target=1.0000
+anim: frame=12 phase=forward prog=0.404 v=0.8209 target=1.0000
+anim: frame=13 phase=forward prog=0.462 v=0.8874 target=1.0000
+anim: action=reverse from=0.8874 to=0.0000 (progress=0.462)
+anim: action=reverse before=0.8874 first=0.8874 ok=1
+anim: frame=14 phase=reverse prog=0.000 v=0.8874 target=0.0000
+anim: frame=15 phase=reverse prog=0.112 v=0.8866 target=0.0000
+anim: frame=16 phase=reverse prog=0.224 v=0.8182 target=0.0000
+anim: frame=17 phase=reverse prog=0.339 v=0.6892 target=0.0000
+anim: frame=18 phase=reverse prog=0.449 v=0.5421 target=0.0000
+anim: frame=19 phase=reverse prog=0.563 v=0.3897 target=0.0000
+anim: frame=20 phase=reverse prog=0.673 v=0.2438 target=0.0000
+anim: frame=21 phase=reverse prog=0.788 v=0.1038 target=0.0000
+anim: frame=22 phase=reverse prog=0.900 v=0.0232 target=0.0000
 anim: phase=forward finished reason=0 count=1
-anim: frame=24 phase=reverse prog=1.000 v=0.0000 target=0.0000
+anim: frame=23 phase=reverse prog=1.000 v=0.0000 target=0.0000
 anim: start ch=value cancel-case from=0.0000 to=0.0000 duration=0.40
 anim: action=cancel
-anim: action=cancel before=0.1726 first=0.1726 ok=1
-anim: frame=31 phase=frozen v=0.172605 expected=0.172605
-anim: frame=32 phase=frozen v=0.172605 expected=0.172605
-anim: frame=33 phase=frozen v=0.172605 expected=0.172605
+anim: action=cancel before=0.1730 first=0.1730 ok=1
+anim: frame=30 phase=frozen v=0.173022 expected=0.173022
+anim: frame=31 phase=frozen v=0.173022 expected=0.173022
+anim: frame=32 phase=frozen v=0.173022 expected=0.173022
 anim: phase=cancel-case finished reason=1 count=1
 anim: stress submitted=200 threads=2 active_after_join=0
 anim: stress residual_active=0
 anim: concurrent-register expected=4 hits=4 ok=1
-anim: pace i=0 dt=0.000ms loop=0.719 wait=16.845
-anim: pace i=1 dt=16.922ms loop=1.361 wait=15.925
-anim: pace i=2 dt=17.125ms loop=0.767 wait=16.353
-anim: pace i=3 dt=16.687ms loop=0.836 wait=15.859
-anim: pace i=4 dt=17.079ms loop=0.828 wait=16.239
-anim: pace i=5 dt=17.523ms loop=0.864 wait=16.670
-anim: pace i=6 dt=17.075ms loop=0.838 wait=16.234
-anim: pace i=7 dt=17.172ms loop=0.869 wait=16.305
-anim: pace i=8 dt=17.548ms loop=0.739 wait=16.809
-anim: pace i=9 dt=17.001ms loop=0.906 wait=16.093
-anim: pace i=10 dt=17.291ms loop=0.808 wait=16.431
-anim: pace i=11 dt=18.028ms loop=1.741 wait=16.334
-anim: pace i=12 dt=16.967ms loop=0.945 wait=16.030
-anim: pace i=13 dt=17.144ms loop=0.843 wait=16.304
-anim: pace i=14 dt=17.708ms loop=0.828 wait=16.873
-anim: pace i=15 dt=16.852ms loop=0.928 wait=15.925
-anim: pace i=16 dt=17.555ms loop=0.797 wait=16.754
-anim: pace i=17 dt=17.042ms loop=0.781 wait=16.272
-anim: pace i=18 dt=17.121ms loop=0.829 wait=16.276
-anim: pace i=19 dt=17.712ms loop=0.875 wait=16.846
-anim: pace-summary frames=19 min=16.687 avg=17.240 peak=18.028 over25ms=0 note=onFrame-interval
+anim: pace i=0 dt=0.000ms loop=0.734 wait=16.804
+anim: pace i=1 dt=17.223ms loop=1.094 wait=16.423
+anim: pace i=2 dt=18.619ms loop=1.558 wait=17.070
+anim: pace i=3 dt=17.746ms loop=0.812 wait=16.937
+anim: pace i=4 dt=17.691ms loop=0.765 wait=16.942
+anim: pace i=5 dt=17.048ms loop=0.784 wait=16.243
+anim: pace i=6 dt=17.563ms loop=0.738 wait=16.825
+anim: pace i=7 dt=17.151ms loop=1.214 wait=15.832
+anim: pace i=8 dt=16.864ms loop=0.857 wait=16.111
+anim: pace i=9 dt=17.716ms loop=0.817 wait=16.898
+anim: pace i=10 dt=17.005ms loop=0.773 wait=16.235
+anim: pace i=11 dt=16.981ms loop=0.849 wait=16.135
+anim: pace i=12 dt=17.028ms loop=0.707 wait=16.321
+anim: pace i=13 dt=17.012ms loop=0.752 wait=16.259
+anim: pace i=14 dt=17.003ms loop=0.722 wait=16.283
+anim: pace i=15 dt=18.047ms loop=0.710 wait=17.338
+anim: pace i=16 dt=17.010ms loop=0.766 wait=16.241
+anim: pace i=17 dt=16.878ms loop=0.896 wait=15.978
+anim: pace i=18 dt=17.500ms loop=1.184 wait=16.326
+anim: pace i=19 dt=16.997ms loop=0.782 wait=16.210
+anim: pace-summary frames=19 min=16.864 avg=17.320 peak=18.619 over25ms=0 note=onFrame-interval
 anim: stress residual_active=16
 anim: stress residual_active=16
 anim: stress residual_active=16
@@ -91,56 +90,97 @@ anim: detach-check frame=3 callbacks=0 residual=0 state_detached=1
 anim: detach-ok frames=3 callbackMax=0 residualMax=0 detached=1 ok=1
 anim: start ch=opacity bounds=(14.0,95.3,1134.0,151.3) translateX=24 dpi=2.00
 anim: corners before=(14.0,95.3)(1134.0,151.3) after=(38.0,95.3)(1158.0,151.3)
-anim: frame=122 phase=opacity prog=0.000 v=0.0000
-anim: frame=123 phase=opacity prog=0.057 v=0.0568
-anim: frame=124 phase=opacity prog=0.117 v=0.1167
-anim: frame=125 phase=opacity prog=0.175 v=0.1755
-anim: frame=126 phase=opacity prog=0.233 v=0.2325
-anim: frame=127 phase=opacity prog=0.291 v=0.2905
-anim: frame=128 phase=opacity prog=0.347 v=0.3468
-anim: frame=129 phase=opacity prog=0.405 v=0.4054
-anim: frame=130 phase=opacity prog=0.463 v=0.4633
-anim: frame=131 phase=opacity prog=0.521 v=0.5213
-anim: frame=132 phase=opacity prog=0.578 v=0.5779
-anim: frame=133 phase=opacity prog=0.638 v=0.6376
-anim: frame=134 phase=opacity prog=0.694 v=0.6943
-anim: frame=135 phase=opacity prog=0.752 v=0.7519
-anim: frame=136 phase=opacity prog=0.812 v=0.8117
-anim: frame=137 phase=opacity prog=0.868 v=0.8677
-anim: frame=138 phase=opacity prog=0.924 v=0.9242
-anim: frame=139 phase=opacity prog=0.983 v=0.9827
-anim: frame=140 phase=opacity prog=1.000 v=1.0000
+anim: frame=121 phase=opacity prog=0.000 v=0.0000
+anim: frame=122 phase=opacity prog=0.056 v=0.0564
+anim: frame=123 phase=opacity prog=0.115 v=0.1146
+anim: frame=124 phase=opacity prog=0.171 v=0.1713
+anim: frame=125 phase=opacity prog=0.230 v=0.2304
+anim: frame=126 phase=opacity prog=0.285 v=0.2847
+anim: frame=127 phase=opacity prog=0.341 v=0.3412
+anim: frame=128 phase=opacity prog=0.395 v=0.3947
+anim: frame=129 phase=opacity prog=0.453 v=0.4530
+anim: frame=130 phase=opacity prog=0.510 v=0.5101
+anim: frame=131 phase=opacity prog=0.570 v=0.5697
+anim: frame=132 phase=opacity prog=0.627 v=0.6266
+anim: frame=133 phase=opacity prog=0.683 v=0.6832
+anim: frame=134 phase=opacity prog=0.742 v=0.7417
+anim: frame=135 phase=opacity prog=0.800 v=0.8001
+anim: frame=136 phase=opacity prog=0.858 v=0.8578
+anim: frame=137 phase=opacity prog=0.917 v=0.9165
+anim: frame=138 phase=opacity prog=0.974 v=0.9741
+anim: frame=139 phase=opacity prog=1.000 v=1.0000
 anim: pixel low v=0.050 captured=1 size=2296x1390
 anim: pixel full v=1.000 delta=623 at=(108,252)
 anim: r15 setup probe_bounds=(60.0,500.0,220.0,548.0) start_x=60.0
-anim: hit action=x-current pt=(233.0,524.0) id=r15.hitprobe expect=hit ok=1 rebuilds=1 x=153.0
+anim: hit action=x-current pt=(233.3,524.0) id=r15.hitprobe expect=hit ok=1 rebuilds=1 x=153.3
 anim: hit action=x-start pt=(140.0,524.0) id=null expect=miss ok=1 rebuilds=1
 anim: r15 phase=x frames=19 ok=1,1
-anim: hit action=width-inside pt=(347.6,123.3) id=ui.app.widget.2 expect=hit ok=1 rebuilds=1 width=339.6
-anim: hit action=width-outside pt=(377.6,123.3) id=null expect=miss ok=1 rebuilds=1
+anim: hit action=width-inside pt=(349.3,123.3) id=ui.app.widget.2 expect=hit ok=1 rebuilds=1 width=341.3
+anim: hit action=width-outside pt=(379.3,123.3) id=null expect=miss ok=1 rebuilds=1
 anim: r15 width frame=20 prog=1.000 finished=1
 anim: r15 phase=width frames=20 ok=1,1
-anim: hit action=translate-inside pt=(340.0,487.7) id=r15.hitprobe expect=hit ok=1 rebuilds=1 shift=-18.3
-anim: hit action=translate-outside pt=(340.0,461.7) id=null expect=miss ok=1 rebuilds=1
+anim: hit action=translate-inside pt=(340.0,487.5) id=r15.hitprobe expect=hit ok=1 rebuilds=1 shift=-18.5
+anim: hit action=translate-outside pt=(340.0,461.5) id=null expect=miss ok=1 rebuilds=1
 anim: r15 phase=translate frames=20 ok=1,1
-anim: hit action=scale-inside pt=(340.0,535.8) id=r15.hitprobe expect=hit ok=1 rebuilds=1 scale=0.816
+anim: hit action=scale-inside pt=(340.0,535.7) id=r15.hitprobe expect=hit ok=1 rebuilds=1 scale=0.815
 anim: hit action=scale-outside pt=(340.0,546.3) id=null expect=miss ok=1 rebuilds=1
 anim: r15 phase=scale frames=20 ok=1,1
 anim: hit action=static-after probe pt=(140.0,524.0) id=r15.hitprobe before=r15.hitprobe box pt=(574.0,123.3) id=ui.app.widget.2 before=ui.app.widget.2 ok=1 static_frames=2 violations=0
-anim: r15 summary anim_frames=66 static_frames=2 violations=0 rebuilds_total=79
+anim: r15 summary anim_frames=65 static_frames=2 violations=0 rebuilds_total=79
 anim: hit action=rotate45-inside pt=(200.0,554.0) id=r15.hitprobe expect=hit ok=1
 anim: hit action=rotate45-outside pt=(140.0,584.0) id=ui.app.widget.2 expect=miss ok=1
 anim: hit action=scale50-inside pt=(170.0,532.0) id=r15.hitprobe expect=hit ok=1
 anim: hit action=scale50-outside pt=(200.0,524.0) id=ui.app.widget.2 expect=miss ok=1
-anim: hit action=rotate-anim-current pt=(188.6,564.4) id=r15.hitprobe angle=21.3 expect=hit ok=1
+anim: hit action=rotate-anim-current pt=(188.7,564.3) id=r15.hitprobe angle=21.2 expect=hit ok=1
 anim: hit action=rotate-anim-unrotated pt=(215.0,524.0) id=ui.app.widget.2 expect=miss ok=1
 anim: r15-1 rotate/scale ok=1,1,1,1,1,1
-anim-test: intermediate=8 increasing=7 reverseIntermediate=9 decreasing=10 valueAtReverse=0.8954 valueAtQuarter=0.7319 keyframeSerial=1 frozen=0.1726 freezeFrames=3 finishForward=1 finishCancelled=1 opacityIntermediate=16 lowV=0.050 fullV=1.000 pixelDelta=623 reverseFirst=1 cancelFirst=1 stressResidual=0 ownerDetach=1 detachFrames=3 detachCallbacks=0 detachResidual=0 detachState=1 detachQueued=0 concurrentHits=4 r15Pass=1 r15AnimFrames=66 r15StaticFrames=2 r15Violations=0 r15=1,1,1,1,1,1,1,1,1 peakMs=0.972 over=0 pass=1
-anim: close quit_to_run_return_ms=113.3 ok=1
+anim: bezier frame=3 p=0.034 v=0.2379 exact=0.2222 d=0.01579
+anim: bezier frame=4 p=0.068 v=0.9386 exact=0.9081 d=0.03054
+anim: bezier frame=5 p=0.103 v=2.1502 exact=2.1060 d=0.04416
+anim: bezier frame=6 p=0.138 v=3.8831 exact=3.8309 d=0.05222
+anim: bezier frame=7 p=0.172 v=6.0723 exact=6.0183 d=0.05398
+anim: bezier frame=8 p=0.206 v=8.7694 exact=8.7178 d=0.05161
+anim: bezier frame=9 p=0.242 v=12.1560 exact=12.1166 d=0.03943
+anim: bezier frame=10 p=0.278 v=16.0997 exact=16.0821 d=0.01765
+anim: bezier frame=11 p=0.312 v=20.3110 exact=20.3089 d=0.00210
+anim: bezier frame=12 p=0.346 v=25.0086 exact=24.9971 d=0.01145
+anim: bezier frame=13 p=0.380 v=30.1367 exact=30.1177 d=0.01902
+anim: bezier frame=14 p=0.416 v=35.7176 exact=35.6970 d=0.02052
+anim: bezier frame=15 p=0.450 v=41.3676 exact=41.3532 d=0.01439
+anim: bezier frame=16 p=0.484 v=47.1654 exact=47.1603 d=0.00510
+anim: bezier frame=17 p=0.518 v=53.0498 exact=53.0550 d=0.00514
+anim: bezier frame=18 p=0.554 v=59.1775 exact=59.1901 d=0.01256
+anim: bezier frame=19 p=0.588 v=64.8891 exact=64.9037 d=0.01464
+anim: bezier frame=20 p=0.623 v=70.4615 exact=70.4682 d=0.00670
+anim: bezier frame=21 p=0.657 v=75.5068 exact=75.5129 d=0.00609
+anim: bezier frame=22 p=0.692 v=80.2725 exact=80.2985 d=0.02596
+anim: bezier frame=23 p=0.727 v=84.4490 exact=84.4877 d=0.03866
+anim: bezier frame=24 p=0.763 v=88.3592 exact=88.4109 d=0.05164
+anim: bezier frame=25 p=0.798 v=91.5897 exact=91.6436 d=0.05393
+anim: bezier frame=26 p=0.834 v=94.3929 exact=94.4390 d=0.04614
+anim: bezier frame=27 p=0.868 v=96.4916 exact=96.5281 d=0.03656
+anim: bezier frame=28 p=0.902 v=98.0844 exact=98.1087 d=0.02430
+anim: bezier frame=29 p=0.937 v=99.2307 exact=99.2329 d=0.00217
+anim: bezier frame=30 p=0.971 v=99.8275 exact=99.8411 d=0.01362
+anim: bezier-summary segs=32 errorAt16=0.002151 runtimeError=0.000541 animDeviation=0.053979 timeOffset=0.001227 samples=28 ok=1
+anim: stagger frame=4 v=(0.115,0.000,0.000) starts=(3,-1,-1)
+anim: stagger frame=8 v=(0.346,0.179,0.013) starts=(3,6,8)
+anim: stagger frame=12 v=(0.579,0.413,0.246) starts=(3,6,8)
+anim: stagger frame=16 v=(0.809,0.643,0.476) starts=(3,6,8)
+anim: stagger frame=20 v=(1.000,0.876,0.710) starts=(3,6,8)
+anim: stagger frame=24 v=(1.000,1.000,0.939) starts=(3,6,8)
+anim: stagger-summary starts=(3,6,8) firstStartV1=0.0000 finishes=(1,1,1) groupFinished=1 ok=1
+anim: reduced-motion frame=1 v=0.0000 finished=0
+anim: reduced-motion frame=2 v=1.0000 finished=1
+anim: reduced-motion frame=3 v=1.0000 finished=1
+anim: reduced-motion-summary frames=3 values=(0.000,1.000,1.000) intermediate=0 final=1.000 finished=1 ok=1
+anim-test: intermediate=8 increasing=7 reverseIntermediate=9 decreasing=9 valueAtReverse=0.8874 valueAtQuarter=0.8209 keyframeSerial=1 frozen=0.1730 freezeFrames=3 finishForward=1 finishCancelled=1 opacityIntermediate=16 lowV=0.050 fullV=1.000 pixelDelta=623 reverseFirst=1 cancelFirst=1 stressResidual=0 ownerDetach=1 detachFrames=3 detachCallbacks=0 detachResidual=0 detachState=1 detachQueued=0 concurrentHits=4 r15Pass=1 r15AnimFrames=65 r15StaticFrames=2 r15Violations=0 r15=1,1,1,1,1,1,1,1,1 bezierSegs=32 bezierApproxErr=0.000541 bezierAnimErr=0.053979 bezierTimeOff=0.001227 staggerOk=1 reducedOk=1 peakMs=0.776 over=0 pass=1
+anim: close quit_to_run_return_ms=115.5 ok=1
 anim: p0-2 deferred_destroy=1 unbind_timeouts_after_shutdown=1 in_flight_after_clear=0 ok=1
 anim: post-shutdown concurrent_submits=100 finished=100 active_before=0 active_after=0 ok=1
 anim: bind-unbind rounds=100 ok=100 old_handle_ok=1 unbind_timeouts=1 tombstone_overflows=0 active=0
 anim: p0-1 submit-storm rounds=100 lost=0 active=0 ok=1
 anim: p0-3 active_before=240 active_after=250 rejected=6 cap=250+16 ok=1
 anim: p0-4 late_hits=1 late_connected=1 concurrent_hits=4 fifth_connected=0 ok=1
-anim: acceptance closeMs=113.3 post_shutdown_ok=1 bind_rounds_ok=100/100 old_handle_ok=1 unbind_timeouts=1 tombstone_overflows=0 deferred_destroy_ok=1 p0_lost=0 p0-3=1 p0-4=1 ok=1
+anim: capacity rejected=233 rejectedQueueFull=4 rejectedSlotFull=1 tombstoneOverflows=44 asyncSkipped=0 activeAtSlotFull=250 ok=1
+anim: acceptance closeMs=115.5 post_shutdown_ok=1 bind_rounds_ok=100/100 old_handle_ok=1 unbind_timeouts=1 tombstone_overflows=0 deferred_destroy_ok=1 p0_lost=0 p0-3=1 p0-4=1 capacity_ok=1 ok=1

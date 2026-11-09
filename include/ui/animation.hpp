@@ -215,6 +215,13 @@ namespace ui {
 		requires (std::same_as<T, float> || std::same_as<T, int>)
 	Animation animate_for(void* owner, Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
 		AnimationRuntime& runtime = AnimationRuntime::Instance();
+		// 9e：reduced-motion（环境变量 FUSION_REDUCED_MOTION=1 或系统"显示动画"关闭）——
+		// 不跑补间，直接落终值 + 一帧内 Completed（trace 只有终值）。
+		if (AnimationRuntime::ReducedMotion()) {
+			timing.duration = 0.0;
+			timing.delay = 0.0;
+			timing.iterations = 1.0;
+		}
 		const uint32_t slot = runtime.AcquireSlot();
 		const uint32_t generation = runtime.GenerationOf(slot);
 		const uint64_t bindToken = runtime.BindToken();

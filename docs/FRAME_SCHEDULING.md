@@ -311,3 +311,55 @@ mutable std::mutex scheduleMutex_;
    是正确性——否则滚出屏幕的 Spinner 让窗口永不停帧（第十五条）。
 3. **静态层控件不要逐帧 `WantsFrameTick()`**：静态层的逐帧直画只能靠整段重录实现，
    一真就每帧重录整段（第十六条）。逐帧变化的控件必须 `IsDynamic() == true`。
+---
+
+## 8. 帧节拍：动画只有 ~31fps，以及 1ms 定时器（2026-11 实测）
+
+**症状**：动画期间连续 20 帧的 `onFrame` 间隔稳定在 **30.0–31.8ms**（≈31fps）。
+拆分后 `loop`（onFrame→Present 返回）只有 0.6–0.9ms，其余 **~30ms 全睡在 `HybridWait`**：
+不是绘制慢，是**调度把每一帧多睡了一个系统 tick**。
+
+**根因**：`HybridWait(signal, 500µs, 16ms)` 最终调用 `WaitOnAddress(..., 16ms)`。
+Windows 的相对超时按系统定时器 tick（默认 **15.625ms**）**向上取整**：16ms 被凑成 **31.25ms**，
+所以 16ms 的帧间隔实际变成 ~31ms。进程没有调用 `timeBeginPeriod(1)`。
+
+**改法**（`ui/core/concurrency.hpp` + `platform/ui_window.hpp`）：
+
+```cpp
+// concurrency.hpp：作用域内把系统定时器分辨率提到 1ms
+class ScopedTimerResolution {
+    ScopedTimerResolution()  { active_ = timeBeginPeriod(1) == TIMERR_NOERROR; }
+    ~ScopedTimerResolution() { if (active_) timeEndPeriod(1); }
+};
+
+// ui_window.hpp：渲染线程入口（整个 RenderThreadMain 生命周期，早退路径由 RAII 兜底）
+inline void RenderThreadMain() {
+    fusion::core::ScopedTimerResolution timerResolution;   // timeBeginPeriod 在这里
+    ...
+}
+```
+
+- **begin/end 范围**：`timeBeginPeriod(1)/timeEndPeriod(1)` 都在渲染线程内、成对出现；
+  `timeBeginPeriod` 是**进程级**（不是线程级）效果，所以 gallery/demo/所有用同一 `RenderThreadMain`
+  的程序都一起受益；这也解释了为什么它不在某个 app 的 `Run()` 里单独调用。
+- **`Run()` 返回时**：渲染线程已 `join`，`RenderThreadMain` 返回 → `ScopedTimerResolution`
+  析构 → `timeEndPeriod(1)` 已经执行；**不需要**在 `Run()` 返回处再补一次，重复调用会打破配对。
+- 若 `timeBeginPeriod` 失败：`Active()==false`，静默回落到系统默认分辨率（行为=修复前），
+  `Trace("render thread: timerResolution=...")` 会记录，便于现场确认。
+
+**第二处调度问题（顺带修掉）**：动画帧里属性 setter/`RequestRedraw` 会在**本帧内部**
+`Notify()`，而循环用的是"本轮开头捕获的序号"等 `HybridWait`，于是每一帧都被自己的通知叫醒，
+布局动画实际空转 ~1000fps（实测 `preferredWidth` 0.3s 动画跑了 372 帧）。
+修法：**animating 帧用"等待时刻"重新捕获的序号**做 expected（本帧内部通知不算唤醒），
+空闲帧仍用循环顶部的序号（工作期间的外部通知不丢）。
+
+**证据**（`ui_animation_test`，Release/Debug 同）：
+
+```
+修复前：anim: pace i=5 dt=31.282ms loop=0.860 wait=30.422   （20 帧全部 30–32ms）
+修复后：anim: pace-summary frames=19 min=16.160 avg=17.443 peak=18.272 over25ms=0
+        perf.log: intervalPeakMs=17.8–18.0（约 58–60Hz），over=0
+```
+
+**注意口径**：`intervalPeakMs` 是帧间隔（含 `HybridWait`/Present 等待），
+**不进** R1 的 `over`；3ms 预算仍只看 `BeginDraw..EndDraw` 的线程 CPU。

@@ -23,14 +23,18 @@
 #include "ui/events.hpp"
 #include "ui/property.hpp"
 #include "utils/aver.hpp"
+#include "utils/console.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <ostream>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -118,6 +122,62 @@ namespace ui {
 
 	namespace detail {
 
+		// CubicBezier 缓动曲线：P0=(0,0) P3=(1,1)，控制点 (x1,y1)/(x2,y2)。
+		// 用二分求 x(t)=x（x(t) 在 [0,1] 上单调），再取 y(t)。256 点采样近似误差由
+		// AnimationRuntime::CubicBezierMaxError() 报告（要求 ≤1e-3）。
+		inline double CubicBezierComponent(double p1, double p2, double t) {
+			const double u = 1.0 - t;
+			return 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t;
+		}
+
+		inline double CubicBezierYForX(double x, double x1, double y1, double x2, double y2) {
+			if (x <= 0.0) {
+				return 0.0;
+			}
+			if (x >= 1.0) {
+				return 1.0;
+			}
+			double low = 0.0;
+			double high = 1.0;
+			double t = x;
+			for (int iteration = 0; iteration < 32; ++iteration) {
+				const double current = CubicBezierComponent(x1, x2, t);
+				if (std::fabs(current - x) < 1e-12) {
+					break;
+				}
+				if (current < x) {
+					low = t;
+				}
+				else {
+					high = t;
+				}
+				t = (low + high) * 0.5;
+			}
+			return CubicBezierComponent(y1, y2, t);
+		}
+
+		// 256 点采样：分段线性近似 vs 精确曲线的最大偏差（归一化 y 值）。
+		inline double CubicBezierLinearError(const Easing& easing, const std::vector<double>& nodes) {
+			if (nodes.size() < 2) {
+				return 1.0;
+			}
+			const double segments = static_cast<double>(nodes.size() - 1);
+			double worst = 0.0;
+			for (int sample = 0; sample <= 256; ++sample) {
+				const double x = static_cast<double>(sample) / 256.0;
+				const double scaled = x * segments;
+				size_t index = static_cast<size_t>(scaled);
+				if (index >= nodes.size() - 1) {
+					index = nodes.size() - 2;
+				}
+				const double local = scaled - static_cast<double>(index);
+				const double approximate = nodes[index] + (nodes[index + 1] - nodes[index]) * local;
+				const double exact = CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
+				worst = (std::max)(worst, std::fabs(approximate - exact));
+			}
+			return worst;
+		}
+
 		// 单车道提交（M1：一次 animate() 只动一个 Property）。
 		struct AnimationRequest {
 			uint32_t slot = 0;
@@ -133,6 +193,26 @@ namespace ui {
 			Easing easing{};
 			Fill fill = Fill::Forwards;
 		};
+
+		// 9e：容量降级日志（R2 的"函数内静态对象 + 返回地址，按环境变量开"）。
+		// 只在 FUSION_ANIM_CAPACITY_LOG 指定文件时写；计数本身始终原子累加、可随时读。
+		inline std::ostream* CapacityLogStream() {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const char* path = std::getenv("FUSION_ANIM_CAPACITY_LOG")) {
+					file.open(path, std::ios::binary | std::ios::app);
+				}
+				return file;
+			}();
+			return stream.is_open() ? &stream : nullptr;
+		}
+
+		template <typename... Args>
+		inline void CapacityLog(const utils::log_format& format, Args&&... args) {
+			if (std::ostream* stream = CapacityLogStream()) {
+				utils::console(*stream, format, std::forward<Args>(args)...);
+			}
+		}
 
 	} // namespace detail
 
@@ -195,6 +275,37 @@ namespace ui {
 		}
 		[[nodiscard]] uint64_t TombstoneOverflows() const {
 			return tombstoneOverflows_.load(std::memory_order_acquire);
+		}
+		// 9e：容量降级计数（全量输出，不静默）。
+		[[nodiscard]] uint64_t RejectedCount() const {
+			return rejected_.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] uint64_t RejectedQueueFull() const {
+			return rejectedQueueFull_.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] uint64_t RejectedSlotFull() const {
+			return rejectedSlotFull_.load(std::memory_order_acquire);
+		}
+		// 9e：CubicBezier 线性近似的段数与 256 点最大误差（最近一次构建）。
+		[[nodiscard]] uint32_t CubicBezierSegments() const {
+			return cubicBezierSegments_.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] double CubicBezierMaxError() const {
+			return cubicBezierMaxError_.load(std::memory_order_acquire);
+		}
+		// 9e：reduced-motion（环境变量或系统"显示动画"开关关闭时直接落终值）。
+		static bool ReducedMotion() {
+			if (const char* env = std::getenv("FUSION_REDUCED_MOTION")) {
+				if (env[0] == '1') {
+					return true;
+				}
+			}
+			BOOL animationsEnabled = TRUE;
+			if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animationsEnabled, 0)
+				&& animationsEnabled == FALSE) {
+				return true;
+			}
+			return false;
 		}
 
 		// ---- 场景线程 ----
@@ -335,6 +446,9 @@ namespace ui {
 		bool BuildStoryboard(Track& track, double now);
 		bool CreateTransition(const Easing& easing, double duration, double finalValue,
 			Microsoft::WRL::ComPtr<IUIAnimationTransition>& out);
+		// 9e：一段关键帧 → storyboard transition；CubicBezier 展开成 ≤16 段线性近似。
+		bool AppendSegment(IUIAnimationStoryboard* storyboard, IUIAnimationVariable* variable,
+			const Easing& easing, double duration, double startValue, double endValue);
 		void StepTrack(Track& track, double now, uint64_t bindToken);
 		void ReverseTrack(Track& track, double now, double beforeValue);
 		void FinishTrack(Track& track, FinishReason reason, bool byUser);
@@ -381,6 +495,12 @@ namespace ui {
 		std::atomic<void (*)(void*)> frameRequestFn_{ nullptr };
 		std::atomic<uint32_t> frameRequestInFlight_{ 0 };
 		std::atomic<uint64_t> unbindTimeouts_{ 0 };
+		// 9e：容量降级计数 + Bezier 近似误差。
+		std::atomic<uint64_t> rejected_{ 0 };
+		std::atomic<uint64_t> rejectedQueueFull_{ 0 };
+		std::atomic<uint64_t> rejectedSlotFull_{ 0 };
+		std::atomic<uint32_t> cubicBezierSegments_{ 0 };
+		std::atomic<double> cubicBezierMaxError_{ 0.0 };
 		fusion::ui::UIAnimationSystem* system_ = nullptr;
 	};
 
@@ -418,6 +538,7 @@ namespace ui {
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return;
 		}
+		rejected_.fetch_add(1, std::memory_order_acq_rel);
 		target.state.store(2, std::memory_order_release);
 		target.lastReason.store(static_cast<uint8_t>(FinishReason::Rejected), std::memory_order_release);
 		target.lastByUser.store(0, std::memory_order_release);
@@ -583,9 +704,18 @@ namespace ui {
 			RejectSlot(slot, generation, token);
 			return false;
 		}
-		// P0-3：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默。
-		const bool overCapacity = active_.load(std::memory_order_acquire) >= kMaxActiveTracks;
-		if (overCapacity || !requests_.Push(std::move(request))) {
+		// P0-3/9e：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默；
+// 两路各自计数并写容量日志（FUSION_ANIM_CAPACITY_LOG 指定文件时）。
+		if (active_.load(std::memory_order_acquire) >= kMaxActiveTracks) {
+			const uint64_t total = rejectedSlotFull_.fetch_add(1, std::memory_order_acq_rel) + 1;
+			detail::CapacityLog("anim-capacity: reason=slotFull active={} rejectedSlotFull={}\n",
+				active_.load(std::memory_order_acquire), total);
+			RejectSlot(slot, generation, token);
+			return false;
+		}
+		if (!requests_.Push(std::move(request))) {
+			const uint64_t total = rejectedQueueFull_.fetch_add(1, std::memory_order_acq_rel) + 1;
+			detail::CapacityLog("anim-capacity: reason=queueFull rejectedQueueFull={}\n", total);
 			RejectSlot(slot, generation, token);
 			return false;
 		}
@@ -729,6 +859,57 @@ namespace ui {
 		return SUCCEEDED(result) && out;
 	}
 
+	inline bool AnimationRuntime::AppendSegment(IUIAnimationStoryboard* storyboard, IUIAnimationVariable* variable,
+		const Easing& easing, double duration, double startValue, double endValue) {
+		if (storyboard == nullptr || variable == nullptr) {
+			return false;
+		}
+		if (duration <= 1e-9) {
+			return true;
+		}
+		if (easing.kind != EasingKind::CubicBezier) {
+			Microsoft::WRL::ComPtr<IUIAnimationTransition> transition;
+			if (!CreateTransition(easing, duration, endValue, transition)) {
+				return false;
+			}
+			return SUCCEEDED(storyboard->AddTransition(variable, transition.Get()));
+		}
+		if (!system_ || !system_->Library()) {
+			return false;
+		}
+		// 9e：CubicBezier 用 ≤16 段线性近似。256 点采样的最大偏差 >1e-3 时加密（上限 64 段）。
+		uint32_t segments = 16;
+		std::vector<double> nodes;
+		double error = 1.0;
+		for (int attempt = 0; attempt < 3; ++attempt) {
+			nodes.assign(static_cast<size_t>(segments) + 1, 0.0);
+			nodes.back() = 1.0;
+			for (uint32_t index = 1; index < segments; ++index) {
+				const double x = static_cast<double>(index) / static_cast<double>(segments);
+				nodes[index] = detail::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
+			}
+			error = detail::CubicBezierLinearError(easing, nodes);
+			if (error <= 1e-3) {
+				break;
+			}
+			segments *= 2;
+		}
+		cubicBezierSegments_.store(segments, std::memory_order_release);
+		cubicBezierMaxError_.store(error, std::memory_order_release);
+		const double subDuration = duration / static_cast<double>(segments);
+		for (uint32_t index = 0; index < segments; ++index) {
+			const double target = startValue + (endValue - startValue) * nodes[index + 1];
+			Microsoft::WRL::ComPtr<IUIAnimationTransition> transition;
+			if (FAILED(system_->Library()->CreateLinearTransition(subDuration, target, &transition)) || !transition) {
+				return false;
+			}
+			if (FAILED(storyboard->AddTransition(variable, transition.Get()))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	inline bool AnimationRuntime::BuildStoryboard(Track& track, double now) {
 		if (!system_ || !system_->Manager()) {
 			return false;
@@ -750,12 +931,8 @@ namespace ui {
 			if (segmentDuration <= 1e-9) {
 				continue;
 			}
-			Microsoft::WRL::ComPtr<IUIAnimationTransition> segmentTransition;
-			if (!CreateTransition(track.easing, segmentDuration, track.keys[index + 1].second, segmentTransition)) {
-				chained = false;
-				break;
-			}
-			if (FAILED(storyboard->AddTransition(variable.Get(), segmentTransition.Get()))) {
+			if (!AppendSegment(storyboard.Get(), variable.Get(), track.easing, segmentDuration,
+				track.keys[index].second, track.keys[index + 1].second)) {
 				chained = false;
 				break;
 			}

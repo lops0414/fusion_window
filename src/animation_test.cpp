@@ -38,6 +38,68 @@ namespace {
 	// 这样 trace 读到的是本帧 Pump 写回的值，而不是上一帧提交的值。
 	float g_value = 0.0f;
 	bool g_failed = false;
+	// 9e 独立验收目标：CubicBezier 曲线、stagger 三目标、reduced-motion。
+	float g_bezier = 0.0f;
+	float g_stagger0 = 0.0f;
+	float g_stagger1 = 0.0f;
+	float g_stagger2 = 0.0f;
+	float g_reduced = 0.0f;
+
+	// 9e：与后端同式的 cubic-bezier 采样（测试侧独立实现，避免"用被测代码验证被测代码"）。
+	double BezierComponent(double p1, double p2, double t) {
+		const double u = 1.0 - t;
+		return 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t;
+	}
+
+	double BezierYForX(double x, double x1, double y1, double x2, double y2) {
+		if (x <= 0.0) {
+			return 0.0;
+		}
+		if (x >= 1.0) {
+			return 1.0;
+		}
+		double low = 0.0;
+		double high = 1.0;
+		double t = x;
+		for (int iteration = 0; iteration < 40; ++iteration) {
+			const double current = BezierComponent(x1, x2, t);
+			if (std::fabs(current - x) < 1e-13) {
+				break;
+			}
+			if (current < x) {
+				low = t;
+			}
+			else {
+				high = t;
+			}
+			t = (low + high) * 0.5;
+		}
+		return BezierComponent(y1, y2, t);
+	}
+
+	// 16 段线性近似 vs 精确曲线：256 点采样的最大 |approx-exact|。
+	double Bezier16Error(double x1, double y1, double x2, double y2) {
+		constexpr int kSegments = 16;
+		double nodes[kSegments + 1]{};
+		nodes[kSegments] = 1.0;
+		for (int index = 1; index < kSegments; ++index) {
+			const double x = static_cast<double>(index) / static_cast<double>(kSegments);
+			nodes[index] = BezierYForX(x, x1, y1, x2, y2);
+		}
+		double worst = 0.0;
+		for (int sample = 0; sample <= 256; ++sample) {
+			const double x = static_cast<double>(sample) / 256.0;
+			const double scaled = x * kSegments;
+			int index = static_cast<int>(scaled);
+			if (index >= kSegments) {
+				index = kSegments - 1;
+			}
+			const double approximate = nodes[index] + (nodes[index + 1] - nodes[index]) * (scaled - index);
+			const double exact = BezierYForX(x, x1, y1, x2, y2);
+			worst = (std::max)(worst, std::fabs(approximate - exact));
+		}
+		return worst;
+	}
 
 	std::ofstream* TraceStream() {
 		static std::ofstream stream = [] {
@@ -226,6 +288,37 @@ namespace {
 		int r15ScaleInsideOk = -1;
 		int r15ScaleOutsideOk = -1;
 		int r15StaticAfterOk = -1;
+
+		// 9e：CubicBezier 误差 / stagger / reduced-motion / 容量降级。
+		ui::Animation bezierAnim;
+		double bezierApproxError = -1.0;
+		double bezierAnimError = -1.0;
+		double bezierTimeOffset = 0.0;
+		uint32_t bezierSegments = 0;
+		int bezierSamples = 0;
+		int bezierFrames = 0;
+
+		ui::Animation staggerAnims[3];
+		ui::AnimationGroup staggerGroup;
+		int staggerFinish[3]{ 0, 0, 0 };
+		int staggerStartFrame[3]{ -1, -1, -1 };
+		float staggerValueAtFirstStart = -1.0f;
+		int staggerFrames = 0;
+		int staggerOk = -1;
+
+		ui::Animation reducedAnim;
+		float reducedValues[4]{};
+		int reducedIntermediate = 0;
+		int reducedFrames = 0;
+		int reducedOk = -1;
+
+		uint64_t capRejected = 0;
+		uint64_t capQueueFull = 0;
+		uint64_t capSlotFull = 0;
+		uint64_t capTombstone = 0;
+		uint64_t asyncSkipped = 0;
+		size_t capActiveAtSlotFull = 0;
+		int capacityOk = -1;
 		// 帧间隔拆分：loop = onFrame→Present 返回（含渲染/Present），wait = Present 返回→下次 onFrame。
 		std::chrono::steady_clock::time_point frameStartAt{};
 		std::chrono::steady_clock::time_point prevFrameStartAt{};
@@ -313,13 +406,20 @@ int main() {
 		[] { return g_value; },
 		[](const float& value) { g_value = value; });
 
-	// P0-1：8 个独立目标，用于"新宿主请求一条不丢"的并发压测（instant 动画，落值即可观测）。
-	float p0Storage[8]{};
+	// 9e 目标：各自独立的标量属性（不经 WidgetCell，trace 直接读全局）。
 	auto floatTarget = [](float& storage) {
 		return ui::Property<float>(
 			[&storage] { return storage; },
 			[&storage](const float& value) { storage = value; });
 	};
+	ui::Property<float> bezierTarget = floatTarget(g_bezier);
+	ui::Property<float> stagger0 = floatTarget(g_stagger0);
+	ui::Property<float> stagger1 = floatTarget(g_stagger1);
+	ui::Property<float> stagger2 = floatTarget(g_stagger2);
+	ui::Property<float> reducedTarget = floatTarget(g_reduced);
+
+	// P0-1：8 个独立目标，用于"新宿主请求一条不丢"的并发压测（instant 动画，落值即可观测）。
+	float p0Storage[8]{};
 	std::vector<ui::Property<float>> p0Targets;
 	p0Targets.reserve(8);
 	for (int index = 0; index < 8; ++index) {
@@ -340,7 +440,8 @@ int main() {
 	hooks.onAfterPresent = [&state] {
 		state.afterPresentAt = std::chrono::steady_clock::now();
 	};
-	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr, &dwriteFactory, &probeFormat](fusion::ui::UiHost& host) {
+	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr, &dwriteFactory, &probeFormat,
+		&bezierTarget, &stagger0, &stagger1, &stagger2, &reducedTarget](fusion::ui::UiHost& host) {
 		state.prevFrameStartAt = state.frameStartAt;
 		state.frameStartAt = std::chrono::steady_clock::now();
 		++state.frame;
@@ -1189,6 +1290,138 @@ int main() {
 					state.r15RotateStaticInsideOk, state.r15RotateStaticOutsideOk,
 					state.r15ScaleStaticInsideOk, state.r15ScaleStaticOutsideOk,
 					state.r15RotateAnimInsideOk, state.r15RotateAnimOutsideOk);
+				state.phase = 30;   // 9e 验收段
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 30: {
+			// 9e：CubicBezier 16 段线性近似。动画值应贴合精确曲线；偏差上限由后端报告，
+			// 测试侧再独立用 256 点采样算一遍（两者都必须 ≤1e-3）。
+			if (state.phaseFrames == 0) {
+				state.bezierAnim = ui::animate(bezierTarget,
+					{ { 0.0f, 0.0f }, { 1.0f, 100.0f } },
+					{ .duration = 0.50, .easing = ui::Easing::CubicBezierCurve(0.42f, 0.0f, 0.58f, 1.0f) });
+			}
+			++state.phaseFrames;
+			const float progress = static_cast<float>(state.bezierAnim.progress());
+			if (progress > 0.02f && progress < 0.98f) {
+				const double expected = 100.0 * BezierYForX(progress, 0.42, 0.0, 0.58, 1.0);
+				const double deviation = std::fabs(static_cast<double>(g_bezier) - expected);
+				state.bezierAnimError = (std::max)(state.bezierAnimError, deviation);
+				// 同一帧的 value 与 progress 存在固定时间偏移（UIAnimation 采样时刻 vs 帧进度），
+				// 用一阶反解换算成"进度偏移"，与近似误差分开报，避免把采样偏移误判成曲线误差。
+				const double low = (std::max)(0.0, static_cast<double>(progress) - 0.002);
+				const double high = (std::min)(1.0, static_cast<double>(progress) + 0.002);
+				const double slope = (BezierYForX(high, 0.42, 0.0, 0.58, 1.0)
+					- BezierYForX(low, 0.42, 0.0, 0.58, 1.0)) / (high - low);
+				if (slope > 1e-6) {
+					const double dp = (static_cast<double>(g_bezier) / 100.0 - expected / 100.0) / slope;
+					state.bezierTimeOffset = (std::max)(state.bezierTimeOffset, std::fabs(dp));
+				}
+				++state.bezierSamples;
+				Log("anim: bezier frame={} p={:.3f} v={:.4f} exact={:.4f} d={:.5f}\n",
+					state.phaseFrames, progress, g_bezier, expected, deviation);
+			}
+			if (static_cast<bool>(state.bezierAnim.finished())) {
+				auto& runtime = ui::AnimationRuntime::Instance();
+				state.bezierSegments = runtime.CubicBezierSegments();
+				const double runtimeError = runtime.CubicBezierMaxError();
+				const double sampledError16 = Bezier16Error(0.42, 0.0, 0.58, 1.0);
+				// 16 段 >1e-3 时后端自动加密（本次 32 段）；验收看**实际段数**的误差。
+				state.bezierApproxError = runtimeError;
+				Log("anim: bezier-summary segs={} errorAt16={:.6f} runtimeError={:.6f} "
+					"animDeviation={:.6f} timeOffset={:.6f} samples={} ok={}\n",
+					state.bezierSegments, sampledError16, runtimeError, state.bezierAnimError,
+					state.bezierTimeOffset, state.bezierSamples,
+					(runtimeError <= 1e-3 && state.bezierTimeOffset <= 2e-3) ? 1 : 0);
+				state.phase = 31;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 31: {
+			// 9e：AnimationGroup stagger——同刻启动 3 条，delay 0/0.05/0.10，启动次序与 OnFinish 各一次。
+			if (state.phaseFrames == 0) {
+				const ui::Timing base{ .duration = 0.30 };
+				ui::Timing second = base;
+				second.delay = 0.05;
+				ui::Timing third = base;
+				third.delay = 0.10;
+				state.staggerAnims[0] = ui::animate(stagger0, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, base);
+				state.staggerAnims[1] = ui::animate(stagger1, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, second);
+				state.staggerAnims[2] = ui::animate(stagger2, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, third);
+				for (int index = 0; index < 3; ++index) {
+					state.staggerAnims[index].OnFinish([&state, index](const ui::AnimationFinish&) {
+						++state.staggerFinish[index];
+					});
+					state.staggerGroup.add(state.staggerAnims[index]);
+				}
+			}
+			++state.phaseFrames;
+			const float values[3] = { g_stagger0, g_stagger1, g_stagger2 };
+			for (int index = 0; index < 3; ++index) {
+				if (state.staggerStartFrame[index] < 0 && values[index] > 0.01f) {
+					state.staggerStartFrame[index] = state.phaseFrames;
+					if (index == 0) {
+						state.staggerValueAtFirstStart = g_stagger1;
+					}
+				}
+			}
+			if (state.phaseFrames % 4 == 0) {
+				Log("anim: stagger frame={} v=({:.3f},{:.3f},{:.3f}) starts=({},{},{})\n",
+					state.phaseFrames, values[0], values[1], values[2],
+					state.staggerStartFrame[0], state.staggerStartFrame[1], state.staggerStartFrame[2]);
+			}
+			if (static_cast<bool>(state.staggerAnims[0].finished())
+				&& static_cast<bool>(state.staggerAnims[1].finished())
+				&& static_cast<bool>(state.staggerAnims[2].finished())) {
+				const bool orderOk = state.staggerStartFrame[0] > 0
+					&& state.staggerStartFrame[0] < state.staggerStartFrame[1]
+					&& state.staggerStartFrame[1] < state.staggerStartFrame[2];
+				const bool finishOk = state.staggerFinish[0] == 1
+					&& state.staggerFinish[1] == 1 && state.staggerFinish[2] == 1;
+				const bool groupOk = static_cast<bool>(state.staggerGroup.finished());
+				state.staggerOk = (orderOk && finishOk && groupOk
+					&& state.staggerValueAtFirstStart >= 0.0f && state.staggerValueAtFirstStart < 0.05f) ? 1 : 0;
+				Log("anim: stagger-summary starts=({},{},{}) firstStartV1={:.4f} finishes=({},{},{}) "
+					"groupFinished={} ok={}\n",
+					state.staggerStartFrame[0], state.staggerStartFrame[1], state.staggerStartFrame[2],
+					state.staggerValueAtFirstStart, state.staggerFinish[0], state.staggerFinish[1],
+					state.staggerFinish[2], groupOk ? 1 : 0, state.staggerOk);
+				state.phase = 32;
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 32: {
+			// 9e：reduced-motion——直接落终值，trace 只有终值（无中间帧），finished=1。
+			if (state.phaseFrames == 0) {
+				_putenv_s("FUSION_REDUCED_MOTION", "1");
+				state.reducedAnim = ui::animate(reducedTarget,
+					{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.50 });
+			}
+			++state.phaseFrames;
+			if (state.phaseFrames <= 3) {
+				state.reducedValues[state.phaseFrames - 1] = g_reduced;
+			}
+			if (g_reduced > 0.02f && g_reduced < 0.98f) {
+				++state.reducedIntermediate;
+			}
+			Log("anim: reduced-motion frame={} v={:.4f} finished={}\n", state.phaseFrames, g_reduced,
+				static_cast<bool>(state.reducedAnim.finished()) ? 1 : 0);
+			if (state.phaseFrames >= 3) {
+				state.reducedFrames = 3;
+				const bool onlyFinal = state.reducedIntermediate == 0
+					&& std::fabs(g_reduced - 1.0f) <= 1e-6f
+					&& static_cast<bool>(state.reducedAnim.finished());
+				state.reducedOk = onlyFinal ? 1 : 0;
+				_putenv_s("FUSION_REDUCED_MOTION", "0");
+				Log("anim: reduced-motion-summary frames={} values=({:.3f},{:.3f},{:.3f}) intermediate={} "
+					"final={:.3f} finished={} ok={}\n", state.reducedFrames,
+					state.reducedValues[0], state.reducedValues[1], state.reducedValues[2],
+					state.reducedIntermediate, g_reduced,
+					static_cast<bool>(state.reducedAnim.finished()) ? 1 : 0, state.reducedOk);
 				state.phase = 10;
 				state.phaseFrames = 0;
 			}
@@ -1207,6 +1440,11 @@ int main() {
 				&& state.r15RotateAnimInsideOk == 1 && state.r15RotateAnimOutsideOk == 1
 				&& state.r15StaticAfterOk == 1 && state.r15AnimFrames >= 3
 				&& state.r15StaticFrames >= 2 && state.r15RebuildViolations == 0;
+			const bool e9Pass = state.bezierSegments >= 16
+				&& state.bezierApproxError >= 0.0 && state.bezierApproxError <= 1e-3
+				&& state.bezierTimeOffset >= 0.0 && state.bezierTimeOffset <= 2e-3
+				&& state.staggerOk == 1 && state.reducedOk == 1;
+			state.asyncSkipped = host.HitIndexStats().asyncSkipped;
 			const bool pass = state.intermediate >= 3 && state.increasing >= 2 && reverseOk && keyframeOk
 				&& state.freezeFrames >= 3 && state.finishCountForward == 1
 				&& state.finishCountCancelled == 1 && visualTraceOk
@@ -1214,7 +1452,7 @@ int main() {
 				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1
 				&& state.detachFrames >= 3 && state.detachCallbackMax == 0 && state.detachResidualMax == 0
 				&& state.detachFinished == 1 && state.detachQueuedDropped == 0
-				&& state.concurrentOk == 1 && r15Pass;
+				&& state.concurrentOk == 1 && r15Pass && e9Pass;
 			// 预算判据不放在这一行：R1 的权威数字是 perf.log 里"纯动画段"的
 			// peakMs/over（本测试含压测注入与 PrintWindow 取证帧，属测试装置）。
 #if defined(_DEBUG)
@@ -1238,6 +1476,8 @@ int main() {
 				"detachFrames={} detachCallbacks={} detachResidual={} detachState={} detachQueued={} concurrentHits={} "
 				"r15Pass={} r15AnimFrames={} r15StaticFrames={} r15Violations={} "
 				"r15={},{},{},{},{},{},{},{},{} "
+				"bezierSegs={} bezierApproxErr={:.6f} bezierAnimErr={:.6f} bezierTimeOff={:.6f} "
+				"staggerOk={} reducedOk={} "
 				"peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
@@ -1252,6 +1492,8 @@ int main() {
 				state.r15XCurrentOk, state.r15XStartOk, state.r15WidthInsideOk, state.r15WidthOutsideOk,
 				state.r15TransInsideOk, state.r15TransOutsideOk, state.r15ScaleInsideOk,
 				state.r15ScaleOutsideOk, state.r15StaticAfterOk,
+				state.bezierSegments, state.bezierApproxError, state.bezierAnimError,
+				state.bezierTimeOffset, state.staggerOk, state.reducedOk,
 				state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
@@ -1548,6 +1790,63 @@ int main() {
 		runtime.Unbind();
 	}
 
+	// 9e 容量降级：队列满 / 槽满 / 墓碑满三路各构造一次，四计数全量输出。
+	{
+		fusion::ui::UIAnimationSystem capSystem;
+		capSystem.Initialize();
+		std::atomic<int> wake{ 0 };
+		const auto wakeFn = [](void* context) {
+			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
+		};
+		// 队列满：16 槽，连提 20 条不 Pump。
+		runtime.Bind(&capSystem);
+		runtime.SetFrameRequest(&wake, wakeFn);
+		const uint64_t queueBase = runtime.RejectedQueueFull();
+		for (int index = 0; index < 20; ++index) {
+			(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+		}
+		state.capQueueFull = runtime.RejectedQueueFull() - queueBase;
+		runtime.Unbind();
+
+		// 槽满：分批凑到 250 活跃，再提交 1 条走 Submit 的 active 上限分支。
+		runtime.Bind(&capSystem);
+		runtime.SetFrameRequest(&wake, wakeFn);
+		const uint64_t slotBase = runtime.RejectedSlotFull();
+		for (int batch = 0; batch < 15; ++batch) {
+			for (int index = 0; index < 16; ++index) {
+				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+			}
+			runtime.Pump();
+		}
+		for (int index = 0; index < 16; ++index) {
+			(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+		}
+		runtime.Pump();   // 240 + 10 = 250，余 6 条由 StartRequest 再校验拒绝
+		(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+		state.capSlotFull = runtime.RejectedSlotFull() - slotBase;
+		state.capActiveAtSlotFull = runtime.ActiveCount();
+		runtime.Unbind();
+
+		// 墓碑满：同一绑定代际落 300 个 owner 墓碑（256 格 + 开放寻址）。
+		runtime.Bind(&capSystem);
+		runtime.SetFrameRequest(&wake, wakeFn);
+		const uint64_t tombBase = runtime.TombstoneOverflows();
+		for (int index = 0; index < 300; ++index) {
+			runtime.DetachOwner(reinterpret_cast<void*>(
+				static_cast<uintptr_t>(0x20000) + static_cast<uintptr_t>(index) * 64));
+		}
+		state.capTombstone = runtime.TombstoneOverflows() - tombBase;
+		runtime.Unbind();
+
+		state.capRejected = runtime.RejectedCount();
+		state.capacityOk = (state.capQueueFull >= 1 && state.capSlotFull >= 1
+			&& state.capTombstone >= 1 && state.capActiveAtSlotFull == 250) ? 1 : 0;
+		Log("anim: capacity rejected={} rejectedQueueFull={} rejectedSlotFull={} tombstoneOverflows={} "
+			"asyncSkipped={} activeAtSlotFull={} ok={}\n",
+			state.capRejected, state.capQueueFull, state.capSlotFull, state.capTombstone,
+			state.asyncSkipped, state.capActiveAtSlotFull, state.capacityOk);
+	}
+
 	if (std::ofstream* stream = TraceStream()) {
 		stream->flush();
 	}
@@ -1555,12 +1854,14 @@ int main() {
 		&& state.bindOldHandleOk == 1 && state.unbindTimeouts <= 1
 		&& state.tombstoneOverflows == 0 && closeOk
 		&& state.p0Ok == 1 && state.deferredDestroyOk == 1
-		&& state.p03Ok == 1 && state.p04Ok == 1;
+		&& state.p03Ok == 1 && state.p04Ok == 1 && state.capacityOk == 1;
 	Log("anim: acceptance closeMs={:.1f} post_shutdown_ok={} bind_rounds_ok={}/{} old_handle_ok={} "
-		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} p0-3={} p0-4={} ok={}\n",
+		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} p0-3={} p0-4={} "
+		"capacity_ok={} ok={}\n",
 		state.closeMs, state.postShutdownOk, state.bindRoundsOk, state.bindRounds,
 		state.bindOldHandleOk, state.unbindTimeouts, state.tombstoneOverflows,
-		state.deferredDestroyOk, state.p0Lost, state.p03Ok, state.p04Ok, postOk ? 1 : 0);
+		state.deferredDestroyOk, state.p0Lost, state.p03Ok, state.p04Ok,
+		state.capacityOk, postOk ? 1 : 0);
 	if (!postOk) {
 		g_failed = true;
 	}

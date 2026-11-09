@@ -988,6 +988,7 @@ namespace fusion::platform {
 			// 1ms timer resolution: WaitOnAddress(16ms) rounds up to ~31ms with the default 15.625ms
 			// tick, capping animation at ~32fps. Scoped to the render thread (product scheduling fix).
 			fusion::core::ScopedTimerResolution timerResolution;
+			Trace("render thread: timerResolution={}\n", timerResolution.Active() ? 1 : 0);
 			WindowState& state = State();
 			state.running.store(true, std::memory_order_release);
 

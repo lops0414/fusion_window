@@ -55,7 +55,7 @@ a.reverse();  a.cancel();
   `duration == 0` = 本帧落终值；`iterations` 只接受整数或 `kInfinity`，半轮语义未定义，拒绝。
 - 单轮：`active = now - start - delay`；`i = floor(active/D)`、`u = fmod(active,D)/D`；direction 在轮边界映射
   （Alternate 奇偶翻转）；段内 easing（与 WAAPI 一致按 keyframe 段）。`delay` 从"帧首消费那一帧"起算。
-- fill：delay 期间 Backwards 取首帧；结束 Forwards 保持末帧、None 回 underlying；auto→None。
+- fill：delay 期间 Backwards 取首帧；结束 Forwards 保持末帧、None 回底层；auto→Forwards（默认 Forwards，UI 回弹通常是 bug）。
 - `reverse()` = **时间反演**：`τ∈[0,pD] → t = pD-τ`，采样原曲线（不是倒序关键帧再套 easing），起点 = 当前
   presented 值，时长 = 已播放段。`cancel()` = **冻结在当前值**（不回底层值）；`pause()` 同样冻结；`finish()` = 落终值；
   JS 的 revert 语义留 `cancel({.revert:true})` 未来增补，v1 不做（§5.8）。
@@ -163,7 +163,7 @@ a.reverse();  a.cancel();
 | D4 | `shared_ptr<Backend>` + `void*` | 否决 | App 容器也持 shared_ptr →"最后句柄释放即取消"永不发生；属性指针/setter 捕获 facade → 切页/关窗 UAF；改 owner token+generation 的弱句柄。 |
 | D5 | 回调在 `Tick` 内 | 否决 | 渲染线程同步跑用户回调 → 阻塞顶穿 3ms；回调里 `Animate()` 改正在遍历的 vector；改固定队列、**帧尾**派发。 |
 | D6 | 分量写回/合成 | 必须改 | `ui::Property` 无 `Set()`；两次 setter = 两次 dirty；必须先采完复合属性再一次 `ApplyAnimated`，并写死"后启动覆盖先启动"。 |
-| D7 | 漏 fill/cancel/reduced-motion/上限/slot 冲突 | 必须补 | 全是契约项，不补就会在实现阶段各自发挥；见 §6/§1.6。 |
+| D7 | 漏 fill/cancel/reduced-motion/上限/slot 冲突 | 必须补 | 全是契约项，不补就会在实现阶段各自发挥；见 §5/§1.6。 |
 | D8 | API 形状 | 否决 | `Property<float> opacity{1.0f}` 当前不编译；`ui/color.hpp`/`ColorF` 不存在；`Widget` 基类不存在；`App::Animate(ScalarTarget, 8-optional keyframes)` 目标歧义。 |
 
 ## 4. 与 JS Web Animations 的映射差异
@@ -221,8 +221,19 @@ a.reverse();  a.cancel();
 ### 5.4 连锁重排 / 脏传播
 
 - 现状 `MarkLayoutDirty` 是宿主级布尔，一次 `Arrange()` 全树 O(组件数)：布局成本 ∝ 控件总数，不 ∝ 动画数。
+- 连锁重排表（估成本用，实现后按实测替换）：
+
+| 动画属性 | 重排范围 | 额外代价 |
+|---|---|---|
+| 叶子 `preferredW/H` | 祖先链 + 兄弟 | 该子树 Arrange；本控件段 `#4` |
+| 容器 `preferredW/H` | 整棵子树 | 子树 Arrange + 子段重录（≤1/帧） |
+| `stretch/min/max` | 父级 + 兄弟 | 父级 Arrange；叶子缓存不变 |
+| `x/y`（layout-managed） | 布局会覆盖 → 需 detach | detach 后 0 重排 |
+| `bounds`（layout-managed） | 同上 | detach 后 0 重排，命中按新几何 |
+| `TextBlock::text`（Step） | 行数变 → 祖先链 | 子树 Arrange + 段重录；≤4 帧/秒 |
+
 - 二选一（必须先选）：(a) v1 实现 `ArrangeSubtree(root)`，size 变化只重排祖先链+子树（推荐，先在 1000 组件下量收益）；
-  (b) 不做子树，则布局动画只允许"不改变父分配结果"的属性（Overlay 的 bounds、绝对定位 x/y），`preferred*` 拒绝。
+  (b) 不做子树则布局动画限 30Hz、布局 track ≤2，并接受全树 Arrange（按 §5.2 降级）。
 - 脏传播上限：同一帧布局脏只允许一个根（后到合并）；父子同时有布局 track → 拒绝嵌套（`aver::verify` 可诊断）。
 - **R15**：几何变化帧必须 `geometryVersion++` + 命中索引失效（帧首、输入派发前重建）；带 translate/scale/rotate 的
   命中先用**逆变换**映射回本地坐标；指针捕获期间按当前几何继续；被推动的兄弟同帧更新命中。
@@ -248,7 +259,8 @@ a.reverse();  a.cancel();
 - 视觉 track ≤64 / 视觉动画控件 ≤16；**布局 track ≤4**（单独计数），同帧新增布局 track ≤1；总 track ≤68。
 - 理由：布局 track 成本 = 全树/子树 Arrange + 段重录，比视觉直绘贵 1–2 个数量级；64 条布局 = 每帧 64 次全树必爆。
 - 超限 → 新 track 直接落终值（`Rejected/Truncated` 计数），不排队、不静默丢。
-- 配额不是常数：先测 2000 组件下 `Arrange` 与 `#4` 段重录，按 `floor(0.6ms/实测)` 反推；未测前用 2。
+- 配额不是常数：先测 2000 组件下 `Arrange` 与 `#4` 段重录，按 `floor(0.8ms/实测)`（Debug 用 1.4ms）反推；未测前用 2。
+  30Hz 降级期间不再新增布局 track；冻结后释放 storyboard 并计入 `layoutTruncated`。
 
 ### 5.7 ScrollView / TextInput / 内容驱动高度
 
@@ -256,48 +268,49 @@ a.reverse();  a.cancel();
   内容高度过渡只能动子项 `preferredHeight`，并接受 `contentHeight` 每帧重算、滚动条 `scrollbarVisibility` 跟着跑。
 - `scrollOffset` 可动画，但每帧 clamp 到 `[0,maxScrollY]`；滚轮/拖动/键盘写入 → cancel（用户输入优先）；
   结束时不得留越界值（否则下一帧 clamp 跳变）。
-- `TextInput` 高度内容驱动：`preferredHeight=0` 表示 auto；动画 0→X→0 会在两端跳回内容高。规则：内容驱动控件
-  不允许布局动画，除非显式 `preferredHeight>0`（明确切成固定高，语义变化写进文档）；`TextInput::text` 永远禁止。
+- `TextInput` 高度内容驱动：`preferredHeight=0` 表示 auto；动画 0→X→0 会在两端跳回内容高。规则：内容驱动控件的
+  `preferredHeight` 动画必须先显式 pin 一个 `>0` 的基准（把 auto 切成固定高，语义变化写进文档）；`TextInput::text`
+  不是 `Property`，仍禁止（R5）。
 
 ### 5.8 反向/取消冻结
 
-- 冻结 `preferred*/x/y/Overlay bounds` 都是**布局输入**，下一帧 Arrange 稳定在该值，不会"卡半程"；
-  冻结 layout-managed `bounds` 不成立（`Arrange` 每帧覆盖，动画 = no-op）→ `bounds` 只给 Overlay/绝对定位。
-- 建议统一语义：`cancel()` 回 underlying（视觉免费；布局允许一次回退重排）；`pause()` 冻结；`fill:none` 结束回退一次。
-  反向按 §1.2 时间反演，起点是当前已提交值；布局通道的动画值必须在同帧 `Arrange` **之前**提交。
+- 语义（裁定）：`cancel()` = **冻结当前值**（不回底层），`finish()` = 跳终值；JS revert 留未来 `cancel({.revert:true})`，
+  v1 不做。v1 写 Property，冻结值天然持久：缓存重录一次即稳定，不会"卡半程"。
+- 冻结布局值同样是 Property 值；layout-managed `bounds` 的冻结必须保持 `layoutManaged=false`，否则下一帧 `Arrange`
+  用旧布局覆盖（表现为 cancel 后跳一下）。`preferred*/x/y` 无此问题。
+- 反向按 §1.2 时间反演，起点是当前已提交值；布局通道的动画值必须在同帧 `Arrange` **之前**提交。
 
 ## 6. 对 A 稿（`docs/ANIMATION_API.md`）的评审
 
-**总评：需大改。4 否决 / 5 必须改 / 1 接受。** 方向对（不建第二套时钟、一动画一 storyboard、句柄值语义、
-静态段排除），但入队失败/句柄生命周期、场景线程与渲染线程关系、cancel 冻结与 #5 验收自相矛盾、iterations 展开
-段数爆炸四处按原文实现会直接坏；且 A 的"布局拒绝"已被用户拍板推翻（§5）。
+**总评：需大改。3 否决 / 6 必须改 / 1 接受。** 方向对（不建第二套时钟、一动画一 storyboard、句柄值语义、
+静态段排除），但入队失败/句柄生命周期、`visual_` 双路径与 Property 裁定冲突、iterations 展开段数爆炸三处
+按原文实现会直接坏；A 的"布局拒绝"已被用户拍板推翻（§5）。
 
 1. **`Schedule` 时间基准 —— 必须改。** A 写 `Schedule(now)`，但没定义 `now` 来源/单位/是否与 `Update` 同一次采样；
-   delay 也没说落 `Schedule(now+delay)` 还是 keyframe。必须：帧首先取一次 `now = clock.NowSeconds()`（绝对秒、单调、可注入），
-   `Schedule(now+delay,&sr)`，同 `now` 喂 `Update(now)`；检查 `UI_ANIMATION_SCHEDULING_RESULT`（`INSUFFICIENT_PRIORITY`/
-   `DEFERRED` 不能当成功）；不要用 0 当 startTime 哨兵。
+   delay 也没说落 Schedule 还是时间轴。必须：帧首先取一次 `now = clock.NowSeconds()`（绝对秒、单调、可注入），
+   `Schedule(now,&sr)`（delay 编进 `[0,delay]` hold 段），同 `now` 喂 `Update(now)`；检查
+   `UI_ANIMATION_SCHEDULING_RESULT`（`INSUFFICIENT_PRIORITY`/`DEFERRED` 不能当成功）；不要用 0 当 startTime 哨兵。
 2. **一动画一 storyboard + 单例 manager —— 接受（附条件）。** 多 storyboard 由每帧一次 `Update(now)` 统一推进，不会互相
    "各自推进"；A 把 `UIAnimationSystem::Update()` 从 `Render()` 移到帧首 pump 是对的（现在它在 `BeginDraw..EndDraw` 里）。
    条件：删掉 `Render()` 里那次 Update、断言每帧 `UpdateCalls==1`、证明 `AnimateSlot`/ProgressBar 仍逐帧有值（R7）。
 3. **MPSC 满时 `animate()` 返回什么 —— 否决。** A 只给容量 256，未定义满/关闭后的返回与句柄状态；静默丢动画会让调用方
    等一个永不 finished 的句柄。必须：入队失败返回 `Rejected` 句柄（`finished=true/Rejected`）并计数；`Run()` 前队列归 App
    而非 engine（A 允许 Run 前调用，但那时 engine 还不存在）；句柄不存 `Engine*`（App 关闭即悬垂），只存 `TrackId+generation`。
-4. **`Property` 写回与 `CommitFrame` 顺序 —— 否决（内部两套路径 + 线程模型不明）。** 单帧时序本身可行：
-   `Drain→Update(now)→GetValue→cell.Store→CommitFrame→绘制`（本帧值）。但 A 同时写"动画只是 WidgetCell 的又一个写者"
-   （§2.1）与"视觉值落 `UIComponent::visual_`"（§2.5）；矩阵又把"场景线程 Pump"与"渲染线程读 visual_/Property"列为两线程，
-   非原子 `visual_` 直接数据竞争（R4）。必须：钉死"场景线程 == 拥有 `UiHost` 的渲染线程（UI 线程只 Post）"，或给 visual_ 加同步
-   并放弃零原子读；二选一。另：用户写被动画通道必须仲裁（建议用户写 = cancel 该通道），否则 CommitFrame 按到达顺序覆盖。
-5. **`cancel()` 冻结值从哪来 —— 否决。** A 的 cancel 只是"停止写值"，视觉值在 `visual_`，动画结束控件回静态段重录后
-   `visual_` 不再施加（§2.5/§2.6），冻结值丢失；而验收 §6.3 又要求 cancel 后该控件**不再出现在 #5**——自相矛盾。
-   必须二选一：cancel 把当前值**写回底层 Property**（变普通状态，一次重录，不复现 #5）；或保持 Hold 继续施加 `visual_`，
-   但承认仍逐帧 #5 并改验收。布局通道按 §5.8 冻结在布局输入上才稳定。
+4. **`Property` 写回与 `CommitFrame` 顺序 —— 否决（有两套写路径 + 线程模型不明）。** 裁定 v1 必须写用户 Property；
+   A 同时保留"动画只是 WidgetCell 的又一个写者"（§2.1）与"视觉值落 `UIComponent::visual_`"（§2.5），两套落点会让
+   Render/命中/布局读到不同来源（R15）。必须统一：`CommitFrame()`（用户 cell）→ `Advance` 采样后写同一个 Property
+   （quiet dirty）→ `Arrange/Render/HitTest` 读同一份；`visual_` 最多是渲染期只读派生。另：矩阵把 Pump 与渲染读列为
+   两线程，非原子字段直接竞争；钉死"场景线程 == 拥有 `UiHost` 的渲染线程（UI 线程只 Post）"。用户写被动画通道 = cancel。
+5. **`cancel()` 冻结值从哪来 —— 必须改（裁定冻结，但 A 的实现会丢值）。** A 的 cancel 只停止写值；视觉值在 `visual_`，
+   动画结束控件回静态段重录后 `visual_` 不再施加（A 的 §2.5/§2.6），冻结值丢失；验收 §6.3 又要求 cancel 后不再 #5，自相矛盾。
+   改法即第 4 条：值写 Property，冻结值随 Property 持久，缓存重录一次即稳定；`visual_` 不得再独立写。
 6. **`finished` 恰好一次 —— 必须改。** "storyboard FINISHED 或变量到 final 且无 pending"不可靠：Alternate/循环会多次到
    final；TRUNCATED 也不按 FINISHED 处理。必须只认 storyboard 状态（`GetStatus`/事件），`TRUNCATED→Finished(truncated=true)`；
    五条路径收敛 `FinishOnce(reason)`（A 这点对）；`finished` 原子发布。
 7. **回调派发点 —— 必须改。** A 说"帧尾派发"，但 §2.1 第 5 步是 pump 内、`CommitFrame` 之后**同步**执行，不是帧尾，
    也没有回调队列：回调阻塞顶住渲染线程，回调里 `cancel()/animate()` 改正在遍历的 track 表。必须：pump 只入队固定容量事件
-   （溢出计数丢弃）；统一 `DrainEvents`（`userOnFrame` 之后、`CommitFrame` 之前，用户写当帧生效）；generation 校验；
-   关窗/Detach 先丢弃该 token 的事件再释放。
+   （溢出计数丢弃）；`DrainEvents` 在 **Render 之后（帧尾）、`BeginDraw` 之外**，generation 校验；用户写在回调里改的属性
+   下一帧才 commit（接受一帧延迟）；关窗/Detach 先丢弃该 token 的事件再释放。
 8. **weak 控件引用 —— 必须改。** `DetachComponent` 三路径覆盖对，但 track 用裸 `UIComponent*` 做键，地址复用（ABA）会让新控件
    收到旧动画的写；句柄 `Engine*` 在 App 关闭后悬垂。必须：`ownerToken{id,generation}` + 析构时清 cell 绑定；写前校验 generation；
    `Property` 写路径检测 detach → 不写不 assert，计数 `staleWrites==0`。
@@ -311,12 +324,21 @@ a.reverse();  a.cancel();
     `Storyboard2::RepeatBetweenKeyframes`（0 个/轮新对象）；或总段数上限（每动画 ≤256、每 host ≤4096）并拒绝超限；
     `iterations` 只接受整数或 kForever。
 
-## 7. 如果只能保留三条红线
+## 7. 最终五条红线（按仲裁）
 
-1. **一个时钟、一次 Update、一个通道一个写者**：`now` 每帧取一次，同时喂 `Schedule(now+delay)` 与 `Update(now)`；
-   每帧 0 次 storyboard/变量创建；同通道同刻只一个 track；`animate()` 入队失败返回 `Rejected`，绝不静默丢。
-2. **布局动画单独预算/配额、只动布局输入，并同步命中（R15）**：`phases.layout ≤0.6ms/帧`、布局 track ≤4（实测反推）；
-   只动 `preferred*/x/y/Overlay bounds`，不动 layout-managed 输出；`#4` 只允许在被动画子树；几何变化帧必须
-   失效/重建命中索引并把逆变换算进 `HitTest`（点击当前位置命中、旧位置不命中）。
-3. **生命周期与回调归宿主**：owner token+generation，销毁前 `Detach/CancelForOwner` 并丢弃事件；回调只在固定帧点、
-   `BeginDraw` 之外、锁外派发；`cancel()` 的落点必须二选一写死（回 underlying 或 Hold 保持 #5），不许两种说法并存。
+1. **值必须写用户 `Property<T>` 且帧首 commit**：`CommitFrame` 之后、`Arrange/Render` 之前一次写；视觉/布局/命中读同一份
+   （R15）；overlay 最多是未来优化，不是 v1 的写路径。
+2. **一动画一 storyboard，只 `Schedule(now)`**：delay 编进时间轴（`[0,delay]` hold）；每帧全 host 一次 `Update(now)`；
+   每帧 0 次 storyboard/变量创建；检查 `UI_ANIMATION_SCHEDULING_RESULT`。
+3. **回调帧尾派发 + 控件销毁自动 cancel**：tick 只入队；Render 之后、`BeginDraw` 之外、锁外派发；owner token+generation；
+   关窗前丢弃事件；句柄不拥有、析构不取消。
+4. **布局动画有预算与降级**：`phases.layout` Release ≤0.8ms / Debug ≤1.4ms；连续超限 30Hz→冻结（冻结必须发
+   `Finished(Truncated)`、释放 storyboard、停帧）；静态段"整段平移"重录 ≤1 帧/次；连锁重排按 §5.4 表；布局 track ≤4。
+5. **动画改变几何 → hitIndex 同帧失效（R15）**：几何版本号 + 帧首失效/重建；带 translate/scale/rotate 的命中用逆变换；
+   指针捕获按当前几何；被推动的兄弟同帧更新；点击当前位置命中、旧位置不命中。
+
+**保留意见（不推翻裁定，必须写进实现契约）**：
+- `Schedule(now)` 与"delay 进时间轴"等价，但 trace 必须能区分 delay 期间的值（hold）与第 0 帧，否则 `firstMs` 对不上。
+- 30Hz 降频期间布局值两帧才变一次，`currentTimeMs` 仍按真实时间走；必须保证 `finished` 判据不因此漂移（以 storyboard/
+  时间轴为准，不以帧计数为准）。
+- 冻结若只"停写"而不终结 track，会让 `finished` 永不为真、`HasRunningAnimations` 永真；冻结必须是终态并释放资源。

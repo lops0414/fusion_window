@@ -35,6 +35,7 @@
 #include <functional>
 #include <memory>
 #include <ostream>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -192,6 +193,12 @@ namespace ui {
 			double delay = 0.0;
 			Easing easing{};
 			Fill fill = Fill::Forwards;
+			// 无限循环（iterations < 0）：一个周期 = 1 轮（Normal/Reverse）或 2 轮（Alternate*）；
+			// 优先交给原生 repeat，失败才按周期边界重建（nativeRepeat=false）。
+			bool infinite = false;
+			double roundDuration = 0.0;                       // 单轮时长（progress 归一化基准）
+			double cycleDuration = 0.0;                       // 循环周期时长（repeat 区间）
+			double iterations = 1.0;                          // 有限轮次（无限 = -1）
 		};
 
 		// 9e：容量降级日志（R2 的"函数内静态对象 + 返回地址，按环境变量开"）。
@@ -212,6 +219,16 @@ namespace ui {
 			if (std::ostream* stream = CapacityLogStream()) {
 				utils::console(*stream, format, std::forward<Args>(args)...);
 			}
+		}
+
+		// 无限循环强制"周期重建"路径（验收 fallback 用）：FUSION_ANIM_LOOP_MODE=rebuild。
+		// 未设置/其它值 = 优先原生 RepeatBetweenKeyframes（本机 Win10+ 均支持）。
+		inline bool ForceLoopRebuild() {
+			static const bool forced = [] {
+				const char* mode = std::getenv("FUSION_ANIM_LOOP_MODE");
+				return mode != nullptr && std::string_view(mode) == "rebuild";
+			}();
+			return forced;
 		}
 
 	} // namespace detail
@@ -244,11 +261,20 @@ namespace ui {
 			std::function<void(const AnimationFinish&)> callback);
 		[[nodiscard]] float ProgressOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const;
 		[[nodiscard]] bool FinishedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const;
+		// 已完成轮次数：无限循环下随帧递增；有限动画完成后 = iterations。
+		[[nodiscard]] uint64_t IterationsCompletedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const;
+		// 无限循环"周期重建"fallback 的次数（原生 repeat 可用时应为 0）。
+		[[nodiscard]] uint64_t LoopRebuilds() const {
+			return loopRebuilds_.load(std::memory_order_acquire);
+		}
 		// owner 级取消：控件析构/窗口关闭时调。
 		// P0-B1：只把 (owner, 当前绑定代际) 写进**持久原子墓碑**（任意线程安全、不碰 track 表、
 		// 不派发回调、Pump 不清表）；真正的冻结/清队列/state=Detached/callbacks=0 由场景线程
 		// 在 Pump/StepTrack 里按实时 Tombstoned 位统一做，并 Abandon storyboard。
 		void DetachOwner(void* owner);
+		// 动态 Add 复用同一地址时调用（任意线程安全）：清掉该 owner 的历史墓碑。
+		// 没有它，删掉的控件释放的堆地址被新控件复用后，新控件的动画会被旧墓碑误判 Detached。
+		void ReviveOwner(void* owner);
 		[[nodiscard]] size_t ActiveCount() const {
 			return active_.load(std::memory_order_acquire);
 		}
@@ -333,6 +359,14 @@ namespace ui {
 			double lastWritten = 0.0;
 			bool hasWritten = false;
 			bool finished = false;
+			// 无限循环：progress/iterationsCompleted 以"轮"为基准；nativeRepeat=false 时
+			// 每到一个周期边界重建 storyboard（无缝接续，见 PrepareLoopWraps）。
+			bool infinite = false;
+			bool nativeRepeat = false;
+			double roundDuration = 0.0;
+			double cycleDuration = 0.0;
+			double iterations = 1.0;
+			double loopBoundary = 0.0;                        // 下一个周期边界的绝对时刻
 			Microsoft::WRL::ComPtr<IUIAnimationVariable> variable;
 			Microsoft::WRL::ComPtr<IUIAnimationStoryboard> storyboard;
 		};
@@ -345,6 +379,7 @@ namespace ui {
 		// 注册时若槽已 terminal，则压一条 onlyIndex 补发事件（只喂这一个槽位，不会重复）。
 		struct HandleSlot {
 			std::atomic<float> progress{ 0.0f };
+			std::atomic<uint64_t> iterationsCompleted{ 0 };
 			std::atomic<uint8_t> state{ 0 };                  // 0=idle 1=running 2=finished（Detached 同态）
 			std::atomic<uint8_t> action{ 0 };                 // 1=cancel 2=finish 3=reverse
 			std::atomic<uint32_t> generation{ 0 };
@@ -444,11 +479,27 @@ namespace ui {
 		HandleSlot& SlotOf(uint32_t slot);
 		void StartRequest(detail::AnimationRequest&& request, double now);
 		bool BuildStoryboard(Track& track, double now);
+		// 无限循环：原生 `RepeatBetweenKeyframes(kfBegin, kfEnd, UI_ANIMATION_REPEAT_INDEFINITELY)`。
+		// 失败或被 FUSION_ANIM_LOOP_MODE=rebuild 强制时走"周期重建"fallback（nativeRepeat=false）。
+		bool BuildLoopStoryboard(Track& track, double now);
+		bool BuildCycleStoryboard(Track& track, double scheduleAt);
+		// 周期重建 fallback：在 Update **之前**把到期的循环 storyboard 原地重建，
+		// 新 storyboard 的 Schedule 时刻 = 周期边界（过去几毫秒内），Update 后值正好接上。
+		void PrepareLoopWraps(double now);
+		void RebuildLoopCycle(Track& track, double boundary);
+		// finish()：停在**当前轮**终值（把当前轮末关键帧的值写回），然后收尾 Completed。
+		void FinishInfiniteAtRoundEnd(Track& track, double now, bool byUser);
+		// reverse()：无限循环先退化成"当前轮的部分回路"（有限、可结束），再走 ReverseTrack。
+		void ReverseInfiniteTrack(Track& track, double now, double beforeValue);
 		bool CreateTransition(const Easing& easing, double duration, double finalValue,
 			Microsoft::WRL::ComPtr<IUIAnimationTransition>& out);
 		// 9e：一段关键帧 → storyboard transition；CubicBezier 展开成 ≤16 段线性近似。
 		bool AppendSegment(IUIAnimationStoryboard* storyboard, IUIAnimationVariable* variable,
 			const Easing& easing, double duration, double startValue, double endValue);
+		// 关键帧版本：每段结束都插一个 keyframe（无限 repeat 需要 kfBegin..kfEnd 区间）。
+		bool AppendKeyframeSegment(IUIAnimationStoryboard* storyboard, IUIAnimationVariable* variable,
+			const Easing& easing, double duration, double startValue, double endValue,
+			UI_ANIMATION_KEYFRAME& begin, UI_ANIMATION_KEYFRAME& end);
 		void StepTrack(Track& track, double now, uint64_t bindToken);
 		void ReverseTrack(Track& track, double now, double beforeValue);
 		void FinishTrack(Track& track, FinishReason reason, bool byUser);
@@ -501,6 +552,7 @@ namespace ui {
 		std::atomic<uint64_t> rejectedSlotFull_{ 0 };
 		std::atomic<uint32_t> cubicBezierSegments_{ 0 };
 		std::atomic<double> cubicBezierMaxError_{ 0.0 };
+		std::atomic<uint64_t> loopRebuilds_{ 0 };
 		fusion::ui::UIAnimationSystem* system_ = nullptr;
 	};
 
@@ -543,6 +595,7 @@ namespace ui {
 		target.lastReason.store(static_cast<uint8_t>(FinishReason::Rejected), std::memory_order_release);
 		target.lastByUser.store(0, std::memory_order_release);
 		target.progress.store(0.0f, std::memory_order_release);
+		target.iterationsCompleted.store(0, std::memory_order_release);
 		FinishEvent event;
 		event.slot = slot;
 		event.generation = generation;
@@ -581,6 +634,7 @@ namespace ui {
 			slot.state.store(0, std::memory_order_relaxed);
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.progress.store(0.0f, std::memory_order_relaxed);
+			slot.iterationsCompleted.store(0, std::memory_order_relaxed);
 			slot.callbackCount.store(0, std::memory_order_release);
 			slot.lastReason.store(0, std::memory_order_release);
 			slot.lastByUser.store(0, std::memory_order_release);
@@ -631,6 +685,7 @@ namespace ui {
 		for (auto& slot : slots_) {
 			slot.action.store(0, std::memory_order_relaxed);
 			slot.state.store(2, std::memory_order_release);
+			slot.iterationsCompleted.store(0, std::memory_order_release);
 			slot.callbackCount.store(0, std::memory_order_release);
 			for (uint32_t index = 0; index < 4; ++index) {
 				slot.ready[index].store(0, std::memory_order_relaxed);
@@ -685,6 +740,7 @@ namespace ui {
 		target.callbackCount.store(0, std::memory_order_release);
 		target.generation.fetch_add(1, std::memory_order_acq_rel);
 		target.progress.store(0.0f, std::memory_order_relaxed);
+		target.iterationsCompleted.store(0, std::memory_order_relaxed);
 		target.action.store(0, std::memory_order_relaxed);
 		target.state.store(0, std::memory_order_release);
 		return slot;
@@ -827,6 +883,20 @@ namespace ui {
 		return target.state.load(std::memory_order_acquire) >= 2;
 	}
 
+	inline uint64_t AnimationRuntime::IterationsCompletedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
+		if (slot >= kMaxSlots) {
+			return 0;
+		}
+		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
+			return 0;
+		}
+		const auto& target = slots_[slot];
+		if (target.generation.load(std::memory_order_acquire) != generation) {
+			return 0;
+		}
+		return target.iterationsCompleted.load(std::memory_order_acquire);
+	}
+
 	inline bool AnimationRuntime::CreateTransition(const Easing& easing, double duration, double finalValue,
 		Microsoft::WRL::ComPtr<IUIAnimationTransition>& out) {
 		if (!system_ || !system_->Library()) {
@@ -914,6 +984,9 @@ namespace ui {
 		if (!system_ || !system_->Manager()) {
 			return false;
 		}
+		if (track.infinite) {
+			return BuildLoopStoryboard(track, now);
+		}
 		Microsoft::WRL::ComPtr<IUIAnimationVariable> variable;
 		if (FAILED(system_->Manager()->CreateAnimationVariable(track.startValue, &variable)) || !variable) {
 			return false;
@@ -959,6 +1032,215 @@ namespace ui {
 		track.variable = std::move(variable);
 		track.storyboard = std::move(storyboard);
 		return true;
+	}
+
+	inline bool AnimationRuntime::AppendKeyframeSegment(IUIAnimationStoryboard* storyboard,
+		IUIAnimationVariable* variable, const Easing& easing, double duration,
+		double startValue, double endValue, UI_ANIMATION_KEYFRAME& begin, UI_ANIMATION_KEYFRAME& end) {
+		if (storyboard == nullptr || variable == nullptr) {
+			return false;
+		}
+		if (duration <= 1e-9) {
+			return true;   // begin 保持不变
+		}
+		auto addSegment = [&](double segmentDuration, double target) {
+			Microsoft::WRL::ComPtr<IUIAnimationTransition> transition;
+			if (!CreateTransition(easing, segmentDuration, target, transition)) {
+				return false;
+			}
+			UI_ANIMATION_KEYFRAME next = nullptr;
+			if (FAILED(storyboard->AddKeyframeAtOffset(begin, segmentDuration, &next)) || next == nullptr) {
+				return false;
+			}
+			if (FAILED(storyboard->AddTransitionBetweenKeyframes(variable, transition.Get(), begin, next))) {
+				return false;
+			}
+			begin = next;
+			end = next;
+			return true;
+		};
+		if (easing.kind != EasingKind::CubicBezier) {
+			return addSegment(duration, endValue);
+		}
+		// CubicBezier：与 AppendSegment 相同的 ≤16 段线性近似，但每段都插 keyframe。
+		if (!system_ || !system_->Library()) {
+			return false;
+		}
+		uint32_t segments = 16;
+		std::vector<double> nodes;
+		double error = 1.0;
+		for (int attempt = 0; attempt < 3; ++attempt) {
+			nodes.assign(static_cast<size_t>(segments) + 1, 0.0);
+			nodes.back() = 1.0;
+			for (uint32_t index = 1; index < segments; ++index) {
+				const double x = static_cast<double>(index) / static_cast<double>(segments);
+				nodes[index] = detail::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
+			}
+			error = detail::CubicBezierLinearError(easing, nodes);
+			if (error <= 1e-3) {
+				break;
+			}
+			segments *= 2;
+		}
+		cubicBezierSegments_.store(segments, std::memory_order_release);
+		cubicBezierMaxError_.store(error, std::memory_order_release);
+		const double subDuration = duration / static_cast<double>(segments);
+		for (uint32_t index = 0; index < segments; ++index) {
+			const double target = startValue + (endValue - startValue) * nodes[index + 1];
+			if (!addSegment(subDuration, target)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	inline bool AnimationRuntime::BuildCycleStoryboard(Track& track, double scheduleAt) {
+		if (!system_ || !system_->Manager()) {
+			return false;
+		}
+		Microsoft::WRL::ComPtr<IUIAnimationVariable> variable;
+		if (FAILED(system_->Manager()->CreateAnimationVariable(track.startValue, &variable)) || !variable) {
+			return false;
+		}
+		Microsoft::WRL::ComPtr<IUIAnimationStoryboard> storyboard;
+		if (FAILED(system_->Manager()->CreateStoryboard(&storyboard)) || !storyboard) {
+			return false;
+		}
+		UI_ANIMATION_KEYFRAME begin = nullptr;
+		if (FAILED(storyboard->AddKeyframeAtOffset(UI_ANIMATION_KEYFRAME_STORYBOARD_START, 0.0, &begin))) {
+			return false;
+		}
+		// 注意：begin 为 nullptr 是**合法**的——它就是 UI_ANIMATION_KEYFRAME_STORYBOARD_START
+		// 的表示（Windows Animation 的哨兵值），后续 AddKeyframeAtOffset(begin, ...) 照样可用。
+		UI_ANIMATION_KEYFRAME cursor = begin;
+		for (size_t index = 0; index + 1 < track.keys.size(); ++index) {
+			const double segmentDuration = track.keys[index + 1].first - track.keys[index].first;
+			if (segmentDuration <= 1e-9) {
+				continue;
+			}
+			if (!AppendKeyframeSegment(storyboard.Get(), variable.Get(), track.easing, segmentDuration,
+				track.keys[index].second, track.keys[index + 1].second, cursor, cursor)) {
+				return false;
+			}
+		}
+		if (FAILED(storyboard->Schedule(scheduleAt))) {
+			return false;
+		}
+		track.variable = std::move(variable);
+		track.storyboard = std::move(storyboard);
+		track.nativeRepeat = false;
+		track.loopBoundary = scheduleAt + track.cycleDuration;
+		return true;
+	}
+
+	inline bool AnimationRuntime::BuildLoopStoryboard(Track& track, double now) {
+		if (!system_ || !system_->Manager()) {
+			return false;
+		}
+		if (track.keys.size() < 2 || track.cycleDuration <= 1e-9) {
+			return false;
+		}
+		const double scheduleAt = now + track.delay;
+		if (!detail::ForceLoopRebuild()) {
+			Microsoft::WRL::ComPtr<IUIAnimationVariable> variable;
+			if (FAILED(system_->Manager()->CreateAnimationVariable(track.startValue, &variable)) || !variable) {
+				return false;
+			}
+			Microsoft::WRL::ComPtr<IUIAnimationStoryboard> storyboard;
+			if (FAILED(system_->Manager()->CreateStoryboard(&storyboard)) || !storyboard) {
+				return false;
+			}
+			UI_ANIMATION_KEYFRAME begin = nullptr;
+			if (SUCCEEDED(storyboard->AddKeyframeAtOffset(UI_ANIMATION_KEYFRAME_STORYBOARD_START, 0.0, &begin))) {
+				UI_ANIMATION_KEYFRAME cursor = begin;
+				bool chained = true;
+				for (size_t index = 0; chained && index + 1 < track.keys.size(); ++index) {
+					const double segmentDuration = track.keys[index + 1].first - track.keys[index].first;
+					if (segmentDuration <= 1e-9) {
+						continue;
+					}
+					chained = AppendKeyframeSegment(storyboard.Get(), variable.Get(), track.easing,
+						segmentDuration, track.keys[index].second, track.keys[index + 1].second, cursor, cursor);
+				}
+				if (chained && SUCCEEDED(storyboard->RepeatBetweenKeyframes(begin, cursor, UI_ANIMATION_REPEAT_INDEFINITELY))
+					&& SUCCEEDED(storyboard->Schedule(scheduleAt))) {
+					track.variable = std::move(variable);
+					track.storyboard = std::move(storyboard);
+					track.nativeRepeat = true;
+					track.loopBoundary = scheduleAt + track.cycleDuration;
+					return true;
+				}
+			}
+			if (storyboard) {
+				storyboard->Abandon();
+			}
+		}
+		// 原生 repeat 不可用（或强制 rebuild）：一个周期一条 storyboard，周期边界原地重建。
+		return BuildCycleStoryboard(track, scheduleAt);
+	}
+
+	inline void AnimationRuntime::RebuildLoopCycle(Track& track, double boundary) {
+		if (track.storyboard) {
+			track.storyboard->Abandon();
+		}
+		track.storyboard.Reset();
+		track.variable.Reset();
+		if (!BuildCycleStoryboard(track, boundary)) {
+			FinishTrack(track, FinishReason::Rejected, false);
+			return;
+		}
+		loopRebuilds_.fetch_add(1, std::memory_order_acq_rel);
+	}
+
+	inline void AnimationRuntime::PrepareLoopWraps(double now) {
+		// 必须在 system_->UpdateAt(now) 之前：新 storyboard 的 Schedule 时刻 = 周期边界
+		// （已经在过去），Update 会把它推进到 now，于是本帧采样值与上一帧严格连续。
+		for (auto& track : tracks_) {
+			if (track.finished || !track.infinite || track.nativeRepeat) {
+				continue;
+			}
+			if (track.cycleDuration <= 1e-9) {
+				continue;
+			}
+			int rebuilt = 0;
+			while (now >= track.loopBoundary && rebuilt < 8) {
+				const double boundary = track.loopBoundary;
+				RebuildLoopCycle(track, boundary);
+				if (track.finished) {
+					break;
+				}
+				track.loopBoundary = boundary + track.cycleDuration;
+				++rebuilt;
+			}
+		}
+	}
+
+	inline void AnimationRuntime::FinishInfiniteAtRoundEnd(Track& track, double now, bool byUser) {
+		const double elapsed = (std::max)(0.0, now - (track.start + track.delay));
+		const double roundIndex = track.roundDuration > 1e-9
+			? std::floor(elapsed / track.roundDuration)
+			: 0.0;
+		const double roundEnd = (roundIndex + 1.0) * track.roundDuration;
+		double value = track.finalValue;
+		// 当前轮终值 = 周期关键帧里最后一个 offset <= roundEnd 的值。
+		for (const auto& key : track.keys) {
+			if (key.first <= roundEnd + 1e-9) {
+				value = key.second;
+			}
+			else {
+				break;
+			}
+		}
+		if (track.storyboard) {
+			track.storyboard->Abandon();
+		}
+		track.storyboard.Reset();
+		track.variable.Reset();
+		FinishTrack(track, FinishReason::Completed, byUser);
+		// FinishTrack 的 Completed 分支会写 finalValue（周期末值）；这里覆盖成本轮终值。
+		WriteValue(track, value);
+		SlotOf(track.slot).progress.store(1.0f, std::memory_order_release);
+		SlotOf(track.slot).iterationsCompleted.store(static_cast<uint64_t>(roundIndex) + 1, std::memory_order_release);
 	}
 
 	inline void AnimationRuntime::WriteValue(Track& track, double value) {
@@ -1034,14 +1316,41 @@ namespace ui {
 		track.duration = request.duration;
 		track.delay = request.delay;
 		track.start = now;
+		track.infinite = request.infinite;
+		track.roundDuration = request.roundDuration;
+		track.cycleDuration = request.cycleDuration;
+		track.iterations = request.iterations;
+		track.nativeRepeat = false;
+		track.loopBoundary = now + request.delay + request.cycleDuration;
 		track.startValue = track.keys.empty() ? 0.0 : track.keys.front().second;
 		track.finalValue = track.keys.empty() ? track.startValue : track.keys.back().second;
 
-		// M2：多关键帧串行 + 有限轮次展开（kForever 仍按 4 轮近似，原生 repeat 在 M3）。
+		if (track.infinite) {
+			// 无限循环：永不进"瞬时完成"分支；周期/轮时长非法一律 Rejected（不静默降级）。
+			if (track.keys.size() < 2 || track.roundDuration <= 1e-9 || track.cycleDuration <= 1e-9) {
+				FinishTrack(track, FinishReason::Rejected, false);
+				return;
+			}
+			if (!BuildStoryboard(track, now)) {
+				FinishTrack(track, FinishReason::Rejected, false);
+				return;
+			}
+			SlotOf(track.slot).state.store(1, std::memory_order_release);
+			SlotOf(track.slot).progress.store(0.0f, std::memory_order_release);
+			SlotOf(track.slot).iterationsCompleted.store(0, std::memory_order_release);
+			tracks_.push_back(std::move(track));
+			active_.store(tracks_.size(), std::memory_order_release);
+			return;
+		}
+
+		// 多关键帧串行 + 有限轮次展开（轮次已在 animate_for 里按整数展开）。
 		if (track.keys.size() < 2 || track.duration <= 0.0) {
 			// 瞬时：本帧直接落终值，帧尾派一次 Completed。
 			WriteValue(track, track.finalValue);
 			SlotOf(track.slot).progress.store(1.0f, std::memory_order_release);
+			SlotOf(track.slot).iterationsCompleted.store(
+				track.iterations > 0.0 ? static_cast<uint64_t>(track.iterations) : 1,
+				std::memory_order_release);
 			FinishTrack(track, FinishReason::Completed, false);
 			return;
 		}
@@ -1052,6 +1361,7 @@ namespace ui {
 		}
 		SlotOf(track.slot).state.store(1, std::memory_order_release);
 		SlotOf(track.slot).progress.store(0.0f, std::memory_order_release);
+		SlotOf(track.slot).iterationsCompleted.store(0, std::memory_order_release);
 		tracks_.push_back(std::move(track));
 		active_.store(tracks_.size(), std::memory_order_release);
 	}
@@ -1069,6 +1379,10 @@ namespace ui {
 				WriteValue(track, track.finalValue);
 			}
 			SlotOf(track.slot).progress.store(1.0f, std::memory_order_release);
+			if (!track.infinite && track.iterations > 0.0) {
+				SlotOf(track.slot).iterationsCompleted.store(
+					static_cast<uint64_t>(track.iterations), std::memory_order_release);
+			}
 		}
 		if (SlotOf(track.slot).generation.load(std::memory_order_acquire) == track.generation) {
 			SlotOf(track.slot).state.store(2, std::memory_order_release);
@@ -1121,6 +1435,46 @@ namespace ui {
 		if (!BuildStoryboard(track, now)) {
 			FinishTrack(track, FinishReason::Rejected, false);
 		}
+	}
+
+	inline void AnimationRuntime::ReverseInfiniteTrack(Track& track, double now, double beforeValue) {
+		// 无限循环的 reverse：退出循环，变成"从当前值沿当前轮原路退回本轮起点"的有限动画
+		// （时长 = 本轮已播放时长，语义与有限动画 reverse 一致）。
+		if (track.roundDuration <= 1e-9) {
+			return;
+		}
+		const double elapsed = now - (track.start + track.delay);
+		if (elapsed <= 1e-6) {
+			return;   // delay 期间：等它真正开始
+		}
+		const double roundIndex = std::floor(elapsed / track.roundDuration);
+		const double roundStart = roundIndex * track.roundDuration;
+		const double played = (std::min)(elapsed - roundStart, track.roundDuration);
+		if (played <= 1e-6) {
+			return;
+		}
+		std::vector<std::pair<double, double>> roundKeys;
+		roundKeys.reserve(track.keys.size());
+		for (const auto& key : track.keys) {
+			if (key.first < roundStart - 1e-9 || key.first > roundStart + track.roundDuration + 1e-9) {
+				continue;
+			}
+			roundKeys.emplace_back(key.first - roundStart, key.second);
+		}
+		if (roundKeys.size() < 2) {
+			return;
+		}
+		track.infinite = false;
+		track.nativeRepeat = false;
+		track.cycleDuration = 0.0;
+		track.keys = std::move(roundKeys);
+		track.duration = played;
+		track.delay = 0.0;
+		// ReverseTrack 用 now - (start+delay) 反推 played：把 start 挪到本轮起点，两者一致。
+		track.start = now - played;
+		track.startValue = track.keys.front().second;
+		track.finalValue = track.keys.back().second;
+		ReverseTrack(track, now, beforeValue);
 	}
 
 	inline bool AnimationRuntime::Tombstoned(void* owner, uint64_t bindToken) const {
@@ -1200,6 +1554,27 @@ namespace ui {
 		RequestFrame();   // 叫醒场景线程做统一清理；宿主已解绑时令牌已作废，什么都不做。
 	}
 
+	inline void AnimationRuntime::ReviveOwner(void* owner) {
+		if (owner == nullptr || tombstoneCount_.load(std::memory_order_acquire) == 0) {
+			return;
+		}
+		const uintptr_t target = reinterpret_cast<uintptr_t>(owner);
+		for (auto& tombstone : tombstones_) {
+			const uintptr_t current = reinterpret_cast<uintptr_t>(tombstone.owner.load(std::memory_order_acquire));
+			if (current == 0 || (current & ~kTombstoneClaim) != target) {
+				continue;
+			}
+			void* expected = reinterpret_cast<void*>(current);
+			if (tombstone.owner.compare_exchange_strong(expected, nullptr,
+				std::memory_order_acq_rel, std::memory_order_relaxed)) {
+				tombstone.bind.store(0, std::memory_order_relaxed);
+				if (tombstoneCount_.load(std::memory_order_acquire) > 0) {
+					tombstoneCount_.fetch_sub(1, std::memory_order_acq_rel);
+				}
+			}
+		}
+	}
+
 	inline void AnimationRuntime::MarkSlotDetached(uint32_t slot, uint32_t generation) {
 		if (slot >= kMaxSlots) {
 			return;
@@ -1255,17 +1630,56 @@ namespace ui {
 				return;
 			}
 			if (action == 2) {   // finish：跳终值
+				if (track.infinite) {
+					// 无限循环的 finish：停在**当前轮**终值（不是整个周期末值），再收尾。
+					FinishInfiniteAtRoundEnd(track, now, true);
+					return;
+				}
 				FinishTrack(track, FinishReason::Completed, true);
 				return;
 			}
 			if (action == 3) {   // reverse：先从动作前值冻住，再从它反向重建
 				WriteValue(track, before);
+				if (track.infinite) {
+					ReverseInfiniteTrack(track, now, before);
+					return;
+				}
 				ReverseTrack(track, now, before);
 				return;
 			}
 		}
 
 		const double elapsed = now - (track.start + track.delay);
+		if (track.infinite) {
+			// 无限循环：原生 repeat 的变量由 manager 每帧推进；这里只负责
+			// progress（本轮 0..1）与 iterationsCompleted 的归一化，**永不**自动 finished。
+			if (track.roundDuration <= 1e-9 || track.cycleDuration <= 1e-9) {
+				FinishTrack(track, FinishReason::Rejected, false);
+				return;
+			}
+			if (elapsed < 0.0) {
+				if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
+					FreezeTrack(track);
+					return;
+				}
+				SlotOf(track.slot).progress.store(0.0f, std::memory_order_release);
+				return;
+			}
+			// P0-B1 双校验②：写 setter 前再查一次墓碑。
+			if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
+				FreezeTrack(track);
+				return;
+			}
+			const double completed = std::floor(elapsed / track.roundDuration);
+			const double phase = (std::clamp)(elapsed - completed * track.roundDuration, 0.0, track.roundDuration);
+			WriteValue(track, ReadVariable(track));
+			SlotOf(track.slot).progress.store(
+				static_cast<float>((std::clamp)(phase / track.roundDuration, 0.0, 1.0)),
+				std::memory_order_release);
+			SlotOf(track.slot).iterationsCompleted.store(
+				static_cast<uint64_t>(completed), std::memory_order_release);
+			return;
+		}
 		if (elapsed < 0.0) {
 			// P0-B1 双校验②：写 setter 前再查一次墓碑（Detach 并发撞进本帧）。
 			if (track.owner != nullptr && Tombstoned(track.owner, bindToken)) {
@@ -1324,6 +1738,10 @@ namespace ui {
 			}
 		}
 		ReapFinishedTracks();
+
+		// 无限循环的 fallback 路径：在 Update 之前把到期的周期 storyboard 重建到边界时刻，
+		// Update 后本帧采样值与上一帧连续（原生 repeat 路径此步为空转）。
+		PrepareLoopWraps(now);
 
 		system_->UpdateAt(now);   // 全 host 每帧恰好一次
 

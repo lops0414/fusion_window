@@ -1343,6 +1343,56 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return true;
 		}
 
+		// 按指针删除场景组件（动态 Remove 的帧边界落点）：与 AddSceneComponent 对称。
+		// 顺序（R9）：调用方先把 visible 置 false → 这里摘调度/拖拽/悬停/焦点/捕获 →
+		// 从命中增量队列摘除 → 释放组件（visual/缓存随组件析构）→ 场景图/布局/命中标脏。
+		// 必须在帧首、输入派发与 Arrange 之前调用（App 的结构变更队列保证这一点）。
+		bool RemoveSceneComponent(UIComponent* target) {
+			if (target == nullptr) {
+				return false;
+			}
+			auto it = std::remove_if(components_.begin(), components_.end(),
+				[target](const std::unique_ptr<UIComponent>& component) {
+					return component.get() == target;
+				});
+			if (it == components_.end()) {
+				return false;
+			}
+			// 先摘调度表（只存裸指针），再释放组件。
+			for (auto removed = it; removed != components_.end(); ++removed) {
+				CancelFrameAt(removed->get());
+			}
+			// 8a：控件销毁时必须补一次 OnDragEnd{cancelled=true}（EVENTS.md §2.5）。
+			CancelPointerDragsFor(target);
+			if (hovered_ == target) {
+				// 不回调 target->OnHover(false)：控件正在销毁，visible=false 已经把
+				// hover/press/focus 动画归零；再走一次动画路径没有意义，且在
+				// "先置 visible=false 再删" 的帧边界顺序下会重入 UIAnimation。
+				hovered_ = nullptr;
+			}
+			if (focused_ == target) {
+				if (textInputFocusChanged_) {
+					textInputFocusChanged_(nullptr);
+				}
+				focused_ = nullptr;
+			}
+			if (captured_ == target) {
+				captured_ = nullptr;
+			}
+			// 增量命中队列里可能还有这个指针：删掉，防止 Flush 写已释放内存。
+			std::erase(pendingHitIndexUpdates_, target);
+			// 本帧缓存诊断列表也可能持有它（上帧遗留）。
+			std::erase(rebuiltThisFrame_, target);
+			components_.erase(it, components_.end());
+			sceneGraph_.RemoveByComponent(target);
+			SyncOrdersFromSceneGraph();
+			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
+			hitIndexDirty_ = true;
+			zOrderDirty_ = true;
+			dynamicDirty_ = true;
+			return true;
+		}
+
 		// 场景构建 API：给库外的宿主用。
 		// 库内不再有任何默认场景；demo 的 sample 场景在 src/demo_scene.cpp（5e 起
 		// 用 facade 组装，不再直接碰 components_/layout_）。外部宿主组装场景只走这几个入口。

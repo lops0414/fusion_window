@@ -72,8 +72,20 @@ struct Timing {
 };
 ```
 
-- 循环**不标 TODO**：优先用 Manager2 的 `RepeatBetweenKeyframes`（原生、无限、Alternate）；
-  接口不可用则构建期按轮次展开（R≤8）+ `kForever` 双 storyboard 交叠（边界不停帧）。
+- **iterations 现行语义（v2 api/2 实测口径）**：
+  - `iterations > 0` 且为整数、`≤ 16` → 有限轮次（构建期展开；`direction=Alternate*` 按奇偶翻转）。
+  - `iterations < 0`（`kForever`）→ **真无限**：`IUIAnimationStoryboard::RepeatBetweenKeyframes`
+    （Win7 起就有；本机 SDK 10.0.26100 + `UI_ANIMATION_REPEAT_INDEFINITELY` 实测可用）。
+    一个"周期" = Normal/Reverse 1 轮、Alternate* 2 轮；`finished` **永不**置真；
+    `progress` 归一化到**当前轮** 0..1；`Animation::iterationsCompleted()` 每轮 +1。
+    原生 repeat 不可用（或 `FUSION_ANIM_LOOP_MODE=rebuild` 强制）时，按周期边界
+    `Schedule(边界时刻)` 原地重建 storyboard（`AnimationRuntime::LoopRebuilds()` 计数）。
+  - `iterations == 0`、非整数（2.5）、`> 16`、无限 + `duration<=0` → 显式 `Rejected`（不静默 ceil/截断）。
+- **无限循环上的控制语义**（有测试）：`finish()` 停在**当前轮**终值（写回该轮末关键帧值，
+  `progress=1`、`Completed{byUser=1}`）；`cancel()` 冻结在调用前最后一次提交值（`Cancelled`）；
+  `reverse()` 退出循环，从当前值沿**当前轮**原路回到本轮起点（时长 = 本轮已播放时长），
+  结束后 `Completed`。删除 owner（`DetachOwner`）→ 冻结、`callbacks=0`、`ActiveCount` 归零，
+  **不派发**终态回调。
 - `Seek` 不做（§9）；`reverse()` **v1 必须有**（语义见 §1.6）。
 
 ### 1.5 句柄 / 分组
@@ -81,11 +93,12 @@ struct Timing {
 ```cpp
 class Animation {
 public:
-    Property<float> progress;   // 0..1，只读；无每帧回调
+    Property<float> progress;   // 0..1，只读；无限循环时 = 当前轮时间比例
     Property<bool>  finished;
+    Property<uint64_t> iterationsCompleted;   // 已完成轮次（无限循环持续递增）
     Connection OnFinish(std::function<void(const AnimationFinish&)>);
     void cancel();              // 冻结在当前提交值（不回底层值，见 §11 裁定 3）
-    void finish();              // 跳末值 + 完成
+    void finish();              // 有限：跳末值；无限：停当前轮终值（都 + 完成）
     void reverse();             // 反向：以当前值为起点、剩余时长跑反序关键帧（§6，非时间反演）
 };
 ui::AnimationGroup g = ui::AnimationGroup::Parallel();  // 或 ::Sequence()

@@ -275,6 +275,19 @@ namespace ui {
 				}
 			}
 
+			// 动态 Add：facade 在帧首被宿主接管后登记，之后和初始场景一样参与
+			// WidgetCell 提交 / 焦点通知 / layer 迁移。
+			void RegisterFacade(WidgetFacade* facade) {
+				if (facade) {
+					facades_.push_back(facade);
+				}
+			}
+
+			// 动态 Remove：帧首摘掉，CommitFrame 的 facade 循环不再碰已删项。
+			void UnregisterFacade(WidgetFacade* facade) {
+				std::erase(facades_, facade);
+			}
+
 		private:
 			void Build(std::vector<SceneEntry> entries) {
 				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
@@ -402,6 +415,18 @@ namespace ui {
 		void maximize();
 		void close();
 
+		// ---- 动态删除（R4：结构变更投递到帧边界合并）----
+		// 与 Container::Remove 同一语义：调用即不可见/不可命中，销毁落到帧边界。
+		// 返回 true = 本次真的移除了；重复删除/找不到返回 false。
+		bool Remove(WidgetFacade& widget);
+		bool Remove(fusion::ui::UIComponent& component);
+		// 删除根容器下的全部控件与子容器（根容器保留）。
+		void Clear();
+		// 仍在场景里的 facade 数（已投递删除的项在帧边界后从这里消失）。
+		[[nodiscard]] std::size_t SceneWidgetCount() const {
+			return facades_.size();
+		}
+
 		// 阻塞跑消息循环；返回即退出（窗口关闭或 Quit）。只能调用一次。
 		int Run();
 
@@ -432,6 +457,27 @@ namespace ui {
 	private:
 		template <typename T>
 		T& AddWidget(typename T::Options options, Container& parent);
+
+		// ---- 结构变更队列（R4：只在帧边界合并执行）----
+		// 投递项只存裸指针 + id：真正的组件销毁/接管在 ApplyStructureChanges 里做。
+		struct PendingRemoval {
+			std::string id;
+			WidgetFacade* facade = nullptr;
+			Container* container = nullptr;
+			fusion::ui::UIComponent* component = nullptr;
+		};
+		// Container::Remove/Clear 的落点：立刻停可见/动画，销毁按模式立即或入队。
+		void RetireWidget(WidgetFacade& widget, fusion::ui::UIComponent* component);
+		void RetireContainer(Container& container);
+		// 帧首（userOnFrame 之后、CommitFrame/Arrange 之前）合并执行增删。
+		void ApplyStructureChanges(fusion::ui::UiHost& host);
+		void AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry);
+		void VerifyStructureThread() const;
+		Container* FindContainerOwning(const WidgetFacade& widget);
+		bool RemoveFacadeNow(WidgetFacade& widget);      // Run() 之前的同步删除
+		void EraseFacade(WidgetFacade& widget);
+		void EraseContainer(Container& container);
+		void DetachComponentForRemoval(fusion::ui::UIComponent* component);
 
 		// 创建子容器（Column/Row/ScrollView/Overlay），由父 Container::Add 调用。
 		Container& CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll);
@@ -475,10 +521,15 @@ namespace ui {
 		std::vector<std::unique_ptr<Container>> containers_;
 		std::vector<detail::SceneEntry> scene_;
 		std::vector<std::unique_ptr<WidgetFacade>> facades_;
+		// Run() 之后的结构变更（Add/Remove/Clear）在这里排队，帧首合并执行。
+		std::vector<detail::SceneEntry> pendingAdds_;
+		std::vector<PendingRemoval> pendingRemovals_;
 		std::size_t sceneCounter_ = 0;
 		Column column_{};
 
 		std::atomic<bool> sceneCommitted_{ false };
+		std::atomic<uint64_t> renderThreadHash_{ 0 };
+
 		std::atomic<bool> layoutRequested_{ false };
 		std::atomic<bool> quitRequested_{ false };
 		std::atomic<bool> ran_{ false };
@@ -570,6 +621,12 @@ namespace ui {
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
 		hooks_.onFrame = [this](fusion::ui::UiHost& host) {
+			// 记下帧回调线程：结构变更（Add/Remove/Clear）只允许在这条线程上投递。
+			renderThreadHash_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
+				std::memory_order_release);
+			// R4：结构变更在 userOnFrame 之后、CommitFrame/Arrange 之前合并执行，
+			// 保证本帧的绘制与命中看到的是删除/添加之后的世界。
+			ApplyStructureChanges(host);
 			// 先提交 WidgetCell（按钮文字等），再画层——否则层画的是上一帧的
 			// 文本缓冲，点击后"文字变了但屏幕不变"。
 			static_cast<detail::ShadowHost&>(host).CommitFrame();
@@ -656,9 +713,14 @@ namespace ui {
 			std::function<bool()> userWantsFrame = std::move(hooks_.wantsFrame);
 			std::function<void()> userOnShutdown = std::move(hooks_.onShutdown);
 			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+				// 帧回调线程 = 唯一允许投递结构变更的线程（R4 线程契约，见 docs/LIFECYCLE.md）。
+				renderThreadHash_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
+					std::memory_order_release);
 				if (userOnFrame) {
 					userOnFrame(host);
 				}
+				// 用户 onFrame 里可能已经投递了 Add/Remove/Clear：此处合并执行。
+				ApplyStructureChanges(host);
 				static_cast<detail::ShadowHost&>(host).CommitFrame();
 				if (layerHost_) {
 					layerHost_->Sync();
@@ -1586,8 +1648,12 @@ namespace ui {
 	T& App::AddWidget(typename T::Options options, Container& parent) {
 		static_assert(std::is_base_of_v<WidgetFacade, T>,
 			"Container::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类（ui::TextBlock/Button/...）");
-		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
-			"控件只能在 App::Run() 之前添加：结构变更投递到帧边界要到第 4 步");
+		aver::verify(ownsScene_,
+			"Container::Add 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		// R4：Run() 之前的 Add 直接进初始场景；之后的 Add 投递到帧边界合并执行。
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			VerifyStructureThread();
+		}
 
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
@@ -1595,6 +1661,9 @@ namespace ui {
 		// 8a：facade 是组件的拖拽委托（按钮/卡片不需要额外代码就能拖）。
 		if (component != nullptr) {
 			component->SetDragTarget(static_cast<DragTarget*>(&handle));
+			// 动态 Add 可能复用刚被删控件释放的堆地址：清掉旧墓碑，否则新控件的动画
+			// 会被上一个 owner 的墓碑误判 Detached（删→再加同一地址是常见模式）。
+			ui::AnimationRuntime::Instance().ReviveOwner(component);
 		}
 
 		detail::SceneEntry entry;
@@ -1604,7 +1673,14 @@ namespace ui {
 		entry.focusable = component != nullptr && component->IsFocusable();
 		parent.AddFacade(&handle);
 		facades_.push_back(std::move(facade));
-		scene_.push_back(std::move(entry));
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			// 组件仍由 facade 持有；帧首 ApplyStructureChanges 再 ReleaseComponent 交给宿主。
+			pendingAdds_.push_back(std::move(entry));
+			RequestLayout();
+		}
+		else {
+			scene_.push_back(std::move(entry));
+		}
 		return handle;
 	}
 
@@ -1613,6 +1689,276 @@ namespace ui {
 		aver::verify(owner_ != nullptr,
 			"Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
 		return owner_->AddWidget<T>(std::move(options), *this);
+	}
+
+	// ------------------------------------------------------------------
+	// 动态删除（R4：结构变更投递到帧边界合并；docs/LIFECYCLE.md）
+	// ------------------------------------------------------------------
+
+	inline bool Container::Remove(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade != &child) {
+				continue;
+			}
+			auto* component = child.Component();
+			children_.erase(it);
+			if (owner_ != nullptr) {
+				owner_->RetireWidget(child, component);
+			}
+			RequestRedraw();
+			return true;
+		}
+		return false;
+	}
+
+	inline bool Container::Remove(fusion::ui::UIComponent& component) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == nullptr) {
+				continue;
+			}
+			if (it->facade->Component() != &component) {
+				continue;
+			}
+			WidgetFacade& facade = *it->facade;
+			children_.erase(it);
+			if (owner_ != nullptr) {
+				owner_->RetireWidget(facade, &component);
+			}
+			RequestRedraw();
+			return true;
+		}
+		return false;
+	}
+
+	inline void Container::Clear() {
+		// 先拷贝一份子项：Remove/RetireContainer 会改 children_。
+		const std::vector<Child> snapshot = children_;
+		for (const Child& child : snapshot) {
+			if (child.facade != nullptr) {
+				Remove(*child.facade);
+			}
+			else if (child.container != nullptr) {
+				child.container->Clear();
+				if (owner_ != nullptr) {
+					owner_->RetireContainer(*child.container);
+				}
+			}
+		}
+	}
+
+	inline void App::DetachComponentForRemoval(fusion::ui::UIComponent* component) {
+		if (component == nullptr) {
+			return;
+		}
+		// 动画 owner 立刻进墓碑（任意线程安全）：本轮 Pump 就会冻结 track/callbacks=0。
+		if (fusion::ui::detail::g_animationDetachHook) {
+			fusion::ui::detail::g_animationDetachHook(component);
+		}
+		// 可见性与可命中性立刻生效：HitTest 先看 visible_，不等帧边界。
+		component->visible = false;
+		component->SetPointerCaptured(false);
+	}
+
+	inline void App::RetireWidget(WidgetFacade& widget, fusion::ui::UIComponent* component) {
+		DetachComponentForRemoval(component);
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			PendingRemoval item;
+			item.facade = &widget;
+			item.component = component;
+			pendingRemovals_.push_back(item);
+			RequestLayout();   // 叫醒渲染线程，保证帧边界一定跑 ApplyStructureChanges
+			return;
+		}
+		// Run() 之前：组件还归 facade，直接销毁即可（没有宿主可释放）。
+		EraseFacade(widget);
+	}
+
+	inline void App::RetireContainer(Container& container) {
+		Container* parent = container.parent_;
+		if (parent != nullptr) {
+			auto& siblings = parent->children_;
+			std::erase_if(siblings, [&container](const Container::Child& child) {
+				return child.container == &container;
+			});
+		}
+		auto* component = container.Component();
+		DetachComponentForRemoval(component);
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			PendingRemoval item;
+			item.container = &container;
+			item.component = component;
+			pendingRemovals_.push_back(item);
+			RequestLayout();
+			return;
+		}
+		EraseContainer(container);
+	}
+
+	inline void App::EraseFacade(WidgetFacade& widget) {
+		auto it = std::find_if(facades_.begin(), facades_.end(),
+			[&widget](const std::unique_ptr<WidgetFacade>& facade) {
+				return facade.get() == &widget;
+			});
+		if (it != facades_.end()) {
+			facades_.erase(it);
+		}
+	}
+
+	inline void App::EraseContainer(Container& container) {
+		auto it = std::find_if(containers_.begin(), containers_.end(),
+			[&container](const std::unique_ptr<Container>& candidate) {
+				return candidate.get() == &container;
+			});
+		if (it != containers_.end()) {
+			containers_.erase(it);
+		}
+	}
+
+	inline Container* App::FindContainerOwning(const WidgetFacade& widget) {
+		if (!root_) {
+			return nullptr;
+		}
+		auto find = [&](auto&& self, Container* scope) -> Container* {
+			for (const Container::Child& child : scope->children_) {
+				if (child.facade == &widget) {
+					return scope;
+				}
+				if (child.container != nullptr) {
+					if (Container* found = self(self, child.container)) {
+						return found;
+					}
+				}
+			}
+			return nullptr;
+		};
+		return find(find, root_.get());
+	}
+
+	inline void App::VerifyStructureThread() const {
+		if (!sceneCommitted_.load(std::memory_order_acquire)) {
+			return;
+		}
+		const uint64_t hash = std::hash<std::thread::id>{}(std::this_thread::get_id());
+		aver::verify(renderThreadHash_.load(std::memory_order_acquire) == hash,
+			"结构变更（Add/Remove/Clear）只能在 App 的帧回调线程（onFrame/输入回调）上投递；"
+			"其它线程请先 ui::Post 到该线程；属性写入不受此限制");
+	}
+
+	inline bool App::RemoveFacadeNow(WidgetFacade& widget) {
+		Container* parent = FindContainerOwning(widget);
+		return parent != nullptr && parent->Remove(widget);
+	}
+
+	inline bool App::Remove(WidgetFacade& widget) {
+		aver::verify(ownsScene_,
+			"App::Remove 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		return RemoveFacadeNow(widget);
+	}
+
+	inline bool App::Remove(fusion::ui::UIComponent& component) {
+		aver::verify(ownsScene_,
+			"App::Remove 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		for (const auto& facade : facades_) {
+			if (facade && facade->Component() == &component) {
+				RemoveFacadeNow(*facade);
+				return true;
+			}
+		}
+		for (const auto& container : containers_) {
+			if (container && container->Component() == &component) {
+				RetireContainer(*container);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	inline void App::Clear() {
+		aver::verify(ownsScene_,
+			"App::Clear 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		if (root_) {
+			root_->Clear();
+		}
+		RequestLayout();
+	}
+
+	inline void App::AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry) {
+		std::unique_ptr<fusion::ui::UIComponent> component;
+		if (entry.facade != nullptr) {
+			component = entry.facade->ReleaseComponent();
+		}
+		else if (entry.container != nullptr) {
+			component = entry.container->ReleaseComponent();
+		}
+		if (!component) {
+			return;
+		}
+		auto* raw = component.get();
+		component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+		// 与初始场景同一套 z 契约：容器表面 1、控件 2、弹层 2000。
+		component->zIndex = entry.container ? 1 : 2;
+		const bool popup = entry.facade && entry.facade->popupLane;
+		const bool floating = (entry.facade && entry.facade->floatingLane)
+			|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
+		if (popup) {
+			component->zIndex = 2000;
+		}
+		const auto lane = popup ? fusion::ui::SceneGraph::Lane::Popup
+			: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard);
+		if (!host.AddSceneComponent(entry.id, std::move(component), lane, entry.focusable)) {
+			return;
+		}
+		if (auto* menuBar = dynamic_cast<fusion::ui::MenuBarHost*>(raw)) {
+			host.SetMenuBar(menuBar);
+		}
+		if (entry.layer > 0 && layerHost_) {
+			raw->SetHostLayer(entry.layer);
+			const D2D1_RECT_F local = (entry.facade && entry.facade->HasExplicitBounds())
+				? entry.facade->ExplicitBounds()
+				: D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+			layerHost_->AttachComponent(entry.layer, raw, local);
+		}
+		if (entry.facade != nullptr) {
+			static_cast<detail::ShadowHost&>(host).RegisterFacade(entry.facade);
+		}
+	}
+
+	inline void App::ApplyStructureChanges(fusion::ui::UiHost& host) {
+		if (pendingRemovals_.empty() && pendingAdds_.empty()) {
+			return;
+		}
+		auto& shadow = static_cast<detail::ShadowHost&>(host);
+		// 先删后加：同一帧里"删掉 A、再加新控件"不会让新控件继承 A 的 bounds。
+		for (PendingRemoval& item : pendingRemovals_) {
+			// R9 顺序：visible=false（Remove 时已置）→ detach layer visual → 释放资源。
+			if (item.component != nullptr && layerHost_ != nullptr
+				&& layerHost_->ComponentLayer(item.component) != 0) {
+				layerHost_->MoveComponent(item.component, 0);
+			}
+			if (item.facade != nullptr) {
+				// 组件还活着时断开 facade 的 raw 指针 / 补一次 cancelled 拖拽事件。
+				item.facade->OnHostDestroyed();
+				shadow.UnregisterFacade(item.facade);
+			}
+			if (item.component != nullptr) {
+				// 宿主里释放组件：清 hover/focus/capture、摘调度、命中索引同帧重建。
+				host.RemoveSceneComponent(item.component);
+			}
+			if (item.facade != nullptr) {
+				EraseFacade(*item.facade);
+			}
+			if (item.container != nullptr) {
+				EraseContainer(*item.container);
+			}
+		}
+		pendingRemovals_.clear();
+		for (detail::SceneEntry& entry : pendingAdds_) {
+			AdoptPendingEntry(host, std::move(entry));
+		}
+		pendingAdds_.clear();
 	}
 
 } // namespace ui

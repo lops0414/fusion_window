@@ -31,6 +31,7 @@
 | 任意 `Property` 可动画 | `x/y`、`preferredWidth/Height`（布局）；`opacity/translate/scale/rotate`（视觉）；`borderColor`（颜色） |
 | 多关键帧 | Bounce 分段；生成器按轨迹产点 |
 | timing 全家桶 | `delay` 错峰入场、`iterations` 循环、`Alternate` 来回、`fill` |
+| 真无限循环 | `iterations=kForever`（api/2 起原生 `RepeatBetweenKeyframes`，不再 4 轮近似/Rejected） |
 | easing 全家桶 | 5 种预设 + `CubicBezier` + `Steps` 各用一条轨迹 |
 | `reverse()` | PingPong 端点改向；命中后反向逃逸 |
 | `cancel()` 冻结 | 暂停 → 全部 `cancel()` 值冻结；继续 → 从当前值重新 `animate()` |
@@ -40,6 +41,7 @@
 | reduced-motion | 勾选后动画只落终值，HUD 仍可玩 |
 | owner 生命周期 | 关窗时目标动画全部 `DetachOwner`，track 归零 |
 | R15 命中同步 | 运动中点当前位置命中、点上帧位置不中 |
+| 动态删除目标 | `Container::Remove(facade)` / `Clear()`：命中后目标消失、同帧不可命中（api/2 起可用，见 `docs/LIFECYCLE.md`） |
 | R1 性能 | 64 目标 60Hz，`over=0`、`perf.log` |
 
 ## 4. 扩展玩法

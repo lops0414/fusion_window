@@ -7,8 +7,12 @@
 // 只做无锁入队与原子置位；真正的 storyboard 创建、采样、写回发生在场景线程帧首（Pump）。
 // 值写回走 `ui::Property` 的 setter（帧首、CommitFrame 之前），布局/渲染/命中读的是本帧提交值。
 //
-// M1 能力边界：标量单段（≤2 关键帧）、float/int。多关键帧/循环/颜色/布局通道在 M2/M3
-// 落地，超额一律 `Rejected`（不静默降级）。
+// M2 能力边界：标量关键帧（任意段）+ 有限轮次 + 无限循环（iterations < 0）。颜色/布局
+// 通道不在本文件；语义越界一律 `Rejected`（不静默降级）：
+//   · iterations < 0            → 无限循环（原生 RepeatBetweenKeyframes，永不 finished）
+//   · iterations == 0           → Rejected（"0 轮"没有可观察语义，不静默当 1 轮）
+//   · iterations 非整数（2.5）  → Rejected（不 ceil）
+//   · iterations > 16           → Rejected（有限轮次在构建期展开，超过展开上限显式拒绝）
 
 #include "ui/detail/animation_backend.hpp"
 #include "ui/property.hpp"
@@ -34,12 +38,14 @@ namespace ui {
 		T value{};
 	};
 
+	// 有限轮次在构建期展开的上限（超过显式 Rejected，不静默截断）。
+	inline constexpr int kMaxFiniteIterations = 16;
+
 	namespace detail {
 
-		// 归一化 + 补齐端点 + 按轮次展开 iterations/direction（M2：有限轮次在构建期展开）。
-		inline std::vector<std::pair<double, double>> ExpandKeyframes(
-			std::vector<std::pair<float, double>> keys,
-			double current, Direction direction, double duration, double iterations) {
+		// 归一化 + 补齐端点：把用户关键帧变成"以 0 开头、以 1 结尾"的一段。
+		inline std::vector<std::pair<float, double>> NormalizeKeys(
+			std::vector<std::pair<float, double>> keys, double current) {
 			if (keys.empty()) {
 				return {};
 			}
@@ -60,10 +66,18 @@ namespace ui {
 			if (keys.back().first < 1.0f) {
 				keys.push_back({ 1.0f, keys.back().second });
 			}
+			return keys;
+		}
 
-			const bool forever = iterations < 0.0;
-			int rounds = forever ? 4 : static_cast<int>(std::ceil(iterations));
-			rounds = (std::clamp)(rounds, 1, 8);   // 展开上限；kForever 的近似，原生 repeat 在 M3
+		// 归一化 + 补齐端点 + 按轮次展开 direction（有限轮次在构建期展开）。
+		inline std::vector<std::pair<double, double>> ExpandKeyframes(
+			std::vector<std::pair<float, double>> keys,
+			double current, Direction direction, double duration, double iterations) {
+			keys = NormalizeKeys(std::move(keys), current);
+			if (keys.empty()) {
+				return {};
+			}
+			const int rounds = (std::clamp)(static_cast<int>(iterations), 1, kMaxFiniteIterations);
 
 			std::vector<std::pair<double, double>> expanded;
 			expanded.reserve(keys.size() * static_cast<size_t>(rounds) + 2);
@@ -102,6 +116,52 @@ namespace ui {
 			return deduped;
 		}
 
+		// 无限循环：只展开**一个循环周期**的关键帧，重复交给 UIAnimation 的
+		// `RepeatBetweenKeyframes` 原生完成（真无限，不重建、不丢帧）。
+		//   Normal / Reverse      → 周期 = 1 轮
+		//   Alternate*           → 周期 = 2 轮（正向 + 反向，接缝值相同 → 无跳变）
+		// 与有限展开的差别：接缝**不做 ε 挪移**（时间必须严格递增，循环边界由 repeat 负责）；
+		// 同刻且同值的重复关键帧直接合并。
+		inline std::vector<std::pair<double, double>> ExpandCycle(
+			std::vector<std::pair<float, double>> keys,
+			double current, Direction direction, double duration, int cycleRounds) {
+			keys = NormalizeKeys(std::move(keys), current);
+			if (keys.empty() || duration <= 0.0) {
+				return {};
+			}
+			std::vector<std::pair<double, double>> cycle;
+			cycle.reserve(keys.size() * static_cast<size_t>((std::max)(cycleRounds, 1)) + 2);
+			auto append = [&cycle](double time, double value) {
+				if (!cycle.empty() && time - cycle.back().first <= 1e-9) {
+					if (std::fabs(value - cycle.back().second) <= 1e-12) {
+						return;   // 完全重复的接缝点
+					}
+					// Normal 循环的"末值 → 首值"跳变点：不放进 storyboard，
+					// RepeatBetweenKeyframes 会从周期起点重新开始（与 CSS 一致）。
+					cycle.back().second = value;
+					return;
+				}
+				cycle.emplace_back(time, value);
+			};
+			for (int round = 0; round < cycleRounds; ++round) {
+				const bool reverseRound = (direction == Direction::Reverse)
+					|| (direction == Direction::Alternate && (round % 2) == 1)
+					|| (direction == Direction::AlternateReverse && (round % 2) == 0);
+				const double roundStart = round * duration;
+				if (!reverseRound) {
+					for (const auto& key : keys) {
+						append(roundStart + key.first * duration, key.second);
+					}
+				}
+				else {
+					for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+						append(roundStart + (1.0 - it->first) * duration, it->second);
+					}
+				}
+			}
+			return cycle;
+		}
+
 		template <typename T>
 		constexpr int AnimationKindOf() {
 			return std::is_same_v<T, int> ? 1 : 0;
@@ -125,6 +185,13 @@ namespace ui {
 
 		[[nodiscard]] Property<bool>& finished() const {
 			return state_->finished;
+		}
+
+		// 已完成轮次数（无限循环下持续递增；有限轮次动画结束时 = iterations）。
+		// 无限循环里 `progress` 归一化到**本轮** 0..1（Alternate 反向轮的值在回落，
+		// 但 progress 仍是该轮的时间比例 0→1）。
+		[[nodiscard]] Property<uint64_t>& iterationsCompleted() const {
+			return state_->iterationsCompleted;
 		}
 
 		// 任意线程；冻结在当前提交值（不回底层值）。
@@ -164,11 +231,15 @@ namespace ui {
 				  }),
 				  finished([runtime, slot, generation, bindToken] {
 					  return runtime->FinishedOf(slot, generation, bindToken);
+				  }),
+				  iterationsCompleted([runtime, slot, generation, bindToken] {
+					  return runtime->IterationsCompletedOf(slot, generation, bindToken);
 				  }) {
 			}
 
 			Property<float> progress;
 			Property<bool> finished;
+			Property<uint64_t> iterationsCompleted;
 		};
 
 		std::shared_ptr<State> state_{};
@@ -233,6 +304,22 @@ namespace ui {
 		}
 		const double current = static_cast<double>(static_cast<T>(target));
 
+		// ---- iterations 语义（见文件头）：负=无限、0/非整数/超上限=显式 Rejected ----
+		const bool infinite = timing.iterations < 0.0;
+		if (infinite || timing.iterations == 0.0
+			|| timing.iterations != std::floor(timing.iterations)
+			|| timing.iterations > static_cast<double>(kMaxFiniteIterations)) {
+			if (!infinite) {
+				runtime.RejectSlot(slot, generation, bindToken);
+				return Animation(&runtime, slot, generation, bindToken);
+			}
+			if (timing.duration <= 0.0) {
+				// 零时长 × 无限轮没有可观察语义：显式 Rejected（不静默变成"瞬时完成"）。
+				runtime.RejectSlot(slot, generation, bindToken);
+				return Animation(&runtime, slot, generation, bindToken);
+			}
+		}
+
 		detail::AnimationRequest request;
 		request.slot = slot;
 		request.generation = generation;
@@ -240,15 +327,29 @@ namespace ui {
 		request.owner = owner;
 		request.propertyId = &target;
 		request.kind = detail::AnimationKindOf<T>();
-		request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
-		// P0-4：总时长 = 单轮 × 轮次（以展开后的末键时刻为准，含 Alternate 取整）。
-		request.duration = request.keys.empty() ? 0.0 : request.keys.back().first;
+		request.infinite = infinite;
+		request.roundDuration = timing.duration;
+		request.iterations = infinite ? -1.0 : timing.iterations;
+		if (infinite) {
+			// 一个周期：Normal/Reverse 1 轮，Alternate* 2 轮（正向+反向）。
+			const int cycleRounds = (timing.direction == Direction::Alternate
+				|| timing.direction == Direction::AlternateReverse) ? 2 : 1;
+			request.keys = detail::ExpandCycle(std::move(raw), current, timing.direction, timing.duration, cycleRounds);
+			request.cycleDuration = request.keys.empty() ? 0.0 : request.keys.back().first;
+			request.duration = request.cycleDuration;   // 循环周期（供诊断/日志）
+		}
+		else {
+			request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
+			// P0-4：总时长 = 单轮 × 轮次（以展开后的末键时刻为准，含 Alternate 取整）。
+			request.duration = request.keys.empty() ? 0.0 : request.keys.back().first;
+		}
 		request.delay = timing.delay;
 		request.easing = timing.easing;
 		request.fill = timing.fill;
 
-		// P0-4：kForever 在 M2 不静默降级——显式 Rejected（原生 repeat 在 M3）。
-		if (timing.iterations < 0.0) {
+		// 展开后关键帧不足（例如空 initializer_list）：显式 Rejected，不建空 storyboard。
+		// 有限动画的 duration==0 仍走 StartRequest 的"瞬时落终值 + Completed"（9e reduced-motion）。
+		if (request.keys.size() < 2) {
 			runtime.RejectSlot(slot, generation, bindToken);
 			return Animation(&runtime, slot, generation, bindToken);
 		}

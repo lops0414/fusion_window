@@ -92,9 +92,28 @@ namespace ui {
 		Container& Add(ScrollView options);
 		Container& Add(Overlay options);
 
+		// ---- 动态删除（R4：结构变更投递到帧边界合并）----
+		// 语义（docs/LIFECYCLE.md）：
+		//   · 调用即生效的**可见性/可命中性**：子项立刻 visible=false、脱离布局序列、
+		//     动画 owner 立刻 DetachOwner；本帧内不再绘制、Pick 不再命中。
+		//   · 真正的销毁/释放投递到帧边界（下一帧帧首、输入派发与 Arrange 之前）合并执行，
+		//     顺序 R9：visible=false → detach layer visual → 释放组件（命中索引同帧重建）。
+		//   · 返回 true = 本次真的移除了（重复 Remove / 不存在 → false，便于合并去重）。
+		//   · 删除后 WidgetFacade 句柄在帧边界后失效（Component() == nullptr）；不要再读写它。
+		//   · 线程契约：只能在 App 的帧回调线程（onFrame/输入回调）或 Run() 之前调用。
+		bool Remove(WidgetFacade& child);
+		bool Remove(fusion::ui::UIComponent& component);
+		// 移除全部子项（递归；子容器本身也作为子项被移除）。根容器自身保留。
+		void Clear();
+
 		// ---- 只读信息 ----
 		[[nodiscard]] ContainerKind Kind() const {
 			return kind_;
+		}
+
+		// 当前子项数（已投递删除的项立刻从计数里消失）。
+		[[nodiscard]] std::size_t ChildCount() const {
+			return children_.size();
 		}
 
 		[[nodiscard]] App* Owner() const {

@@ -163,6 +163,16 @@ target_link_options(ui_target_range PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRT
 target_compile_options(ui_target_range PRIVATE "/bigobj")
 set_property(TARGET ui_target_range PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== v2(api/2)：无限循环 iterations + 动态 Remove/Clear 验收 ====================
+# 真实窗口：kForever 跑 60s 值连续性 + finish/cancel/reverse 语义；运行时 Add 1000 →
+# 每帧 Remove 10 → 0（当帧不可命中、帧边界销毁、动画 owner 墓碑、CRT 堆差 0、关窗 <2s）。
+add_executable(ui_lifecycle_test WIN32 "${FUSION_SRC_DIR}/lifecycle_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_lifecycle_test PRIVATE fusion_ui)
+target_link_options(ui_lifecycle_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_lifecycle_test PRIVATE "/bigobj")
+target_compile_definitions(ui_lifecycle_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_lifecycle_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== api/1a：Property::OnChanged + Connection 生命周期 + rgb/rgba 重载 ====================
 # 控制台工具、无窗口：OnChanged 语义/Connection 移动/析构/LifetimeToken 生命周期/
 # 8 线程 Connect-Disconnect-写-派发计数守恒/颜色四重载 + WIC 目标真实渲染色块取色 #C42B1C。

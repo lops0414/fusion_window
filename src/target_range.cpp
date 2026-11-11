@@ -1,20 +1,23 @@
-// ui_target_range —— 极简打靶场 MVP（v2 10/10-mvp）。
+// ui_target_range —— 极简打靶场（v2 10/10-mvp → 10b 多轨迹 + 多目标）。
 //
 // 只用公开 facade / ui::animate：不出现框架内部实现类型。
-//   · TargetFacade（TargetComponent 圆形 + 边框）沿 Lissajous 轨迹运动：
-//     x/y 布局属性由 ui::animate 的多关键帧驱动，4s 一圈；kForever 在 M2 会被
-//     Rejected（animation.hpp：iterations < 0 → RejectSlot），这里用 iterations=1
-//     一圈 + OnFinish 重建下一圈（从当前值接续），等效无限循环。
-//   · 鼠标点击**当前**位置命中（命中索引每帧按提交后的 bounds 重建，R15）。
-//   · 命中：边框闪 #C42B1C 300ms 回主题色；"+1" 文本跟随目标淡入/缩放/淡出；
-//     下一圈 duration ×= 0.92（3 次命中 → 4000ms × 0.92³ ≈ 3115ms）；HUD 显示命中数。
-//   · FUSION_TARGET_TRACE 输出逐帧数值 trace（坐标/边框色/命中/圈耗时/性能）。
+//   · 目标总数 8/16/32/64 可选（FUSION_TARGET_COUNT），各自独立命中/边框闪/加速。
+//   · 6 套轨迹（FUSION_TARGET_TRAJECTORY 或下拉切换）：
+//       Lissajous x/y 多关键帧；Bounce 多段每段不同 easing；Figure-8 translate/rotate；
+//       Spiral x/y+scale；PingPong Alternate + 命中 reverse()；Steps StepsCurve()。
+//   · x/y 是 WidgetFacade 的公开布局属性（10/10-mvp 新增），Layer 内控件不被 Arrange 覆盖。
+//   · FUSION_TARGET_TRACE 输出数值 trace；FUSION_TARGET_TRACE_TARGETS=1 逐目标输出。
+//
+// 运行：build\Release\ui_target_range.exe；关闭走正常 WM_CLOSE。
 
 #include "ui/app.hpp"
 #include "ui/widgets.hpp"
 #include "utils/console.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -22,32 +25,98 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 
 	using Microsoft::WRL::ComPtr;
 
-	constexpr float kCycleSeconds = 4.0f;
+	constexpr float kPi = 3.14159265358979f;
+	constexpr float kBaseCycleSeconds = 4.0f;
 	constexpr float kSpeedUp = 0.92f;
-	constexpr float kMinCycleSeconds = 0.12f;
-	constexpr float kRadius = 30.0f;
-	constexpr float kCenterX = 352.0f;
-	constexpr float kCenterY = 195.0f;
-	constexpr float kAmpX = 240.0f;
-	constexpr float kAmpY = 105.0f;
+	constexpr float kMinCycleSeconds = 0.30f;
 	constexpr ULONGLONG kFlashMs = 300;
 	constexpr float kPlusLifetimeSeconds = 0.7f;
+	constexpr int kMaxTargets = 64;
+	constexpr float kWindowWidth = 960.0f;
+	constexpr float kWindowHeight = 600.0f;
+	constexpr float kFieldLeft = 330.0f;
+	constexpr float kFieldTop = 220.0f;
+	constexpr float kFieldWidth = 600.0f;
+	constexpr float kFieldHeight = 340.0f;
+	constexpr int kKeyCount = 17;
+
+	enum class Trajectory {
+		Lissajous,
+		Bounce,
+		Figure8,
+		Spiral,
+		PingPong,
+		Steps,
+	};
+
+	const wchar_t* TrajectoryName(Trajectory trajectory) {
+		switch (trajectory) {
+		case Trajectory::Lissajous: return L"Lissajous";
+		case Trajectory::Bounce: return L"Bounce";
+		case Trajectory::Figure8: return L"Figure-8";
+		case Trajectory::Spiral: return L"Spiral";
+		case Trajectory::PingPong: return L"PingPong";
+		case Trajectory::Steps: return L"Steps";
+		}
+		return L"Lissajous";
+	}
+
+	const char* TrajectoryTraceName(Trajectory trajectory) {
+		switch (trajectory) {
+		case Trajectory::Lissajous: return "Lissajous";
+		case Trajectory::Bounce: return "Bounce";
+		case Trajectory::Figure8: return "Figure8";
+		case Trajectory::Spiral: return "Spiral";
+		case Trajectory::PingPong: return "PingPong";
+		case Trajectory::Steps: return "Steps";
+		}
+		return "Lissajous";
+	}
+
+	Trajectory ParseTrajectory(std::string_view name) {
+		if (name == "Bounce") return Trajectory::Bounce;
+		if (name == "Figure8" || name == "Figure-8") return Trajectory::Figure8;
+		if (name == "Spiral") return Trajectory::Spiral;
+		if (name == "PingPong") return Trajectory::PingPong;
+		if (name == "Steps") return Trajectory::Steps;
+		return Trajectory::Lissajous;
+	}
+
+	Trajectory ParseTrajectoryText(std::wstring_view name) {
+		if (name == L"Bounce") return Trajectory::Bounce;
+		if (name == L"Figure-8") return Trajectory::Figure8;
+		if (name == L"Spiral") return Trajectory::Spiral;
+		if (name == L"PingPong") return Trajectory::PingPong;
+		if (name == L"Steps") return Trajectory::Steps;
+		return Trajectory::Lissajous;
+	}
+
+	int ParseCountText(std::wstring_view text) {
+		if (text == L"16") return 16;
+		if (text == L"32") return 32;
+		if (text == L"64") return 64;
+		return 8;
+	}
 
 	ULONGLONG g_startTick = GetTickCount64();
 	HWND g_hwnd = nullptr;
 	float g_dpiScale = 1.0f;
 	D2D1_COLOR_F g_themeAccent = D2D1::ColorF(0.0f, 0.47f, 0.83f, 1.0f);
+	D2D1_COLOR_F g_themeSurface = D2D1::ColorF(0.96f, 0.96f, 0.97f, 1.0f);
+	D2D1_COLOR_F g_themeText = D2D1::ColorF(0.1f, 0.1f, 0.1f, 1.0f);
 
-	// 证据通道：只按环境变量开启；写文件走「函数内静态对象 + 返回地址」+ utils::console
-	// 异步队列（R2）。非 cout/cerr 的流由 console 每行 flush，测试脚本可实时读。
+	// 证据通道：环境变量开启，写文件走「函数内静态对象 + 返回地址」+ utils::console（R2）。
 	std::ostream* TraceStream() {
 		static std::ofstream stream = [] {
 			const char* path = std::getenv("FUSION_TARGET_TRACE");
@@ -74,8 +143,8 @@ namespace {
 	}
 
 	// ------------------------------------------------------------------
-	// 圆形目标：圆 + 3px 边框 + 内环 + 十字准星。
-	// 命中几何 = 椭圆，不是 bounds 外接矩形（角上点击不算命中）。
+	// 圆形目标：圆 + 边框 + 内环 + 十字准星；可选 2 个低透明度幽灵副本。
+	// 命中几何 = 椭圆（角上点击不算命中）。
 	// ------------------------------------------------------------------
 	class TargetComponent final : public fusion::ui::UIComponent {
 	public:
@@ -97,14 +166,23 @@ namespace {
 				MarkContentChanged();
 			});
 
+		ui::Property<float> ghostOpacity = ui::Property<float>(
+			[this] { return ghostOpacity_; },
+			[this](float value) {
+				ghostOpacity_ = (std::clamp)(value, 0.0f, 1.0f);
+				MarkContentChanged();
+			});
+
 		std::function<void()> onHit;
 
 		bool SupportsCachedRendering() const override {
-			return false;   // 一直动：逐帧直绘，避免静态段反复重录。
+			// 纯 x/y 平移时用缓存 + 平移重放（R1 的静态段策略）；幽灵拖尾要逐帧
+			// 重画两个副本，只在 ghostOpacity > 0 的短时间窗内退回直绘。
+			return ghostOpacity_ <= 0.001f;
 		}
 
 		bool WantsFrameTick() const override {
-			return true;
+			return ghostOpacity_ > 0.001f;
 		}
 
 		void Render(ID2D1DeviceContext* context) override {
@@ -119,7 +197,6 @@ namespace {
 			const D2D1_POINT_2F center = D2D1::Point2F(
 				(bounds_.left + bounds_.right) * 0.5f,
 				(bounds_.top + bounds_.bottom) * 0.5f);
-			const D2D1_ELLIPSE outer = D2D1::Ellipse(center, width * 0.5f, height * 0.5f);
 
 			if (!fillBrush_) {
 				if (FAILED(context->CreateSolidColorBrush(fill_, fillBrush_.GetAddressOf()))) {
@@ -138,9 +215,32 @@ namespace {
 				borderBrush_->SetColor(border_);
 			}
 
+			// 幽灵拖尾：2 个低透明度副本（opacity 由 ghostOpacity 属性过渡）。
+			if (ghostOpacity_ > 0.001f) {
+				PushTrail(center);
+				for (int index = 0; index < 2; ++index) {
+					const D2D1_POINT_2F ghost = trail_[index];
+					if (ghost.x > -999.0f) {
+						D2D1_COLOR_F ghostFill = fill_;
+						ghostFill.a *= ghostOpacity_ * (index == 0 ? 0.55f : 0.28f);
+						D2D1_COLOR_F ghostBorder = border_;
+						ghostBorder.a *= ghostOpacity_ * (index == 0 ? 0.65f : 0.35f);
+						fillBrush_->SetColor(ghostFill);
+						borderBrush_->SetColor(ghostBorder);
+						context->FillEllipse(D2D1::Ellipse(ghost, width * 0.46f, height * 0.46f), fillBrush_.Get());
+						context->DrawEllipse(D2D1::Ellipse(ghost, width * 0.46f, height * 0.46f), borderBrush_.Get(), 2.0f);
+					}
+				}
+				fillBrush_->SetColor(fill_);
+				borderBrush_->SetColor(border_);
+			}
+			else {
+				PushTrail(center);
+			}
+
+			const D2D1_ELLIPSE outer = D2D1::Ellipse(center, width * 0.5f, height * 0.5f);
 			context->FillEllipse(outer, fillBrush_.Get());
 			context->DrawEllipse(outer, borderBrush_.Get(), 3.0f);
-			// 内环 + 十字准星：视觉上像打靶场，不参与命中。
 			context->DrawEllipse(D2D1::Ellipse(center, width * 0.27f, height * 0.27f), borderBrush_.Get(), 1.5f);
 			context->DrawLine(
 				D2D1::Point2F(center.x - width * 0.62f, center.y),
@@ -174,14 +274,11 @@ namespace {
 		}
 
 		void OnPointerDown(D2D1_POINT_2F point) override {
-			Trace("pointer down px={:.1f} py={:.1f} inside={}\n", point.x, point.y, InsideCircle(point) ? 1 : 0);
 			UIComponent::OnPointerDown(point);
 		}
 
 		void OnPointerUp(D2D1_POINT_2F point) override {
 			const bool fire = static_cast<bool>(pressed_) && InsideCircle(point);
-			Trace("pointer up px={:.1f} py={:.1f} inside={} fire={}\n",
-				point.x, point.y, InsideCircle(point) ? 1 : 0, fire ? 1 : 0);
 			UIComponent::OnPointerUp(point);
 			if (fire && onHit) {
 				onHit();
@@ -189,6 +286,11 @@ namespace {
 		}
 
 	private:
+		void PushTrail(D2D1_POINT_2F center) {
+			trail_[1] = trail_[0];
+			trail_[0] = center;
+		}
+
 		bool InsideCircle(D2D1_POINT_2F point) const {
 			const D2D1_POINT_2F local = LocalPoint(point);
 			const float width = (std::max)(bounds_.right - bounds_.left, 0.001f);
@@ -200,20 +302,20 @@ namespace {
 
 		D2D1_COLOR_F fill_{};
 		D2D1_COLOR_F border_{};
+		float ghostOpacity_ = 0.0f;
+		D2D1_POINT_2F trail_[2]{ D2D1::Point2F(-1000.0f, -1000.0f), D2D1::Point2F(-1000.0f, -1000.0f) };
 		ComPtr<ID2D1SolidColorBrush> fillBrush_;
 		ComPtr<ID2D1SolidColorBrush> borderBrush_;
 	};
 
-	// 公开 facade：属性全部是 ui::Property；x/y 来自 WidgetFacade（9f/10 新增）。
 	class TargetFacade final : public ui::WidgetFacade {
 	public:
 		struct Options {
-			float diameter = 84.0f;
+			float diameter = 48.0f;
 			D2D1_COLOR_F fill{};
 			D2D1_COLOR_F border{};
 		};
 
-		// 不写框架内部 WidgetContext：用模板把框架给的 context 原样转交。
 		template <typename Context>
 		TargetFacade(const Context& context, Options options)
 			: options_(options),
@@ -254,6 +356,17 @@ namespace {
 				}
 			});
 
+		ui::Property<float> ghostOpacity = ui::Property<float>(
+			[this] {
+				const auto* widget = Raw();
+				return widget != nullptr ? static_cast<float>(widget->ghostOpacity) : 0.0f;
+			},
+			[this](float value) {
+				if (auto* widget = Raw()) {
+					widget->ghostOpacity = value;
+				}
+			});
+
 	private:
 		TargetComponent* Raw() const {
 			return static_cast<TargetComponent*>(component_);
@@ -264,204 +377,656 @@ namespace {
 		ui::Signal<> onHit_;
 	};
 
-	// ------------------------------------------------------------------
-	// 游戏状态（全部在渲染/场景线程读写；动画回调也在同一线程帧尾）。
-	// ------------------------------------------------------------------
-	struct GameState {
-		TargetFacade* target = nullptr;
-		ui::TextBlock* plusOne = nullptr;
-		ui::TextBlock* hud = nullptr;
-		fusion::ui::UiHost* host = nullptr;
+	template <std::size_t N>
+	ui::Animation AnimateArray(ui::Property<float>& property,
+		const std::array<ui::KeyframeOf<float>, N>& keys, ui::Timing timing) {
+		return std::apply([&property, &timing](auto... key) {
+			return ui::animate(property, { key... }, timing);
+		}, keys);
+	}
 
-		bool initialized = false;
+	struct Pose {
+		float centerX = 0.0f;
+		float centerY = 0.0f;
+		float scale = 1.0f;
+		float rotate = 0.0f;
+		float translateX = 0.0f;
+		float translateY = 0.0f;
+	};
+
+	struct TargetState {
+		TargetFacade* facade = nullptr;
+		ui::TextBlock* plus = nullptr;
+		int index = 0;
+		float seed = 0.0f;
+		float radius = 20.0f;
+		float baseX = 0.0f;
+		float baseY = 0.0f;
+		float ampX = 40.0f;
+		float ampY = 30.0f;
+		bool active = false;
 		bool flashing = false;
 		ULONGLONG flashUntil = 0;
 		int hits = 0;
 		int hitsThisCycle = 0;
 		int cycleIndex = 0;
-		float cycleSeconds = kCycleSeconds;
+		double phase = 0.0;
+		double duration = kBaseCycleSeconds;
 		ULONGLONG cycleStartTick = 0;
 		bool plusActive = false;
-
+		int bounceSegment = 0;
 		ui::Animation xAnimation;
 		ui::Animation yAnimation;
+		ui::Animation visualAnimation;
+		ui::Animation driverAnimation;
 		ui::Animation plusFade;
 		ui::Animation plusScale;
 	};
 
-	GameState g_game;
+	std::array<TargetState, kMaxTargets> g_targets{};
+	int g_targetCount = 8;
+	Trajectory g_trajectory = Trajectory::Lissajous;
+	int g_hits = 0;
+	ULONGLONG g_lastFrameTick = 0;
+	std::chrono::steady_clock::time_point g_lastFrameTime{};
+	std::vector<double> g_frameDeltas;
+	bool g_traceTargets = false;
+	bool g_traceFrameLines = true;
+	bool g_initialized = false;
+	bool g_restartPending = false;
+	int g_restartCursor = 0;
+	int g_startDelayFrames = 0;
+	constexpr int kStartsPerFrame = 4;   // 每个 animate 占一个请求槽（容量 16），分帧启动
+	fusion::ui::UiHost* g_host = nullptr;
+	ui::TextBlock* g_hud = nullptr;
+	ui::TextBlock* g_status = nullptr;
+	std::atomic<int> g_pendingTrajectory{ -1 };
+	std::atomic<int> g_pendingCount{ 0 };
 
-	void StartCycle(float seconds) {
-		if (g_game.target == nullptr) {
+	Pose SamplePose(const TargetState& target, double phase) {
+		Pose pose;
+		const double wrapped = phase - std::floor(phase);
+		const float angle = static_cast<float>(wrapped) * 2.0f * kPi;
+		switch (g_trajectory) {
+		case Trajectory::Lissajous: {
+			pose.centerX = target.baseX + target.ampX * std::sin(angle + target.seed * 2.0f * kPi);
+			pose.centerY = target.baseY + target.ampY * std::sin(2.0f * angle + target.seed * 3.0f * kPi);
+			break;
+		}
+		case Trajectory::Bounce: {
+			pose.centerX = target.baseX + target.ampX * std::sin(angle);
+			// y 由 4 段链式动画驱动；采样值只用于轨迹连续性/初始化（抛物线 bounce）。
+			const float bounce = std::fabs(std::sin(2.0f * angle));
+			pose.centerY = target.baseY + target.ampY * (1.0f - bounce);
+			break;
+		}
+		case Trajectory::Figure8: {
+			pose.centerX = target.baseX;
+			pose.centerY = target.baseY;
+			pose.translateX = target.ampX * std::sin(angle);
+			pose.translateY = target.ampY * std::sin(2.0f * angle);
+			pose.rotate = static_cast<float>(wrapped) * 360.0f;
+			break;
+		}
+		case Trajectory::Spiral: {
+			// 半径/缩放都按整周期闭合（phase=0 与 1 同点），避免换圈瞬移。
+			const float wave = 0.5f - 0.5f * std::cos(angle);
+			const float radius = 0.35f + 0.65f * wave;
+			pose.centerX = target.baseX + target.ampX * radius * std::cos(2.0f * angle);
+			pose.centerY = target.baseY + target.ampY * radius * std::sin(2.0f * angle);
+			pose.scale = 0.6f + 0.5f * wave;
+			break;
+		}
+		case Trajectory::PingPong: {
+			const float triangle = wrapped < 0.5 ? static_cast<float>(wrapped) * 2.0f
+				: 2.0f - static_cast<float>(wrapped) * 2.0f;
+			pose.centerX = target.baseX + target.ampX * (triangle * 2.0f - 1.0f);
+			pose.centerY = target.baseY + target.ampY * 0.35f * std::sin(angle);
+			break;
+		}
+		case Trajectory::Steps: {
+			const int step = static_cast<int>(wrapped * 8.0f) % 8;
+			const float stepAngle = static_cast<float>(step) / 8.0f * 2.0f * kPi;
+			pose.centerX = target.baseX + target.ampX * std::cos(stepAngle);
+			pose.centerY = target.baseY + target.ampY * std::sin(stepAngle);
+			break;
+		}
+		}
+		return pose;
+	}
+
+	float TrajectoryMaxSpeed(const TargetState& target, double duration) {
+		float maxDistance = 0.0f;
+		Pose previous = SamplePose(target, 0.0);
+		for (int index = 1; index <= 1024; ++index) {
+			const Pose current = SamplePose(target, static_cast<double>(index) / 1024.0);
+			const float dx = (current.centerX + current.translateX) - (previous.centerX + previous.translateX);
+			const float dy = (current.centerY + current.translateY) - (previous.centerY + previous.translateY);
+			maxDistance = (std::max)(maxDistance, std::sqrt(dx * dx + dy * dy));
+			previous = current;
+		}
+		const float easingBoost = g_trajectory == Trajectory::Bounce ? 2.0f : 1.0f;
+		return easingBoost * maxDistance * 1024.0f / static_cast<float>((std::max)(
+			g_trajectory == Trajectory::PingPong ? duration * 0.5 : duration, 0.001));
+	}
+
+	void UpdateHud() {
+		if (g_hud != nullptr) {
+			g_hud->text = std::format(L"命中 {}", g_hits);
+		}
+		if (g_status != nullptr) {
+			g_status->text = std::format(L"轨迹 {} · 目标 {} · {:.1f}s", TrajectoryName(g_trajectory),
+				g_targetCount, g_targets[0].duration);
+		}
+	}
+
+	void StartBounceSegment(int index, int segment, double segmentSeconds);
+
+	void StartTargetCycle(int index, double fromPhase, double duration) {
+		TargetState& target = g_targets[static_cast<std::size_t>(index)];
+		if (!target.active || target.facade == nullptr) {
 			return;
 		}
-		g_game.cycleSeconds = seconds;
-		g_game.cycleStartTick = GetTickCount64();
-		g_game.hitsThisCycle = 0;
-		++g_game.cycleIndex;
-		Trace("cycle begin index={} t={} durMs={:.0f}\n",
-			g_game.cycleIndex, g_game.cycleStartTick - g_startTick, seconds * 1000.0f);
+		target.xAnimation.cancel();
+		target.yAnimation.cancel();
+		target.visualAnimation.cancel();
+		target.driverAnimation.cancel();
+		target.duration = duration;
+		target.phase = fromPhase - std::floor(fromPhase);
+		target.cycleStartTick = GetTickCount64();
+		++target.cycleIndex;
+		if (g_trajectory != Trajectory::Bounce) {
+			target.hitsThisCycle = 0;
+		}
 
-		const float left = kCenterX - kRadius;
-		const float top = kCenterY - kRadius;
-		// 17 个采样点（i/16）覆盖一整圈；x=sin(2πt), y=sin(4πt)（1:2 Lissajous）。
-		g_game.xAnimation = g_game.target->animate(g_game.target->x, {
-			{ 0.0f, left + kAmpX * 0.0f },
-			{ 0.0625f, left + kAmpX * 0.38268343f },
-			{ 0.125f, left + kAmpX * 0.70710678f },
-			{ 0.1875f, left + kAmpX * 0.92387953f },
-			{ 0.25f, left + kAmpX * 1.0f },
-			{ 0.3125f, left + kAmpX * 0.92387953f },
-			{ 0.375f, left + kAmpX * 0.70710678f },
-			{ 0.4375f, left + kAmpX * 0.38268343f },
-			{ 0.5f, left + kAmpX * 0.0f },
-			{ 0.5625f, left + kAmpX * -0.38268343f },
-			{ 0.625f, left + kAmpX * -0.70710678f },
-			{ 0.6875f, left + kAmpX * -0.92387953f },
-			{ 0.75f, left + kAmpX * -1.0f },
-			{ 0.8125f, left + kAmpX * -0.92387953f },
-			{ 0.875f, left + kAmpX * -0.70710678f },
-			{ 0.9375f, left + kAmpX * -0.38268343f },
-			{ 1.0f, left + kAmpX * 0.0f },
-		}, ui::Timing{ .duration = static_cast<double>(seconds), .easing = ui::Easing::Linear, .iterations = 1.0 });
+		const double remaining = (std::max)(0.05, duration * (1.0 - target.phase));
+		ui::Timing timing{ .duration = remaining, .easing = ui::Easing::Linear, .iterations = 1.0 };
+		// 从当前 phase 的采样点起步：第一帧不跳变（R15/连续性）。
+		const Pose startPose = SamplePose(target, target.phase);
+		target.facade->x = startPose.centerX - target.radius;
+		if (g_trajectory != Trajectory::Bounce) {
+			// Bounce 的 y 由段链驱动，保留当前 y 作为下一段起点（不硬设到地面）。
+			target.facade->y = startPose.centerY - target.radius;
+		}
+		target.facade->translateX = startPose.translateX;
+		target.facade->translateY = startPose.translateY;
+		target.facade->scale = startPose.scale;
+		target.facade->rotate = startPose.rotate;
+		const float left = target.baseX - target.radius;
+		const float top = target.baseY - target.radius;
 
-		g_game.yAnimation = g_game.target->animate(g_game.target->y, {
-			{ 0.0f, top + kAmpY * 0.0f },
-			{ 0.0625f, top + kAmpY * 0.70710678f },
-			{ 0.125f, top + kAmpY * 1.0f },
-			{ 0.1875f, top + kAmpY * 0.70710678f },
-			{ 0.25f, top + kAmpY * 0.0f },
-			{ 0.3125f, top + kAmpY * -0.70710678f },
-			{ 0.375f, top + kAmpY * -1.0f },
-			{ 0.4375f, top + kAmpY * -0.70710678f },
-			{ 0.5f, top + kAmpY * 0.0f },
-			{ 0.5625f, top + kAmpY * 0.70710678f },
-			{ 0.625f, top + kAmpY * 1.0f },
-			{ 0.6875f, top + kAmpY * 0.70710678f },
-			{ 0.75f, top + kAmpY * 0.0f },
-			{ 0.8125f, top + kAmpY * -0.70710678f },
-			{ 0.875f, top + kAmpY * -1.0f },
-			{ 0.9375f, top + kAmpY * -0.70710678f },
-			{ 1.0f, top + kAmpY * 0.0f },
-		}, ui::Timing{ .duration = static_cast<double>(seconds), .easing = ui::Easing::Linear, .iterations = 1.0 });
+		if (g_trajectory == Trajectory::Figure8) {
+			std::array<ui::KeyframeOf<float>, kKeyCount> tx{}, ty{}, rot{};
+			for (int key = 0; key < kKeyCount; ++key) {
+				const float offset = static_cast<float>(key) / (kKeyCount - 1);
+				const Pose pose = SamplePose(target, target.phase + offset);
+				tx[key] = { offset, pose.translateX };
+				ty[key] = { offset, pose.translateY };
+				rot[key] = { offset, pose.rotate };
+			}
+			// x/y 固定在网格中心（纯视觉轨迹，不重排）。
+			target.facade->x = left;
+			target.facade->y = top;
+			target.visualAnimation = AnimateArray(target.facade->translateX, tx, timing);
+			target.yAnimation = AnimateArray(target.facade->translateY, ty, timing);
+			target.driverAnimation = AnimateArray(target.facade->rotate, rot, timing);
+		}
+		else if (g_trajectory == Trajectory::Bounce) {
+			std::array<ui::KeyframeOf<float>, kKeyCount> xs{};
+			for (int key = 0; key < kKeyCount; ++key) {
+				const float offset = static_cast<float>(key) / (kKeyCount - 1);
+				const Pose pose = SamplePose(target, target.phase + offset);
+				xs[key] = { offset, pose.centerX - target.radius };
+			}
+			target.xAnimation = AnimateArray(target.facade->x, xs, timing);
+			StartBounceSegment(index, 0, remaining / 4.0);
+			target.driverAnimation = target.xAnimation;
+		}
+		else if (g_trajectory == Trajectory::PingPong) {
+			std::array<ui::KeyframeOf<float>, kKeyCount> xs{}, ys{};
+			for (int key = 0; key < kKeyCount; ++key) {
+				const float offset = static_cast<float>(key) / (kKeyCount - 1);
+				const Pose pose = SamplePose(target, target.phase + offset);
+				xs[key] = { offset, pose.centerX - target.radius };
+				ys[key] = { offset, pose.centerY - target.radius };
+			}
+			// Alternate: 去程 + 回程各半圈，总时长仍是 remaining。
+			target.xAnimation = AnimateArray(target.facade->x, xs,
+				ui::Timing{ .duration = remaining * 0.5, .easing = ui::Easing::Linear,
+					.iterations = 2.0, .direction = ui::Direction::Alternate });
+			target.yAnimation = AnimateArray(target.facade->y, ys,
+				ui::Timing{ .duration = remaining * 0.5, .easing = ui::Easing::Linear,
+					.iterations = 2.0, .direction = ui::Direction::Alternate });
+			target.driverAnimation = target.xAnimation;
+		}
+		else {
+			std::array<ui::KeyframeOf<float>, kKeyCount> xs{}, ys{}, scales{};
+			for (int key = 0; key < kKeyCount; ++key) {
+				const float offset = static_cast<float>(key) / (kKeyCount - 1);
+				const Pose pose = SamplePose(target, target.phase + offset);
+				xs[key] = { offset, pose.centerX - target.radius };
+				ys[key] = { offset, pose.centerY - target.radius };
+				scales[key] = { offset, pose.scale };
+			}
+			target.xAnimation = AnimateArray(target.facade->x, xs,
+				g_trajectory == Trajectory::Steps
+					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = 1.0 }
+					: timing);
+			target.yAnimation = AnimateArray(target.facade->y, ys,
+				g_trajectory == Trajectory::Steps
+					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = 1.0 }
+					: timing);
+			if (g_trajectory == Trajectory::Spiral) {
+				target.visualAnimation = AnimateArray(target.facade->scale, scales, timing);
+			}
+			target.driverAnimation = target.xAnimation;
+		}
 
-		// 主循环挂在 x 的 OnFinish 上；y 同刻结束，不重复重建。
-		g_game.xAnimation.OnFinish([](const ui::AnimationFinish& finish) {
+		const float maxSpeed = TrajectoryMaxSpeed(target, target.duration);
+		Trace("cycle begin id={} index={} traj={} phase={:.3f} durMs={:.0f} maxSpeed={:.1f}\n",
+			index, target.cycleIndex, TrajectoryTraceName(g_trajectory), target.phase,
+			target.duration * 1000.0, maxSpeed);
+
+		target.driverAnimation.OnFinish([index](const ui::AnimationFinish& finish) {
 			if (finish.reason != ui::FinishReason::Completed) {
 				return;
 			}
-			Trace("cycle end index={} t={} durMs={:.0f} hitsInCycle={}\n",
-				g_game.cycleIndex, GetTickCount64() - g_startTick,
-				g_game.cycleSeconds * 1000.0f, g_game.hitsThisCycle);
-			// 命中 3 次：4000 × 0.92³ ≈ 3115ms（验收要求 ≤3400ms）。
-			const float next = (std::max)(kMinCycleSeconds,
-				g_game.cycleSeconds * std::pow(kSpeedUp, static_cast<float>(g_game.hitsThisCycle)));
-			StartCycle(next);
+			TargetState& finished = g_targets[static_cast<std::size_t>(index)];
+			const float factor = std::pow(kSpeedUp, static_cast<float>((std::max)(finished.hitsThisCycle, 0)));
+			finished.duration = (std::max)(static_cast<double>(kMinCycleSeconds), finished.duration * factor);
+			Trace("cycle end id={} hitsInCycle={} nextDurMs={:.0f}\n",
+				index, finished.hitsThisCycle, finished.duration * 1000.0);			StartTargetCycle(index, 0.0, finished.duration);
 		});
 	}
 
-	void OnTargetHit() {
-		if (g_game.target == nullptr) {
+	void StartBounceSegment(int index, int segment, double segmentSeconds) {
+		TargetState& target = g_targets[static_cast<std::size_t>(index)];
+		if (!target.active || target.facade == nullptr) {
 			return;
 		}
-		++g_game.hits;
-		++g_game.hitsThisCycle;
-		const float cx = static_cast<float>(g_game.target->x) + kRadius;
-		const float cy = static_cast<float>(g_game.target->y) + kRadius;
-		const ULONGLONG now = GetTickCount64();
-		g_game.flashing = true;
-		g_game.flashUntil = now + kFlashMs;
-		g_game.target->borderColor = ui::rgb(0xC42B1C);
-		if (g_game.hud != nullptr) {
-			g_game.hud->text = std::format(L"命中 {}", g_game.hits);
+		target.bounceSegment = segment;
+		const float ground = target.baseY + target.ampY;
+		const float apex = target.baseY - target.ampY;
+		const bool falling = (segment % 2) == 1;
+		ui::Timing timing{
+			.duration = (std::max)(0.05, segmentSeconds),
+			.easing = falling ? ui::Easing::EaseIn : ui::Easing::EaseOut,
+			.iterations = 1.0,
+		};
+		const float startValue = static_cast<float>(target.facade->y);
+		const float targetValue = falling ? (ground - target.radius) : (apex - target.radius);
+		target.yAnimation = target.facade->animate(target.facade->y,
+			{ { 0.0f, startValue }, { 1.0f, targetValue } }, timing);
+		target.yAnimation.OnFinish([index, segment, segmentSeconds](const ui::AnimationFinish& finish) {
+			if (finish.reason != ui::FinishReason::Completed) {
+				return;
+			}
+			TargetState& state = g_targets[static_cast<std::size_t>(index)];
+			if (!state.active) {
+				return;
+			}
+			if (segment + 1 < 4) {
+				StartBounceSegment(index, segment + 1, segmentSeconds);
+			}
+		});
+	}
+
+	void LayoutTargets(int count) {
+		g_targetCount = (std::clamp)(count, 8, kMaxTargets);
+		const float radius = g_targetCount <= 8 ? 24.0f
+			: (g_targetCount <= 16 ? 17.0f : (g_targetCount <= 32 ? 13.0f : 10.0f));
+		const int columns = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(g_targetCount) * 1.5f)));
+		const int rows = (g_targetCount + columns - 1) / columns;
+		// 目标少时给更大的轨道（200ms 前位置必须落在当前圆外，R15 才有区分度）；
+		// 64 目标只做小轨道，避免互相重叠。
+		float ampX = 25.0f;
+		float ampY = 20.0f;
+		if (g_targetCount <= 8) {
+			ampX = 80.0f; ampY = 80.0f;
 		}
-		if (g_game.plusOne != nullptr) {
-			g_game.plusFade.cancel();
-			g_game.plusScale.cancel();
-			g_game.plusOne->text = L"+1";
-			g_game.plusOne->opacity = 0.0f;
-			g_game.plusOne->scale = 0.65f;
-			g_game.plusActive = true;
-			g_game.plusOne->x = cx + kRadius + 6.0f;
-			g_game.plusOne->y = cy - 15.0f;
-			const ui::Timing timing{ .duration = static_cast<double>(kPlusLifetimeSeconds), .easing = ui::Easing::Linear, .iterations = 1.0 };
-			g_game.plusFade = g_game.plusOne->animate(g_game.plusOne->opacity, {
+		else if (g_targetCount <= 16) {
+			ampX = 70.0f; ampY = 50.0f;
+		}
+		else if (g_targetCount <= 32) {
+			ampX = 45.0f; ampY = 35.0f;
+		}
+		for (int index = 0; index < kMaxTargets; ++index) {
+			TargetState& state = g_targets[static_cast<std::size_t>(index)];
+			state.radius = radius;
+			const int column = index % columns;
+			const int row = index / columns;
+			state.baseX = kFieldLeft + (static_cast<float>(column) + 0.5f) * (kFieldWidth / static_cast<float>(columns));
+			state.baseY = kFieldTop + (static_cast<float>(row) + 0.5f) * (kFieldHeight / static_cast<float>(rows));
+			state.ampX = ampX;
+			state.ampY = ampY;
+			if (state.facade != nullptr && state.facade->Component() != nullptr) {
+				state.facade->preferredWidth = radius * 2.0f;
+				state.facade->Component()->bounds = D2D1::RectF(
+					state.baseX - radius, state.baseY - radius,
+					state.baseX + radius, state.baseY + radius);
+			}
+		}
+	}
+
+	void UpdateTargetVisibility() {
+		for (int index = 0; index < kMaxTargets; ++index) {
+			TargetState& target = g_targets[static_cast<std::size_t>(index)];
+			const bool active = index < g_targetCount;
+			target.active = active;
+			if (target.facade != nullptr && target.facade->Component() != nullptr) {
+				target.facade->Component()->visible = active;
+			}
+			if (target.plus != nullptr) {
+				target.plus->Component()->visible = false;
+				target.plus->x = -1000.0f;
+				target.plus->y = -1000.0f;
+			}
+			target.plusActive = false;
+			if (!active) {
+				target.xAnimation.cancel();
+				target.yAnimation.cancel();
+				target.visualAnimation.cancel();
+				target.driverAnimation.cancel();
+			}
+		}
+	}
+
+	void RestartAllTargets() {
+		UpdateTargetVisibility();
+		for (int index = 0; index < g_targetCount; ++index) {
+			TargetState& target = g_targets[static_cast<std::size_t>(index)];
+			target.xAnimation.cancel();
+			target.yAnimation.cancel();
+			target.visualAnimation.cancel();
+			target.driverAnimation.cancel();
+			target.plusFade.cancel();
+			target.plusScale.cancel();
+			target.duration = kBaseCycleSeconds;
+			target.phase = 0.0;
+			target.hitsThisCycle = 0;
+			const Pose startPose = SamplePose(target, 0.0);
+			const float left = startPose.centerX - target.radius;
+			const float top = startPose.centerY - target.radius;
+			target.facade->x = left;
+			target.facade->y = top;
+			target.facade->translateX = startPose.translateX;
+			target.facade->translateY = startPose.translateY;
+			target.facade->scale = startPose.scale;
+			target.facade->rotate = startPose.rotate;
+		}
+		// animate 请求队列只有 16 个槽：64 目标要分帧启动，每帧最多 4 个目标是安全的
+		// （最多 3 track/目标）。否则后面的请求直接 Rejected，表现为“只有前几个在动”。
+		g_restartPending = true;
+		g_restartCursor = 0;
+		// 场景首帧 LayerHost::Sync 会用 attach 时的 local bounds 覆盖一次 x/y；
+		// 先空跑 2 帧把 pose(0) 重新写回去，再开始动画，避免第一圈起步跳变。
+		g_startDelayFrames = 2;
+		UpdateHud();
+	}
+
+	void HandleHit(int index) {
+		TargetState& target = g_targets[static_cast<std::size_t>(index)];
+		if (!target.active) {
+			return;
+		}
+		++g_hits;
+		++target.hits;
+		++target.hitsThisCycle;
+		target.flashing = true;
+		target.flashUntil = GetTickCount64() + kFlashMs;
+		target.facade->borderColor = ui::rgb(0xC42B1C);
+		UpdateHud();
+
+		const float centerX = static_cast<float>(target.facade->x) + target.radius
+			+ static_cast<float>(target.facade->translateX);
+		const float centerY = static_cast<float>(target.facade->y) + target.radius
+			+ static_cast<float>(target.facade->translateY);
+
+		// PingPong：命中时从当前值反向（reverse），不是重新起一段。
+		if (g_trajectory == Trajectory::PingPong) {
+			target.driverAnimation.reverse();
+		}
+
+		if (target.plus != nullptr) {
+			target.plusFade.cancel();
+			target.plusScale.cancel();
+			target.plus->text = L"+1";
+			target.plus->opacity = 0.0f;
+			target.plus->scale = 0.65f;
+			target.plusActive = true;
+			target.plus->Component()->visible = true;
+			target.plus->x = centerX + target.radius + 4.0f;
+			target.plus->y = centerY - 12.0f;
+			const ui::Timing timing{ .duration = kPlusLifetimeSeconds, .easing = ui::Easing::Linear, .iterations = 1.0 };
+			target.plusFade = target.plus->animate(target.plus->opacity, {
 				{ 0.0f, 0.0f }, { 0.15f, 1.0f }, { 0.55f, 1.0f }, { 1.0f, 0.0f },
 			}, timing);
-			g_game.plusScale = g_game.plusOne->animate(g_game.plusOne->scale, {
+			target.plusScale = target.plus->animate(target.plus->scale, {
 				{ 0.0f, 0.65f }, { 0.20f, 1.20f }, { 0.60f, 1.0f }, { 1.0f, 1.0f },
 			}, timing);
-			g_game.plusFade.OnFinish([](const ui::AnimationFinish& finish) {
-				if (finish.reason == ui::FinishReason::Completed) {
-					g_game.plusActive = false;
-					g_game.plusOne->x = -1000.0f;   // 淡出后移出命中区，避免挡住目标
-					g_game.plusOne->y = -1000.0f;
+			target.plusFade.OnFinish([index](const ui::AnimationFinish& finish) {
+				if (finish.reason != ui::FinishReason::Completed) {
+					return;
+				}
+				TargetState& state = g_targets[static_cast<std::size_t>(index)];
+				state.plusActive = false;
+				if (state.plus != nullptr) {
+					state.plus->Component()->visible = false;
+					state.plus->x = -1000.0f;
+					state.plus->y = -1000.0f;
 				}
 			});
 		}
-		Trace("hit id=1 t={} cx={:.1f} cy={:.1f} hits={} border=#C42B1C\n",
-			now - g_startTick, cx, cy, g_game.hits);
+
+		Trace("hit id={} t={} cx={:.1f} cy={:.1f} hits={} targetHits={} border=#C42B1C\n",
+			index, GetTickCount64() - g_startTick, centerX, centerY, g_hits, target.hits);
 	}
 
-	void LogFrame() {
-		if (g_game.target == nullptr) {
+	void ApplyTrajectory(Trajectory trajectory) {
+		if (g_trajectory == trajectory) {
 			return;
 		}
-		const float cx = static_cast<float>(g_game.target->x) + kRadius;
-		const float cy = static_cast<float>(g_game.target->y) + kRadius;
-		const D2D1_COLOR_F border = g_game.target->borderColor;
-		const D2D1_RECT_F bounds = g_game.target->Component()->Bounds();
-		Trace("frame t={} x={:.1f} y={:.1f} cx={:.1f} cy={:.1f} r={:.1f} cxp={} cyp={} rp={} bx={:.1f} by={:.1f} bw={:.1f} bh={:.1f} lm={} border=#{:06X} hits={} cycle={} durMs={:.0f} plus={}\n",
-			GetTickCount64() - g_startTick,
-			static_cast<float>(g_game.target->x), static_cast<float>(g_game.target->y),
-			cx, cy, kRadius,
-			static_cast<int>(cx * g_dpiScale + 0.5f), static_cast<int>(cy * g_dpiScale + 0.5f),
-			static_cast<int>(kRadius * g_dpiScale + 0.5f),
-			bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
-			g_game.target->Component()->IsLayoutManaged() ? 1 : 0,
-			ColorHex(border), g_game.hits, g_game.cycleIndex, g_game.cycleSeconds * 1000.0f,
-			g_game.plusActive ? 1 : 0);
+		g_trajectory = trajectory;
+		for (auto& target : g_targets) {
+			target.xAnimation.cancel();
+			target.yAnimation.cancel();
+			target.visualAnimation.cancel();
+			target.driverAnimation.cancel();
+		}
+		RestartAllTargets();
+		Trace("trajectory switch name={}\n", TrajectoryTraceName(g_trajectory));
+	}
+
+	void ApplyTargetCount(int count) {
+		count = (std::clamp)(count, 8, kMaxTargets);
+		if (count == g_targetCount) {
+			return;
+		}
+		LayoutTargets(count);
+		RestartAllTargets();
+		Trace("target count switch count={}\n", g_targetCount);
 	}
 
 	void Frame(fusion::ui::UiHost& host) {
-		g_game.host = &host;
-		if (!g_game.initialized) {
-			g_game.initialized = true;
-			StartCycle(kCycleSeconds);
-		}
+		g_host = &host;
 		const ULONGLONG now = GetTickCount64();
-		if (g_game.flashing && now >= g_game.flashUntil) {
-			g_game.flashing = false;
-			g_game.target->borderColor = g_themeAccent;
-			Trace("flash revert t={} border=#{:06X}\n", now - g_startTick, ColorHex(g_themeAccent));
+		if (!g_initialized) {
+			g_initialized = true;
+			g_lastFrameTick = now;
+			g_lastFrameTime = std::chrono::steady_clock::now();
+			RestartAllTargets();
 		}
-		if (g_game.plusActive && g_game.plusOne != nullptr && g_game.target != nullptr) {
-			const float cx = static_cast<float>(g_game.target->x) + kRadius;
-			const float cy = static_cast<float>(g_game.target->y) + kRadius;
-			g_game.plusOne->x = cx + kRadius + 6.0f;
-			g_game.plusOne->y = cy - 15.0f;
+		// 帧间连续性用高精度 steady_clock：GetTickCount64 只有 ~15.6ms 粒度，
+		// 会把正常的 16.6ms 帧量化成 15/16/31/32，dropRate 假高。
+		const auto frameTime = std::chrono::steady_clock::now();
+		if (g_lastFrameTime.time_since_epoch().count() != 0) {
+			const double deltaMs = std::chrono::duration<double, std::milli>(frameTime - g_lastFrameTime).count();
+			if (deltaMs < 1000.0) {
+				g_frameDeltas.push_back(deltaMs);
+			}
 		}
-		LogFrame();
+		g_lastFrameTime = frameTime;
+		g_lastFrameTick = now;
+
+		const int pendingTrajectory = g_pendingTrajectory.exchange(-1);
+		if (pendingTrajectory >= 0) {
+			ApplyTrajectory(static_cast<Trajectory>(pendingTrajectory));
+		}
+		const int pendingCount = g_pendingCount.exchange(0);
+		if (pendingCount > 0) {
+			ApplyTargetCount(pendingCount);
+		}
+
+		if (g_restartPending) {
+			if (g_startDelayFrames > 0) {
+				--g_startDelayFrames;
+				for (int index = 0; index < g_targetCount; ++index) {
+					TargetState& target = g_targets[static_cast<std::size_t>(index)];
+					const Pose startPose = SamplePose(target, 0.0);
+					target.facade->x = startPose.centerX - target.radius;
+					target.facade->y = startPose.centerY - target.radius;
+					target.facade->translateX = startPose.translateX;
+					target.facade->translateY = startPose.translateY;
+					target.facade->scale = startPose.scale;
+					target.facade->rotate = startPose.rotate;
+				}
+			}
+			else {
+				int started = 0;
+				while (g_restartCursor < g_targetCount && started < kStartsPerFrame) {
+					TargetState& target = g_targets[static_cast<std::size_t>(g_restartCursor)];
+					StartTargetCycle(g_restartCursor, 0.0, target.duration);
+					++g_restartCursor;
+					++started;
+				}
+				if (g_restartCursor >= g_targetCount) {
+					g_restartPending = false;
+				}
+			}
+		}
+
+		float maxDelta = 0.0f;
+		TargetState& first = g_targets[0];
+		const float firstX = static_cast<float>(first.facade->x) + first.radius + static_cast<float>(first.facade->translateX);
+		const float firstY = static_cast<float>(first.facade->y) + first.radius + static_cast<float>(first.facade->translateY);
+		static float previousX = firstX;
+		static float previousY = firstY;
+		if (g_initialized) {
+			const float dx = firstX - previousX;
+			const float dy = firstY - previousY;
+			maxDelta = std::sqrt(dx * dx + dy * dy);
+		}
+		previousX = firstX;
+		previousY = firstY;
+
+		for (int index = 0; index < g_targetCount; ++index) {
+			TargetState& target = g_targets[static_cast<std::size_t>(index)];
+			if (target.flashing && now >= target.flashUntil) {
+				target.flashing = false;
+				target.facade->borderColor = g_themeAccent;
+			}
+			if (target.plusActive && target.plus != nullptr) {
+				const float centerX = static_cast<float>(target.facade->x) + target.radius
+					+ static_cast<float>(target.facade->translateX);
+				const float centerY = static_cast<float>(target.facade->y) + target.radius
+					+ static_cast<float>(target.facade->translateY);
+				target.plus->x = centerX + target.radius + 4.0f;
+				target.plus->y = centerY - 12.0f;
+			}
+		}
+
+		if (g_traceFrameLines) {
+			Trace("f t={} dt={} active={} over={} hits={} count={} traj={} d0={:.1f}\n",
+				now - g_startTick, g_frameDeltas.empty() ? 0 : static_cast<int>(g_frameDeltas.back()),
+				ui::AnimationRuntime::Instance().ActiveCount(), host.OverBudgetFrameCount(),
+				g_hits, g_targetCount, TrajectoryTraceName(g_trajectory), maxDelta);
+		}
+		{
+			// R15/命中取证固定看 id=0：当前中心（含视觉 translate）+ 物理像素坐标 + 边框色。
+			TargetState& firstTarget = g_targets[0];
+			if (firstTarget.active) {
+				const float cx = static_cast<float>(firstTarget.facade->x) + firstTarget.radius
+					+ static_cast<float>(firstTarget.facade->translateX);
+				const float cy = static_cast<float>(firstTarget.facade->y) + firstTarget.radius
+					+ static_cast<float>(firstTarget.facade->translateY);
+				Trace("frame t={} id=0 cx={:.1f} cy={:.1f} r={:.1f} cxp={} cyp={} rp={} border=#{:06X} hits={} cycle={} durMs={:.0f} active={}\n",
+					now - g_startTick, cx, cy, firstTarget.radius,
+					static_cast<int>(cx * g_dpiScale + 0.5f), static_cast<int>(cy * g_dpiScale + 0.5f),
+					static_cast<int>(firstTarget.radius * g_dpiScale + 0.5f),
+					ColorHex(static_cast<D2D1_COLOR_F>(firstTarget.facade->borderColor)),
+					g_hits, firstTarget.cycleIndex, firstTarget.duration * 1000.0,
+					ui::AnimationRuntime::Instance().ActiveCount());
+			}
+		}
+
+		if (g_traceTargets) {
+			for (int index = 0; index < g_targetCount; ++index) {
+				TargetState& target = g_targets[static_cast<std::size_t>(index)];
+				const float centerX = static_cast<float>(target.facade->x) + target.radius
+					+ static_cast<float>(target.facade->translateX);
+				const float centerY = static_cast<float>(target.facade->y) + target.radius
+					+ static_cast<float>(target.facade->translateY);
+				Trace("p id={} t={} cx={:.1f} cy={:.1f} scale={:.2f}\n",
+					index, now - g_startTick, centerX, centerY,
+					static_cast<float>(target.facade->scale));
+			}
+		}
 	}
 
 	void LogPerf() {
-		if (g_game.host == nullptr) {
+		if (g_host == nullptr) {
 			return;
 		}
-		Trace("perf firstMs={:.2f} peakMs={:.2f} wallPeakMs={:.2f} over={}\n",
-			g_game.host->FirstFrameDrawMs(), g_game.host->MaxFrameDrawMs(),
-			g_game.host->MaxFrameWallMs(), g_game.host->OverBudgetFrameCount());
+		std::vector<double> sorted;
+		const std::size_t skip = (std::min)(static_cast<std::size_t>(45), g_frameDeltas.size());
+		sorted.assign(g_frameDeltas.begin() + static_cast<std::ptrdiff_t>(skip), g_frameDeltas.end());
+		std::sort(sorted.begin(), sorted.end());
+		const auto percentile = [&sorted](double ratio) {
+			if (sorted.empty()) {
+				return 0.0;
+			}
+			const std::size_t index = (std::min)(sorted.size() - 1,
+				static_cast<std::size_t>(ratio * static_cast<double>(sorted.size())));
+			return sorted[index];
+		};
+		const double p50 = percentile(0.50);
+		int dropped = 0;
+		for (double delta : sorted) {
+			if (delta > p50 * 1.5) {
+				++dropped;
+			}
+		}
+		const double dropRate = sorted.empty() ? 0.0
+			: static_cast<double>(dropped) / static_cast<double>(sorted.size());
+		Trace("perf frames={} p50={:.3f} p99={:.3f} drop={} dropRate={:.4f} firstMs={:.2f} peakMs={:.2f} wallPeakMs={:.2f} over={} activeTracks={}\n",
+			sorted.size(), p50, percentile(0.99), dropped, dropRate,
+			g_host->FirstFrameDrawMs(), g_host->MaxFrameDrawMs(), g_host->MaxFrameWallMs(),
+			g_host->OverBudgetFrameCount(), ui::AnimationRuntime::Instance().ActiveCount());
 	}
 
 } // namespace
 
 int main() {
 	fusion::platform::UiWindowConfig config;
-	config.title = L"ui_target_range · Lissajous MVP";
-	config.logicalWidth = 720;
-	config.logicalHeight = 440;
+	config.title = L"ui_target_range · 6 trajectories";
+	config.logicalWidth = static_cast<int>(kWindowWidth);
+	config.logicalHeight = static_cast<int>(kWindowHeight);
 	config.resizable = false;
 	config.showDiagnostics = false;
+
+	if (const char* trajectory = std::getenv("FUSION_TARGET_TRAJECTORY")) {
+		g_trajectory = ParseTrajectory(trajectory);
+	}
+	else {
+		g_trajectory = Trajectory::Lissajous;
+	}
+	if (const char* count = std::getenv("FUSION_TARGET_COUNT")) {
+		g_targetCount = (std::clamp)(std::atoi(count), 8, kMaxTargets);
+	}
+	g_traceTargets = std::getenv("FUSION_TARGET_TRACE_TARGETS") != nullptr;
+	if (const char* frames = std::getenv("FUSION_TARGET_TRACE_FRAME_LINES")) {
+		g_traceFrameLines = std::string_view(frames) != "0";
+	}
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onCreated = [](HWND hwnd) {
@@ -471,8 +1036,6 @@ int main() {
 		Trace("window hwnd=0x{:X} dpi={} scale={:.2f}\n", reinterpret_cast<std::uintptr_t>(hwnd), dpi, g_dpiScale);
 	};
 	hooks.windowProc = [](HWND, UINT msg, WPARAM, LPARAM lParam, LRESULT&) {
-		// 每次真实点击的坐标都留一行：命中事件另有 id=1 行，测试脚本用"有 click 无 hit"
-		// 证明点在 200ms 前的位置不中。
 		if (msg == WM_LBUTTONUP) {
 			Trace("click t={} x={} y={}\n", GetTickCount64() - g_startTick, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
 		}
@@ -480,41 +1043,93 @@ int main() {
 	};
 	hooks.onFrame = [](fusion::ui::UiHost& host) { Frame(host); };
 	hooks.wantsFrame = [] { return true; };
+	// 连续动画由 AnimationRuntime 的帧请求驱动；不要无条件 wantsFrame=true——
+	// 平台对“自报要帧”的路径按 16ms 粗等待，实测 p99 会翻到 32ms；动画请求路径
+	// 走 NextScheduledFrame 的 1ms 等待，p99 稳定在 18ms 内。
+	hooks.wantsFrame = [] { return false; };
 	hooks.onShutdown = [] { LogPerf(); };
 
 	ui::App app(config, std::move(hooks));
 	const ui::Theme theme = app.theme;
 	g_themeAccent = theme.accentColor;
+	g_themeSurface = theme.surfaceColor;
+	g_themeText = theme.textColor;
 
-	auto& root = app.Root(ui::Column{ .gap = 10, .padding = 24 });
+	auto& root = app.Root(ui::Column{ .gap = 8, .padding = 20 });
 	auto& hud = root.Add<ui::TextBlock>({ .text = L"命中 0", .fontSize = 20, .bold = true });
 	hud.accentColor = theme.textColor;
-	hud.floatingLane = true;
+	auto& status = root.Add<ui::TextBlock>({ .text = L"轨迹 Lissajous · 目标 8 · 4.0s", .fontSize = 13 });
+	status.accentColor = theme.mutedTextColor;
 
-	auto& hint = root.Add<ui::TextBlock>({ .text = L"点击当前圆形目标；命中会加速下一圈", .fontSize = 13 });
-	hint.accentColor = theme.mutedTextColor;
-	hint.floatingLane = true;
+	auto& controls = root.Add(ui::Row{ .gap = 12 });
+	std::vector<std::wstring> trajectoryItems;
+	trajectoryItems.push_back(TrajectoryName(g_trajectory));
+	for (const wchar_t* name : { L"Lissajous", L"Bounce", L"Figure-8", L"Spiral", L"PingPong", L"Steps" }) {
+		if (std::wstring(name) != trajectoryItems.front()) {
+			trajectoryItems.emplace_back(name);
+		}
+	}
+	auto& trajectoryCombo = controls.Add<ui::ComboBox>({ .items = trajectoryItems });
+	trajectoryCombo.preferredWidth = 170.0f;
+	trajectoryCombo.OnInput([](std::wstring_view value) {
+		g_pendingTrajectory.store(static_cast<int>(ParseTrajectoryText(value)));
+	});
+	std::vector<std::wstring> countItems{ std::to_wstring(g_targetCount) };
+	for (int candidate : { 8, 16, 32, 64 }) {
+		if (candidate != g_targetCount) {
+			countItems.push_back(std::to_wstring(candidate));
+		}
+	}
+	auto& countCombo = controls.Add<ui::ComboBox>({ .items = countItems });
+	countCombo.preferredWidth = 100.0f;
+	countCombo.OnInput([](std::wstring_view value) {
+		g_pendingCount.store(ParseCountText(value));
+	});
 
-	// 目标与 "+1" 放在独立控件 Layer：Layer 内控件不由卡片布局接管（R9），
-	// 因此 x/y 布局属性动画真正驱动 bounds（root 里的控件会被 Arrange 覆盖 x/y）。
-	ui::Layer& targetLayer = app.CreateLayer(ui::LayerOptions{ .width = 720.0f, .height = 440.0f, .z = 1 });
+	// 目标与 "+1" 放独立控件 Layer（root 里会被 Arrange 覆盖 x/y）。
+	ui::Layer& targetLayer = app.CreateLayer(ui::LayerOptions{ .width = kWindowWidth, .height = kWindowHeight, .z = 1 });
+	if (std::getenv("FUSION_TARGET_HIDE_LAYER") != nullptr) {
+		targetLayer.visible = false;
+	}
 
-	auto& plus = targetLayer.Add<ui::TextBlock>({ .text = L"+1", .fontSize = 22, .bold = true });
-	plus.accentColor = ui::rgb(0xC42B1C);
-	plus.opacity = 0.0f;
-	plus.bounds = D2D1::RectF(-1000.0f, -1000.0f, -920.0f, -972.0f);
-	plus.floatingLane = true;   // 不进卡片布局（否则 Arrange 会把 x/y 覆盖掉）
+	const float radius = g_targetCount <= 8 ? 24.0f
+		: (g_targetCount <= 16 ? 17.0f : (g_targetCount <= 32 ? 13.0f : 10.0f));
+	const int columns = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(g_targetCount) * 1.5f)));
+	const int rows = (g_targetCount + columns - 1) / columns;
 
-	D2D1_COLOR_F fill = theme.accentColor;
-	fill.a = 0.16f;
-	auto& target = targetLayer.Add<TargetFacade>({ .diameter = kRadius * 2.0f, .fill = fill, .border = theme.accentColor });
-	target.bounds = D2D1::RectF(kCenterX - kRadius, kCenterY - kRadius, kCenterX + kRadius, kCenterY + kRadius);
-	target.floatingLane = true;
+	for (int index = 0; index < kMaxTargets; ++index) {
+		TargetState& state = g_targets[static_cast<std::size_t>(index)];
+		state.index = index;
+		state.seed = static_cast<float>(index) * 0.137f;
+		state.radius = radius;
+		const int column = index % columns;
+		const int row = index / columns;
+		state.baseX = kFieldLeft + (static_cast<float>(column) + 0.5f) * (kFieldWidth / static_cast<float>(columns));
+		state.baseY = kFieldTop + (static_cast<float>(row) + 0.5f) * (kFieldHeight / static_cast<float>(rows));
+		state.ampX = (std::max)(18.0f, (kFieldWidth / static_cast<float>(columns)) * 0.34f);
+		state.ampY = (std::max)(14.0f, (kFieldHeight / static_cast<float>(rows)) * 0.34f);
 
-	g_game.target = &target;
-	g_game.plusOne = &plus;
-	g_game.hud = &hud;
-	g_game.target->OnHit(OnTargetHit);
+		D2D1_COLOR_F fill = theme.accentColor;
+		fill.a = 0.16f;
+		auto& facade = targetLayer.Add<TargetFacade>({
+			.diameter = radius * 2.0f, .fill = fill, .border = theme.accentColor });
+		facade.floatingLane = true;
+		facade.bounds = D2D1::RectF(state.baseX - radius, state.baseY - radius,
+			state.baseX + radius, state.baseY + radius);
+		state.facade = &facade;
+		facade.OnHit([index] { HandleHit(index); });
+
+		auto& plus = targetLayer.Add<ui::TextBlock>({ .text = L"+1", .fontSize = 16, .bold = true });
+		plus.accentColor = ui::rgb(0xC42B1C);
+		plus.opacity = 0.0f;
+		plus.bounds = D2D1::RectF(-1000.0f, -1000.0f, -960.0f, -980.0f);
+		plus.floatingLane = true;
+		state.plus = &plus;
+	}
+
+	g_hud = &hud;
+	g_status = &status;
+	LayoutTargets(g_targetCount);
 
 	const int code = app.Run();
 	Trace("exit code={}\n", code);

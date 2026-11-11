@@ -1,0 +1,3537 @@
+window hwnd=0x580AD4 dpi=192 scale=2.00
+frame t=93 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=0 durMs=4000 active=0
+p id=0 t=93 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=93 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=93 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=93 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=93 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=93 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=93 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=93 cx=935.0 cy=475.0 scale=1.00
+frame t=125 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=0 durMs=4000 active=0
+p id=0 t=125 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=125 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=125 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=125 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=125 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=125 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=125 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=125 cx=935.0 cy=475.0 scale=1.00
+cycle begin id=0 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=1 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=2 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=3 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+frame t=140 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=0
+p id=0 t=140 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=140 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=140 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=140 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=140 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=140 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=140 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=140 cx=935.0 cy=475.0 scale=1.00
+cycle begin id=4 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=5 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=6 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle begin id=7 index=1 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+frame t=156 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=8
+p id=0 t=156 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=156 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=156 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=156 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=156 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=156 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=156 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=156 cx=935.0 cy=475.0 scale=1.00
+frame t=171 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=171 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=171 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=171 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=171 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=171 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=171 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=171 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=171 cx=935.0 cy=475.0 scale=1.00
+frame t=187 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=187 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=187 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=187 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=187 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=187 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=187 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=187 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=187 cx=935.0 cy=475.0 scale=1.00
+frame t=203 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=203 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=203 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=203 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=203 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=203 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=203 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=203 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=203 cx=935.0 cy=475.0 scale=1.00
+frame t=218 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=218 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=218 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=218 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=218 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=218 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=218 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=218 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=218 cx=935.0 cy=475.0 scale=1.00
+frame t=234 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=234 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=234 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=234 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=234 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=234 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=234 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=234 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=234 cx=935.0 cy=475.0 scale=1.00
+frame t=250 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=250 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=250 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=250 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=250 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=250 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=250 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=250 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=250 cx=935.0 cy=475.0 scale=1.00
+frame t=265 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=265 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=265 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=265 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=265 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=265 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=265 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=265 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=265 cx=935.0 cy=475.0 scale=1.00
+frame t=281 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=281 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=281 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=281 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=281 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=281 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=281 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=281 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=281 cx=935.0 cy=475.0 scale=1.00
+frame t=312 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=312 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=312 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=312 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=312 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=312 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=312 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=312 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=312 cx=935.0 cy=475.0 scale=1.00
+frame t=328 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=328 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=328 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=328 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=328 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=328 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=328 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=328 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=328 cx=935.0 cy=475.0 scale=1.00
+frame t=343 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=343 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=343 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=343 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=343 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=343 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=343 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=343 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=343 cx=935.0 cy=475.0 scale=1.00
+frame t=359 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=359 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=359 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=359 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=359 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=359 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=359 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=359 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=359 cx=935.0 cy=475.0 scale=1.00
+frame t=375 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=375 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=375 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=375 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=375 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=375 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=375 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=375 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=375 cx=935.0 cy=475.0 scale=1.00
+frame t=390 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=390 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=390 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=390 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=390 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=390 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=390 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=390 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=390 cx=935.0 cy=475.0 scale=1.00
+frame t=406 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=406 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=406 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=406 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=406 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=406 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=406 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=406 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=406 cx=935.0 cy=475.0 scale=1.00
+frame t=421 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=421 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=421 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=421 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=421 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=421 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=421 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=421 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=421 cx=935.0 cy=475.0 scale=1.00
+frame t=437 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=437 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=437 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=437 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=437 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=437 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=437 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=437 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=437 cx=935.0 cy=475.0 scale=1.00
+frame t=453 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=453 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=453 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=453 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=453 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=453 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=453 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=453 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=453 cx=935.0 cy=475.0 scale=1.00
+frame t=484 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=484 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=484 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=484 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=484 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=484 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=484 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=484 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=484 cx=935.0 cy=475.0 scale=1.00
+frame t=500 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=500 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=500 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=500 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=500 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=500 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=500 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=500 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=500 cx=935.0 cy=475.0 scale=1.00
+frame t=515 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=515 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=515 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=515 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=515 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=515 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=515 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=515 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=515 cx=935.0 cy=475.0 scale=1.00
+frame t=531 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=531 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=531 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=531 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=531 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=531 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=531 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=531 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=531 cx=935.0 cy=475.0 scale=1.00
+frame t=546 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=546 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=546 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=546 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=546 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=546 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=546 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=546 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=546 cx=935.0 cy=475.0 scale=1.00
+frame t=562 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=562 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=562 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=562 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=562 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=562 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=562 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=562 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=562 cx=935.0 cy=475.0 scale=1.00
+frame t=578 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=578 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=578 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=578 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=578 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=578 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=578 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=578 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=578 cx=935.0 cy=475.0 scale=1.00
+frame t=593 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=593 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=593 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=593 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=593 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=593 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=593 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=593 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=593 cx=935.0 cy=475.0 scale=1.00
+frame t=609 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=609 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=609 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=609 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=609 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=609 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=609 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=609 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=609 cx=935.0 cy=475.0 scale=1.00
+frame t=640 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=640 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=640 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=640 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=640 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=640 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=640 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=640 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=640 cx=935.0 cy=475.0 scale=1.00
+frame t=656 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=656 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=656 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=656 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=656 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=656 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=656 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=656 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=656 cx=935.0 cy=475.0 scale=1.00
+frame t=671 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=671 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=671 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=671 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=671 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=671 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=671 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=671 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=671 cx=935.0 cy=475.0 scale=1.00
+frame t=687 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=687 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=687 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=687 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=687 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=687 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=687 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=687 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=687 cx=911.6 cy=531.6 scale=1.00
+frame t=703 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=703 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=703 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=703 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=703 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=703 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=703 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=703 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=703 cx=911.6 cy=531.6 scale=1.00
+frame t=718 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=718 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=718 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=718 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=718 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=718 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=718 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=718 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=718 cx=911.6 cy=531.6 scale=1.00
+frame t=734 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=734 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=734 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=734 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=734 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=734 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=734 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=734 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=734 cx=911.6 cy=531.6 scale=1.00
+frame t=750 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=750 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=750 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=750 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=750 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=750 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=750 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=750 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=750 cx=911.6 cy=531.6 scale=1.00
+frame t=765 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=765 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=765 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=765 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=765 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=765 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=765 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=765 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=765 cx=911.6 cy=531.6 scale=1.00
+frame t=796 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=796 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=796 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=796 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=796 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=796 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=796 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=796 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=796 cx=911.6 cy=531.6 scale=1.00
+frame t=812 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=812 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=812 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=812 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=812 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=812 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=812 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=812 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=812 cx=911.6 cy=531.6 scale=1.00
+frame t=828 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=828 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=828 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=828 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=828 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=828 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=828 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=828 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=828 cx=911.6 cy=531.6 scale=1.00
+frame t=843 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=843 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=843 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=843 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=843 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=843 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=843 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=843 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=843 cx=911.6 cy=531.6 scale=1.00
+frame t=859 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=859 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=859 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=859 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=859 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=859 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=859 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=859 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=859 cx=911.6 cy=531.6 scale=1.00
+frame t=875 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=875 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=875 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=875 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=875 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=875 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=875 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=875 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=875 cx=911.6 cy=531.6 scale=1.00
+frame t=890 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=890 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=890 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=890 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=890 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=890 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=890 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=890 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=890 cx=911.6 cy=531.6 scale=1.00
+frame t=906 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=906 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=906 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=906 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=906 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=906 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=906 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=906 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=906 cx=911.6 cy=531.6 scale=1.00
+frame t=921 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=921 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=921 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=921 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=921 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=921 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=921 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=921 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=921 cx=911.6 cy=531.6 scale=1.00
+frame t=953 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=953 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=953 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=953 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=953 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=953 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=953 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=953 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=953 cx=911.6 cy=531.6 scale=1.00
+frame t=968 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=968 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=968 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=968 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=968 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=968 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=968 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=968 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=968 cx=911.6 cy=531.6 scale=1.00
+frame t=984 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=984 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=984 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=984 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=984 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=984 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=984 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=984 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=984 cx=911.6 cy=531.6 scale=1.00
+frame t=1000 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1000 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1000 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1000 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1000 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1000 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1000 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1000 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1000 cx=911.6 cy=531.6 scale=1.00
+frame t=1015 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1015 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1015 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1015 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1015 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1015 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1015 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1015 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1015 cx=911.6 cy=531.6 scale=1.00
+frame t=1031 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1031 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1031 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1031 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1031 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1031 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1031 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1031 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1031 cx=911.6 cy=531.6 scale=1.00
+frame t=1046 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1046 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1046 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1046 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1046 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1046 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1046 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1046 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1046 cx=911.6 cy=531.6 scale=1.00
+frame t=1062 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1062 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1062 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1062 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1062 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1062 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1062 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1062 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1062 cx=911.6 cy=531.6 scale=1.00
+frame t=1093 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1093 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1093 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1093 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1093 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1093 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1093 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1093 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1093 cx=911.6 cy=531.6 scale=1.00
+frame t=1109 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1109 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1109 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1109 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1109 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1109 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1109 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1109 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1109 cx=911.6 cy=531.6 scale=1.00
+frame t=1125 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1125 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1125 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1125 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1125 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1125 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1125 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1125 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1125 cx=911.6 cy=531.6 scale=1.00
+frame t=1140 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1140 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=1140 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=1140 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=1140 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=1140 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1140 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1140 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1140 cx=911.6 cy=531.6 scale=1.00
+frame t=1156 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1156 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1156 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1156 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1156 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1156 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=1156 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=1156 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=1156 cx=911.6 cy=531.6 scale=1.00
+frame t=1171 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1171 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1171 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1171 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1171 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1171 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1171 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1171 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1171 cx=855.0 cy=555.0 scale=1.00
+frame t=1187 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1187 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1187 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1187 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1187 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1187 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1187 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1187 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1187 cx=855.0 cy=555.0 scale=1.00
+frame t=1203 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1203 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1203 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1203 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1203 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1203 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1203 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1203 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1203 cx=855.0 cy=555.0 scale=1.00
+frame t=1234 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1234 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1234 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1234 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1234 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1234 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1234 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1234 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1234 cx=855.0 cy=555.0 scale=1.00
+frame t=1250 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1250 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1250 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1250 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1250 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1250 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1250 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1250 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1250 cx=855.0 cy=555.0 scale=1.00
+frame t=1265 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1265 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1265 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1265 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1265 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1265 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1265 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1265 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1265 cx=855.0 cy=555.0 scale=1.00
+frame t=1281 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1281 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1281 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1281 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1281 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1281 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1281 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1281 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1281 cx=855.0 cy=555.0 scale=1.00
+frame t=1296 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1296 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1296 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1296 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1296 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1296 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1296 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1296 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1296 cx=855.0 cy=555.0 scale=1.00
+frame t=1312 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1312 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1312 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1312 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1312 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1312 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1312 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1312 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1312 cx=855.0 cy=555.0 scale=1.00
+frame t=1328 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1328 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1328 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1328 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1328 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1328 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1328 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1328 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1328 cx=855.0 cy=555.0 scale=1.00
+frame t=1343 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1343 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1343 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1343 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1343 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1343 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1343 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1343 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1343 cx=855.0 cy=555.0 scale=1.00
+frame t=1359 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1359 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1359 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1359 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1359 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1359 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1359 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1359 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1359 cx=855.0 cy=555.0 scale=1.00
+frame t=1375 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1375 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1375 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1375 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1375 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1375 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1375 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1375 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1375 cx=855.0 cy=555.0 scale=1.00
+frame t=1390 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1390 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1390 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1390 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1390 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1390 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1390 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1390 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1390 cx=855.0 cy=555.0 scale=1.00
+frame t=1406 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1406 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1406 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1406 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1406 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1406 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1406 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1406 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1406 cx=855.0 cy=555.0 scale=1.00
+frame t=1437 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1437 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1437 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1437 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1437 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1437 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1437 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1437 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1437 cx=855.0 cy=555.0 scale=1.00
+frame t=1453 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1453 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1453 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1453 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1453 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1453 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1453 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1453 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1453 cx=855.0 cy=555.0 scale=1.00
+frame t=1468 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1468 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1468 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1468 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1468 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1468 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1468 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1468 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1468 cx=855.0 cy=555.0 scale=1.00
+frame t=1484 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1484 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1484 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1484 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1484 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1484 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1484 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1484 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1484 cx=855.0 cy=555.0 scale=1.00
+frame t=1500 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1500 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1500 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1500 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1500 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1500 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1500 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1500 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1500 cx=855.0 cy=555.0 scale=1.00
+frame t=1515 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1515 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1515 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1515 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1515 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1515 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1515 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1515 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1515 cx=855.0 cy=555.0 scale=1.00
+frame t=1531 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1531 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1531 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1531 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1531 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1531 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1531 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1531 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1531 cx=855.0 cy=555.0 scale=1.00
+frame t=1546 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1546 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1546 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1546 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1546 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1546 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1546 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1546 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1546 cx=855.0 cy=555.0 scale=1.00
+frame t=1578 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1578 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1578 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1578 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1578 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1578 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1578 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1578 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1578 cx=855.0 cy=555.0 scale=1.00
+frame t=1593 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1593 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1593 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1593 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1593 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1593 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1593 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1593 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1593 cx=855.0 cy=555.0 scale=1.00
+frame t=1609 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1609 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1609 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1609 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1609 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1609 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1609 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1609 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1609 cx=855.0 cy=555.0 scale=1.00
+frame t=1625 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1625 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1625 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1625 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1625 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1625 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1625 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1625 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1625 cx=855.0 cy=555.0 scale=1.00
+frame t=1640 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1640 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=1640 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=1640 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=1640 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=1640 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1640 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1640 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1640 cx=855.0 cy=555.0 scale=1.00
+frame t=1656 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1656 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1656 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1656 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1656 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1656 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=1656 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=1656 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=1656 cx=855.0 cy=555.0 scale=1.00
+frame t=1671 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1671 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1671 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1671 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1671 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1671 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1671 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1671 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1671 cx=798.4 cy=531.6 scale=1.00
+frame t=1687 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1687 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1687 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1687 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1687 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1687 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1687 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1687 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1687 cx=798.4 cy=531.6 scale=1.00
+frame t=1703 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1703 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1703 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1703 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1703 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1703 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1703 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1703 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1703 cx=798.4 cy=531.6 scale=1.00
+frame t=1734 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1734 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1734 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1734 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1734 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1734 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1734 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1734 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1734 cx=798.4 cy=531.6 scale=1.00
+frame t=1750 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1750 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1750 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1750 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1750 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1750 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1750 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1750 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1750 cx=798.4 cy=531.6 scale=1.00
+frame t=1765 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1765 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1765 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1765 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1765 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1765 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1765 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1765 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1765 cx=798.4 cy=531.6 scale=1.00
+frame t=1781 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1781 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1781 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1781 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1781 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1781 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1781 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1781 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1781 cx=798.4 cy=531.6 scale=1.00
+frame t=1796 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1796 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1796 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1796 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1796 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1796 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1796 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1796 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1796 cx=798.4 cy=531.6 scale=1.00
+frame t=1812 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1812 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1812 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1812 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1812 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1812 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1812 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1812 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1812 cx=798.4 cy=531.6 scale=1.00
+frame t=1828 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1828 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1828 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1828 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1828 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1828 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1828 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1828 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1828 cx=798.4 cy=531.6 scale=1.00
+frame t=1843 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1843 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1843 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1843 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1843 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1843 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1843 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1843 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1843 cx=798.4 cy=531.6 scale=1.00
+frame t=1859 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1859 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1859 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1859 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1859 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1859 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1859 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1859 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1859 cx=798.4 cy=531.6 scale=1.00
+frame t=1875 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1875 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1875 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1875 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1875 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1875 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1875 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1875 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1875 cx=798.4 cy=531.6 scale=1.00
+frame t=1906 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1906 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1906 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1906 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1906 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1906 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1906 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1906 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1906 cx=798.4 cy=531.6 scale=1.00
+frame t=1921 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1921 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1921 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1921 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1921 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1921 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1921 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1921 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1921 cx=798.4 cy=531.6 scale=1.00
+frame t=1937 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1937 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1937 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1937 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1937 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1937 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1937 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1937 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1937 cx=798.4 cy=531.6 scale=1.00
+frame t=1953 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1953 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1953 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1953 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1953 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1953 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1953 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1953 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1953 cx=798.4 cy=531.6 scale=1.00
+frame t=1968 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1968 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1968 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1968 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1968 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1968 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1968 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1968 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1968 cx=798.4 cy=531.6 scale=1.00
+frame t=1984 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=1984 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=1984 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=1984 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=1984 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=1984 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=1984 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=1984 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=1984 cx=798.4 cy=531.6 scale=1.00
+frame t=2000 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2000 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2000 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2000 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2000 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2000 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2000 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2000 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2000 cx=798.4 cy=531.6 scale=1.00
+frame t=2015 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2015 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2015 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2015 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2015 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2015 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2015 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2015 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2015 cx=798.4 cy=531.6 scale=1.00
+frame t=2031 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2031 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2031 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2031 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2031 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2031 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2031 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2031 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2031 cx=798.4 cy=531.6 scale=1.00
+frame t=2046 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2046 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2046 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2046 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2046 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2046 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2046 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2046 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2046 cx=798.4 cy=531.6 scale=1.00
+frame t=2078 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2078 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2078 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2078 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2078 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2078 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2078 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2078 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2078 cx=798.4 cy=531.6 scale=1.00
+frame t=2093 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2093 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2093 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2093 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2093 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2093 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2093 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2093 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2093 cx=798.4 cy=531.6 scale=1.00
+frame t=2109 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2109 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2109 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2109 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2109 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2109 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2109 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2109 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2109 cx=798.4 cy=531.6 scale=1.00
+frame t=2125 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2125 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2125 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2125 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2125 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2125 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2125 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2125 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2125 cx=798.4 cy=531.6 scale=1.00
+frame t=2140 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2140 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=2140 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=2140 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=2140 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=2140 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2140 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2140 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2140 cx=798.4 cy=531.6 scale=1.00
+frame t=2156 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2156 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2156 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2156 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2156 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2156 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=2156 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=2156 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=2156 cx=798.4 cy=531.6 scale=1.00
+frame t=2171 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2171 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2171 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2171 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2171 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2171 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2171 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2171 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2171 cx=775.0 cy=475.0 scale=1.00
+frame t=2187 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2187 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2187 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2187 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2187 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2187 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2187 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2187 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2187 cx=775.0 cy=475.0 scale=1.00
+frame t=2203 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2203 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2203 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2203 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2203 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2203 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2203 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2203 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2203 cx=775.0 cy=475.0 scale=1.00
+frame t=2234 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2234 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2234 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2234 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2234 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2234 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2234 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2234 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2234 cx=775.0 cy=475.0 scale=1.00
+frame t=2250 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2250 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2250 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2250 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2250 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2250 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2250 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2250 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2250 cx=775.0 cy=475.0 scale=1.00
+frame t=2265 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2265 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2265 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2265 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2265 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2265 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2265 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2265 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2265 cx=775.0 cy=475.0 scale=1.00
+frame t=2281 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2281 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2281 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2281 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2281 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2281 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2281 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2281 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2281 cx=775.0 cy=475.0 scale=1.00
+frame t=2296 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2296 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2296 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2296 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2296 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2296 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2296 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2296 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2296 cx=775.0 cy=475.0 scale=1.00
+frame t=2312 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2312 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2312 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2312 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2312 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2312 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2312 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2312 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2312 cx=775.0 cy=475.0 scale=1.00
+frame t=2328 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2328 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2328 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2328 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2328 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2328 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2328 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2328 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2328 cx=775.0 cy=475.0 scale=1.00
+frame t=2343 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2343 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2343 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2343 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2343 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2343 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2343 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2343 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2343 cx=775.0 cy=475.0 scale=1.00
+frame t=2359 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2359 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2359 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2359 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2359 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2359 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2359 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2359 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2359 cx=775.0 cy=475.0 scale=1.00
+frame t=2390 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2390 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2390 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2390 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2390 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2390 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2390 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2390 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2390 cx=775.0 cy=475.0 scale=1.00
+frame t=2406 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2406 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2406 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2406 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2406 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2406 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2406 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2406 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2406 cx=775.0 cy=475.0 scale=1.00
+frame t=2421 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2421 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2421 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2421 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2421 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2421 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2421 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2421 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2421 cx=775.0 cy=475.0 scale=1.00
+frame t=2437 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2437 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2437 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2437 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2437 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2437 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2437 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2437 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2437 cx=775.0 cy=475.0 scale=1.00
+frame t=2453 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2453 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2453 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2453 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2453 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2453 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2453 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2453 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2453 cx=775.0 cy=475.0 scale=1.00
+frame t=2468 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2468 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2468 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2468 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2468 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2468 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2468 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2468 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2468 cx=775.0 cy=475.0 scale=1.00
+frame t=2484 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2484 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2484 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2484 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2484 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2484 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2484 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2484 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2484 cx=775.0 cy=475.0 scale=1.00
+frame t=2500 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2500 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2500 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2500 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2500 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2500 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2500 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2500 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2500 cx=775.0 cy=475.0 scale=1.00
+frame t=2515 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2515 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2515 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2515 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2515 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2515 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2515 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2515 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2515 cx=775.0 cy=475.0 scale=1.00
+frame t=2546 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2546 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2546 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2546 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2546 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2546 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2546 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2546 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2546 cx=775.0 cy=475.0 scale=1.00
+frame t=2562 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2562 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2562 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2562 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2562 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2562 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2562 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2562 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2562 cx=775.0 cy=475.0 scale=1.00
+frame t=2578 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2578 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2578 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2578 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2578 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2578 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2578 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2578 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2578 cx=775.0 cy=475.0 scale=1.00
+frame t=2593 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2593 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2593 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2593 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2593 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2593 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2593 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2593 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2593 cx=775.0 cy=475.0 scale=1.00
+frame t=2609 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2609 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2609 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2609 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2609 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2609 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2609 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2609 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2609 cx=775.0 cy=475.0 scale=1.00
+frame t=2625 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2625 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2625 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2625 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2625 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2625 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2625 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2625 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2625 cx=775.0 cy=475.0 scale=1.00
+frame t=2640 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2640 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=2640 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=2640 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=2640 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=2640 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2640 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2640 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2640 cx=775.0 cy=475.0 scale=1.00
+frame t=2656 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2656 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2656 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2656 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2656 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2656 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=2656 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=2656 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=2656 cx=775.0 cy=475.0 scale=1.00
+frame t=2687 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2687 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2687 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2687 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2687 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2687 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2687 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2687 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2687 cx=798.4 cy=418.4 scale=1.00
+frame t=2703 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2703 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2703 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2703 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2703 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2703 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2703 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2703 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2703 cx=798.4 cy=418.4 scale=1.00
+frame t=2718 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2718 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2718 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2718 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2718 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2718 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2718 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2718 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2718 cx=798.4 cy=418.4 scale=1.00
+frame t=2734 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2734 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2734 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2734 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2734 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2734 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2734 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2734 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2734 cx=798.4 cy=418.4 scale=1.00
+frame t=2750 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2750 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2750 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2750 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2750 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2750 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2750 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2750 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2750 cx=798.4 cy=418.4 scale=1.00
+frame t=2765 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2765 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2765 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2765 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2765 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2765 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2765 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2765 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2765 cx=798.4 cy=418.4 scale=1.00
+frame t=2781 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2781 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2781 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2781 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2781 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2781 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2781 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2781 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2781 cx=798.4 cy=418.4 scale=1.00
+frame t=2796 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2796 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2796 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2796 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2796 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2796 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2796 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2796 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2796 cx=798.4 cy=418.4 scale=1.00
+frame t=2812 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2812 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2812 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2812 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2812 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2812 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2812 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2812 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2812 cx=798.4 cy=418.4 scale=1.00
+frame t=2843 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2843 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2843 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2843 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2843 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2843 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2843 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2843 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2843 cx=798.4 cy=418.4 scale=1.00
+frame t=2859 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2859 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2859 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2859 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2859 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2859 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2859 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2859 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2859 cx=798.4 cy=418.4 scale=1.00
+frame t=2875 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2875 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2875 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2875 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2875 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2875 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2875 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2875 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2875 cx=798.4 cy=418.4 scale=1.00
+frame t=2890 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2890 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2890 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2890 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2890 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2890 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2890 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2890 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2890 cx=798.4 cy=418.4 scale=1.00
+frame t=2906 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2906 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2906 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2906 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2906 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2906 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2906 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2906 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2906 cx=798.4 cy=418.4 scale=1.00
+frame t=2921 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2921 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2921 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2921 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2921 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2921 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2921 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2921 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2921 cx=798.4 cy=418.4 scale=1.00
+frame t=2937 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2937 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2937 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2937 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2937 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2937 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2937 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2937 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2937 cx=798.4 cy=418.4 scale=1.00
+frame t=2953 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2953 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2953 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2953 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2953 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2953 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2953 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2953 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2953 cx=798.4 cy=418.4 scale=1.00
+frame t=2968 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2968 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2968 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2968 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2968 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2968 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2968 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2968 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2968 cx=798.4 cy=418.4 scale=1.00
+frame t=2984 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=2984 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=2984 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=2984 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=2984 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=2984 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=2984 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=2984 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=2984 cx=798.4 cy=418.4 scale=1.00
+frame t=3000 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3000 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3000 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3000 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3000 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3000 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3000 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3000 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3000 cx=798.4 cy=418.4 scale=1.00
+frame t=3031 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3031 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3031 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3031 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3031 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3031 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3031 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3031 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3031 cx=798.4 cy=418.4 scale=1.00
+frame t=3046 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3046 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3046 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3046 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3046 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3046 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3046 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3046 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3046 cx=798.4 cy=418.4 scale=1.00
+frame t=3062 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3062 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3062 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3062 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3062 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3062 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3062 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3062 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3062 cx=798.4 cy=418.4 scale=1.00
+frame t=3078 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3078 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3078 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3078 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3078 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3078 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3078 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3078 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3078 cx=798.4 cy=418.4 scale=1.00
+frame t=3093 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3093 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3093 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3093 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3093 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3093 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3093 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3093 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3093 cx=798.4 cy=418.4 scale=1.00
+frame t=3109 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3109 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3109 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3109 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3109 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3109 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3109 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3109 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3109 cx=798.4 cy=418.4 scale=1.00
+frame t=3125 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3125 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3125 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3125 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3125 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3125 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3125 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3125 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3125 cx=798.4 cy=418.4 scale=1.00
+frame t=3140 id=0 cx=348.4 cy=248.4 r=24.0 cxp=697 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3140 cx=348.4 cy=248.4 scale=1.00
+p id=1 t=3140 cx=498.4 cy=248.4 scale=1.00
+p id=2 t=3140 cx=648.4 cy=248.4 scale=1.00
+p id=3 t=3140 cx=798.4 cy=248.4 scale=1.00
+p id=4 t=3140 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3140 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3140 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3140 cx=798.4 cy=418.4 scale=1.00
+frame t=3156 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3156 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3156 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3156 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3156 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3156 cx=348.4 cy=418.4 scale=1.00
+p id=5 t=3156 cx=498.4 cy=418.4 scale=1.00
+p id=6 t=3156 cx=648.4 cy=418.4 scale=1.00
+p id=7 t=3156 cx=798.4 cy=418.4 scale=1.00
+frame t=3171 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3171 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3171 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3171 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3171 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3171 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3171 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3171 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3171 cx=855.0 cy=395.0 scale=1.00
+frame t=3203 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3203 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3203 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3203 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3203 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3203 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3203 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3203 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3203 cx=855.0 cy=395.0 scale=1.00
+frame t=3218 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3218 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3218 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3218 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3218 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3218 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3218 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3218 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3218 cx=855.0 cy=395.0 scale=1.00
+frame t=3234 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3234 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3234 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3234 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3234 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3234 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3234 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3234 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3234 cx=855.0 cy=395.0 scale=1.00
+frame t=3250 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3250 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3250 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3250 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3250 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3250 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3250 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3250 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3250 cx=855.0 cy=395.0 scale=1.00
+frame t=3265 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3265 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3265 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3265 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3265 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3265 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3265 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3265 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3265 cx=855.0 cy=395.0 scale=1.00
+frame t=3281 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3281 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3281 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3281 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3281 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3281 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3281 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3281 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3281 cx=855.0 cy=395.0 scale=1.00
+frame t=3296 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3296 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3296 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3296 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3296 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3296 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3296 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3296 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3296 cx=855.0 cy=395.0 scale=1.00
+frame t=3312 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3312 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3312 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3312 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3312 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3312 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3312 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3312 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3312 cx=855.0 cy=395.0 scale=1.00
+frame t=3343 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3343 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3343 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3343 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3343 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3343 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3343 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3343 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3343 cx=855.0 cy=395.0 scale=1.00
+frame t=3359 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3359 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3359 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3359 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3359 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3359 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3359 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3359 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3359 cx=855.0 cy=395.0 scale=1.00
+frame t=3375 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3375 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3375 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3375 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3375 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3375 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3375 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3375 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3375 cx=855.0 cy=395.0 scale=1.00
+frame t=3390 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3390 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3390 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3390 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3390 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3390 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3390 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3390 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3390 cx=855.0 cy=395.0 scale=1.00
+frame t=3406 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3406 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3406 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3406 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3406 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3406 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3406 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3406 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3406 cx=855.0 cy=395.0 scale=1.00
+frame t=3421 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3421 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3421 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3421 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3421 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3421 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3421 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3421 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3421 cx=855.0 cy=395.0 scale=1.00
+frame t=3437 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3437 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3437 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3437 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3437 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3437 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3437 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3437 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3437 cx=855.0 cy=395.0 scale=1.00
+frame t=3453 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3453 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3453 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3453 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3453 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3453 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3453 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3453 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3453 cx=855.0 cy=395.0 scale=1.00
+frame t=3468 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3468 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3468 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3468 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3468 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3468 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3468 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3468 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3468 cx=855.0 cy=395.0 scale=1.00
+frame t=3484 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3484 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3484 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3484 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3484 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3484 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3484 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3484 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3484 cx=855.0 cy=395.0 scale=1.00
+frame t=3500 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3500 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3500 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3500 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3500 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3500 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3500 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3500 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3500 cx=855.0 cy=395.0 scale=1.00
+frame t=3531 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3531 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3531 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3531 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3531 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3531 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3531 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3531 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3531 cx=855.0 cy=395.0 scale=1.00
+frame t=3546 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3546 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3546 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3546 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3546 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3546 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3546 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3546 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3546 cx=855.0 cy=395.0 scale=1.00
+frame t=3562 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3562 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3562 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3562 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3562 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3562 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3562 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3562 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3562 cx=855.0 cy=395.0 scale=1.00
+frame t=3578 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3578 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3578 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3578 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3578 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3578 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3578 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3578 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3578 cx=855.0 cy=395.0 scale=1.00
+frame t=3593 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3593 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3593 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3593 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3593 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3593 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3593 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3593 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3593 cx=855.0 cy=395.0 scale=1.00
+frame t=3609 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3609 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3609 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3609 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3609 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3609 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3609 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3609 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3609 cx=855.0 cy=395.0 scale=1.00
+frame t=3625 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3625 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3625 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3625 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3625 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3625 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3625 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3625 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3625 cx=855.0 cy=395.0 scale=1.00
+frame t=3640 id=0 cx=405.0 cy=225.0 r=24.0 cxp=810 cyp=450 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3640 cx=405.0 cy=225.0 scale=1.00
+p id=1 t=3640 cx=555.0 cy=225.0 scale=1.00
+p id=2 t=3640 cx=705.0 cy=225.0 scale=1.00
+p id=3 t=3640 cx=855.0 cy=225.0 scale=1.00
+p id=4 t=3640 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3640 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3640 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3640 cx=855.0 cy=395.0 scale=1.00
+frame t=3656 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3656 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3656 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3656 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3656 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3656 cx=405.0 cy=395.0 scale=1.00
+p id=5 t=3656 cx=555.0 cy=395.0 scale=1.00
+p id=6 t=3656 cx=705.0 cy=395.0 scale=1.00
+p id=7 t=3656 cx=855.0 cy=395.0 scale=1.00
+frame t=3687 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3687 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3687 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3687 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3687 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3687 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3687 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3687 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3687 cx=911.6 cy=418.4 scale=1.00
+frame t=3703 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3703 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3703 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3703 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3703 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3703 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3703 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3703 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3703 cx=911.6 cy=418.4 scale=1.00
+frame t=3718 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3718 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3718 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3718 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3718 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3718 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3718 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3718 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3718 cx=911.6 cy=418.4 scale=1.00
+frame t=3734 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3734 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3734 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3734 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3734 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3734 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3734 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3734 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3734 cx=911.6 cy=418.4 scale=1.00
+frame t=3750 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3750 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3750 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3750 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3750 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3750 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3750 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3750 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3750 cx=911.6 cy=418.4 scale=1.00
+frame t=3765 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3765 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3765 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3765 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3765 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3765 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3765 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3765 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3765 cx=911.6 cy=418.4 scale=1.00
+frame t=3781 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3781 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3781 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3781 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3781 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3781 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3781 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3781 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3781 cx=911.6 cy=418.4 scale=1.00
+frame t=3796 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3796 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3796 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3796 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3796 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3796 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3796 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3796 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3796 cx=911.6 cy=418.4 scale=1.00
+frame t=3812 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3812 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3812 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3812 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3812 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3812 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3812 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3812 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3812 cx=911.6 cy=418.4 scale=1.00
+frame t=3843 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3843 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3843 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3843 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3843 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3843 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3843 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3843 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3843 cx=911.6 cy=418.4 scale=1.00
+frame t=3859 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3859 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3859 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3859 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3859 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3859 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3859 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3859 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3859 cx=911.6 cy=418.4 scale=1.00
+frame t=3875 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3875 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3875 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3875 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3875 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3875 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3875 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3875 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3875 cx=911.6 cy=418.4 scale=1.00
+frame t=3890 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3890 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3890 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3890 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3890 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3890 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3890 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3890 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3890 cx=911.6 cy=418.4 scale=1.00
+frame t=3890 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3890 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3890 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3890 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3890 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3890 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3890 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3890 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3890 cx=911.6 cy=418.4 scale=1.00
+frame t=3906 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3906 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3906 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3906 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3906 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3906 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3906 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3906 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3906 cx=911.6 cy=418.4 scale=1.00
+frame t=3906 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3906 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3906 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3906 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3906 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3906 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3906 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3906 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3906 cx=911.6 cy=418.4 scale=1.00
+frame t=3921 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3921 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3921 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3921 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3921 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3921 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3921 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3921 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3921 cx=911.6 cy=418.4 scale=1.00
+frame t=3921 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3921 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3921 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3921 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3921 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3921 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3921 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3921 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3921 cx=911.6 cy=418.4 scale=1.00
+frame t=3937 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3937 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3937 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3937 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3937 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3937 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3937 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3937 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3937 cx=911.6 cy=418.4 scale=1.00
+frame t=3937 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3937 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3937 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3937 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3937 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3937 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3937 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3937 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3937 cx=911.6 cy=418.4 scale=1.00
+frame t=3953 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3953 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3953 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3953 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3953 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3953 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3953 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3953 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3953 cx=911.6 cy=418.4 scale=1.00
+frame t=3953 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3953 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3953 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3953 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3953 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3953 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3953 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3953 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3953 cx=911.6 cy=418.4 scale=1.00
+frame t=3968 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3968 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3968 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3968 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3968 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3968 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3968 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3968 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3968 cx=911.6 cy=418.4 scale=1.00
+frame t=3968 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3968 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3968 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3968 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3968 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3968 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3968 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3968 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3968 cx=911.6 cy=418.4 scale=1.00
+frame t=3984 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3984 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3984 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3984 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3984 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3984 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3984 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3984 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3984 cx=911.6 cy=418.4 scale=1.00
+frame t=3984 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=3984 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=3984 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=3984 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=3984 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=3984 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=3984 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=3984 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=3984 cx=911.6 cy=418.4 scale=1.00
+frame t=4000 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4000 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4000 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4000 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4000 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4000 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4000 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4000 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4000 cx=911.6 cy=418.4 scale=1.00
+frame t=4000 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4000 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4000 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4000 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4000 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4000 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4000 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4000 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4000 cx=911.6 cy=418.4 scale=1.00
+frame t=4015 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4015 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4015 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4015 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4015 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4015 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4015 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4015 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4015 cx=911.6 cy=418.4 scale=1.00
+frame t=4015 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4015 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4015 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4015 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4015 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4015 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4015 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4015 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4015 cx=911.6 cy=418.4 scale=1.00
+frame t=4031 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4031 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4031 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4031 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4031 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4031 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4031 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4031 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4031 cx=911.6 cy=418.4 scale=1.00
+frame t=4031 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4031 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4031 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4031 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4031 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4031 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4031 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4031 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4031 cx=911.6 cy=418.4 scale=1.00
+frame t=4046 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4046 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4046 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4046 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4046 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4046 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4046 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4046 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4046 cx=911.6 cy=418.4 scale=1.00
+frame t=4046 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4046 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4046 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4046 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4046 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4046 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4046 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4046 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4046 cx=911.6 cy=418.4 scale=1.00
+frame t=4062 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4062 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4062 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4062 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4062 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4062 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4062 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4062 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4062 cx=911.6 cy=418.4 scale=1.00
+frame t=4062 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4062 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4062 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4062 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4062 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4062 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4062 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4062 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4062 cx=911.6 cy=418.4 scale=1.00
+frame t=4078 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4078 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4078 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4078 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4078 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4078 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4078 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4078 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4078 cx=911.6 cy=418.4 scale=1.00
+frame t=4078 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4078 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4078 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4078 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4078 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4078 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4078 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4078 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4078 cx=911.6 cy=418.4 scale=1.00
+frame t=4093 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4093 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4093 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4093 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4093 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4093 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4093 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4093 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4093 cx=911.6 cy=418.4 scale=1.00
+frame t=4093 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4093 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4093 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4093 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4093 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4093 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4093 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4093 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4093 cx=911.6 cy=418.4 scale=1.00
+frame t=4109 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4109 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4109 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4109 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4109 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4109 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4109 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4109 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4109 cx=911.6 cy=418.4 scale=1.00
+frame t=4125 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4125 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4125 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4125 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4125 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4125 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4125 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4125 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4125 cx=911.6 cy=418.4 scale=1.00
+frame t=4140 id=0 cx=461.6 cy=248.4 r=24.0 cxp=923 cyp=497 rp=48 border=#1B2A53 hits=0 cycle=1 durMs=4000 active=16
+p id=0 t=4140 cx=461.6 cy=248.4 scale=1.00
+p id=1 t=4140 cx=611.6 cy=248.4 scale=1.00
+p id=2 t=4140 cx=761.6 cy=248.4 scale=1.00
+p id=3 t=4140 cx=911.6 cy=248.4 scale=1.00
+p id=4 t=4140 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4140 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4140 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4140 cx=911.6 cy=418.4 scale=1.00
+cycle end id=0 hitsInCycle=0 nextDurMs=4000
+cycle begin id=0 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=1 hitsInCycle=0 nextDurMs=4000
+cycle begin id=1 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=2 hitsInCycle=0 nextDurMs=4000
+cycle begin id=2 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=3 hitsInCycle=0 nextDurMs=4000
+cycle begin id=3 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+frame t=4156 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=8
+p id=0 t=4156 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4156 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4156 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4156 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4156 cx=461.6 cy=418.4 scale=1.00
+p id=5 t=4156 cx=611.6 cy=418.4 scale=1.00
+p id=6 t=4156 cx=761.6 cy=418.4 scale=1.00
+p id=7 t=4156 cx=911.6 cy=418.4 scale=1.00
+cycle end id=4 hitsInCycle=0 nextDurMs=4000
+cycle begin id=4 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=5 hitsInCycle=0 nextDurMs=4000
+cycle begin id=5 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=6 hitsInCycle=0 nextDurMs=4000
+cycle begin id=6 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+cycle end id=7 hitsInCycle=0 nextDurMs=4000
+cycle begin id=7 index=2 traj=Steps phase=0.000 durMs=4000 maxSpeed=15674.7
+frame t=4171 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=8
+p id=0 t=4171 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4171 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4171 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4171 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4171 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4171 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4171 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4171 cx=935.0 cy=475.0 scale=1.00
+frame t=4203 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4203 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4203 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4203 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4203 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4203 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4203 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4203 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4203 cx=935.0 cy=475.0 scale=1.00
+frame t=4218 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4218 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4218 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4218 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4218 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4218 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4218 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4218 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4218 cx=935.0 cy=475.0 scale=1.00
+frame t=4234 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4234 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4234 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4234 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4234 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4234 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4234 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4234 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4234 cx=935.0 cy=475.0 scale=1.00
+frame t=4250 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4250 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4250 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4250 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4250 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4250 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4250 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4250 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4250 cx=935.0 cy=475.0 scale=1.00
+frame t=4265 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4265 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4265 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4265 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4265 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4265 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4265 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4265 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4265 cx=935.0 cy=475.0 scale=1.00
+frame t=4281 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4281 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4281 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4281 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4281 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4281 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4281 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4281 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4281 cx=935.0 cy=475.0 scale=1.00
+frame t=4296 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4296 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4296 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4296 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4296 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4296 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4296 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4296 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4296 cx=935.0 cy=475.0 scale=1.00
+frame t=4312 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4312 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4312 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4312 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4312 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4312 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4312 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4312 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4312 cx=935.0 cy=475.0 scale=1.00
+frame t=4328 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4328 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4328 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4328 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4328 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4328 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4328 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4328 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4328 cx=935.0 cy=475.0 scale=1.00
+frame t=4359 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4359 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4359 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4359 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4359 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4359 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4359 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4359 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4359 cx=935.0 cy=475.0 scale=1.00
+frame t=4359 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4359 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4359 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4359 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4359 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4359 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4359 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4359 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4359 cx=935.0 cy=475.0 scale=1.00
+frame t=4359 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4359 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4359 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4359 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4359 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4359 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4359 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4359 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4359 cx=935.0 cy=475.0 scale=1.00
+frame t=4375 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4375 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4375 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4375 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4375 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4375 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4375 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4375 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4375 cx=935.0 cy=475.0 scale=1.00
+frame t=4375 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4375 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4375 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4375 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4375 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4375 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4375 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4375 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4375 cx=935.0 cy=475.0 scale=1.00
+frame t=4390 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4390 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4390 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4390 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4390 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4390 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4390 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4390 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4390 cx=935.0 cy=475.0 scale=1.00
+frame t=4390 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4390 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4390 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4390 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4390 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4390 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4390 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4390 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4390 cx=935.0 cy=475.0 scale=1.00
+frame t=4406 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4406 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4406 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4406 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4406 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4406 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4406 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4406 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4406 cx=935.0 cy=475.0 scale=1.00
+frame t=4421 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4421 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4421 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4421 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4421 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4421 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4421 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4421 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4421 cx=935.0 cy=475.0 scale=1.00
+frame t=4437 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4437 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4437 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4437 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4437 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4437 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4437 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4437 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4437 cx=935.0 cy=475.0 scale=1.00
+frame t=4437 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4437 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4437 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4437 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4437 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4437 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4437 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4437 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4437 cx=935.0 cy=475.0 scale=1.00
+frame t=4453 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4453 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4453 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4453 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4453 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4453 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4453 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4453 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4453 cx=935.0 cy=475.0 scale=1.00
+frame t=4453 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4453 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4453 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4453 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4453 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4453 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4453 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4453 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4453 cx=935.0 cy=475.0 scale=1.00
+frame t=4468 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4468 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4468 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4468 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4468 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4468 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4468 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4468 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4468 cx=935.0 cy=475.0 scale=1.00
+frame t=4468 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4468 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4468 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4468 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4468 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4468 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4468 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4468 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4468 cx=935.0 cy=475.0 scale=1.00
+frame t=4500 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4500 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4500 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4500 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4500 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4500 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4500 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4500 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4500 cx=935.0 cy=475.0 scale=1.00
+frame t=4500 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4500 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4500 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4500 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4500 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4500 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4500 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4500 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4500 cx=935.0 cy=475.0 scale=1.00
+frame t=4515 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4515 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4515 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4515 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4515 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4515 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4515 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4515 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4515 cx=935.0 cy=475.0 scale=1.00
+frame t=4531 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4531 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4531 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4531 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4531 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4531 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4531 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4531 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4531 cx=935.0 cy=475.0 scale=1.00
+frame t=4546 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4546 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4546 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4546 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4546 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4546 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4546 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4546 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4546 cx=935.0 cy=475.0 scale=1.00
+frame t=4562 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4562 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4562 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4562 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4562 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4562 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4562 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4562 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4562 cx=935.0 cy=475.0 scale=1.00
+frame t=4562 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4562 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4562 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4562 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4562 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4562 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4562 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4562 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4562 cx=935.0 cy=475.0 scale=1.00
+frame t=4578 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4578 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4578 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4578 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4578 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4578 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4578 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4578 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4578 cx=935.0 cy=475.0 scale=1.00
+frame t=4578 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4578 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4578 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4578 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4578 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4578 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4578 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4578 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4578 cx=935.0 cy=475.0 scale=1.00
+frame t=4593 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4593 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4593 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4593 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4593 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4593 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4593 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4593 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4593 cx=935.0 cy=475.0 scale=1.00
+frame t=4593 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4593 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4593 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4593 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4593 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4593 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4593 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4593 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4593 cx=935.0 cy=475.0 scale=1.00
+frame t=4609 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4609 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4609 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4609 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4609 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4609 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4609 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4609 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4609 cx=935.0 cy=475.0 scale=1.00
+frame t=4640 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4640 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4640 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4640 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4640 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4640 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4640 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4640 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4640 cx=935.0 cy=475.0 scale=1.00
+frame t=4656 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4656 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4656 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4656 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4656 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4656 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4656 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4656 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4656 cx=935.0 cy=475.0 scale=1.00
+frame t=4671 id=0 cx=485.0 cy=305.0 r=24.0 cxp=970 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4671 cx=485.0 cy=305.0 scale=1.00
+p id=1 t=4671 cx=635.0 cy=305.0 scale=1.00
+p id=2 t=4671 cx=785.0 cy=305.0 scale=1.00
+p id=3 t=4671 cx=935.0 cy=305.0 scale=1.00
+p id=4 t=4671 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4671 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4671 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4671 cx=935.0 cy=475.0 scale=1.00
+frame t=4687 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4687 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4687 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4687 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4687 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4687 cx=485.0 cy=475.0 scale=1.00
+p id=5 t=4687 cx=635.0 cy=475.0 scale=1.00
+p id=6 t=4687 cx=785.0 cy=475.0 scale=1.00
+p id=7 t=4687 cx=935.0 cy=475.0 scale=1.00
+frame t=4703 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4703 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4703 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4703 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4703 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4703 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4703 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4703 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4703 cx=911.6 cy=531.6 scale=1.00
+frame t=4718 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4718 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4718 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4718 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4718 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4718 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4718 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4718 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4718 cx=911.6 cy=531.6 scale=1.00
+frame t=4734 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4734 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4734 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4734 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4734 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4734 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4734 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4734 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4734 cx=911.6 cy=531.6 scale=1.00
+frame t=4750 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4750 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4750 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4750 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4750 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4750 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4750 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4750 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4750 cx=911.6 cy=531.6 scale=1.00
+frame t=4765 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4765 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4765 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4765 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4765 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4765 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4765 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4765 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4765 cx=911.6 cy=531.6 scale=1.00
+frame t=4781 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4781 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4781 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4781 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4781 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4781 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4781 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4781 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4781 cx=911.6 cy=531.6 scale=1.00
+frame t=4812 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4812 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4812 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4812 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4812 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4812 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4812 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4812 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4812 cx=911.6 cy=531.6 scale=1.00
+frame t=4828 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4828 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4828 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4828 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4828 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4828 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4828 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4828 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4828 cx=911.6 cy=531.6 scale=1.00
+frame t=4843 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4843 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4843 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4843 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4843 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4843 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4843 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4843 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4843 cx=911.6 cy=531.6 scale=1.00
+frame t=4859 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4859 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4859 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4859 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4859 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4859 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4859 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4859 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4859 cx=911.6 cy=531.6 scale=1.00
+frame t=4875 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4875 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4875 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4875 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4875 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4875 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4875 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4875 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4875 cx=911.6 cy=531.6 scale=1.00
+frame t=4890 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4890 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4890 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4890 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4890 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4890 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4890 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4890 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4890 cx=911.6 cy=531.6 scale=1.00
+frame t=4906 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4906 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4906 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4906 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4906 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4906 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4906 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4906 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4906 cx=911.6 cy=531.6 scale=1.00
+frame t=4921 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4921 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4921 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4921 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4921 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4921 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4921 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4921 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4921 cx=911.6 cy=531.6 scale=1.00
+frame t=4937 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4937 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4937 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4937 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4937 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4937 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4937 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4937 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4937 cx=911.6 cy=531.6 scale=1.00
+frame t=4968 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4968 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4968 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4968 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4968 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4968 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4968 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4968 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4968 cx=911.6 cy=531.6 scale=1.00
+frame t=4984 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=4984 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=4984 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=4984 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=4984 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=4984 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=4984 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=4984 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=4984 cx=911.6 cy=531.6 scale=1.00
+frame t=5000 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5000 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5000 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5000 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5000 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5000 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5000 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5000 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5000 cx=911.6 cy=531.6 scale=1.00
+frame t=5015 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5015 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5015 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5015 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5015 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5015 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5015 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5015 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5015 cx=911.6 cy=531.6 scale=1.00
+frame t=5031 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5031 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5031 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5031 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5031 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5031 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5031 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5031 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5031 cx=911.6 cy=531.6 scale=1.00
+frame t=5046 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5046 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5046 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5046 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5046 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5046 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5046 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5046 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5046 cx=911.6 cy=531.6 scale=1.00
+frame t=5062 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5062 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5062 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5062 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5062 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5062 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5062 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5062 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5062 cx=911.6 cy=531.6 scale=1.00
+frame t=5078 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5078 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5078 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5078 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5078 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5078 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5078 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5078 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5078 cx=911.6 cy=531.6 scale=1.00
+frame t=5093 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5093 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5093 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5093 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5093 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5093 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5093 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5093 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5093 cx=911.6 cy=531.6 scale=1.00
+frame t=5109 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5109 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5109 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5109 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5109 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5109 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5109 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5109 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5109 cx=911.6 cy=531.6 scale=1.00
+frame t=5140 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5140 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5140 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5140 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5140 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5140 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5140 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5140 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5140 cx=911.6 cy=531.6 scale=1.00
+frame t=5156 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5156 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5156 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5156 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5156 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5156 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5156 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5156 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5156 cx=911.6 cy=531.6 scale=1.00
+frame t=5171 id=0 cx=461.6 cy=361.6 r=24.0 cxp=923 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5171 cx=461.6 cy=361.6 scale=1.00
+p id=1 t=5171 cx=611.6 cy=361.6 scale=1.00
+p id=2 t=5171 cx=761.6 cy=361.6 scale=1.00
+p id=3 t=5171 cx=911.6 cy=361.6 scale=1.00
+p id=4 t=5171 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5171 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5171 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5171 cx=911.6 cy=531.6 scale=1.00
+frame t=5187 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5187 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5187 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5187 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5187 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5187 cx=461.6 cy=531.6 scale=1.00
+p id=5 t=5187 cx=611.6 cy=531.6 scale=1.00
+p id=6 t=5187 cx=761.6 cy=531.6 scale=1.00
+p id=7 t=5187 cx=911.6 cy=531.6 scale=1.00
+frame t=5203 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5203 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5203 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5203 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5203 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5203 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5203 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5203 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5203 cx=855.0 cy=555.0 scale=1.00
+frame t=5218 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5218 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5218 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5218 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5218 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5218 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5218 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5218 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5218 cx=855.0 cy=555.0 scale=1.00
+frame t=5234 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5234 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5234 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5234 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5234 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5234 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5234 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5234 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5234 cx=855.0 cy=555.0 scale=1.00
+frame t=5250 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5250 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5250 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5250 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5250 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5250 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5250 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5250 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5250 cx=855.0 cy=555.0 scale=1.00
+frame t=5265 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5265 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5265 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5265 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5265 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5265 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5265 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5265 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5265 cx=855.0 cy=555.0 scale=1.00
+frame t=5296 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5296 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5296 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5296 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5296 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5296 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5296 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5296 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5296 cx=855.0 cy=555.0 scale=1.00
+frame t=5312 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5312 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5312 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5312 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5312 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5312 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5312 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5312 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5312 cx=855.0 cy=555.0 scale=1.00
+frame t=5328 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5328 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5328 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5328 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5328 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5328 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5328 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5328 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5328 cx=855.0 cy=555.0 scale=1.00
+frame t=5343 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5343 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5343 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5343 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5343 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5343 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5343 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5343 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5343 cx=855.0 cy=555.0 scale=1.00
+frame t=5359 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5359 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5359 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5359 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5359 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5359 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5359 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5359 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5359 cx=855.0 cy=555.0 scale=1.00
+frame t=5375 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5375 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5375 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5375 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5375 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5375 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5375 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5375 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5375 cx=855.0 cy=555.0 scale=1.00
+frame t=5390 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5390 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5390 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5390 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5390 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5390 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5390 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5390 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5390 cx=855.0 cy=555.0 scale=1.00
+frame t=5406 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5406 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5406 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5406 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5406 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5406 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5406 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5406 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5406 cx=855.0 cy=555.0 scale=1.00
+frame t=5421 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5421 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5421 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5421 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5421 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5421 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5421 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5421 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5421 cx=855.0 cy=555.0 scale=1.00
+frame t=5453 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5453 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5453 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5453 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5453 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5453 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5453 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5453 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5453 cx=855.0 cy=555.0 scale=1.00
+frame t=5468 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5468 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5468 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5468 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5468 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5468 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5468 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5468 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5468 cx=855.0 cy=555.0 scale=1.00
+frame t=5484 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5484 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5484 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5484 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5484 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5484 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5484 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5484 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5484 cx=855.0 cy=555.0 scale=1.00
+frame t=5500 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5500 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5500 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5500 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5500 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5500 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5500 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5500 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5500 cx=855.0 cy=555.0 scale=1.00
+frame t=5515 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5515 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5515 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5515 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5515 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5515 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5515 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5515 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5515 cx=855.0 cy=555.0 scale=1.00
+frame t=5531 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5531 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5531 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5531 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5531 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5531 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5531 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5531 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5531 cx=855.0 cy=555.0 scale=1.00
+frame t=5546 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5546 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5546 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5546 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5546 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5546 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5546 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5546 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5546 cx=855.0 cy=555.0 scale=1.00
+frame t=5562 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5562 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5562 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5562 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5562 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5562 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5562 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5562 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5562 cx=855.0 cy=555.0 scale=1.00
+frame t=5578 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5578 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5578 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5578 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5578 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5578 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5578 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5578 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5578 cx=855.0 cy=555.0 scale=1.00
+frame t=5593 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5593 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5593 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5593 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5593 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5593 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5593 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5593 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5593 cx=855.0 cy=555.0 scale=1.00
+frame t=5625 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5625 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5625 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5625 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5625 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5625 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5625 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5625 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5625 cx=855.0 cy=555.0 scale=1.00
+frame t=5640 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5640 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5640 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5640 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5640 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5640 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5640 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5640 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5640 cx=855.0 cy=555.0 scale=1.00
+frame t=5656 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5656 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5656 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5656 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5656 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5656 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5656 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5656 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5656 cx=855.0 cy=555.0 scale=1.00
+frame t=5671 id=0 cx=405.0 cy=385.0 r=24.0 cxp=810 cyp=770 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5671 cx=405.0 cy=385.0 scale=1.00
+p id=1 t=5671 cx=555.0 cy=385.0 scale=1.00
+p id=2 t=5671 cx=705.0 cy=385.0 scale=1.00
+p id=3 t=5671 cx=855.0 cy=385.0 scale=1.00
+p id=4 t=5671 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5671 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5671 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5671 cx=855.0 cy=555.0 scale=1.00
+frame t=5687 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5687 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5687 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5687 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5687 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5687 cx=405.0 cy=555.0 scale=1.00
+p id=5 t=5687 cx=555.0 cy=555.0 scale=1.00
+p id=6 t=5687 cx=705.0 cy=555.0 scale=1.00
+p id=7 t=5687 cx=855.0 cy=555.0 scale=1.00
+frame t=5703 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5703 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5703 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5703 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5703 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5703 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5703 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5703 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5703 cx=798.4 cy=531.6 scale=1.00
+frame t=5718 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5718 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5718 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5718 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5718 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5718 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5718 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5718 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5718 cx=798.4 cy=531.6 scale=1.00
+frame t=5734 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5734 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5734 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5734 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5734 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5734 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5734 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5734 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5734 cx=798.4 cy=531.6 scale=1.00
+frame t=5750 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5750 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5750 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5750 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5750 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5750 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5750 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5750 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5750 cx=798.4 cy=531.6 scale=1.00
+frame t=5781 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5781 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5781 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5781 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5781 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5781 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5781 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5781 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5781 cx=798.4 cy=531.6 scale=1.00
+frame t=5796 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5796 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5796 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5796 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5796 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5796 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5796 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5796 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5796 cx=798.4 cy=531.6 scale=1.00
+frame t=5812 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5812 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5812 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5812 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5812 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5812 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5812 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5812 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5812 cx=798.4 cy=531.6 scale=1.00
+frame t=5828 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5828 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5828 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5828 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5828 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5828 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5828 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5828 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5828 cx=798.4 cy=531.6 scale=1.00
+frame t=5843 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5843 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5843 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5843 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5843 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5843 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5843 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5843 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5843 cx=798.4 cy=531.6 scale=1.00
+frame t=5859 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5859 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5859 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5859 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5859 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5859 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5859 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5859 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5859 cx=798.4 cy=531.6 scale=1.00
+frame t=5875 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5875 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5875 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5875 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5875 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5875 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5875 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5875 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5875 cx=798.4 cy=531.6 scale=1.00
+frame t=5890 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5890 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5890 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5890 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5890 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5890 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5890 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5890 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5890 cx=798.4 cy=531.6 scale=1.00
+frame t=5906 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5906 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5906 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5906 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5906 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5906 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5906 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5906 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5906 cx=798.4 cy=531.6 scale=1.00
+frame t=5921 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5921 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5921 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5921 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5921 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5921 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5921 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5921 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5921 cx=798.4 cy=531.6 scale=1.00
+frame t=5953 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5953 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5953 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5953 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5953 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5953 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5953 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5953 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5953 cx=798.4 cy=531.6 scale=1.00
+frame t=5968 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5968 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5968 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5968 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5968 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5968 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5968 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5968 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5968 cx=798.4 cy=531.6 scale=1.00
+frame t=5984 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=5984 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=5984 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=5984 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=5984 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=5984 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=5984 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=5984 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=5984 cx=798.4 cy=531.6 scale=1.00
+frame t=6000 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6000 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6000 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6000 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6000 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6000 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6000 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6000 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6000 cx=798.4 cy=531.6 scale=1.00
+frame t=6015 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6015 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6015 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6015 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6015 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6015 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6015 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6015 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6015 cx=798.4 cy=531.6 scale=1.00
+frame t=6031 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6031 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6031 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6031 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6031 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6031 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6031 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6031 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6031 cx=798.4 cy=531.6 scale=1.00
+frame t=6046 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6046 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6046 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6046 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6046 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6046 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6046 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6046 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6046 cx=798.4 cy=531.6 scale=1.00
+frame t=6062 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6062 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6062 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6062 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6062 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6062 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6062 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6062 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6062 cx=798.4 cy=531.6 scale=1.00
+frame t=6078 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6078 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6078 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6078 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6078 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6078 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6078 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6078 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6078 cx=798.4 cy=531.6 scale=1.00
+frame t=6109 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6109 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6109 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6109 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6109 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6109 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6109 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6109 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6109 cx=798.4 cy=531.6 scale=1.00
+frame t=6125 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6125 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6125 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6125 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6125 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6125 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6125 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6125 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6125 cx=798.4 cy=531.6 scale=1.00
+frame t=6140 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6140 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6140 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6140 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6140 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6140 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6140 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6140 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6140 cx=798.4 cy=531.6 scale=1.00
+frame t=6156 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6156 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6156 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6156 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6156 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6156 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6156 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6156 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6156 cx=798.4 cy=531.6 scale=1.00
+frame t=6171 id=0 cx=348.4 cy=361.6 r=24.0 cxp=697 cyp=723 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6171 cx=348.4 cy=361.6 scale=1.00
+p id=1 t=6171 cx=498.4 cy=361.6 scale=1.00
+p id=2 t=6171 cx=648.4 cy=361.6 scale=1.00
+p id=3 t=6171 cx=798.4 cy=361.6 scale=1.00
+p id=4 t=6171 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6171 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6171 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6171 cx=798.4 cy=531.6 scale=1.00
+frame t=6187 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6187 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6187 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6187 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6187 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6187 cx=348.4 cy=531.6 scale=1.00
+p id=5 t=6187 cx=498.4 cy=531.6 scale=1.00
+p id=6 t=6187 cx=648.4 cy=531.6 scale=1.00
+p id=7 t=6187 cx=798.4 cy=531.6 scale=1.00
+frame t=6203 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6203 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6203 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6203 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6203 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6203 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6203 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6203 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6203 cx=775.0 cy=475.0 scale=1.00
+frame t=6218 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6218 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6218 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6218 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6218 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6218 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6218 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6218 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6218 cx=775.0 cy=475.0 scale=1.00
+frame t=6250 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6250 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6250 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6250 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6250 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6250 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6250 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6250 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6250 cx=775.0 cy=475.0 scale=1.00
+frame t=6265 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6265 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6265 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6265 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6265 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6265 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6265 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6265 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6265 cx=775.0 cy=475.0 scale=1.00
+frame t=6281 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6281 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6281 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6281 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6281 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6281 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6281 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6281 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6281 cx=775.0 cy=475.0 scale=1.00
+frame t=6296 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6296 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6296 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6296 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6296 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6296 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6296 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6296 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6296 cx=775.0 cy=475.0 scale=1.00
+frame t=6312 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6312 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6312 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6312 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6312 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6312 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6312 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6312 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6312 cx=775.0 cy=475.0 scale=1.00
+frame t=6328 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6328 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6328 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6328 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6328 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6328 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6328 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6328 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6328 cx=775.0 cy=475.0 scale=1.00
+frame t=6343 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6343 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6343 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6343 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6343 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6343 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6343 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6343 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6343 cx=775.0 cy=475.0 scale=1.00
+frame t=6359 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6359 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6359 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6359 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6359 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6359 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6359 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6359 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6359 cx=775.0 cy=475.0 scale=1.00
+frame t=6375 id=0 cx=325.0 cy=305.0 r=24.0 cxp=650 cyp=610 rp=48 border=#1B2A53 hits=0 cycle=2 durMs=4000 active=16
+p id=0 t=6375 cx=325.0 cy=305.0 scale=1.00
+p id=1 t=6375 cx=475.0 cy=305.0 scale=1.00
+p id=2 t=6375 cx=625.0 cy=305.0 scale=1.00
+p id=3 t=6375 cx=775.0 cy=305.0 scale=1.00
+p id=4 t=6375 cx=325.0 cy=475.0 scale=1.00
+p id=5 t=6375 cx=475.0 cy=475.0 scale=1.00
+p id=6 t=6375 cx=625.0 cy=475.0 scale=1.00
+p id=7 t=6375 cx=775.0 cy=475.0 scale=1.00
+perf frames=345 p50=17.146 p99=18.136 drop=0 dropRate=0.0000 firstMs=6.87 peakMs=0.63 wallPeakMs=0.91 over=0 activeTracks=16
+exit code=0

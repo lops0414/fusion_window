@@ -1,0 +1,33 @@
+10b 验收摘要：ui_target_range 多轨迹 + 多目标（8→64）
+
+实现
+- 6 套轨迹（下拉/环境变量 FUSION_TARGET_TRAJECTORY 切换）：
+  Lissajous（x/y 17 关键帧多段）、Bounce（4 段 y 链，EaseIn/EaseOut 每段不同 easing）、
+  Figure-8（translateX/translateY/rotate 纯视觉）、Spiral（x/y+scale，周期闭合）、
+  PingPong（Alternate 2 轮 + 命中 reverse()）、Steps（StepsCurve(8)）。
+- 目标数 8/16/32/64（下拉或 FUSION_TARGET_COUNT），64 个目标常驻、隐藏的退出命中；
+  每目标独立命中/边框闪/+1/加速（duration ×= 0.92^本圈命中数，下限 0.30s）。
+- x/y 布局属性动画 + Layer 内控件；纯平移走缓存+平移重放（R1）；
+  animate 请求队列容量 16，64 目标按 4 目标/帧分帧启动；首帧 Sync 空跑 2 帧避免起步跳变。
+- FUSION_TARGET_TRACE 输出 f/frame/hit/cycle/perf；FUSION_TARGET_TRACE_TARGETS=1 逐目标 p 行。
+  p50/p99 用 steady_clock（GetTickCount64 的 15.6ms 粒度会把正常帧量化成 31/32）。
+
+验收数字
+- R15（Release，8 目标，id=0）：点当前位置命中 hit id=0 t=672 cx=460.3 cy=383.9；
+  点 203ms 前位置 distPx=97（rp=48）hits 1->1 不中。
+  Debug：hit id=0 t=500；203ms 前 distPx=91 不中。
+- 边框两点：Release t=672 #C42B1C → +312ms t=984 #1B2A53（主题色）；
+  Debug t=500 #C42B1C → +313ms t=813 #1B2A53。
+- 64 目标 10s：Release frames=691 p50=16.563 p99=17.912 drop=0 dropRate=0.0000
+  over=0 activeTracks=128 closeMs=67 exit=0；Debug frames=656 p50=17.105 p99=18.030
+  drop=0 dropRate=0.0000 over=0 activeTracks=128 closeMs=69 exit=0。
+- 6 轨迹各 5s（Release，8 目标；相邻帧位移 ≤ maxSpeed×dt×1.5+2px，dt 下限 12ms）：
+  Lissajous 2920 点 worst=4.96/allow=8.32；Bounce 2904 点 5.28/14.65；
+  Figure8 2912 点 4.65/8.32；Spiral 2912 点 4.39/8.03；PingPong 2928 点 3.31/6.11；
+  Steps 3112 点 61.25/378.19（阶跃本身即为最大步长）；violations 全 0，exit=0，关窗 59–67ms。
+- 录屏/contact sheet（Release 64 目标 10s，19 次真实点击）：
+  artifacts/target_range/target_range_64_Release.mp4（1,040,461 B）
+  artifacts/target_range/target_range_64_Release_sheet.png（5x2，438,036 B）
+- 双配置 target 构建绿：build\Release\ui_target_range.exe、build\Debug\ui_target_range.exe。
+
+工具：artifacts/selftest/tools/target_range_10b_{probe,traj,perf,record}.ps1

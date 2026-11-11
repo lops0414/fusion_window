@@ -1095,6 +1095,7 @@ namespace fusion::platform {
 				// "杩欎竴杞垰鍋氳繃 resize" 鍗曠嫭璁颁笅鏉ュ杺缁?shouldDraw 鈥斺€?鍚﹀垯浜ゆ崲閾?
 				// ResizeBuffers 浜嗗嵈涓嶇敾涓?Present锛岀獥鍙ｉ湶鍑洪噸瀹氬悜琛ㄩ潰灏辨槸缂╂斁闂儊銆?
 				const bool resizedThisPass = state.resizePending.exchange(false, std::memory_order_relaxed);
+				const auto frameStartedAt = std::chrono::steady_clock::now();
 				if (resizedThisPass) {
 					ResizeSwapChain(state);
 					(void)received;
@@ -1144,7 +1145,12 @@ namespace fusion::platform {
 				DWORD waitTimeoutMs = INFINITE;
 				if (needsFrames) {
 					waitSpinUs = 500;
-					waitTimeoutMs = 16;
+					// 帧间隔按"帧首→帧首"算：等待 = 16ms 预算 - 本帧已花时间。
+					// 直接等 16ms 会把每帧拉成 16.7+render（实测 19-21ms，p99 超 20ms）。
+					const auto spentUs = std::chrono::duration_cast<std::chrono::microseconds>(
+						std::chrono::steady_clock::now() - frameStartedAt).count();
+					const long remainingMs = (std::max)(1L, 16L - static_cast<long>(spentUs / 1000));
+					waitTimeoutMs = static_cast<DWORD>(remainingMs);
 				}
 				else if (state.host) {
 					if (const auto deadline = state.host->NextScheduledFrame()) {

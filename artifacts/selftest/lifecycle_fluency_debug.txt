@@ -1,0 +1,4 @@
+﻿INTERNAL frame intervals (onFrame wall clock, Debug, 30s scenario: 1000 squares + infinite loop)
+steady n=658 p50=16.671 p95=17.757 p99=18.017 max=18.574 dropRate=0.000% loopWraps=9 restarts=0
+delete n=105 p50=17.014 p95=24.014 p99=28.998 max=34.008 dropRate=3.810% hist=[0,0,3,101,1] rebuilds=111 restarts=0
+NOTE: video evidence (steady.mp4/deleting.mp4) recorded on Release build; Debug numbers from same scenario/config.

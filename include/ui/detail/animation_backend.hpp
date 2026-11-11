@@ -249,7 +249,10 @@ namespace ui {
 		}
 
 		// ---- 任意线程 ----
-		[[nodiscard]] uint32_t AcquireSlot();                  // 取句柄槽（gen 自增，旧句柄失效）
+		// 取句柄槽（gen 自增，旧句柄失效）。
+		// persistent=true 走**保留槽池**（0..31）：无限/常驻循环不会被大量短动画
+		//（淡出等，走 32..255）轮转踢掉——删除期 loop 句柄的 generation 必须连续。
+		[[nodiscard]] uint32_t AcquireSlot(bool persistent = false);
 		[[nodiscard]] uint32_t GenerationOf(uint32_t slot) const;
 		// P0-A2：绑定代际令牌。Bind 只登记待发布代际，SetFrameRequest 最后 release 发布；
 		// 句柄记住创建时的令牌，所有操作先校验令牌，旧宿主/旧句柄永远控制不到新宿主。
@@ -560,7 +563,11 @@ namespace ui {
 		BoundedQueue<detail::AnimationRequest, kMaxQueuedRequests> requests_;
 		BoundedQueue<FinishEvent, 64> finishEvents_;
 		std::atomic<size_t> active_{ 0 };
-		std::atomic<uint32_t> nextSlot_{ 0 };
+		// 槽分两池：0..kReservedSlots-1 给 persistent（无限循环等常驻动画），
+		// 其余给短动画。两个计数器独立，短动画再多也不会把 loop 的槽轮转掉。
+		static constexpr uint32_t kReservedSlots = 32;
+		std::atomic<uint32_t> nextReserved_{ 0 };
+		std::atomic<uint32_t> nextTransient_{ kReservedSlots };
 		std::vector<Track> tracks_{};
 
 		// P0-B1：持久墓碑表；tombstoneCount_ 让"没有墓碑"的常见路径只花一次 load。
@@ -657,6 +664,8 @@ namespace ui {
 		system_ = system;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
+		nextReserved_.store(0, std::memory_order_relaxed);
+		nextTransient_.store(kReservedSlots, std::memory_order_relaxed);
 		// 上一宿主残留的队列/墓碑一律清掉（新宿主是全新场景，旧 owner 指针不再有效）。
 		DiscardPendingRequests();
 		ClearTombstones();
@@ -756,8 +765,11 @@ namespace ui {
 		frameRequestInFlight_.fetch_sub(1, std::memory_order_release);
 	}
 
-	inline uint32_t AnimationRuntime::AcquireSlot() {
-		const uint32_t slot = nextSlot_.fetch_add(1, std::memory_order_relaxed) % kMaxSlots;
+	inline uint32_t AnimationRuntime::AcquireSlot(bool persistent) {
+		const uint32_t span = kMaxSlots - kReservedSlots;
+		const uint32_t slot = persistent
+			? nextReserved_.fetch_add(1, std::memory_order_relaxed) % kReservedSlots
+			: kReservedSlots + nextTransient_.fetch_add(1, std::memory_order_relaxed) % span;
 		auto& target = slots_[slot];
 		// P0-B：先撤 ready 再换 generation，派发端"generation→count→ready→fn"就不会读到半新槽。
 		// P0-4：called[] 一起清；旧 Connection 全部失效（token active=false），Dispatch 不会误派。

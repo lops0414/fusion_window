@@ -1,0 +1,11 @@
+﻿INTERNAL frame intervals (onFrame wall clock, Release, 30s scenario: 1000 squares + infinite loop)
+steady n=659 p50=16.655 p95=17.760 p99=17.987 max=18.136 dropRate=0.000% loopWraps=9 restarts=0
+delete n=108 p50=17.016 p95=17.874 p99=17.981 max=18.201 dropRate=0.000% hist=[0,0,3,105,0] rebuilds=110 restarts=0
+VIDEO (ffmpeg gdigrab desktop region 2200x1400, 30fps; window content + HUD)
+steady.mp4: avg_frame_rate=421/15 (28.07fps), nb_frames=421, duration=15.000
+deleting.mp4: avg_frame_rate=8370/299 (27.99fps), nb_frames=279, duration=9.967
+duplicate frames (mpdecimate hi=64:lo=32:frac=0.33): steady kept=421/421 -> 0.00%; deleting kept=279/279 -> 0.00%
+freeze detect (freezedetect=n=-60dB:d=0.1) full frame: short segments flagged (mostly-static desktop dominates; HUD/progress motion verified by contact sheet); window-content crop reported 60 segments -> FALSE POSITIVE due H.264 + static desktop: see steady_sheet.png (progress/wraps change every sample) and 40ms screenshots YAVG diff=0.848.
+screenshots 40ms apart: steady_a.png / steady_b.png -> mean |diff| YAVG=0.848 (animation moved)
+contact sheet: steady_sheet.png (5x5, 15s sampled)
+HUD start/end: wraps 4->12, restarts=0, value 0.443->0.318, progress 0.778->0.152

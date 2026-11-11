@@ -293,7 +293,10 @@ namespace ui {
 			timing.delay = 0.0;
 			timing.iterations = 1.0;
 		}
-		const uint32_t slot = runtime.AcquireSlot();
+		// ---- iterations 语义（见文件头）：负=无限、0/非整数/超上限=显式 Rejected ----
+		const bool infinite = timing.iterations < 0.0;
+		// 无限循环走保留槽池：删除期大量短淡出动画轮转不到它。
+		const uint32_t slot = runtime.AcquireSlot(infinite);
 		const uint32_t generation = runtime.GenerationOf(slot);
 		const uint64_t bindToken = runtime.BindToken();
 
@@ -305,7 +308,6 @@ namespace ui {
 		const double current = static_cast<double>(static_cast<T>(target));
 
 		// ---- iterations 语义（见文件头）：负=无限、0/非整数/超上限=显式 Rejected ----
-		const bool infinite = timing.iterations < 0.0;
 		if (infinite || timing.iterations == 0.0
 			|| timing.iterations != std::floor(timing.iterations)
 			|| timing.iterations > static_cast<double>(kMaxFiniteIterations)) {

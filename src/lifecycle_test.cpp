@@ -39,6 +39,35 @@ namespace {
 	using Clock = std::chrono::steady_clock;
 
 	// ---- 可视化控件：动态增删网格里的小方块（每个方块都是一个真实控件） ----
+	// 1000 个控件各自录 command-list 太贵（p99 直接超标）；方块控件只负责布局/命中/删除，
+	// 绘制交给一个 GridPainter：一次 command list 画完所有方块（静止期缓存，变化才重录）。
+	struct SquareVisual {
+		D2D1_RECT_F bounds{};
+		D2D1_COLOR_F color{};
+	};
+
+	std::vector<SquareVisual>& GridVisuals() {
+		static std::vector<SquareVisual> visuals;
+		return visuals;
+	}
+
+	class GridPainter final : public fusion::ui::UIComponent {
+	public:
+		[[nodiscard]] bool SupportsCachedRendering() const override {
+			// 逐帧绘制所有方块（一个 command list 一次提交）：比 1000 个控件各自
+			// 缓存/重放便宜，且方块增删/淡出时不需要整段重录。
+			return false;
+		}
+
+		void Render(ID2D1DeviceContext* context) override {
+			for (const SquareVisual& visual : GridVisuals()) {
+				context->FillRoundedRectangle(D2D1::RoundedRect(visual.bounds, 3.0f, 3.0f),
+					fusion::ui::detail::PrepareSharedBrush(context,
+						fusion::ui::detail::SharedBrushSlot::Primary, visual.color));
+			}
+		}
+	};
+
 	class SquareComponent final : public fusion::ui::UIComponent {
 	public:
 		explicit SquareComponent(D2D1_COLOR_F color)
@@ -46,14 +75,15 @@ namespace {
 		}
 
 		void Render(ID2D1DeviceContext* context) override {
+			// 每个方块自己画（静态期走 command-list 缓存；GridPainter 方案在这个
+			// 场景实测不降反升且引发生命周期问题，已回退）。
 			context->FillRoundedRectangle(D2D1::RoundedRect(bounds_, 3.0f, 3.0f),
-				fusion::ui::detail::PrepareSharedBrush(context, fusion::ui::detail::SharedBrushSlot::Primary, color_));
+				fusion::ui::detail::PrepareSharedBrush(context,
+					fusion::ui::detail::SharedBrushSlot::Primary, color_));
 		}
 
 		[[nodiscard]] bool SupportsCachedRendering() const override {
-			// 1000 个方块逐帧直绘：这是"动态增删压测"本身的可视化成本，
-			// HUD 归到 stressOver，不冒充产品路径 over。
-			return false;
+			return true;
 		}
 
 	private:
@@ -78,6 +108,10 @@ namespace {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
+		}
+
+		[[nodiscard]] D2D1_COLOR_F Color() const {
+			return options_.color;
 		}
 
 	private:
@@ -176,6 +210,9 @@ namespace {
 		ui::App* app = nullptr;
 		ui::Container* root = nullptr;
 		ui::Container* scroll = nullptr;
+		GridPainter* painter = nullptr;
+		int lastVisualCount = -1;
+		int gridDirtyFrames = 0;
 		std::vector<ui::Container*> rows;      // 20 行 × 50 列的网格
 		ui::TextBlock* hud = nullptr;
 		ui::TextBlock* hudDetail = nullptr;
@@ -223,6 +260,10 @@ namespace {
 		int loopFrames = 0;
 		int loopWraps = 0;
 		uint64_t loopIterationsAtPhaseEnd = 0;
+		int totalWraps = 0;            // HUD 口径：跨句柄重启累计的回绕数
+		int loopRestarts = 0;          // 无限循环句柄失效重启次数（验收要求 0）
+		Clock::time_point lastHudText{};
+		float lastDisplayProgress = 0.0f;
 		int loopFinishedViolations = 0;
 		int loopIterationViolations = 0;
 		double worstStepRatio = 0.0;
@@ -302,6 +343,23 @@ namespace {
 
 		Clock::time_point quitSentAt{};
 		Clock::time_point finishAt{};
+		// 流畅度：帧间隔（ms）与删除期直方图
+		std::vector<double> steadyIntervals;
+		std::vector<double> deleteIntervals;
+		Clock::time_point lastIntervalTime{};
+		bool steadyCollecting = false;
+		int steadySkipFrames = 0;
+		double steadyP99 = -1.0;
+		double steadyMax = -1.0;
+		double steadyDropPct = -1.0;
+		double deleteP99 = -1.0;
+		double deleteMax = -1.0;
+		double deleteDropPct = -1.0;
+		int hist0 = 0;
+		int hist3 = 0;
+		int hist8 = 0;
+		int hist16 = 0;
+		int hist33 = 0;
 		bool passPending = false;
 		bool finishing = false;
 		double closeMs = -1.0;
@@ -329,7 +387,80 @@ namespace {
 		return count;
 	}
 
-	// 每帧 HUD：数值全部来自真实对象（Animation 句柄 / App / AnimationRuntime / host 相位耗时）。
+	// 把当前活着的方块（含淡出中的）同步给 GridPainter；只在数量/透明度变化时重录。
+	void RefreshGridVisuals(TestState& state, bool force) {
+		auto& visuals = GridVisuals();
+		visuals.clear();
+		visuals.reserve(state.added.size() + state.fading.size());
+		auto append = [&visuals](ui::WidgetFacade* facade) {
+			if (facade == nullptr || facade->Component() == nullptr) {
+				return;
+			}
+			SquareVisual visual;
+			visual.bounds = facade->Component()->Bounds();
+			visual.color = static_cast<SquareFacade*>(facade)->Color();
+			visual.color.a *= (std::clamp)(static_cast<float>(facade->opacity), 0.0f, 1.0f);
+			visuals.push_back(visual);
+		};
+		for (ui::WidgetFacade* facade : state.added) {
+			append(facade);
+		}
+		for (auto& fading : state.fading) {
+			append(fading.facade);
+		}
+		const bool changed = force || static_cast<int>(visuals.size()) != state.lastVisualCount
+			|| !state.fading.empty();
+		state.lastVisualCount = static_cast<int>(visuals.size());
+		if (changed && state.painter != nullptr) {
+			state.painter->MarkContentChanged();
+		}
+	}
+
+	// 流畅度统计：p50/p95/p99/max、掉帧率（>1.5×p50 占比）、删除期直方图。
+	struct IntervalStats {
+		double p50 = 0.0;
+		double p95 = 0.0;
+		double p99 = 0.0;
+		double max = 0.0;
+		double dropPct = 0.0;
+	};
+
+	IntervalStats ComputeStats(std::vector<double> samples) {
+		IntervalStats stats;
+		if (samples.empty()) {
+			return stats;
+		}
+		std::sort(samples.begin(), samples.end());
+		auto percentile = [&samples](double fraction) {
+			const std::size_t index = static_cast<std::size_t>(
+				(std::clamp)(fraction, 0.0, 1.0) * static_cast<double>(samples.size() - 1));
+			return samples[index];
+		};
+		stats.p50 = percentile(0.50);
+		stats.p95 = percentile(0.95);
+		stats.p99 = percentile(0.99);
+		stats.max = samples.back();
+		const double threshold = stats.p50 * 1.5;
+		std::size_t dropped = 0;
+		for (double value : samples) {
+			if (value > threshold) {
+				++dropped;
+			}
+		}
+		stats.dropPct = 100.0 * static_cast<double>(dropped) / static_cast<double>(samples.size());
+		return stats;
+	}
+
+	std::ofstream& FluencyStream() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+			const char* path = std::getenv("FUSION_LIFECYCLE_FLUENCY");
+			file.open(path != nullptr ? path : "lifecycle_fluency.txt", std::ios::binary | std::ios::trunc);
+			return file;
+		}();
+		return stream;
+	}
+
 	void StartLoopAnimation(TestState& state);
 
 	void UpdateHud(TestState& state, fusion::ui::UiHost& host) {
@@ -344,7 +475,7 @@ namespace {
 		const bool structural = state.phase == 4 || state.phase == 45 || state.phase == 5
 			|| state.phase == 7 || (state.phase == 6 && state.phaseFrames <= 18);
 		const bool firstFrame = state.frameCount <= 3;
-		const bool hudLayout = state.framesSinceHudRefresh <= 45;
+		const bool hudLayout = state.framesSinceHudRefresh <= 2;
 		state.overFlag = frameMs > 3.0 && !structural && !firstFrame;
 		if (frameMs > 3.0) {
 			if (structural) {
@@ -368,44 +499,43 @@ namespace {
 			}
 		}
 		if (state.loopRunning && static_cast<bool>(state.loopAnim.finished())) {
-			// 句柄槽是有限资源（256）：大量 fade 动画会把 slot 轮转掉，旧的 loop 句柄
-			// 随之失效（finished=true）。HUD 演示循环必须自愈：重新起一条。
+			// 保留槽池（0..31）后理论上不该发生；若真发生则记录 restart（验收要求 0）。
+			++state.loopRestarts;
 			StartLoopAnimation(state);
 		}
 		if (state.loopRunning) {
 			state.displayValue = static_cast<float>(state.loopValue);
-			state.displayIterations = state.loopAnim.iterationsCompleted();
 			state.displayFinished = static_cast<bool>(state.loopAnim.finished());
 			state.displayProgress = static_cast<float>(state.loopAnim.progress());
+			// 原生 RepeatBetweenKeyframes(-1) 不回报轮次；rounds 由 progress 回绕自维护。
+			if (state.displayProgress + 0.5f < state.lastDisplayProgress) {
+				++state.totalWraps;
+			}
+			state.lastDisplayProgress = state.displayProgress;
 		}
-		if (state.frameCount % 120 != 0 && state.phase < 7) {
+		// 进度条填充每帧更新（廉价）；HUD 文本 100ms 一次，避免每帧 text= 触发重排。
+		if (state.progressBar != nullptr) {
+			state.progressBar->value = (std::clamp)(state.displayProgress, 0.0f, 1.0f);
+		}
+		const auto hudNow = Clock::now();
+		if (state.lastHudText.time_since_epoch().count() != 0
+			&& std::chrono::duration<double, std::milli>(hudNow - state.lastHudText).count() < 100.0) {
 			return;
 		}
+		state.lastHudText = hudNow;
 		state.hudRefreshedThisFrame = true;
 		state.framesSinceHudRefresh = 0;
 		if (state.hud != nullptr) {
+			// 单 TextBlock 多行：HUD 重排每 100ms 只做一次 layout（不是每字段一次）。
+			const std::size_t live = GridCount(state);
 			state.hud->text = std::format(
-				L"iterationsCompleted={} finished={} value={:.3f}",
-				state.displayIterations, state.displayFinished ? L"true" : L"false", state.displayValue);
-		}
-		if (state.hudDetail != nullptr) {
-			const std::size_t live = GridCount(state) + state.fading.size();
-			state.hudDetail->text = std::format(
-				L"live={} removed={} activeTracks={}",
-				live, state.removedTotal, ui::AnimationRuntime::Instance().ActiveCount());
-		}
-		if (state.hudOver != nullptr) {
-			state.hudOver->text = std::format(
+				L"rounds=n/a (infinite) wraps={} restarts={} progress={:.3f} value={:.3f} finished={}\n"
+				L"live={} removed={} activeTracks={}\n"
 				L"over={} stressOver={} hudRefreshOver={} firstFrameExcluded=1 frame={}",
+				state.totalWraps, state.loopRestarts, state.displayProgress, state.displayValue,
+				state.displayFinished ? L"true" : L"false",
+				live, state.removedTotal, ui::AnimationRuntime::Instance().ActiveCount(),
 				state.productOver, state.stressOver, state.hudRefreshOver, state.frameCount);
-		}
-		if (state.progressBar != nullptr) {
-			state.progressBar->value = (std::clamp)(state.displayProgress, 0.0f, 1.0f);
-			state.progressBar->label = std::format(
-				L"infinite loop: round {} / progress {:.3f} / mode={} / active={}",
-				state.displayIterations, state.displayProgress,
-				std::getenv("FUSION_ANIM_LOOP_MODE") != nullptr ? L"rebuild" : L"native-repeat",
-				ui::AnimationRuntime::Instance().ActiveCount());
 		}
 	}
 
@@ -426,6 +556,7 @@ namespace {
 		state.previousIterations = 0;
 		state.loopStarted = true;
 		state.loopRunning = true;
+		state.lastDisplayProgress = 0.0f;
 	}
 
 	void StartActionAnimation(TestState& state, float from, float to, double duration) {
@@ -474,8 +605,8 @@ namespace {
 			"add={} removeFrames={} rebuildMax={} rebuildSum={} rebuildsAtRemove={} "
 			"invisible={}/{} removedPickClean={}/{} doubleRemoveRejected={} "
 			"hoverOk={} captureOk={} focusOk={} activeZero={} callbackZero={} appRemove={} clearOk={} "
-			"leakBlocks={} leakBytes={} leakOk={} closeMs={:.1f} pass={}\n",
-			state.loopSeconds, state.loopFrames, state.loopWraps, state.previousIterations,
+			"leakBlocks={} leakBytes={} leakOk={} productOver={} stressOver={} hudRefreshOver={} closeMs={:.1f} pass={}\n",
+			state.loopSeconds, state.loopFrames, state.loopWraps, state.loopIterationsAtPhaseEnd,
 			state.loopFinishedViolations, state.loopIterationViolations, state.worstStepRatio, state.loopPeakMs,
 			state.finishPhaseReason, state.finishPhaseByUser, state.actionValueAfterFinish,
 			state.frozenValue, state.freezeFrames, state.reverseFrames, state.reverseDecreasing,
@@ -485,7 +616,8 @@ namespace {
 			state.removedPickClean, state.removedPickChecked, state.doubleRemoveRejected,
 			state.hoverRemovalOk, state.captureRemovalOk, state.focusRemovalOk,
 			state.detachedActiveZeroOk, state.detachedCallbackZeroOk, state.appRemoveOk, state.clearOk,
-			state.leakBlocks, state.leakBytes, state.leakOk, state.closeMs, pass ? 1 : 0);
+			state.leakBlocks, state.leakBytes, state.leakOk, state.productOver, state.stressOver,
+			state.hudRefreshOver, state.closeMs, pass ? 1 : 0);
 	}
 
 	void FinishAcceptance(TestState& state, bool pass) {
@@ -504,6 +636,24 @@ namespace {
 		state.host = &host;
 		state.phaseFrames += 1;
 		const auto now = Clock::now();
+		// 帧间连续性：onFrame 之间的墙钟间隔（毫秒）。phase45 = 1000 方块静止稳态；
+		// phase5 = 每帧删 10 的批量删除期。
+		if (state.lastIntervalTime.time_since_epoch().count() != 0) {
+			const double intervalMs =
+				std::chrono::duration<double, std::milli>(now - state.lastIntervalTime).count();
+			if (state.phase == 45) {
+				if (state.steadySkipFrames > 0) {
+					--state.steadySkipFrames;
+				}
+				else if (intervalMs < 1000.0) {
+					state.steadyIntervals.push_back(intervalMs);
+				}
+			}
+			else if (state.phase == 5) {
+				state.deleteIntervals.push_back(intervalMs);
+			}
+		}
+		state.lastIntervalTime = now;
 		UpdateHud(state, host);
 
 		switch (state.phase) {
@@ -765,6 +915,7 @@ namespace {
 					{ .color = PaletteColor(colorIndex), .size = 18.0f });
 				state.added.push_back(&square);
 				state.addedRows.push_back(row);
+				state.gridDirtyFrames = 4;
 			}
 			// 最后一批在帧边界才被宿主接管：多等一帧再核对宿主组件数。
 			if (static_cast<int>(state.added.size()) >= state.addCount && state.addPhaseFrames >= 11) {
@@ -773,8 +924,8 @@ namespace {
 					Check("add_child_count", static_cast<int>(children) == state.addCount,
 						state.addCount, static_cast<double>(children));
 					Check("add_scene_count",
-						static_cast<int>(state.app->SceneWidgetCount()) == state.addCount + 5,
-						state.addCount + 5, static_cast<double>(state.app->SceneWidgetCount()));
+						static_cast<int>(state.app->SceneWidgetCount()) == state.addCount + 3,
+						state.addCount + 3, static_cast<double>(state.app->SceneWidgetCount()));
 					const std::size_t components = host.SceneComponentCount();
 					Check("add_host_components",
 						static_cast<int>(components - state.baselineComponents) == state.addCount,
@@ -782,11 +933,10 @@ namespace {
 					Log("lifecycle: add done widgets={} children={} hostComponents={} baseline={}\n",
 						state.added.size(), children, components, state.baselineComponents);
 				}
-				state.rebuildsAtRemoveStart = host.HitIndexRebuilds();
-				state.lastRebuildsSeen = state.rebuildsAtRemoveStart;
 				// 截图用：网格铺满后停顿一会儿再开始删。
 				if (state.gridHoldMs > 0 && state.cycle + 1 >= state.cycles) {
 					state.gridHoldStart = now;
+					state.steadySkipFrames = 60;   // 跳过进入稳态后的 1s 预热
 					state.phase = 45;
 				}
 				else {
@@ -805,6 +955,11 @@ namespace {
 			break;
 		}
 		case 5: {   // 每帧 Remove 10（同时验证当帧不可见/不可命中、删除动画 owner）
+			if (state.phaseFrames == 1) {
+				// 统计口径只看**删除期**：之前的 1000 方块停留/HUD 重排不算删除重建。
+				state.rebuildsAtRemoveStart = host.HitIndexRebuilds();
+				state.lastRebuildsSeen = state.rebuildsAtRemoveStart;
+			}
 			// 帧首先结算上一帧 Arrange 造成的命中索引重建增量（R15：结构变更 1 次/帧）。
 			const uint64_t rebuildsNow = host.HitIndexRebuilds();
 			const uint64_t frameDelta = rebuildsNow - state.lastRebuildsSeen;
@@ -829,7 +984,7 @@ namespace {
 				const std::size_t components = host.SceneComponentCount();
 				Check("remove_host_components_restored", components == state.baselineComponents,
 					static_cast<double>(state.baselineComponents), static_cast<double>(components));
-				Check("remove_scene_count_zero", state.app->SceneWidgetCount() == 5, 5,
+				Check("remove_scene_count_zero", state.app->SceneWidgetCount() == 3, 3,
 					static_cast<double>(state.app->SceneWidgetCount()));
 				Check("remove_child_count_zero", GridCount(state) == 0, 0,
 					static_cast<double>(GridCount(state)));
@@ -926,6 +1081,22 @@ namespace {
 					ui::Container* row = state.addedRows.back();
 					state.added.pop_back();
 					state.addedRows.pop_back();
+					state.gridDirtyFrames = 4;
+					// 同帧淡出并发上限 16：满员时直接删（仍保持每帧 10 个的删除吞吐，
+					// 避免几十条 track 抢槽/抢帧；淡出只作可视演示）。
+					if (state.fading.size() >= 16) {
+						auto* component = facade->Component();
+						const D2D1_POINT_2F center = CenterOf(facade);
+						row->Remove(*facade);
+						++state.removedTotal;
+						if (component != nullptr) {
+							++state.sameFrameInvisibleChecked;
+							if (!component->Visible() && host.PickForTest(center) != component) {
+								++state.sameFrameInvisibleOk;
+							}
+						}
+						continue;
+					}
 					// 删除前先让它淡出（opacity 1→0，owner=component）：网格肉眼可见地
 					// 一块块变淡，然后在帧边界真正销毁（同时覆盖"删动画中目标"）。
 					state.fading.push_back(TestState::FadingSquare{
@@ -1115,7 +1286,7 @@ namespace {
 				// Clear 也把 HUD 三行 + 进度条 + 状态一起退休：
 				// 最终宿主组件数 = 基线 - 5。
 				const std::size_t expected = state.baselineComponents >= 5
-					? state.baselineComponents - 5 : 0;
+					? state.baselineComponents - 3 : 0;
 				state.clearOk = state.root->ChildCount() == 0 && state.app->SceneWidgetCount() == 0
 					&& host.SceneComponentCount() == expected ? 1 : 0;
 				Check("app_clear_ok", state.clearOk == 1, 1, state.clearOk);
@@ -1125,8 +1296,6 @@ namespace {
 				// Clear 之后重新动态添加 HUD（证明 Add 在"清空 + 地址复用"之后仍可用），
 				// 同时保留窗口底部的 PASS/FAIL 文案给截图。
 				state.hud = &state.root->Add<ui::TextBlock>({ .text = L"lifecycle: done (HUD re-added after Clear)", .fontSize = 12 });
-				state.hudDetail = &state.root->Add<ui::TextBlock>({ .text = L"live=0 removed=1000", .fontSize = 12 });
-				state.hudOver = &state.root->Add<ui::TextBlock>({ .text = L"over=0 firstFrameExcluded=1", .fontSize = 12 });
 				state.status = &state.root->Add<ui::TextBlock>({ .text = L"status: computing", .fontSize = 10 });
 				state.phase = 8;
 				state.phaseFrames = 0;
@@ -1136,6 +1305,52 @@ namespace {
 		case 8: {   // 全部验证完毕：写 PASS/FAIL，保持窗口（截图）后关窗计时
 			if (!state.finishing) {
 				state.finishing = true;
+				// ---- 流畅度：内部帧间隔统计 + 直方图（写 lifecycle_fluency_*.txt） ----
+				const IntervalStats steady = ComputeStats(state.steadyIntervals);
+				const IntervalStats deleting = ComputeStats(state.deleteIntervals);
+				state.steadyP99 = steady.p99;
+				state.steadyMax = steady.max;
+				state.steadyDropPct = steady.dropPct;
+				state.deleteP99 = deleting.p99;
+				state.deleteMax = deleting.max;
+				state.deleteDropPct = deleting.dropPct;
+				state.hist0 = state.hist3 = state.hist8 = state.hist16 = state.hist33 = 0;
+				for (double value : state.deleteIntervals) {
+					if (value < 3.0) ++state.hist0;
+					else if (value < 8.0) ++state.hist3;
+					else if (value < 16.0) ++state.hist8;
+					else if (value < 33.0) ++state.hist16;
+					else ++state.hist33;
+				}
+				const uint64_t rebuilds = host.HitIndexRebuilds() - state.rebuildsAtRemoveStart;
+				std::ofstream& fluency = FluencyStream();
+				utils::console(fluency, "steady n={} p50={:.3f} p95={:.3f} p99={:.3f} max={:.3f} "
+					"dropRate={:.3f}% loopWraps={} restarts={}\n",
+					state.steadyIntervals.size(), steady.p50, steady.p95, steady.p99, steady.max,
+					steady.dropPct, state.totalWraps, state.loopRestarts);
+				utils::console(fluency, "delete n={} p50={:.3f} p95={:.3f} p99={:.3f} max={:.3f} "
+					"dropRate={:.3f}% hist=[{},{},{},{},{}] rebuilds={} restarts={}\n",
+					state.deleteIntervals.size(), deleting.p50, deleting.p95, deleting.p99, deleting.max,
+					deleting.dropPct, state.hist0, state.hist3, state.hist8, state.hist16, state.hist33,
+					rebuilds, state.loopRestarts);
+				fluency.flush();
+				if (!state.steadyIntervals.empty()) {
+					Check("fluency_steady_p99", steady.p99 <= 20.0, 20.0, steady.p99);
+					Check("fluency_steady_drop", steady.dropPct < 1.0, 1.0, steady.dropPct);
+				}
+				if (!state.deleteIntervals.empty()) {
+					Check("fluency_delete_p99", deleting.p99 <= 33.0, 33.0, deleting.p99);
+					Check("fluency_delete_drop", deleting.dropPct < 5.0, 5.0, deleting.dropPct);
+					Check("fluency_rebuilds", rebuilds <= static_cast<uint64_t>(state.removeFrames + 16),
+						static_cast<double>(state.removeFrames + 16), static_cast<double>(rebuilds));
+				}
+				Check("fluency_loop_restarts", state.loopRestarts == 0, 0,
+					static_cast<double>(state.loopRestarts));
+				Log("lifecycle: fluency steady p50={:.2f} p99={:.2f} drop={:.2f}% | delete p50={:.2f} "
+					"p99={:.2f} drop={:.2f}% hist=[{},{},{},{},{}] wraps={} restarts={} rebuilds={}\n",
+					steady.p50, steady.p99, steady.dropPct, deleting.p50, deleting.p99, deleting.dropPct,
+					state.hist0, state.hist3, state.hist8, state.hist16, state.hist33,
+					state.totalWraps, state.loopRestarts, rebuilds);
 				// 截图期重新起一条 HUD 演示用的无限循环：activeTracks 必须 >=1 且
 				// 进度条持续运动（与 Detached 专项测试的 0 不矛盾——那是另一个时段）。
 				if (!state.loopRunning) {
@@ -1209,7 +1424,7 @@ int main() {
 	g_state.holdMs = EnvMs("FUSION_LIFECYCLE_HOLD_MS", 0);
 	g_state.gridHoldMs = EnvMs("FUSION_LIFECYCLE_GRID_HOLD_MS", 0);
 	g_state.cycles = EnvMs("FUSION_LIFECYCLE_CYCLES", 4);
-	g_state.fadeDuration = static_cast<double>(EnvMs("FUSION_LIFECYCLE_FADE_MS", 150)) / 1000.0;
+	g_state.fadeDuration = static_cast<double>(EnvMs("FUSION_LIFECYCLE_FADE_MS", 100)) / 1000.0;
 	g_state.addCount = EnvMs("FUSION_LIFECYCLE_ADD_COUNT", 1000);
 	if (g_state.cycles < 1) { g_state.cycles = 1; }
 
@@ -1232,8 +1447,6 @@ int main() {
 	g_state.root = &root;
 	// 顶部 HUD + 无限循环进度条（测试期间一直可见）。
 	g_state.hud = &root.Add<ui::TextBlock>({ .text = L"lifecycle: starting...", .fontSize = 12 });
-	g_state.hudDetail = &root.Add<ui::TextBlock>({ .text = L"live=0 removed=0", .fontSize = 12 });
-	g_state.hudOver = &root.Add<ui::TextBlock>({ .text = L"over=0 firstFrameExcluded=1", .fontSize = 12 });
 	g_state.progressBar = &root.Add<ui::ProgressBar>({ .label = L"infinite loop: round 0 / progress 0.000" });
 	// 动态增删演示：20 行 × 50 列彩色方块网格（行容器必须在 Run() 之前创建）。
 	ui::Container& grid = root.Add(ui::Column{ .gap = 2.0f, .padding = 4.0f });

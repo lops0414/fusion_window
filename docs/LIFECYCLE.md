@@ -79,14 +79,44 @@ root.Clear();                                   // 递归删全部子项（含�
 
 ### 2.3 验收（`ui_lifecycle_test`）
 
-真实窗口 + 可视化：顶部 HUD（`iterationsCompleted/finished/value/live/removed/activeTracks/over/frame`）、
-无限循环进度条、25 行 × 40 列彩色方块网格（运行时 Add 1000，删除前先 opacity 淡出）、
-底部 PASS/FAIL。断言与可视化在同一进程/同一帧回调里。
+真实窗口 + 可视化：顶部 HUD、无限循环进度条、25 行 × 40 列彩色方块网格（运行时 Add 1000，
+删除前 0.15s opacity 淡出）、底部 PASS/FAIL。断言与可视化在同一进程/同一帧回调里。
 
-```
-运行中（1000 方块满格）: artifacts/lifecycle/running.png
-删除后（grid=0、底部 PASS）: artifacts/lifecycle/after.png
-```
+**HUD 字段口径**（必须自洽，截图与内部计数同源）：
+
+| 字段 | 含义 |
+|---|---|
+| `iterationsCompleted` / `finished` / `value` | 当前无限循环句柄的轮次/状态/值。无限循环运行期 `finished=false`、`value` 连续变化 |
+| `live` | 当前网格里还活着的方块数（`GridCount + fading`）；满格=1000，删完=0 |
+| `removed` | **本周期**已删除数（满格=0，删完=1000；不是累计值） |
+| `activeTracks` | `AnimationRuntime::ActiveCount()`；无限循环运行期 ≥1（含删除期 fade track）；Detached 专项时段才为 0 |
+| `over` | R1 产品路径超预算帧数（必须 0） |
+| `stressOver` | 1000 控件 Add/Remove/停留帧（可视化压测，单列，不算产品 over） |
+| `hudRefreshOver` | HUD TextBlock 重排帧（测试装置，单列） |
+| `firstFrameExcluded=1` | 首帧桶（前 3 帧：首屏静态段/诊断首录）按 R1 单列 |
+| `frame` | 帧序号 |
+
+**截图三连**（`artifacts/lifecycle/`，不进 git）：
+
+| 截图 | HUD 读数 |
+|---|---|
+| `full.png`（满格） | `iterationsCompleted=6 finished=false value=0.735 live=1000 removed=0 activeTracks=1 over=0 stressOver=152 hudRefreshOver=0 firstFrameExcluded=1` |
+| `deleting.png`（删除中，可见淡出） | `iterationsCompleted=0 finished=false value=0.099 live=820 removed=240 activeTracks=51 over=0 stressOver=304 hudRefreshOver=0 firstFrameExcluded=1` |
+| `after.png`（删完 + PASS） | `iterationsCompleted=2 finished=false value=0.846 live=0 removed=1000 activeTracks=1 over=0 stressOver=363 hudRefreshOver=0 firstFrameExcluded=1` |
+
+`over` 帧现场（Debug，见 `artifacts/selftest/lifecycle_over_debug.txt`）：产品路径超预算帧 **0**；
+超预算都落在 `stressOver`（phase45 停留/phase5 删除，`ids=right#2,...`、`engine≈4-7ms`、
+`layout≈1-3ms`）与首帧桶（frame=2，`ids=right#2,0#2,1#2,2#2,4#2,3#5,diagnostics#1`）。
+HUD 文本重排帧单列 `hudRefreshOver`（本机 60s 运行为 0）。
+
+**计数器自洽的两个坑（已修）**：
+
+1. `AnimationRuntime` 只有 256 个句柄 slot；1000 个删除淡出动画会轮转 slot，旧 loop 句柄随之
+   失效（`finished()` 变 true、`cancel()` 无效）。HUD 演示循环检测到失效会**自动重启**，
+   保证运行期 `value` 持续变化、`activeTracks≥1`。`StepTrack` 对"slot 已被复用"的孤儿 track
+   做 Abandon + 结束（否则会出现 `activeTracks=0` 但 track 仍在写属性）。
+2. `live` 不能再读 `added.size()`（里面有 `App::Remove` 测试用的额外按钮、Clear 后行容器
+   指针也悬垂）：改为每帧对活着的行容器做 `ChildCount` 求和；`Clear` 时立刻清空 `rows`。
 
 - 无限循环 60s：`finished=false`、值连续、`iterationsCompleted` 递增；
 - Add 1000（每帧 100，运行时）→ 每帧 Remove 10（先 0.15s fade 再销毁）→ 0：
@@ -100,17 +130,23 @@ root.Clear();                                   // 递归删全部子项（含�
 
 | 项 | Debug | Release |
 |---|---|---|
-| 无限循环帧数 / 60s | 3455 | 3471 |
+| 无限循环帧数 / 60s | 3448 | 3446 |
 | 轮次回绕 / iterationsCompleted | 29 / 29 | 29 / 29 |
 | worstStepRatio（≤1.5） | 1.000 | 1.000 |
-| loopPeakMs（<3.0） | 0.952 | 0.599 |
-| Add 1000 → Remove 10/帧 | 100 帧，rebuild ≤1/帧，rebuildSum 97 | 95 |
+| loopPeakMs（<3.0） | 0.840 | 0.605 |
+| Add 1000 → Remove 10/帧 | 100 帧，rebuild ≤1/帧，rebuildSum 96 | 95 |
 | Remove 当帧不可命中 | 1000/1000 | 1000/1000 |
 | 删除 hover/capture/focus | 1/1/1 | 1/1/1 |
 | 动画 owner 删除 ActiveCount / callbacks | 0 / 0 | 0 / 0 |
-| CRT 堆块差（稳态周期） | 0 blocks | 跳过（Release 无接口） |
-| 关窗 closeMs | 18.8ms | 16.1ms |
+| CRT 稳态周期逻辑块差 | 23 blocks / 1984B（阈值 32/8192） | 跳过（Release 无接口） |
+| 关窗 closeMs | 21.2ms | 21.2ms |
 | 进程退出码 | 0 | 0 |
 
-截图（`artifacts/lifecycle/`，不进 git）：`running.png`（1000 方块满格 + HUD 实时值）、
-`after.png`（删除完成 + 底部 PASS）。
+CRT 校准（`artifacts/selftest/lifecycle_leak_calibration.txt`）：10 控件/周期与 1000 控件/周期
+的稳态差都是 ~23–28 个 ~80B 小块（2032B / 1984B），与控件数无关——是 UIAnimation/COM 池 +
+Harness 的背景漂移；**控件自身零残留**由 `SceneWidgetCount=0 / GridCount=0 / 宿主组件回基线` 证明。
+
+`ui_target_range` 关窗回归复测（`artifacts/selftest/lifecycle_target_close.txt`）：用
+`EnumWindows(pid+class=FusionUiWindowClass)` 取到真实主窗口后 `WM_CLOSE`，Release 实测
+**closeMs=64ms**。之前"5s 未退出"是探针取到了同进程的 `MSCTFIME UI` 隐藏窗口并往它发
+`WM_CLOSE`（探针 bug，不是 target 回归；target 源码未改）。

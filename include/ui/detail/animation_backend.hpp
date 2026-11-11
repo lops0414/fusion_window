@@ -35,6 +35,7 @@
 #include <functional>
 #include <memory>
 #include <ostream>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -277,6 +278,36 @@ namespace ui {
 		void ReviveOwner(void* owner);
 		[[nodiscard]] size_t ActiveCount() const {
 			return active_.load(std::memory_order_acquire);
+		}
+		// 自检探针：当前活跃 track 的 owner 指针（nullptr = 无 owner 的全局动画）。
+		[[nodiscard]] std::vector<void*> ActiveOwnersForTest() const {
+			std::vector<void*> owners;
+			owners.reserve(tracks_.size());
+			for (const Track& track : tracks_) {
+				if (!track.finished) {
+					owners.push_back(track.owner);
+				}
+			}
+			return owners;
+		}
+		// 自检探针：活跃 track 的详细字段（定位 ActiveCount 与句柄状态不一致）。
+		[[nodiscard]] std::vector<std::string> ActiveTrackDebug() const {
+			std::vector<std::string> items;
+			for (const Track& track : tracks_) {
+				if (track.finished) {
+					continue;
+				}
+				items.push_back("owner=" + std::to_string(reinterpret_cast<uintptr_t>(track.owner))
+					+ " slot=" + std::to_string(track.slot)
+					+ " gen=" + std::to_string(track.generation)
+					+ " slotGen=" + std::to_string(slots_[track.slot].generation.load(std::memory_order_acquire))
+					+ " state=" + std::to_string(slots_[track.slot].state.load(std::memory_order_acquire))
+					+ " action=" + std::to_string(slots_[track.slot].action.load(std::memory_order_acquire))
+					+ " infinite=" + std::to_string(track.infinite ? 1 : 0)
+					+ " start=" + std::to_string(static_cast<long long>(track.start * 1000.0))
+					+ " dur=" + std::to_string(static_cast<long long>(track.duration * 1000.0)));
+			}
+			return items;
 		}
 		// 空闲窗口唤醒（P0-A2）：宿主用 Bind 登记代际、SetFrameRequest 发布无捕获函数 + context，
 		// **令牌最后发布**；令牌无效时任何 Submit/Reject 都不会回调宿主。
@@ -1610,6 +1641,17 @@ namespace ui {
 
 	inline void AnimationRuntime::StepTrack(Track& track, double now, uint64_t bindToken) {
 		if (track.finished) {
+			return;
+		}
+		// 槽被复用（generation 变了）：旧 track 是孤儿，必须停掉；否则它会继续跑、
+		// 继续写 Property，而句柄已经指向新槽（ActiveCount 也会与 finished 不自洽）。
+		if (SlotOf(track.slot).generation.load(std::memory_order_acquire) != track.generation) {
+			if (track.storyboard) {
+				track.storyboard->Abandon();
+			}
+			track.storyboard.Reset();
+			track.variable.Reset();
+			track.finished = true;
 			return;
 		}
 		// P0-B1 双校验①：进门先看实时墓碑（Detach 可能在上一次 Pump 之后才落）。

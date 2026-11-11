@@ -87,6 +87,11 @@ struct Timing {
   结束后 `Completed`。删除 owner（`DetachOwner`）→ 冻结、`callbacks=0`、`ActiveCount` 归零，
   **不派发**终态回调。
 - `Seek` 不做（§9）；`reverse()` **v1 必须有**（语义见 §1.6）。
+- **句柄槽复用**：`AnimationRuntime` 只有 256 个句柄 slot；大量短动画（例如逐帧淡出）
+  会轮转复用 slot，旧 `Animation` 句柄随之失效（`finished()` 变 true、`cancel()` 无效）。
+  场景线程 `StepTrack` 会清理"slot 已被复用"的孤儿 track（Abandon + 结束并回收），
+  保证 `ActiveCount()` 与句柄状态自洽、孤儿不再写 Property；需要长期循环的调用方应
+  检测 `finished()` 并重新 `animate()`（`ui_lifecycle_test` 的 HUD 演示循环即此模式）。
 
 ### 1.5 句柄 / 分组
 

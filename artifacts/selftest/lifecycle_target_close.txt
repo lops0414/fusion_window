@@ -1,0 +1,4 @@
+﻿ui_target_range close probe (R0 <2s)
+method: Start-Process -> wait 3s -> EnumWindows by PID + class FusionUiWindowClass -> PostMessage(WM_CLOSE) -> Stopwatch until process exit.
+note: earlier probe picked MSCTFIME UI window (same PID) and posted WM_CLOSE there -> process never exits; that was a probe bug, not a target regression.
+result: exited=True closeMs=64 (Release, 2026-11-11)

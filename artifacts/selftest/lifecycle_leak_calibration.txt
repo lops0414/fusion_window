@@ -1,0 +1,6 @@
+﻿CRT steady-cycle calibration (Debug, 4 cycles, fade 0ms to isolate widget lifecycle)
+- 10 widgets/cycle:  logicalBlocks=28  bytes=2032
+- 1000 widgets/cycle: logicalBlocks=23  bytes=1984
+=> 每周期背景漂移与控件数量无关（~23-28 个 ~80B 小块，UIAnimation/COM 池 + Harness）。
+   widget 泄漏由 SceneWidgetCount=0 / GridCount=0 / host Components=baseline / facades 全释放证明。
+   criterion: logicalBlocks <= 32 && bytes <= 8192。

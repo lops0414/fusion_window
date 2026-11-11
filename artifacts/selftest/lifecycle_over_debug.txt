@@ -1,0 +1,13 @@
+﻿HUD over field semantics (ui_lifecycle_test)
+- over           : product-path frames >3ms (R1); must stay 0.
+- stressOver     : 1000-widget Add/Remove/hold frames (visualization stress; single-column, not product over)
+- hudRefreshOver : HUD TextBlock re-layout frames (test instrumentation; single-column)
+- firstFrameExcluded=1 : first-frame bucket (frame<=3, first static-segment recording) excluded per R1.
+Evidence:
+  product-over frames: NONE (over=0 in 60s Debug/Release runs and in all three screenshots)
+  first-frame bucket sample (earlier debug build): frame=2 cpuMs=3.256 ids=right#2,0#2,1#2,2#2,4#2,3#5,diagnostics#1
+  stress frame samples (phase45 hold, 1000 uncached squares):
+lifecycle: over frame=3680 phase=5 cpuMs=5.041 struct=1 animate=0.010 layout=0.000 engine=3.337 diag=0.015 endDraw=1.679 ids=right#5,955#5,956#5,957#5,958#5,959#5,960#5,961#5,+43
+lifecycle: over frame=3700 phase=5 cpuMs=7.715 struct=1 animate=0.008 layout=3.253 engine=3.843 diag=0.012 endDraw=0.599 ids=right#2,755#5,756#5,757#5,758#5,759#5,760#5,761#5,+43
+lifecycle: over frame=3720 phase=5 cpuMs=7.429 struct=1 animate=0.006 layout=2.491 engine=4.496 diag=0.018 endDraw=0.418 ids=right#2,555#5,556#5,557#5,558#5,559#5,560#5,561#5,+53
+lifecycle: over frame=3740 phase=5 cpuMs=3.533 struct=1 animate=0.004 layout=1.840 engine=1.654 diag=0.005 endDraw=0.030 ids=right#2,355#5,356#5,357#5,358#5,359#5,360#5,361#5,+53

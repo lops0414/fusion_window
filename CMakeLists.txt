@@ -187,6 +187,12 @@ add_executable(ui_api_surface_window_test "${FUSION_SRC_DIR}/api_surface_window_
 target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
 
+# api/3：隐式过渡（widget.transition / transitionCancel / clearTransition）真实窗口验收。
+# 数值 trace（中间值/时长/改向连续性/显式覆盖/取消冻结/100 控件 over）写 ui_transition_trace.txt。
+add_executable(ui_transition_test "${FUSION_SRC_DIR}/ui_transition_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_transition_test PRIVATE fusion_ui d2d1)
+target_compile_options(ui_transition_test PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

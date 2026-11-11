@@ -39,6 +39,9 @@ namespace ui {
 	public:
 		using Getter = std::function<T()>;
 		using Setter = std::function<void(const T&)>;
+		// 写拦截器（facade 内部扩展点：隐式过渡 transition 用它接管外部写）。
+		// 返回 true = 已处理，不再调用 setter；返回 false 或未安装 = 正常写。
+		using WriteInterceptor = std::function<bool(const T&)>;
 
 		friend struct detail::PropertyAccess;
 
@@ -56,13 +59,28 @@ namespace ui {
 		Property& operator=(Property&&) = default;
 
 		// 赋值：任意线程。落地由绑定的 setter 负责（标脏 + 下一帧生效）。
+		// 安装写拦截器后（隐式过渡），外部首先经过拦截器；动画/布局等内部写走
+		// detail::PropertyAccess::Writer 的原始 setter，不经过这里（不会回环）。
 		template <typename U>
 			requires (!std::same_as<std::remove_cvref_t<U>, Property>) && std::constructible_from<T, U>
 		Property& operator=(U&& value) {
+			T typed(std::forward<U>(value));
+			if (interceptor_ && interceptor_(typed)) {
+				return *this;
+			}
 			if (setter_) {
-				setter_(T(std::forward<U>(value)));
+				setter_(typed);
 			}
 			return *this;
+		}
+
+		// facade 内部接口：安装/清除写拦截器（返回 true 表示拦截器已处理本次写）。
+		void SetWriteInterceptor(WriteInterceptor interceptor) {
+			interceptor_ = std::move(interceptor);
+		}
+
+		[[nodiscard]] bool HasWriteInterceptor() const {
+			return static_cast<bool>(interceptor_);
 		}
 
 		// 隐式读取：`std::wstring s = w.text;` / `const std::wstring& v = w.text;`
@@ -74,6 +92,7 @@ namespace ui {
 	private:
 		Getter getter_;
 		Setter setter_;
+		WriteInterceptor interceptor_;
 	};
 
 	namespace detail {

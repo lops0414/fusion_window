@@ -367,3 +367,83 @@ overlay 会让渲染/命中与属性脱节，违反 R4 与 R15；overlay 只能�
 车道 = `Property` 地址（同一属性被两个 facade 视图共享时是否算同一车道）；
 `Rect` 四分量 vs 语义分量（left/top/width/height）哪个更符合布局动画直觉；
 `kForever` 双 storyboard 交界的取证方式（trace 要能看到第 R 轮与 R+1 轮无跳变）。
+
+---
+
+## 12. Transition（隐式过渡，api/3 落地版）
+
+回答"怎么只用 animate？transition 呢？"：`animate()` 是**显式**播放一条关键帧序列；
+`transition()` 是给属性配一条**隐式**规则——之后用户/业务直接写属性（`widget.opacity = 0.2f`）
+就从当前值补间过去，不需要每次手写 keyframes。
+
+### 12.1 API
+
+```cpp
+struct TransitionTiming { double duration = 0.18; double delay = 0.0; Easing easing = Easing::EaseOut; };
+
+struct TransitionSpec {            // 设了哪个字段就为哪个属性开隐式过渡
+    std::optional<TransitionTiming> opacity, x, y, width, height,
+        translateX, translateY, scale, rotate, background, foreground;
+};
+
+// facade（WidgetFacade / 所有控件）
+Transition widget.transition(const TransitionSpec&);                 // 语法糖：字段 → facade Property
+template <typename T> Transition widget.transition(Property<T>&, TransitionTiming);  // 通用
+void widget.clearTransition();      // 只清 spec，不动正在跑的过渡
+void widget.transitionCancel();     // 停掉隐式过渡，值冻结在当前提交值
+
+class Transition { bool Active() const; };   // 句柄：本次绑定到的通道是否还有过渡在跑
+```
+
+`width/height` 映射 `preferredWidth/preferredHeight`。`background/foreground` 没有统一的 facade
+颜色通道，保留字段以固定 API；颜色过渡用 `transition(Property<D2D1_COLOR_F>&, timing)` 绑到具体
+颜色属性（如 `TextBlock::accentColor`）。
+
+### 12.2 语义（逐条）
+
+1. **隐式过渡**：属性被**外部写**（用户代码/业务逻辑）时，不直接跳变，而是从**当前值**补间到新值；
+2. **首次赋值不动画**：配置后**第一次**外部写视为初值（`primed` 状态，直落）；控件初始值与
+   首次 commit 的 layout 写不经过 facade 写拦截器，天然不触发；
+3. **中途改目标**：新写立即改写目标，从当前值重起一条过渡（旧过渡作废），值连续（首帧写当前值）；
+4. **显式 `animate()` 优先**：`WidgetFacade::animate()` 先取消该属性的隐式过渡并暂停隐式接管，
+   动画结束（Completed/Cancelled/Replaced）后恢复；
+5. **动画自身写值不回环**：过渡与显式动画都只写 `PropertyAccess::Writer` 的**原始 setter**，
+   不经过写拦截器 → 不会触发新的过渡；
+6. **布局写不回环**：`Arrange()` 写的是 detail `Property`，不经过 facade 拦截器；
+7. **cancel/freeze**：`transitionCancel()` 后值冻结（连续 3 帧同值）；`clearTransition()` 只清 spec；
+8. **reduced-motion**：`AnimationRuntime::ReducedMotion()` 为真（`FUSION_REDUCED_MOTION=1` 或系统
+   关闭动画）时直接落终值，不产生中间帧；
+9. **同一属性同时只有一条隐式过渡**（每属性一个通道，新写替换旧过渡，不叠加）；
+10. **线程**：`transition()` 配置任意线程可写（timing 用原子发布）；过渡在帧内采样（见 12.3）。
+
+### 12.3 采样驱动（为什么不是"每个属性一条 animate"）
+
+`AnimationRuntime` 单帧最多接收 16 个提交请求（`kMaxQueuedRequests`），100 个控件同时过渡时
+逐属性 `animate` 会被**显式拒绝**（Rejected）。落地实现是一个进程级 `TransitionPump`：
+一条无限循环动画当"帧钟"（每帧写一次 pulse），Pump 在 pulse 的写回调里按 wall clock 采样全部
+活跃通道；没有活跃过渡时帧钟立即取消，窗口回到空闲。代价：100 个同时过渡只占 1 个动画槽。
+
+### 12.4 线程契约
+
+| 操作 | 允许线程 | 同步机制 | 最坏阻塞 |
+|---|---|---|---|
+| `transition()/clearTransition()/transitionCancel()` | 任意（首次绑定建议 UI 线程） | timing 原子发布 + Bind 自旋 | 一次 Bind |
+| 属性外部写 | 任意 | 每属性 `starting` 原子标志串行化 | 一次 start（不重入，不持锁） |
+| 采样（帧内 Pump） | 场景线程 | from/to seqlock 双槽 + 原子时间 | 0（不持锁） |
+| `Transition::Active()` | 任意 | 原子 bool | 0 |
+
+### 12.5 验收（`ui_transition_test`，真实窗口，结果写 `ui_transition_trace.txt`）
+
+| 用例 | 判据 | 实测（Debug / Release） |
+|---|---|---|
+| opacity 1→0，200ms | 中间值 ≥3、总时长 180–230ms、终值精确 0 | 12 个中间值、219.4 / 221.5ms、0.000000 |
+| 初始赋值不触发 | `Active()==false`、值=1 | pass |
+| 中途改向（40% 时 0→1） | 相邻帧差 ≤0.08、终值 1 | continuous=1 |
+| 显式 `animate()` 覆盖 | 隐式 `Active()==false`、显式终值胜出 | final=0.500000 |
+| `transitionCancel` | 连续 3 帧同值 | frames=3 |
+| reduced-motion | 无中间帧、直接落值 | intermediates=0 |
+| 100 控件同时过渡 | `over=0`、关窗 <2s | over=0、22.2ms |
+| 双配置 | Debug/Release exit=0 | 均 0 |
+
+抑制回环的做法固定为两条：**内部写绕过写拦截器（原始 setter）** + **显式 animate 暂停隐式接管**；
+两者都有上面的数值用例守着，不靠"应该不会递归"。

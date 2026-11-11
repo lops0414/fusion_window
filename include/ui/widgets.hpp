@@ -38,6 +38,7 @@
 #include "ui/events.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
+#include "ui/transition.hpp"
 #include "utils/console.hpp"
 #include "ui/widget_cell.hpp"
 
@@ -151,7 +152,12 @@ namespace ui {
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
 	class WidgetFacade : public DragTarget {
 	public:
-		virtual ~WidgetFacade() = default;
+		virtual ~WidgetFacade() {
+			// api/3：facade 销毁前停掉隐式过渡（避免动画继续写已释放的 facade setter）。
+			if (transitions_) {
+				transitions_->CancelAll();
+			}
+		}
 
 		// 把底层 UIComponent 交给 UiHost。调用后 facade 仍保留 raw 指针用于属性转发，
 		// 但不再拥有对象——组件随宿主销毁。
@@ -294,10 +300,84 @@ namespace ui {
 
 		// 9c3：facade 级动画入口——owner 就是底层组件，组件析构时 DetachOwner 自动清掉，
 // 避免 setter 捕获 facade 之后悬垂（P0-2 闭环）。
+		// 显式动画优先：先把该属性的隐式过渡停掉（值冻结），并暂停隐式接管；
+		// OnFinish（Completed/Cancelled/Replaced）后恢复隐式过渡。
 		template <typename T>
 			requires (std::same_as<T, float> || std::same_as<T, int>)
 		Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
-			return ui::animate_for(static_cast<void*>(component_), target, keyframes, timing);
+			if (transitions_) {
+				transitions_->SuppressFor(&target);
+			}
+			Animation animation = ui::animate_for(static_cast<void*>(component_), target, keyframes, timing);
+			if (transitions_) {
+				animation.OnFinish([this, address = static_cast<const void*>(&target)](const AnimationFinish&) {
+					if (transitions_) {
+						transitions_->ResumeFor(address);
+					}
+				});
+			}
+			return animation;
+		}
+
+		// ---- api/3：隐式过渡（transition）----
+		// widget.transition(TransitionSpec{ .opacity = TransitionTiming{...} })：给指定属性装隐式过渡；
+		// 之后外部写 `widget.opacity = 0.5f` 就从当前值动画到 0.5（首次写按初值直落）。
+		// 返回句柄：Active() 可查这次绑定到的通道是否还有隐式过渡在跑。
+		Transition transition(const TransitionSpec& spec) {
+			auto group = std::make_shared<detail::TransitionGroup>();
+			detail::TransitionManager& manager = EnsureTransitions();
+			void* owner = static_cast<void*>(component_);
+			if (spec.opacity) {
+				manager.Bind(opacity, *spec.opacity, owner, *group);
+			}
+			if (spec.x) {
+				manager.Bind(x, *spec.x, owner, *group);
+			}
+			if (spec.y) {
+				manager.Bind(y, *spec.y, owner, *group);
+			}
+			if (spec.width) {
+				manager.Bind(preferredWidth, *spec.width, owner, *group);
+			}
+			if (spec.height) {
+				manager.Bind(preferredHeight, *spec.height, owner, *group);
+			}
+			if (spec.translateX) {
+				manager.Bind(translateX, *spec.translateX, owner, *group);
+			}
+			if (spec.translateY) {
+				manager.Bind(translateY, *spec.translateY, owner, *group);
+			}
+			if (spec.scale) {
+				manager.Bind(scale, *spec.scale, owner, *group);
+			}
+			if (spec.rotate) {
+				manager.Bind(rotate, *spec.rotate, owner, *group);
+			}
+			// background/foreground：facade 没有统一颜色通道；用下面的泛型重载绑定具体颜色属性。
+			return Transition(std::move(group));
+		}
+
+		// 通用：任意 facade Property（float 布局/视觉通道，D2D1_COLOR_F 颜色，D2D1_RECT_F 等）。
+		template <typename T>
+		Transition transition(Property<T>& target, TransitionTiming timing) {
+			auto group = std::make_shared<detail::TransitionGroup>();
+			EnsureTransitions().Bind(target, timing, static_cast<void*>(component_), *group);
+			return Transition(std::move(group));
+		}
+
+		// 只清 spec（不动正在跑的动画：让已开始的过渡自然跑完）。
+		void clearTransition() {
+			if (transitions_) {
+				transitions_->ClearSpecs();
+			}
+		}
+
+		// 停掉全部隐式过渡，值冻结在当前提交值（连续帧同值）。
+		void transitionCancel() {
+			if (transitions_) {
+				transitions_->CancelAll();
+			}
 		}
 
 		// ---- 9c：视觉通道（动画直接写这些 Property；帧首提交后由渲染路径施加）----
@@ -403,6 +483,9 @@ namespace ui {
 		// 8a：控件销毁时若拖拽还活着，补一次 OnDragEnd{cancelled=true, captureLost=true}
 		// （docs/EVENTS.md §2.5）。
 		virtual void OnHostDestroyed() {
+			if (transitions_) {
+				transitions_->CancelAll();
+			}
 			if (dragActive_) {
 				dragActive_ = false;
 				DragEvent event;
@@ -550,6 +633,14 @@ namespace ui {
 			return static_cast<T*>(component_);
 		}
 
+		// api/3：隐式过渡管理器（惰性分配：没配 transition 的 facade 不付出任何成本）。
+		detail::TransitionManager& EnsureTransitions() {
+			if (!transitions_) {
+				transitions_ = std::make_unique<detail::TransitionManager>();
+			}
+			return *transitions_;
+		}
+
 		fusion::ui::UIComponent* component_ = nullptr;
 
 	private:
@@ -575,6 +666,8 @@ namespace ui {
 		Signal<const DragEvent&> dragEnd_;
 		std::atomic<float> dragThresholdValue_{ 4.0f };
 		bool dragActive_ = false;
+		// api/3：隐式过渡通道（按属性地址管理；没有配置时为空）。
+		std::unique_ptr<detail::TransitionManager> transitions_;
 	};
 
 	// ------------------------------------------------------------------

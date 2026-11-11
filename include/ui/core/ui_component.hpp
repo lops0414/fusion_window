@@ -42,6 +42,8 @@
 
 // 8a：拖拽事件与 DragTarget 契约（facade 实现，组件只转发）。
 #include "ui/drag_event.hpp"
+// api/1a：Property::OnChanged 返回 ui::Connection / 绑定 ui::LifetimeToken。
+#include "ui/events.hpp"
 
 namespace fusion::ui {
 namespace detail {
@@ -619,9 +621,71 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 	};
 
+	// ------------------------------------------------------------------
+	// api/1a：Property<T>::OnChanged 的派发钩子
+	// ------------------------------------------------------------------
+	// PropertyBase 是 Property<T> 在派发钩子里看到的**类型擦除视图**（不是基类：
+	// 不给成百上千个 Property 成员加 vtable/额外指针）。视图是栈上的临时对象，
+	// dispatch 指向该 Property 的"立即派发待处理变更"入口。
+	struct PropertyBase {
+		void* context = nullptr;
+		void (*dispatch)(void* context) = nullptr;
+
+		void DispatchNow() {
+			if (dispatch != nullptr) {
+				dispatch(context);
+			}
+		}
+	};
+
+	namespace detail {
+
+		// 可注入的派发钩子。api/1a 的默认实现 = **写线程立即派发、不持锁**；
+		// api/1b 由宿主注入"帧尾队列"实现（同一帧多次写合并为末值），对外签名不变。
+		using PropertyChangeSink = void (*)(void* context, PropertyBase* property);
+
+		struct PropertyChangeSinkState {
+			std::atomic<PropertyChangeSink> sink{ nullptr };
+			std::atomic<void*> context{ nullptr };
+		};
+
+		inline PropertyChangeSinkState& PropertyChangeSinks() {
+			static PropertyChangeSinkState state;
+			return state;
+		}
+
+		// 注入/恢复钩子：只允许在"没有属性写并发"时调用（宿主启动/收尾各一次）。
+		inline void InstallPropertyChangeSink(PropertyChangeSink sink, void* context) {
+			PropertyChangeSinkState& state = PropertyChangeSinks();
+			state.context.store(context, std::memory_order_release);
+			state.sink.store(sink, std::memory_order_release);
+		}
+
+		inline void NotifyPropertyChanged(PropertyBase& property) {
+			PropertyChangeSinkState& state = PropertyChangeSinks();
+			const PropertyChangeSink sink = state.sink.load(std::memory_order_acquire);
+			if (sink != nullptr) {
+				sink(state.context.load(std::memory_order_acquire), &property);
+				return;
+			}
+			// 默认：写线程立即派发；不持锁、不在写路径上分配队列节点。
+			property.DispatchNow();
+		}
+
+	} // namespace detail
+
+	// 对外注入入口（api/1b 的宿主 + 本测试用；传 nullptr 恢复默认策略）。
+	inline void SetPropertyChangeSink(detail::PropertyChangeSink sink, void* context) {
+		detail::InstallPropertyChangeSink(sink, context);
+	}
+
 	template <typename T, typename Equal = std::equal_to<>>
 	class Property {
 	public:
+		// 值变化订阅（api/1a）：每属性最多 8 槽，超过显式拒绝（RejectedCount++）。
+		static constexpr std::size_t kMaxChangedSubscribers = 8;
+		using ChangedCallback = std::function<void(const T&)>;
+
 		Property() = default;
 		explicit Property(T initialValue)
 			: value_(std::move(initialValue)) {
@@ -638,6 +702,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property& operator=(const Property&) = delete;
 		Property(Property&&) = delete;
 		Property& operator=(Property&&) = delete;
+
+		// 析构：把所有 OnChanged 订阅置为失效并回收订阅表（派发中残留的令牌不会 UAF）。
+		~Property() {
+			ReleaseChangedSubscribers();
+		}
 
 		const T& Get() const {
 			return value_;
@@ -680,6 +749,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				mutator(value_);
 				if (!equal_(previous, value_)) {
 					NotifyDirty();
+					if (changed_.load(std::memory_order_relaxed) != nullptr) {
+						PublishChangedSlow();
+					}
 				}
 				return;
 			}
@@ -687,6 +759,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				auto result = mutator(value_);
 				if (!equal_(previous, value_)) {
 					NotifyDirty();
+					if (changed_.load(std::memory_order_relaxed) != nullptr) {
+						PublishChangedSlow();
+					}
 				}
 				return result;
 			}
@@ -745,6 +820,53 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return false;
 		}
 
+		// ---- 值变化订阅（api/1a）----
+		// 语义：只有"提交后值真的变了"才通知（Assign/Mutate 里 equal_ 判等通过后才进）；
+		//       同值重复写不通知；Touch() 只标脏、不算值变化，因此也不通知。
+		// 派发：默认**写线程立即派发、不持锁**；宿主可注入派发钩子
+		//       （fusion::ui::SetPropertyChangeSink）改成帧尾派发（api/1b）。
+		//       写路径上绝不直接调用用户回调之外的宿主逻辑；回调里可以安全地 Connect/Disconnect。
+		// 句柄：返回**持有型** ui::Connection（析构自动断开、Disconnect 幂等、Connected() 可查）。
+		// 槽位：每个属性最多 8 个订阅；第 9 个返回空 Connection 且 RejectedCount()++（不静默丢）。
+		// 线程：任意线程可订阅/退订/写；回调在派发线程执行，不持任何 GUI 锁。
+		template <typename Callback>
+			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
+				|| std::is_invocable_v<std::decay_t<Callback>&>)
+		::ui::Connection OnChanged(Callback&& callback) {
+			return AddChangedSubscriber(nullptr, MakeChangedCallback(std::forward<Callback>(callback)));
+		}
+
+		// 带 owner 生命周期令牌：owner 析构（LifetimeToken 失效）后回调不再触发，
+		// 即使派发已经开始也会在"调用每个回调前"复查令牌。
+		template <typename Callback>
+			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
+				|| std::is_invocable_v<std::decay_t<Callback>&>)
+		::ui::Connection OnChanged(::ui::LifetimeToken& lifetime, Callback&& callback) {
+			return AddChangedSubscriber(lifetime.State(), MakeChangedCallback(std::forward<Callback>(callback)));
+		}
+
+		// 槽满被拒的累计次数（含 LifetimeToken 失效后复用槽时不计入）。
+		[[nodiscard]] std::uint64_t RejectedCount() const {
+			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			return registry != nullptr ? registry->rejected.load(std::memory_order_relaxed) : 0;
+		}
+
+		// 当前有效订阅数（诊断/测试用，任意线程）。
+		[[nodiscard]] std::size_t ChangedSubscriberCount() const {
+			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			if (registry == nullptr) {
+				return 0;
+			}
+			std::size_t count = 0;
+			for (const auto& slot : registry->slots) {
+				const ChangedSlot* existing = slot.load(std::memory_order_acquire);
+				if (existing != nullptr && existing->token && existing->token->Active()) {
+					++count;
+				}
+			}
+			return count;
+		}
+
 		void UseEqualComparator(Equal equal) {
 			equal_ = std::move(equal);
 		}
@@ -784,6 +906,143 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 			value_ = std::forward<Value>(value);
 			NotifyDirty();
+			// fast path：无订阅时只多一次 relaxed 原子 load，不增加函数调用。
+			if (changed_.load(std::memory_order_relaxed) != nullptr) {
+				PublishChangedSlow();
+			}
+		}
+
+		// ---- OnChanged 订阅表（api/1a）----
+		// 惰性分配：没有订阅时 changed_ 为 nullptr，属性写路径只多一次 relaxed load。
+		struct ChangedSlot {
+			std::shared_ptr<::ui::detail::ConnectionToken> token;
+			ChangedCallback callback;
+			ChangedSlot* nextOwned = nullptr;
+		};
+
+		struct ChangedRegistry {
+			std::array<std::atomic<ChangedSlot*>, kMaxChangedSubscribers> slots{};
+			std::atomic<std::uint64_t> rejected{ 0 };
+			// 分配过的槽（含被替换下来的）：派发可能并发读到旧槽，所以不能在订阅
+			// 路径上 free，统一在 Property 析构时回收（对象生命周期契约同 Signal）。
+			std::atomic<ChangedSlot*> owned{ nullptr };
+		};
+
+		template <typename Callback>
+		static ChangedCallback MakeChangedCallback(Callback&& callback) {
+			if constexpr (std::is_invocable_v<std::decay_t<Callback>&, const T&>) {
+				return ChangedCallback(std::forward<Callback>(callback));
+			}
+			else {
+				// 无参回调：忽略传入值，回调自己读属性。
+				return ChangedCallback([fn = std::decay_t<Callback>(std::forward<Callback>(callback))](const T&) mutable {
+					fn();
+				});
+			}
+		}
+
+		ChangedRegistry* EnsureChangedRegistry() {
+			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			if (registry != nullptr) {
+				return registry;
+			}
+			std::unique_ptr<ChangedRegistry> fresh = std::make_unique<ChangedRegistry>();
+			ChangedRegistry* candidate = fresh.get();
+			if (changed_.compare_exchange_strong(registry, candidate,
+				std::memory_order_acq_rel, std::memory_order_acquire)) {
+				fresh.release();
+				return candidate;
+			}
+			return registry;   // 别人先发布了：fresh 自动释放
+		}
+
+		::ui::Connection AddChangedSubscriber(std::shared_ptr<::ui::detail::LifetimeState> lifetime,
+			ChangedCallback callback) {
+			if (!callback) {
+				return {};
+			}
+			auto token = std::make_shared<::ui::detail::ConnectionToken>();
+			token->lifetime = std::move(lifetime);
+
+			ChangedRegistry* registry = EnsureChangedRegistry();
+
+			auto slot = std::make_unique<ChangedSlot>();
+			slot->token = token;
+			slot->callback = std::move(callback);
+			ChangedSlot* raw = slot.release();
+
+			for (std::size_t index = 0; index < kMaxChangedSubscribers; ++index) {
+				for (int attempt = 0; attempt < 4; ++attempt) {
+					ChangedSlot* existing = registry->slots[index].load(std::memory_order_acquire);
+					if (existing != nullptr && existing->token && existing->token->Active()) {
+						break;   // 槽被有效订阅占用，换下一个
+					}
+					if (registry->slots[index].compare_exchange_weak(existing, raw,
+						std::memory_order_acq_rel, std::memory_order_acquire)) {
+						// 发布成功后才进 owned 链：被拒绝的槽由 rollback 释放，不会双 free。
+						raw->nextOwned = registry->owned.load(std::memory_order_relaxed);
+						while (!registry->owned.compare_exchange_weak(raw->nextOwned, raw,
+							std::memory_order_release, std::memory_order_relaxed)) {
+						}
+						// Subscription -> Connection：升级成持有句柄（析构自动断开）。
+						return ::ui::Connection(::ui::Subscription(std::move(token)));
+					}
+				}
+			}
+			registry->rejected.fetch_add(1, std::memory_order_relaxed);
+			std::unique_ptr<ChangedSlot> rollback(raw);
+			return {};
+		}
+
+		// 值变化后：无订阅时只有 Assign/Mutate 里的一次 relaxed 原子 load（没有额外函数调用）；
+		// 有订阅才走这里，把栈上的类型擦除视图交给派发钩子。
+		void PublishChangedSlow() {
+			PropertyBase view;
+			view.context = this;
+			view.dispatch = &DispatchChangedThunk;
+			detail::NotifyPropertyChanged(view);
+		}
+
+		static void DispatchChangedThunk(void* context) {
+			static_cast<Property*>(context)->DispatchChanged();
+		}
+
+		// 立即派发：逐个复查令牌（owner 可能刚失效），回调与 token 各拷一份，
+		// 这样回调里 Disconnect 自己/别人不会破坏本次遍历。
+		void DispatchChanged() {
+			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			if (registry == nullptr) {
+				return;
+			}
+			const T& value = value_;
+			for (std::size_t index = 0; index < kMaxChangedSubscribers; ++index) {
+				ChangedSlot* slot = registry->slots[index].load(std::memory_order_acquire);
+				if (slot == nullptr || !slot->token || !slot->token->Active()) {
+					continue;
+				}
+				std::shared_ptr<::ui::detail::ConnectionToken> token = slot->token;
+				ChangedCallback callback = slot->callback;
+				::ui::detail::InvokeIfActive(*token, [&] { callback(value); });
+			}
+		}
+
+		void ReleaseChangedSubscribers() {
+			ChangedRegistry* registry = changed_.exchange(nullptr, std::memory_order_acq_rel);
+			if (registry == nullptr) {
+				return;
+			}
+			std::unique_ptr<ChangedRegistry> owner(registry);
+			// 先断开全部令牌（含已经被替换下来的孤儿槽），再释放槽内存。
+			for (ChangedSlot* slot = registry->owned.load(std::memory_order_acquire);
+				slot != nullptr; slot = slot->nextOwned) {
+				if (slot->token) {
+					slot->token->Disconnect();
+				}
+			}
+			while (ChangedSlot* head = registry->owned.load(std::memory_order_relaxed)) {
+				registry->owned.store(head->nextOwned, std::memory_order_relaxed);
+				std::unique_ptr<ChangedSlot> slotOwner(head);
+			}
 		}
 
 		T value_{};
@@ -792,6 +1051,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		uint32_t nextCallbackId_ = 1;
 		std::unique_ptr<CallbackNode> extraCallbacks_{};
 		Equal equal_{};
+		// 只有 OnChanged 订阅过才非空；属性写路径 fast path 只读它。
+		std::atomic<ChangedRegistry*> changed_{ nullptr };
 	};
 
 	using RectProperty = Property<D2D1_RECT_F, RectEqualComparator>;

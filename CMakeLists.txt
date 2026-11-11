@@ -163,6 +163,14 @@ target_link_options(ui_target_range PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRT
 target_compile_options(ui_target_range PRIVATE "/bigobj")
 set_property(TARGET ui_target_range PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== api/1a：Property::OnChanged + Connection 生命周期 + rgb/rgba 重载 ====================
+# 控制台工具、无窗口：OnChanged 语义/Connection 移动/析构/LifetimeToken 生命周期/
+# 8 线程 Connect-Disconnect-写-派发计数守恒/颜色四重载 + WIC 目标真实渲染色块取色 #C42B1C。
+# 只 include ui/core/ui_component.hpp + ui/events.hpp + ui/color.hpp（不碰迁移期的 app.hpp/host.hpp）。
+add_executable(ui_api_surface_test "${FUSION_SRC_DIR}/api_surface_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_api_surface_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_compile_options(ui_api_surface_test PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

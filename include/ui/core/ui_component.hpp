@@ -622,61 +622,26 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	};
 
 	// ------------------------------------------------------------------
-	// api/1a：Property<T>::OnChanged 的派发钩子
+	// api/1b：Property<T>::OnChanged 的派发视图
 	// ------------------------------------------------------------------
-	// PropertyBase 是 Property<T> 在派发钩子里看到的**类型擦除视图**（不是基类：
-	// 不给成百上千个 Property 成员加 vtable/额外指针）。视图是栈上的临时对象，
-	// dispatch 指向该 Property 的"立即派发待处理变更"入口。
-	struct PropertyBase {
-		void* context = nullptr;
-		void (*dispatch)(void* context) = nullptr;
+	// PropertyBase = ui::detail::PropertyDispatchItem 的别名：{context, dispatch, alive}。
+	// 它是 Property<T> 在派发链路上的**类型擦除视图**（栈上临时对象，不是基类：
+	// 不给成百上千个 Property 成员加 vtable）。真正的排期/合并/路由在
+	// ui::detail::PropertyChangeQueue（每宿主一个，见 ui/events.hpp）。
+	using PropertyBase = ::ui::detail::PropertyDispatchItem;
 
-		void DispatchNow() {
-			if (dispatch != nullptr) {
-				dispatch(context);
-			}
-		}
-	};
+	// 对外兼容入口：安装"全局默认 sink"（进程级默认队列 + 该 sink），
+	// 宿主自己的队列优先（多窗口互不串，见 App 的接线）。
+	// 传 nullptr 恢复默认：只有全局默认队列时才帧尾派发，否则立即派发。
+	inline void SetPropertyChangeSink(::ui::detail::PropertyChangeQueue::Sink sink, void* context) {
+		::ui::detail::PropertyChangeQueue& queue = ::ui::detail::GlobalDefaultPropertyQueue();
+		queue.SetSink(sink, context);
+		::ui::detail::SetDefaultPropertyDispatchQueue(&queue);
+	}
 
-	namespace detail {
-
-		// 可注入的派发钩子。api/1a 的默认实现 = **写线程立即派发、不持锁**；
-		// api/1b 由宿主注入"帧尾队列"实现（同一帧多次写合并为末值），对外签名不变。
-		using PropertyChangeSink = void (*)(void* context, PropertyBase* property);
-
-		struct PropertyChangeSinkState {
-			std::atomic<PropertyChangeSink> sink{ nullptr };
-			std::atomic<void*> context{ nullptr };
-		};
-
-		inline PropertyChangeSinkState& PropertyChangeSinks() {
-			static PropertyChangeSinkState state;
-			return state;
-		}
-
-		// 注入/恢复钩子：只允许在"没有属性写并发"时调用（宿主启动/收尾各一次）。
-		inline void InstallPropertyChangeSink(PropertyChangeSink sink, void* context) {
-			PropertyChangeSinkState& state = PropertyChangeSinks();
-			state.context.store(context, std::memory_order_release);
-			state.sink.store(sink, std::memory_order_release);
-		}
-
-		inline void NotifyPropertyChanged(PropertyBase& property) {
-			PropertyChangeSinkState& state = PropertyChangeSinks();
-			const PropertyChangeSink sink = state.sink.load(std::memory_order_acquire);
-			if (sink != nullptr) {
-				sink(state.context.load(std::memory_order_acquire), &property);
-				return;
-			}
-			// 默认：写线程立即派发；不持锁、不在写路径上分配队列节点。
-			property.DispatchNow();
-		}
-
-	} // namespace detail
-
-	// 对外注入入口（api/1b 的宿主 + 本测试用；传 nullptr 恢复默认策略）。
-	inline void SetPropertyChangeSink(detail::PropertyChangeSink sink, void* context) {
-		detail::InstallPropertyChangeSink(sink, context);
+	// 测试/无宿主工具：驱动全局默认队列的帧尾。
+	inline std::size_t DrainDefaultPropertyDispatchQueue() {
+		return ::ui::detail::DrainDefaultPropertyDispatchQueue();
 	}
 
 	template <typename T, typename Equal = std::equal_to<>>
@@ -703,9 +668,21 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property(Property&&) = delete;
 		Property& operator=(Property&&) = delete;
 
-		// 析构：把所有 OnChanged 订阅置为失效并回收订阅表（派发中残留的令牌不会 UAF）。
+		// 析构：先关闸（等正在执行的回调退出），再从宿主待派发队列摘除，最后断开订阅
+		// 令牌并回收订阅表/槽 —— 队列里残留的视图靠 alive 令牌二次校验，不会悬垂。
 		~Property() {
-			ReleaseChangedSubscribers();
+			ChangedRegistry* registry = changed_.exchange(nullptr, std::memory_order_acq_rel);
+			if (registry == nullptr) {
+				return;
+			}
+			if (registry->alive) {
+				registry->alive->Invalidate();
+			}
+			if (registry->queue != nullptr) {
+				registry->queue->Cancel(registry->dispatchId);
+			}
+			ReleaseChangedRegistry(registry);
+			changedOwner_.reset();
 		}
 
 		const T& Get() const {
@@ -820,15 +797,16 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return false;
 		}
 
-		// ---- 值变化订阅（api/1a）----
+		// ---- 值变化订阅（api/1b）----
 		// 语义：只有"提交后值真的变了"才通知（Assign/Mutate 里 equal_ 判等通过后才进）；
 		//       同值重复写不通知；Touch() 只标脏、不算值变化，因此也不通知。
-		// 派发：默认**写线程立即派发、不持锁**；宿主可注入派发钩子
-		//       （fusion::ui::SetPropertyChangeSink）改成帧尾派发（api/1b）。
-		//       写路径上绝不直接调用用户回调之外的宿主逻辑；回调里可以安全地 Connect/Disconnect。
+		// 派发：**宿主帧尾**（EndDraw 之后）统一派发；同一帧多次写只回调一次、读末值。
+		//       订阅时捕获当前宿主队列（PropertyDispatchScope）；无宿主上下文时退化为
+		//       写线程立即派发（无窗口工具），FUSION_PROPERTY_IMMEDIATE=1 可强制后者。
+		//       回调执行时不持任何锁；回调里再写同一属性会落到下一帧（不递归）。
 		// 句柄：返回**持有型** ui::Connection（析构自动断开、Disconnect 幂等、Connected() 可查）。
 		// 槽位：每个属性最多 8 个订阅；第 9 个返回空 Connection 且 RejectedCount()++（不静默丢）。
-		// 线程：任意线程可订阅/退订/写；回调在派发线程执行，不持任何 GUI 锁。
+		// 线程：任意线程可订阅/退订/写；回调在宿主帧尾线程执行。
 		template <typename Callback>
 			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
 				|| std::is_invocable_v<std::decay_t<Callback>&>)
@@ -912,7 +890,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 		}
 
-		// ---- OnChanged 订阅表（api/1a）----
+		// ---- OnChanged 订阅表（api/1b：惰性分配 + 宿主队列路由）----
 		// 惰性分配：没有订阅时 changed_ 为 nullptr，属性写路径只多一次 relaxed load。
 		struct ChangedSlot {
 			std::shared_ptr<::ui::detail::ConnectionToken> token;
@@ -926,6 +904,16 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			// 分配过的槽（含被替换下来的）：派发可能并发读到旧槽，所以不能在订阅
 			// 路径上 free，统一在 Property 析构时回收（对象生命周期契约同 Signal）。
 			std::atomic<ChangedSlot*> owned{ nullptr };
+
+			// ---- api/1b：路由与帧尾派发状态 ----
+			// queue = 订阅时捕获的宿主队列（nullptr = 无宿主，立即派发）。
+			::ui::detail::PropertyChangeQueue* queue = nullptr;
+			std::uint64_t dispatchId = 0;
+			// 生命周期令牌：Property 析构先 Invalidate（等 in-flight 回调退出），
+			// 队列里的视图靠它二次校验，绝不调用已销毁的 context。
+			std::shared_ptr<::ui::detail::LifetimeState> alive;
+			// 同一帧只入队一次；Drain 派发前清零，所以回调里再写会落到下一帧。
+			std::shared_ptr<std::atomic<bool>> queued;
 		};
 
 		template <typename Callback>
@@ -946,11 +934,21 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (registry != nullptr) {
 				return registry;
 			}
-			std::unique_ptr<ChangedRegistry> fresh = std::make_unique<ChangedRegistry>();
+			std::shared_ptr<ChangedRegistry> fresh = std::make_shared<ChangedRegistry>();
+			fresh->dispatchId = ::ui::detail::NextPropertyDispatchId().fetch_add(1, std::memory_order_relaxed);
+			fresh->alive = std::make_shared<::ui::detail::LifetimeState>();
+			fresh->queued = std::make_shared<std::atomic<bool>>(false);
+			// 路由：宿主帧内（PropertyDispatchScope）创建的订阅进该宿主队列；
+			// 否则退到全局默认队列；两者都没有 → nullptr（写线程立即派发）。
+			::ui::detail::PropertyChangeQueue* queue = ::ui::detail::CurrentPropertyDispatchQueue();
+			if (queue == nullptr) {
+				queue = ::ui::detail::DefaultPropertyDispatchQueue();
+			}
+			fresh->queue = queue;
 			ChangedRegistry* candidate = fresh.get();
 			if (changed_.compare_exchange_strong(registry, candidate,
 				std::memory_order_acq_rel, std::memory_order_acquire)) {
-				fresh.release();
+				changedOwner_ = std::move(fresh);
 				return candidate;
 			}
 			return registry;   // 别人先发布了：fresh 自动释放
@@ -994,13 +992,32 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return {};
 		}
 
-		// 值变化后：无订阅时只有 Assign/Mutate 里的一次 relaxed 原子 load（没有额外函数调用）；
-		// 有订阅才走这里，把栈上的类型擦除视图交给派发钩子。
+		// 值变化后：无订阅时只有 Assign/Mutate 里的一次 relaxed 原子 load（没有额外函数调用）。
+		// 有订阅时按订阅时捕获的路由派发：
+		//   · 宿主队列存在 → 每帧每属性只入队一次（同帧多次写合并成末值）；
+		//   · 无宿主队列 / FUSION_PROPERTY_IMMEDIATE=1 → 写线程立即派发（api/1a 行为）。
 		void PublishChangedSlow() {
+			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			if (registry == nullptr) {
+				return;
+			}
 			PropertyBase view;
 			view.context = this;
 			view.dispatch = &DispatchChangedThunk;
-			detail::NotifyPropertyChanged(view);
+			view.alive = registry->alive;
+
+			if (registry->queue == nullptr || ::ui::detail::PropertyImmediateDispatchEnabled()) {
+				view.DispatchNow();
+				return;
+			}
+			if (registry->queued->exchange(true, std::memory_order_acq_rel)) {
+				return;   // 本帧已经入队：值已经更新，帧尾读末值
+			}
+			if (!registry->queue->Post(view, registry->dispatchId, registry->queued)) {
+				// 队列满：不丢通知，退化为立即派发（RejectedCount 已在队列里记数）。
+				registry->queued->store(false, std::memory_order_release);
+				view.DispatchNow();
+			}
 		}
 
 		static void DispatchChangedThunk(void* context) {
@@ -1012,6 +1029,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		void DispatchChanged() {
 			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
 			if (registry == nullptr) {
+				return;
+			}
+			// 二次校验：Property 析构已经把 alive 置 false（InInvoke 期间也不会进用户代码）。
+			if (registry->alive && !registry->alive->Active()) {
 				return;
 			}
 			const T& value = value_;
@@ -1026,12 +1047,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			}
 		}
 
-		void ReleaseChangedSubscribers() {
-			ChangedRegistry* registry = changed_.exchange(nullptr, std::memory_order_acq_rel);
+		void ReleaseChangedRegistry(ChangedRegistry* registry) {
 			if (registry == nullptr) {
 				return;
 			}
-			std::unique_ptr<ChangedRegistry> owner(registry);
+			// registry 的所有权在 changedOwner_（shared_ptr）：这里只清槽，不 delete。
 			// 先断开全部令牌（含已经被替换下来的孤儿槽），再释放槽内存。
 			for (ChangedSlot* slot = registry->owned.load(std::memory_order_acquire);
 				slot != nullptr; slot = slot->nextOwned) {
@@ -1053,6 +1073,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Equal equal_{};
 		// 只有 OnChanged 订阅过才非空；属性写路径 fast path 只读它。
 		std::atomic<ChangedRegistry*> changed_{ nullptr };
+		// 持有订阅表（用 shared_ptr 是为了让 alive/queued 令牌能在队列里多活一会儿）。
+		std::shared_ptr<ChangedRegistry> changedOwner_;
 	};
 
 	using RectProperty = Property<D2D1_RECT_F, RectEqualComparator>;

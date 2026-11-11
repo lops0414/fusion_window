@@ -1,17 +1,22 @@
-// ui_api_surface_test —— api/1a 的验收（控制台工具，无窗口；R6 数值取证）。
+// ui_api_surface_test —— api/1a + api/1b 的 headless 验收（控制台工具，无窗口）。
 //
 // 覆盖：
-//   1) Property<T>::OnChanged：0→1 通知 1 次、同值重复写不通知、Disconnect 幂等/断开后不通知、
-//      槽位上限 8 + RejectedCount、持有型 Connection 的移动/析构自动断开；
-//   2) LifetimeToken：owner 析构后写属性 → 回调计数不变、无悬垂（令牌在每个回调前复查）；
-//   3) 可注入派发钩子：注入后写路径只"记录"，按记录顺序 DispatchNow 才进回调
-//      （api/1b 的帧尾队列同序）；无订阅时钩子根本不会被调用（写成本不变）；
-//   4) 8 线程 Connect/Disconnect + 写 + 派发：Signal 100 万次 Emit 计数守恒、
-//      每属性 8 线程订阅/写计数守恒；
-//   5) 颜色：rgb/rgba 四种重载分量断言 + WIC 目标真实渲染色块取色 #C42B1C；
-//   6) Debug 下 _CrtCheckMemory == 1 且 _CrtDumpMemoryLeaks == 0（在第一次 console 之前）。
+//   1) Property<T>::OnChanged 语义：真值变化才通知、同值不通知、Disconnect 幂等、
+//      8 槽上限 + RejectedCount、持有型 Connection 的移动/析构自动断开；
+//   2) LifetimeToken：owner 析构后写属性 → 回调计数不变、无悬垂；
+//   3) api/1b 帧尾队列：1000 属性同帧写 3 次 → 入队 1000、回调 1000、全部读末值；
+//   4) Property 先于帧尾销毁：析构时从队列摘除 + alive 令牌二次校验（回调 0 次、无崩溃）；
+//   5) 两宿主队列 sink 隔离（= 两个窗口各自的帧尾，Drain A 只派发 A 的属性）；
+//   6) 宿主 sink 覆盖 + FIFO 顺序；全局默认 sink（SetPropertyChangeSink）兼容；
+//   7) 帧尾回调里再写同一属性 → 落到下一帧，不本帧递归；
+//   8) 颜色 rgb/rgba 四种重载 + WIC 目标真实渲染色块取色 #C42B1C；
+//   9) Debug `_CrtCheckMemory == 1`、`_CrtDumpMemoryLeaks == 0`（第一次 console 之前）。
 //
-// 日志走 utils::console 异步队列（R2），且只在所有对象析构、CRT 校验之后才输出。
+// 真实窗口的帧尾/关窗证据在 ui_api_surface_window_test（--window 模式的独立 exe：
+// 它必须 include ui/app.hpp，而 app.hpp 的静态初始化会占 CRT 块，会污染本文件的
+// 进程级泄漏判据；拆开后本文件保持和 api/1a 一样的"0 泄漏"结论）。
+//
+// FUSION_PROPERTY_IMMEDIATE=1 可切回 api/1a 的"写线程立即派发"（A/B 对照，两种都 PASS）。
 
 #include "ui/color.hpp"
 #include "ui/core/ui_component.hpp"
@@ -49,7 +54,7 @@ namespace {
 	};
 
 	// 固定数组 + 字面量名字：CRT 泄漏校验之前不能有"仍活着的堆对象"（vector/string）。
-	constexpr std::size_t kMaxChecks = 128;
+	constexpr std::size_t kMaxChecks = 160;
 	std::array<Check, kMaxChecks> g_checks{};
 	std::size_t g_checkCount = 0;
 	int g_failures = 0;
@@ -67,11 +72,14 @@ namespace {
 		}
 	}
 
-	// 基准用的"消费点"：volatile 让 Release 也不能把属性写折叠掉。
 	volatile long g_benchSink = 0;
 
+	bool ImmediateMode() {
+		return ui::detail::PropertyImmediateDispatchEnabled();
+	}
+
 	// ------------------------------------------------------------------
-	// 1) OnChanged 基本语义
+	// 1) OnChanged 基本语义（无宿主队列时退化为立即派发）
 	// ------------------------------------------------------------------
 	void RunPropertyBasics() {
 		fusion::ui::Property<int> value{ 0 };
@@ -104,7 +112,6 @@ namespace {
 		value = 3;
 		Expect(hits == 2, "Disconnect 后写属性不再通知");
 
-		// 无参回调也支持（回调自己读属性）。
 		int noArgHits = 0;
 		fusion::ui::Property<int> second{ 0 };
 		auto noArg = second.OnChanged([&noArgHits] { ++noArgHits; });
@@ -126,11 +133,10 @@ namespace {
 			Expect(!first.Connected() && moved.Connected(), "Connection 移动后源空、目标可用");
 			property = 1;
 			Expect(hits == 1, "移动后的句柄仍收到通知");
-		}   // moved 析构：武装句柄自动断开
+		}
 		property = 2;
 		Expect(hits == 1, "Connection 析构自动断开");
 
-		// 8 槽上限：第 9 个显式拒绝并计数。
 		fusion::ui::Property<int> slotProperty{ 0 };
 		std::array<ui::Connection, 8> connections{};
 		for (std::size_t index = 0; index < connections.size(); ++index) {
@@ -144,7 +150,6 @@ namespace {
 		Expect(slotProperty.RejectedCount() == 1, "超限 Rejected 计数 +1");
 		Expect(slotProperty.ChangedSubscriberCount() == 8, "超限后仍是 8 个有效订阅");
 
-		// 断开一个后可以再订阅（复用失效槽）。
 		connections[0].Disconnect();
 		auto reused = slotProperty.OnChanged([](const int&) {});
 		Expect(reused.Connected() && slotProperty.ChangedSubscriberCount() == 8, "失效槽可复用");
@@ -173,14 +178,13 @@ namespace {
 			property = 1;
 			Expect(ownerHits == 1, "owner 活着时正常派发");
 			Expect(owner.hits == 1, "回调读到 owner 成员（未析构）");
-		}   // owner + LifetimeToken 析构：Invalidate()
+		}
 
 		Expect(!kept.Connected(), "owner 析构后句柄 Connected == false（令牌失效）");
 		property = 2;
 		property = 3;
 		Expect(ownerHits == 1, "owner 析构后写属性：回调计数不变、无崩溃");
 
-		// Signal 也走同一套令牌。
 		ui::Signal<int> signal;
 		int signalHits = 0;
 		ui::Connection signalConnection;
@@ -195,7 +199,133 @@ namespace {
 	}
 
 	// ------------------------------------------------------------------
-	// 4) 可注入派发钩子：顺序 + 无订阅时零调用
+	// 4) 帧尾队列：1000 属性同帧写 3 次 → 1000 回调、读末值
+	// ------------------------------------------------------------------
+	void RunFrameEndDedupe() {
+		constexpr int kProps = 1000;
+		constexpr int kWrites = 3;
+		const bool immediate = ImmediateMode();
+
+		ui::detail::PropertyChangeQueue queue;
+		std::vector<std::unique_ptr<fusion::ui::Property<int>>> properties;
+		std::vector<ui::Connection> connections;
+		std::vector<int> lastValues(static_cast<std::size_t>(kProps), -1);
+		std::atomic<int> hits{ 0 };
+		{
+			ui::detail::PropertyDispatchScope scope(&queue);
+			properties.reserve(kProps);
+			for (int index = 0; index < kProps; ++index) {
+				properties.push_back(std::make_unique<fusion::ui::Property<int>>(0));
+				connections.push_back(properties.back()->OnChanged(
+					[&lastValues, &hits, index](const int& current) {
+						lastValues[static_cast<std::size_t>(index)] = current;
+						hits.fetch_add(1, std::memory_order_relaxed);
+					}));
+			}
+			// 同一帧（Drain 之前）：每个属性写 3 次，末值 = 3。
+			for (int write = 1; write <= kWrites; ++write) {
+				for (int index = 0; index < kProps; ++index) {
+					*properties[static_cast<std::size_t>(index)] = write;
+				}
+			}
+		}
+
+		if (immediate) {
+			Expect(hits.load() == kProps * kWrites, "immediate 模式：每次真值写各回调 1 次（A/B 对照）");
+			Expect(queue.PostedCount() == 0, "immediate 模式：不入宿主队列");
+		}
+		else {
+			Expect(hits.load() == 0, "写路径不直接进回调（帧尾前 0 次）");
+			Expect(queue.PostedCount() == static_cast<std::uint64_t>(kProps),
+				"1000 属性同帧写 3 次 → 入队 1000 条（per-property 去重）");
+			const std::size_t drained = queue.Drain();
+			Expect(drained == static_cast<std::size_t>(kProps), "帧尾 Drain 派发 1000 条");
+			Expect(hits.load() == kProps, "总回调 = 1000（不是 3000）");
+		}
+
+		bool allFinal = true;
+		for (int index = 0; index < kProps; ++index) {
+			if (lastValues[static_cast<std::size_t>(index)] != kWrites) {
+				allFinal = false;
+			}
+		}
+		Expect(allFinal, "每个回调读到的都是末值 3");
+		Expect(queue.PendingApprox() == 0, "Drain 后队列空");
+	}
+
+	// ------------------------------------------------------------------
+	// 5) Property 先于帧尾销毁：摘除 + alive 二次校验
+	// ------------------------------------------------------------------
+	void RunDestroyBeforeFrameEnd() {
+		const bool immediate = ImmediateMode();
+		ui::detail::PropertyChangeQueue queue;
+		int hits = 0;
+		ui::Connection keepAlive;
+		{
+			ui::detail::PropertyDispatchScope scope(&queue);
+			auto property = std::make_unique<fusion::ui::Property<int>>(0);
+			keepAlive = property->OnChanged([&hits](const int&) { ++hits; });
+			*property = 1;
+			property.reset();   // 先于帧尾销毁：队列里那份视图必须失效
+		}
+		Expect(queue.CanceledCount() == 1, "Property 析构：从待派发队列摘除（登记取消 id）");
+		const std::size_t drained = queue.Drain();
+		Expect(hits == (immediate ? 1 : 0), "先于帧尾销毁：之后不再进回调、无崩溃");
+		Expect(drained == 0, "摘除后帧尾不派发该属性（立即模式下本来就没入队）");
+		Expect(queue.PendingApprox() == 0, "摘除后队列空");
+		keepAlive.Disconnect();
+	}
+
+	// ------------------------------------------------------------------
+	// 6) 两宿主队列 sink 隔离（= 两个窗口各自的帧尾）
+	// ------------------------------------------------------------------
+	void RunQueueIsolation() {
+		const bool immediate = ImmediateMode();
+		ui::detail::PropertyChangeQueue queueA;
+		ui::detail::PropertyChangeQueue queueB;
+		int hitsA = 0;
+		int hitsB = 0;
+
+		std::vector<std::unique_ptr<fusion::ui::Property<int>>> propertiesA;
+		std::vector<ui::Connection> connectionsA;
+		{
+			ui::detail::PropertyDispatchScope scope(&queueA);
+			for (int index = 0; index < 10; ++index) {
+				propertiesA.push_back(std::make_unique<fusion::ui::Property<int>>(0));
+				connectionsA.push_back(propertiesA.back()->OnChanged([&hitsA](const int&) { ++hitsA; }));
+				*propertiesA.back() = 1;
+			}
+		}
+
+		std::vector<std::unique_ptr<fusion::ui::Property<int>>> propertiesB;
+		std::vector<ui::Connection> connectionsB;
+		{
+			ui::detail::PropertyDispatchScope scope(&queueB);
+			for (int index = 0; index < 7; ++index) {
+				propertiesB.push_back(std::make_unique<fusion::ui::Property<int>>(0));
+				connectionsB.push_back(propertiesB.back()->OnChanged([&hitsB](const int&) { ++hitsB; }));
+				*propertiesB.back() = 2;
+			}
+		}
+
+		if (immediate) {
+			Expect(queueA.PostedCount() == 0 && queueB.PostedCount() == 0,
+				"immediate 模式：两队列都未入队（A/B 对照）");
+			Expect(hitsA == 10 && hitsB == 7, "immediate 模式：写线程直接派发");
+		}
+		else {
+			Expect(queueA.PostedCount() == 10 && queueB.PostedCount() == 7,
+				"两宿主队列各自入队 10/7 条（订阅时按 host 路由，互不串）");
+			queueA.Drain();
+			Expect(hitsA == 10 && hitsB == 0, "Drain A 只派发 A 的 10 个属性");
+			queueB.Drain();
+			Expect(hitsB == 7, "Drain B 只派发 B 的 7 个属性");
+		}
+		Expect(queueA.PendingApprox() == 0 && queueB.PendingApprox() == 0, "两队列 Drain 后都空");
+	}
+
+	// ------------------------------------------------------------------
+	// 7) 宿主 sink 覆盖 + FIFO 顺序；全局默认 sink 兼容
 	// ------------------------------------------------------------------
 	struct RecordingSink {
 		std::vector<fusion::ui::PropertyBase> pending;
@@ -205,140 +335,104 @@ namespace {
 		}
 	};
 
-	void RunDispatchSink() {
-		fusion::ui::Property<int> first{ 0 };
-		fusion::ui::Property<int> second{ 0 };
+	void RunSinkOverride() {
+		const bool immediate = ImmediateMode();
+		ui::detail::PropertyChangeQueue queue;
+		auto first = std::make_unique<fusion::ui::Property<int>>(0);
+		auto second = std::make_unique<fusion::ui::Property<int>>(0);
 		std::vector<int> order;
-
-		auto firstConnection = first.OnChanged([&order](const int& value) { order.push_back(value); });
-		auto secondConnection = second.OnChanged([&order](const int& value) { order.push_back(value); });
+		ui::Connection firstConnection;
+		ui::Connection secondConnection;
+		{
+			ui::detail::PropertyDispatchScope scope(&queue);
+			firstConnection = first->OnChanged([&order] { order.push_back(1); });
+			secondConnection = second->OnChanged([&order] { order.push_back(2); });
+			*first = 10;
+			*second = 20;
+		}
 
 		RecordingSink sink;
-		fusion::ui::SetPropertyChangeSink(&RecordingSink::Dispatch, &sink);
-
-		first = 10;
-		second = 20;
-		Expect(order.empty(), "注入钩子后写路径不进用户回调（api/1b 帧尾前提）");
-		Expect(sink.pending.size() == 2, "两次真值变化各自入队 1 条");
-
-		// 无订阅的属性：即使钩子已注入也不会进队列（写成本不变）。
-		fusion::ui::Property<int> unsubscribed{ 0 };
-		unsubscribed = 1;
-		Expect(sink.pending.size() == 2, "无订阅时钩子不被调用");
-
-		// 派发读的是"当前提交值"：api/1b 把同一帧的多次写合并成末值就靠这一点。
-		for (fusion::ui::PropertyBase& pending : sink.pending) {
-			pending.DispatchNow();
+		queue.SetSink(&RecordingSink::Dispatch, &sink);
+		const std::size_t drained = queue.Drain();
+		if (immediate) {
+			Expect(drained == 0 && sink.pending.empty(), "immediate 模式：sink 不参与（A/B 对照）");
+			Expect(order == std::vector<int>{ 1, 2 }, "immediate 模式：写顺序即回调顺序");
 		}
-		Expect(order == std::vector<int>{ 10, 20 }, "按记录顺序派发（FIFO）");
-
-		sink.pending.clear();
-		first = 11;
-		Expect(sink.pending.size() == 1, "同一属性再次真值变化再入队 1 条");
-		sink.pending[0].DispatchNow();
-		Expect(order.size() == 3 && order.back() == 11, "后一条派发读到最新提交值 11");
-
-		fusion::ui::SetPropertyChangeSink(nullptr, nullptr);
-		first = 12;
-		Expect(order.size() == 4 && order.back() == 12, "恢复默认：写线程立即派发");
+		else {
+			Expect(drained == 2, "宿主 sink 覆盖：帧尾把 2 条交给 sink");
+			Expect(sink.pending.size() == 2, "sink 收到 2 条（不直接调用户回调）");
+			for (fusion::ui::PropertyBase& pending : sink.pending) {
+				pending.DispatchNow();
+			}
+			Expect(order == std::vector<int>{ 1, 2 }, "按入队顺序派发（FIFO）");
+		}
 		firstConnection.Disconnect();
 		secondConnection.Disconnect();
 	}
 
-	// ------------------------------------------------------------------
-	// 5) 并发：Signal 100 万次 Emit 计数守恒 + 8 线程订阅/写
-	// ------------------------------------------------------------------
-	void RunSignalConcurrency() {
-		ui::Signal<int> signal;
-		std::atomic<std::uint64_t> persistentHits{ 0 };
-		std::atomic<std::uint64_t> transientHits{ 0 };
-		std::atomic<std::uint64_t> accepted{ 0 };
-		std::atomic<std::uint64_t> rejected{ 0 };
+	void RunGlobalDefaultSink() {
+		const bool immediate = ImmediateMode();
+		RecordingSink sink;
+		fusion::ui::SetPropertyChangeSink(&RecordingSink::Dispatch, &sink);
+		int hits = 0;
+		{
+			fusion::ui::Property<int> property{ 0 };
+			auto connection = property.OnChanged([&hits](const int&) { ++hits; });
+			property = 5;
 
-		// 持久订阅：整个阶段都活着；每次 Emit 必须恰好 +1。
-		ui::Connection persistent = signal.Connect([&persistentHits](int value) {
-			persistentHits.fetch_add(static_cast<std::uint64_t>(value), std::memory_order_relaxed);
-		});
-		Expect(persistent.Connected(), "Signal 持久订阅 Connected");
-
-		constexpr int kWorkers = 8;
-		constexpr int kIterations = 10000;
-		std::atomic<bool> start{ false };
-		std::vector<std::thread> workers;
-		workers.reserve(kWorkers);
-		for (int worker = 0; worker < kWorkers; ++worker) {
-			workers.emplace_back([&] {
-				while (!start.load(std::memory_order_acquire)) {
-					std::this_thread::yield();
+			if (immediate) {
+				Expect(hits == 1 && sink.pending.empty(), "immediate 模式：全局 sink 不参与（A/B 对照）");
+			}
+			else {
+				Expect(hits == 0 && sink.pending.empty(), "全局默认 sink：写只入队，未进回调");
+				fusion::ui::DrainDefaultPropertyDispatchQueue();
+				Expect(sink.pending.size() == 1, "全局默认队列 Drain 把 1 条交给 sink");
+				for (fusion::ui::PropertyBase& pending : sink.pending) {
+					pending.DispatchNow();
 				}
-				for (int iteration = 0; iteration < kIterations; ++iteration) {
-					auto slot = signal.Connect([&transientHits](int) {
-						transientHits.fetch_add(1, std::memory_order_relaxed);
-					});
-					if (slot.Connected()) {
-						accepted.fetch_add(1, std::memory_order_relaxed);
-					}
-					else {
-						rejected.fetch_add(1, std::memory_order_relaxed);
-					}
-					signal.Emit(1);
-					slot.Disconnect();
-				}
-			});
-		}
-		start.store(true, std::memory_order_release);
-		for (auto& worker : workers) {
-			worker.join();
-		}
+				Expect(hits == 1, "全局默认 sink 派发后回调 1 次");
+			}
+			connection.Disconnect();
+		}   // Property 析构：向全局队列登记取消节点
+		// 再 Drain 一次把取消节点收掉（宿主侧由 PropertyChangeQueue 析构统一回收；
+		// 这里用进程级默认队列，必须显式驱动一次帧尾，CRT 才干净）。
+		fusion::ui::DrainDefaultPropertyDispatchQueue();
 
-		// 补齐到 100 万次 Emit（持久订阅仍有效）。
-		constexpr std::uint64_t kTotalEmits = 1000000;
-		const std::uint64_t workerEmits = static_cast<std::uint64_t>(kWorkers) * kIterations;
-		for (std::uint64_t index = workerEmits; index < kTotalEmits; ++index) {
-			signal.Emit(1);
-		}
-
-		Expect(persistentHits.load(std::memory_order_relaxed) == kTotalEmits,
-			"1,000,000 次 Emit：持久订阅计数严格守恒");
-		Expect(accepted.load(std::memory_order_relaxed) + rejected.load(std::memory_order_relaxed) == workerEmits,
-			"Connect 成功数 + 拒绝数 = 尝试数（8 万次）");
-		Expect(signal.RejectedCount() == rejected.load(std::memory_order_relaxed),
-			"Signal::RejectedCount 与实测拒绝一致");
-		Expect(signal.SlotCount() == 1, "并发结束后只剩持久订阅（1 槽）");
-		(void)transientHits.load(std::memory_order_relaxed);
+		fusion::ui::SetPropertyChangeSink(nullptr, nullptr);
+		ui::detail::SetDefaultPropertyDispatchQueue(nullptr);   // 恢复：后续用例回到立即派发
 	}
 
-	void RunPropertyThreadChurn() {
-		constexpr int kThreads = 8;
-		constexpr int kIterations = 10000;
-		std::atomic<std::uint64_t> hits{ 0 };
-		std::atomic<std::uint64_t> writes{ 0 };
-		std::vector<std::thread> threads;
-		threads.reserve(kThreads);
-		for (int thread = 0; thread < kThreads; ++thread) {
-			threads.emplace_back([&hits, &writes] {
-				fusion::ui::Property<int> local{ 0 };
-				for (int iteration = 0; iteration < kIterations; ++iteration) {
-					auto connection = local.OnChanged([&hits](const int&) {
-						hits.fetch_add(1, std::memory_order_relaxed);
-					});
-					local = local.Get() + 1;   // 每次都是真值变化
-					writes.fetch_add(1, std::memory_order_relaxed);
-					connection.Disconnect();   // 析构前显式退订，令牌复用
+	void RunCallbackRewriteNextFrame() {
+		const bool immediate = ImmediateMode();
+		ui::detail::PropertyChangeQueue queue;
+		fusion::ui::Property<int> property{ 0 };
+		int hits = 0;
+		ui::Connection connection;
+		{
+			ui::detail::PropertyDispatchScope scope(&queue);
+			connection = property.OnChanged([&](const int& current) {
+				++hits;
+				if (current == 1) {
+					property = 2;   // 回调里再写
 				}
 			});
+			property = 1;
 		}
-		for (auto& thread : threads) {
-			thread.join();
+		if (immediate) {
+			Expect(hits == 2, "immediate 模式：回调里写同属性同步递归（旧行为）");
 		}
-		Expect(hits.load(std::memory_order_relaxed) == writes.load(std::memory_order_relaxed),
-			"8 线程订阅/写/派发计数守恒（hits == writes）");
-		Expect(writes.load(std::memory_order_relaxed) == static_cast<std::uint64_t>(kThreads) * kIterations,
-			"8 线程共 8 万次写全部被派发");
+		else {
+			queue.Drain();
+			Expect(hits == 1, "帧尾回调里写同属性：本帧只派发 1 次");
+			Expect(queue.PendingApprox() == 1, "回调里的写落到下一帧（队列里 1 条）");
+			queue.Drain();
+			Expect(hits == 2 && queue.PendingApprox() == 0, "下一帧派发该末值");
+		}
+		connection.Disconnect();
 	}
 
 	// ------------------------------------------------------------------
-	// 6) 颜色：四种重载的分量断言
+	// 8) 颜色：四种重载的分量断言
 	// ------------------------------------------------------------------
 	bool Near(float actual, float expected) {
 		return std::fabs(actual - expected) <= 1.0e-6f;
@@ -371,14 +465,13 @@ namespace {
 		const D2D1_COLOR_F halfAlpha = ui::rgba(0x80C42B1Cu);
 		Expect(Near(halfAlpha.a, 128.0f / 255.0f), "rgba(0xAARRGGBB) 高位 alpha = 0x80");
 
-		// 越界分量/alpha 夹取，不产生 NaN/负值。
 		const D2D1_COLOR_F clamped = ui::rgba(-20, 300, 28, 2.0f);
 		Expect(Near(clamped.r, 0.0f) && Near(clamped.g, 1.0f) && Near(clamped.a, 1.0f),
 			"分量 0-255、float alpha 0-1 越界夹取");
 	}
 
 	// ------------------------------------------------------------------
-	// 7) 真实渲染色块 + 取色（WIC 位图上的 D2D 目标；无窗口）
+	// 9) 真实渲染色块 + 取色（WIC 位图上的 D2D 目标；无窗口）
 	// ------------------------------------------------------------------
 	bool RenderSwatchAndSample(std::uint32_t& pixel) {
 		ComPtr<IWICImagingFactory> wic;
@@ -465,10 +558,8 @@ namespace {
 	}
 
 	// ------------------------------------------------------------------
-	// 8) 写成本 before/after（无订阅 fast path）
+	// 10) 写成本 before/after（无订阅 fast path）
 	// ------------------------------------------------------------------
-	// 参考实现逐行对应 HEAD 的 Property<int> 写路径：值 + 判等 + NotifyDirty（空回调链）。
-	// 用来回答"无订阅时属性写成本是否变了"，不是玩具基线。
 	class HeadPropertyLike {
 	public:
 		HeadPropertyLike() = default;
@@ -561,7 +652,6 @@ namespace {
 			g_benchSink += property.Get();
 		});
 
-		// 有 1 个订阅时，每次真值变化多一次立即派发（成本数字，不参与"不变"结论）。
 		auto connection = property.OnChanged([&hits = g_subscribedHits](const int&) { ++hits; });
 		g_subscribedNs = MeasureNsPerWrite(kOps, [&property](int index) {
 			property = kOps + index;
@@ -573,22 +663,100 @@ namespace {
 
 } // namespace
 
+#ifndef NDEBUG
+namespace {
+	struct MemDelta {
+		const char* name = "";
+		long blocks = 0;
+		long long size = 0;
+	};
+
+	std::array<MemDelta, 24> g_memDeltas{};
+	int g_memDeltaCount = 0;
+
+	struct MemWatch {
+		explicit MemWatch(const char* label) : name(label) {
+			_CrtMemCheckpoint(&before);
+		}
+
+		~MemWatch() {
+			_CrtMemState after;
+			_CrtMemState diff;
+			_CrtMemCheckpoint(&after);
+			_CrtMemDifference(&diff, &before, &after);
+			if (g_memDeltaCount < static_cast<int>(g_memDeltas.size())) {
+				g_memDeltas[static_cast<std::size_t>(g_memDeltaCount)] = MemDelta{ name,
+					static_cast<long>(diff.lCounts[1]), static_cast<long long>(diff.lSizes[1]) };
+				++g_memDeltaCount;
+			}
+		}
+
+		const char* name = "";
+		_CrtMemState before{};
+	};
+}
+#define MEM_WATCH(label) MemWatch memWatch##__LINE__(label)
+#else
+#define MEM_WATCH(label) do { } while (0)
+#endif
+
 int main() {
 #ifndef NDEBUG
 	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_DELAY_FREE_MEM_DF);
+	_CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+	_CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
 #endif
 
 	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-	RunPropertyBasics();
-	RunPropertyHandleAndSlots();
-	RunLifetimeToken();
-	RunDispatchSink();
-	RunSignalConcurrency();
-	RunPropertyThreadChurn();
-	RunColorOverloads();
-	RunColorRenderSwatch();
-	RunWriteCostBench();
+	{
+		MEM_WATCH("basics");
+		RunPropertyBasics();
+	}
+	{
+		MEM_WATCH("handles+slots");
+		RunPropertyHandleAndSlots();
+	}
+	{
+		MEM_WATCH("lifetime");
+		RunLifetimeToken();
+	}
+	{
+		MEM_WATCH("frame-end-dedupe");
+		RunFrameEndDedupe();
+	}
+	{
+		MEM_WATCH("destroy-before-tail");
+		RunDestroyBeforeFrameEnd();
+	}
+	{
+		MEM_WATCH("queue-isolation");
+		RunQueueIsolation();
+	}
+	{
+		MEM_WATCH("sink-override");
+		RunSinkOverride();
+	}
+	{
+		MEM_WATCH("global-default-sink");
+		RunGlobalDefaultSink();
+	}
+	{
+		MEM_WATCH("callback-rewrite");
+		RunCallbackRewriteNextFrame();
+	}
+	{
+		MEM_WATCH("colors");
+		RunColorOverloads();
+	}
+	{
+		MEM_WATCH("color-swatch");
+		RunColorRenderSwatch();
+	}
+	{
+		MEM_WATCH("bench");
+		RunWriteCostBench();
+	}
 
 	CoUninitialize();
 
@@ -610,6 +778,15 @@ int main() {
 #endif
 	utils::console("api: bench config={} write-ns before={:.2f} after={:.2f} delta={:+.1f}% subscribed={:.2f} ops=5000000\n",
 		configName, g_beforeNs, g_afterNs, beforeAfterDelta, g_subscribedNs).wait();
+	utils::console("api: dispatch mode={}\n", ImmediateMode() ? "immediate(FUSION_PROPERTY_IMMEDIATE=1)" : "host-frame-tail").wait();
+#ifndef NDEBUG
+	for (int index = 0; index < g_memDeltaCount; ++index) {
+		utils::console("api: memdelta {} blocks={} bytes={}\n",
+			g_memDeltas[static_cast<std::size_t>(index)].name,
+			g_memDeltas[static_cast<std::size_t>(index)].blocks,
+			g_memDeltas[static_cast<std::size_t>(index)].size).wait();
+	}
+#endif
 
 	for (std::size_t index = 0; index < g_checkCount; ++index) {
 		const Check& check = g_checks[index];

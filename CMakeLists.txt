@@ -181,6 +181,12 @@ add_executable(ui_api_surface_test "${FUSION_SRC_DIR}/api_surface_test.cpp" ${FU
 target_link_libraries(ui_api_surface_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_test PRIVATE "/bigobj")
 
+# api/1b：真实窗口的帧尾派发 / 1000x3 去重 / 先销毁 / 关窗 <2s / over=0。
+# 独立 exe：include ui/app.hpp 的静态初始化会占 CRT 块，会污染 headless 的 0 泄漏判据。
+add_executable(ui_api_surface_window_test "${FUSION_SRC_DIR}/api_surface_window_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

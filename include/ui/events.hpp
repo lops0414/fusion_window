@@ -23,8 +23,9 @@
 //     Emit 可在任意线程；回调执行时不持任何锁。槽满显式失败（返回空句柄 + RejectedCount），
 //     不静默丢弃。
 //   · 回调默认在**触发线程**执行（Signal::Emit 的调用线程）。Property::OnChanged
-//     api/1a 的默认策略同样是**写线程立即派发、不持锁**；派发钩子可注入
-//     （fusion::ui::SetPropertyChangeSink），api/1b 用它替换成宿主帧尾派发。
+//     走**宿主帧尾派发**（api/1b）：默认进当前宿主的 PropertyChangeQueue，帧尾统一 Drain，
+//     同一帧多次写只回调一次末值；没有宿主上下文时退化为"写线程立即派发"（api/1a 行为，
+//     无窗口工具/测试用）；FUSION_PROPERTY_IMMEDIATE=1 可强制恢复立即派发做 A/B。
 //
 // 线程契约矩阵：
 //   | 操作                          | 允许线程 | 同步机制                          | 最坏阻塞        |
@@ -34,7 +35,10 @@
 //   | Emit                          | 任意     | 原子快照 + 每回调复查令牌         | 0（不持锁）     |
 //   | LifetimeToken::Invalidate     | owner 线程 | active=false + 等 inFlight 归零 | 一个正在跑的回调 |
 //   | Property 写（无订阅）          | 任意     | 一次 relaxed 原子 load            | 一次原子读      |
-//   | Property 写（有订阅）          | 任意     | 上述 + 每订阅一次无锁回调调用      | 一个用户回调    |
+//   | Property 写（有订阅）          | 任意     | 上述 + 每属性每帧一次入队 CAS      | 一次 CAS        |
+//   | PropertyChangeQueue::Post     | 任意     | Vyukov MPSC 入队 CAS              | 一次 CAS；满则立即失败 |
+//   | PropertyChangeQueue::Drain    | 宿主帧尾单消费者 | 出队 CAS + 回调不持锁      | 最多 2048 条    |
+//   | PropertyChangeQueue::Cancel   | Property 析构线程 | 无锁 Cancel 栈            | 一次 CAS        |
 //
 // 已知技术债（写清楚，不假装没有）：
 //   · Signal/Property 对象本身的销毁不能与其它线程的 Emit/写并发（对象生命周期契约）。
@@ -42,15 +46,18 @@
 //   · Signal 析构后，外部残留的 Connection::Connected() 仍可能读到 token active=true
 //     （token 不是 Signal 的弱引用）；Signal 析构前请先 DisconnectAll()/析构全部 Connection。
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace ui {
 
@@ -146,10 +153,345 @@ namespace ui {
 			return true;
 		}
 
-		// ---- 帧尾回调队列（api/1b）----
-		// api/1a 的默认派发是"写线程立即派发"（见 fusion::ui::Property 的派发钩子）。
-		// api/1b 会把钩子接到宿主帧尾队列：那次改动只动 ui_component.hpp 的钩子接线与
-		// app/host 的帧尾调用点，Connection/Property 的对外签名不变。
+		// 只有 alive 令牌（没有 ConnectionToken）的派发：给 Property 的帧尾队列用。
+		// 派发期间登记 inFlight；Property 析构的 Invalidate() 会等回调退出，
+		// 所以"取到 alive 之后 Property 被销毁"也不会在回调里用到已释放的 context。
+		template <typename Callback>
+		inline bool InvokeIfAlive(LifetimeState* state, Callback&& callback) {
+			if (state != nullptr && !state->Active()) {
+				return false;
+			}
+			LifetimeCallbackScope scope(state);
+			if (state != nullptr && !state->Active()) {
+				return false;
+			}
+			callback();
+			return true;
+		}
+
+		// ---- api/1b：帧尾派发队列（每宿主一个实例）----
+		//
+		// PropertyBase（fusion::ui）= Property 在派发链路上的**类型擦除视图**（栈上临时对象，
+		// 不是基类：不给成百上千个 Property 成员加 vtable）：
+		//   context  → Property<T>*（不拥有；生命周期由 alive 令牌兜底）
+		//   dispatch → "立即派发该属性的待处理变更"入口（读属性当前提交值）
+		//   alive    → Property 析构时 Invalidate()；派发端调用前复查 + 回调期间登记
+		//              inFlight，Property 析构会等回调退出 —— 队列里残留的视图绝不悬垂。
+		//
+		// 路由：
+		//   · 每个宿主（ui::App 内部的 ShadowHost）有自己的 PropertyChangeQueue；
+		//     宿主在帧首/帧尾/场景构建期间用 PropertyDispatchScope 把队列设为"当前"，
+		//     这期间创建的 OnChanged 订阅与属性写都进该宿主的队列；
+		//   · 没有宿主上下文时（无窗口工具/测试）用全局默认队列（SetPropertyChangeSink
+		//     安装的就是它）；全局默认也没有 → 退化为 api/1a 的"写线程立即派发"。
+		//   · FUSION_PROPERTY_IMMEDIATE=1 → 永远走 api/1a 的立即派发（A/B 对比开关）。
+		//
+		// 同一帧多次写只派发一次末值：每个 Property 的订阅表里有 `queued` 标志，
+		// 第一次真值变化入队，后续写只更新值；帧尾 Drain 先清标志再回调（回调里再写
+		// 会落到下一帧）。派发时读的是属性**当前提交值**，所以回调读到的是末值。
+		//
+		// 线程契约：
+		//   | 操作            | 允许线程        | 同步机制                        | 最坏阻塞            |
+		//   | Post            | 任意            | Vyukov MPSC 入队 CAS            | 一次 CAS；满则立即失败 |
+		//   | Drain           | 宿主帧尾单消费者 | 出队 CAS + 回调不持锁           | 最多 kCapacity 条   |
+		//   | Cancel          | Property 析构线程 | 无锁 Cancel 栈（每节点一次分配） | 一次 CAS            |
+		//   | SetSink/SetDefault | 宿主启动/收尾（无并发写） | 普通写            | 0                   |
+		struct PropertyDispatchItem {
+			void* context = nullptr;
+			void (*dispatch)(void* context) = nullptr;
+			std::shared_ptr<LifetimeState> alive;
+
+			[[nodiscard]] bool Alive() const {
+				return alive == nullptr || alive->Active();
+			}
+
+			void DispatchNow() const {
+				if (dispatch == nullptr) {
+					return;
+				}
+				if (alive == nullptr) {
+					dispatch(context);
+					return;
+				}
+				InvokeIfAlive(alive.get(), [this] { dispatch(context); });
+			}
+		};
+
+		class PropertyChangeQueue {
+		public:
+			static constexpr std::size_t kCapacity = 2048;
+			using Sink = void (*)(void* context, PropertyDispatchItem* property);
+
+			PropertyChangeQueue() {
+				for (std::size_t index = 0; index < kCapacity; ++index) {
+					cells_[index].sequence.store(index, std::memory_order_relaxed);
+				}
+			}
+
+			~PropertyChangeQueue() {
+				// 宿主销毁：不再有 Post/Drain 并发，未派发项与取消节点直接回收。
+				std::shared_ptr<Pending> item;
+				while (TryPop(item)) {
+					item.reset();
+				}
+				CancelNode* node = cancelHead_.exchange(nullptr, std::memory_order_acq_rel);
+				while (node != nullptr) {
+					CancelNode* next = node->next;
+					std::unique_ptr<CancelNode> owner(node);
+					node = next;
+				}
+			}
+
+			PropertyChangeQueue(const PropertyChangeQueue&) = delete;
+			PropertyChangeQueue& operator=(const PropertyChangeQueue&) = delete;
+
+			// 宿主覆盖 sink：nullptr = 队列默认行为（直接 view.DispatchNow()）。
+			// 只允许在无并发写的启动/收尾阶段调用。
+			void SetSink(Sink sink, void* context) {
+				sinkContext_ = context;
+				sink_ = sink;
+			}
+
+			[[nodiscard]] Sink GetSink() const {
+				return sink_;
+			}
+
+			// 任意线程。返回 false = 队列满（RejectedCount++），调用方负责兜底。
+			bool Post(const PropertyDispatchItem& view, std::uint64_t id,
+				const std::shared_ptr<std::atomic<bool>>& queued) {
+				auto item = std::make_shared<Pending>();
+				item->view = view;
+				item->id = id;
+				item->queued = queued;
+				if (!TryPush(std::move(item))) {
+					rejected_.fetch_add(1, std::memory_order_relaxed);
+					return false;
+				}
+				posted_.fetch_add(1, std::memory_order_relaxed);
+				return true;
+			}
+
+			// Property 析构：把它的待派发项从逻辑队列里摘掉（Drain 时跳过）。
+			// 分配一个取消节点（析构不热）；没有 Drain 时节点留到队列析构统一回收。
+			void Cancel(std::uint64_t id) {
+				std::unique_ptr<CancelNode> node = std::make_unique<CancelNode>();
+				node->id = id;
+				node->next = cancelHead_.load(std::memory_order_relaxed);
+				while (!cancelHead_.compare_exchange_weak(node->next, node.get(),
+					std::memory_order_release, std::memory_order_relaxed)) {
+				}
+				node.release();
+				canceled_.fetch_add(1, std::memory_order_relaxed);
+			}
+
+			// 宿主帧尾单消费者：先摘除取消项，再按 FIFO 派发；回调执行时不持锁。
+			// 只派发"本帧帧尾之前"入队的项：Drain 期间回调里新写的条目留到下一帧
+			// （同一帧多次写只派发一次末值的边界定义）。
+			std::size_t Drain() {
+				std::vector<std::uint64_t> canceledIds;
+				CancelNode* node = cancelHead_.exchange(nullptr, std::memory_order_acq_rel);
+				while (node != nullptr) {
+					canceledIds.push_back(node->id);
+					CancelNode* next = node->next;
+					std::unique_ptr<CancelNode> owner(node);
+					node = next;
+				}
+
+				const std::size_t frameEnd = enqueuePos_.load(std::memory_order_acquire);
+				std::size_t drained = 0;
+				std::shared_ptr<Pending> item;
+				while (drained < kCapacity
+					&& dequeuePos_.load(std::memory_order_relaxed) < frameEnd
+					&& TryPop(item)) {
+					if (!canceledIds.empty()
+						&& std::find(canceledIds.begin(), canceledIds.end(), item->id) != canceledIds.end()) {
+						skipped_.fetch_add(1, std::memory_order_relaxed);
+						item.reset();
+						continue;
+					}
+					// 先清 queued 再回调：回调里再写同一属性会落到下一帧，不会本帧递归。
+					if (item->queued) {
+						item->queued->store(false, std::memory_order_release);
+					}
+					if (sink_ != nullptr) {
+						if (item->view.Alive()) {
+							sink_(sinkContext_, &item->view);
+						}
+					}
+					else {
+						item->view.DispatchNow();   // 内部再复查 alive 并登记 inFlight
+					}
+					item.reset();
+					++drained;
+					drained_.fetch_add(1, std::memory_order_relaxed);
+				}
+				return drained;
+			}
+
+			[[nodiscard]] std::uint64_t PostedCount() const {
+				return posted_.load(std::memory_order_relaxed);
+			}
+
+			[[nodiscard]] std::uint64_t DrainedCount() const {
+				return drained_.load(std::memory_order_relaxed);
+			}
+
+			[[nodiscard]] std::uint64_t RejectedCount() const {
+				return rejected_.load(std::memory_order_relaxed);
+			}
+
+			[[nodiscard]] std::uint64_t CanceledCount() const {
+				return canceled_.load(std::memory_order_relaxed);
+			}
+
+			[[nodiscard]] std::size_t PendingApprox() const {
+				const std::uint64_t posted = posted_.load(std::memory_order_relaxed);
+				const std::uint64_t drained = drained_.load(std::memory_order_relaxed);
+				const std::uint64_t skipped = skipped_.load(std::memory_order_relaxed);
+				return posted > drained + skipped
+					? static_cast<std::size_t>(posted - drained - skipped)
+					: 0;
+			}
+
+		private:
+			struct Pending {
+				PropertyDispatchItem view;
+				std::uint64_t id = 0;
+				std::shared_ptr<std::atomic<bool>> queued;
+			};
+
+			struct CancelNode {
+				std::uint64_t id = 0;
+				CancelNode* next = nullptr;
+			};
+
+			struct Cell {
+				std::atomic<std::size_t> sequence{ 0 };
+				std::shared_ptr<Pending> item;
+			};
+
+			bool TryPush(std::shared_ptr<Pending> item) {
+				std::size_t position = enqueuePos_.load(std::memory_order_relaxed);
+				for (;;) {
+					Cell& cell = cells_[position % kCapacity];
+					const std::size_t sequence = cell.sequence.load(std::memory_order_acquire);
+					const auto difference = static_cast<std::ptrdiff_t>(sequence)
+						- static_cast<std::ptrdiff_t>(position);
+					if (difference == 0) {
+						if (enqueuePos_.compare_exchange_weak(position, position + 1,
+							std::memory_order_relaxed, std::memory_order_relaxed)) {
+							cell.item = std::move(item);
+							cell.sequence.store(position + 1, std::memory_order_release);
+							return true;
+						}
+					}
+					else if (difference < 0) {
+						return false;   // 满
+					}
+					else {
+						position = enqueuePos_.load(std::memory_order_relaxed);
+					}
+				}
+			}
+
+			bool TryPop(std::shared_ptr<Pending>& item) {
+				std::size_t position = dequeuePos_.load(std::memory_order_relaxed);
+				for (;;) {
+					Cell& cell = cells_[position % kCapacity];
+					const std::size_t sequence = cell.sequence.load(std::memory_order_acquire);
+					const auto difference = static_cast<std::ptrdiff_t>(sequence)
+						- static_cast<std::ptrdiff_t>(position + 1);
+					if (difference == 0) {
+						item = std::move(cell.item);
+						cell.item = {};
+						dequeuePos_.store(position + 1, std::memory_order_relaxed);
+						cell.sequence.store(position + kCapacity, std::memory_order_release);
+						return true;
+					}
+					if (difference < 0) {
+						item = {};
+						return false;
+					}
+					position = dequeuePos_.load(std::memory_order_relaxed);
+				}
+			}
+
+			std::array<Cell, kCapacity> cells_{};
+			std::atomic<std::size_t> enqueuePos_{ 0 };
+			std::atomic<std::size_t> dequeuePos_{ 0 };
+			std::atomic<std::uint64_t> posted_{ 0 };
+			std::atomic<std::uint64_t> drained_{ 0 };
+			std::atomic<std::uint64_t> skipped_{ 0 };
+			std::atomic<std::uint64_t> rejected_{ 0 };
+			std::atomic<std::uint64_t> canceled_{ 0 };
+			std::atomic<CancelNode*> cancelHead_{ nullptr };
+			Sink sink_ = nullptr;
+			void* sinkContext_ = nullptr;
+		};
+
+		// 当前线程的宿主派发上下文（宿主帧首/帧尾/场景构建期间设置）。
+		inline thread_local PropertyChangeQueue* t_currentPropertyQueue = nullptr;
+
+		class PropertyDispatchScope {
+		public:
+			explicit PropertyDispatchScope(PropertyChangeQueue* queue)
+				: previous_(t_currentPropertyQueue) {
+				t_currentPropertyQueue = queue;
+			}
+
+			~PropertyDispatchScope() {
+				t_currentPropertyQueue = previous_;
+			}
+
+			PropertyDispatchScope(const PropertyDispatchScope&) = delete;
+			PropertyDispatchScope& operator=(const PropertyDispatchScope&) = delete;
+
+		private:
+			PropertyChangeQueue* previous_ = nullptr;
+		};
+
+		[[nodiscard]] inline PropertyChangeQueue* CurrentPropertyDispatchQueue() noexcept {
+			return t_currentPropertyQueue;
+		}
+
+		inline std::atomic<PropertyChangeQueue*>& DefaultPropertyDispatchQueueSlot() {
+			static std::atomic<PropertyChangeQueue*> slot{ nullptr };
+			return slot;
+		}
+
+		[[nodiscard]] inline PropertyChangeQueue* DefaultPropertyDispatchQueue() noexcept {
+			return DefaultPropertyDispatchQueueSlot().load(std::memory_order_acquire);
+		}
+
+		inline void SetDefaultPropertyDispatchQueue(PropertyChangeQueue* queue) noexcept {
+			DefaultPropertyDispatchQueueSlot().store(queue, std::memory_order_release);
+		}
+
+		// 进程级默认队列：只有"显式安装全局默认 sink"（SetPropertyChangeSink）或
+		// 无宿主的工具用；宿主自己的队列优先（多窗口互不串）。
+		inline PropertyChangeQueue& GlobalDefaultPropertyQueue() {
+			static PropertyChangeQueue queue;
+			return queue;
+		}
+
+		inline std::size_t DrainDefaultPropertyDispatchQueue() {
+			return GlobalDefaultPropertyQueue().Drain();
+		}
+
+		// FUSION_PROPERTY_IMMEDIATE=1 → 恢复 api/1a 的"写线程立即派发"（A/B 对比）。
+		[[nodiscard]] inline bool PropertyImmediateDispatchEnabled() noexcept {
+			static const bool enabled = [] {
+				const char* env = std::getenv("FUSION_PROPERTY_IMMEDIATE");
+				return env != nullptr && env[0] == '1' && env[1] == '\0';
+			}();
+			return enabled;
+		}
+
+		// 每个 Property 一个派发 id（取消/诊断用；0 保留）。
+		inline std::atomic<std::uint64_t>& NextPropertyDispatchId() {
+			static std::atomic<std::uint64_t> id{ 1 };
+			return id;
+		}
 
 	} // namespace detail
 

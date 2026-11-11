@@ -42,6 +42,7 @@
 #include "platform/ui_window.hpp"
 
 #include "ui/canvas_layer.hpp"
+#include "ui/color.hpp"
 #include "ui/events.hpp"
 #include "ui/layer.hpp"
 #include "ui/layout.hpp"
@@ -74,14 +75,8 @@
 
 namespace ui {
 
-	// 0xRRGGBB → 不透明颜色（R30 的 app.frame 用）。
-	[[nodiscard]] inline D2D1_COLOR_F rgb(std::uint32_t hex) {
-		return D2D1::ColorF(
-			static_cast<float>((hex >> 16) & 0xFFu) / 255.0f,
-			static_cast<float>((hex >> 8) & 0xFFu) / 255.0f,
-			static_cast<float>(hex & 0xFFu) / 255.0f,
-			1.0f);
-	}
+	// 颜色（ui::rgb / ui::rgba）统一在 ui/color.hpp（api/1b 从本文件迁出，保留兼容：
+	// 只要 include 了 ui/app.hpp 就仍然能写 ui::rgb(0xRRGGBB)）。
 
 	// 窗口边框模式（R30）：System = 有边框，标题栏与三键交给 DWM；
 	// Frameless = 无边框，必须同时 customCaption=true，才允许 TitleBar 自绘三键。
@@ -495,12 +490,22 @@ namespace ui {
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
+		// api/1b：本窗口专属的 Property 帧尾派发队列接线。
+		// 包住 hooks_.onFrame（帧首：此期间的订阅/写进本宿主队列）与 hooks_.onAfterPresent
+		// （帧尾：EndDraw/Present 之后 Drain，回调不持锁）。多窗口各一份，互不串。
+		void InstallPropertyDispatch();
+
 		// R31：Layer 基础设施（必须在 Canvas 构造前就绪）。
 		void InitLayerInfra();
 		void EnsureCompositionLayers();
 		Layer* CreateCanvasLayer(detail::CanvasComponent* canvas, float width, float height, CanvasMode mode);
 		Layer* MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas);
 		void AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) override;
+
+		// 声明在最前：析构顺序保证它比场景/宿主（以及其中的 Property 订阅）活得久。
+		std::unique_ptr<ui::detail::PropertyChangeQueue> propertyQueue_;
+		// App 安装为全局默认前保存的旧值（析构时恢复，多 App 不互相污染）。
+		ui::detail::PropertyChangeQueue* previousDefaultPropertyQueue_ = nullptr;
 
 		AppOptions options_{};
 		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
@@ -586,6 +591,12 @@ namespace ui {
 			"App 初始尺寸必须为正：逻辑宽高会直接乘 DPI 缩放去建窗口");
 
 		InitLayerInfra();
+		// api/1b：本窗口专属的 Property 帧尾派发队列。先装成全局默认（无宿主上下文
+		// 的订阅/写走它，单窗口即正确）；多窗口时各 App 有自己的队列，宿主帧内
+		// 用 PropertyDispatchScope 路由，互不串。
+		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
+		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
 		Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
 		const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
 			__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
@@ -644,6 +655,7 @@ namespace ui {
 		EnsureCompositionLayers();
 
 		ownerThread_ = std::this_thread::get_id();
+		InstallPropertyDispatch();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
 		aver::verify(created != nullptr,
 			"App 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
@@ -684,6 +696,10 @@ namespace ui {
 			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
 
 		InitLayerInfra();
+		// api/1b：本窗口专属的 Property 帧尾派发队列（同 AppOptions 构造）。
+		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
+		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
 		config_ = config;
 		frame_ = detail::ToFrameStyle(config.frame);
 		showDiagnostics_ = config.showDiagnostics;
@@ -759,12 +775,17 @@ namespace ui {
 
 		ownerThread_ = std::this_thread::get_id();
 		EnsureCompositionLayers();
+		InstallPropertyDispatch();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
 		aver::verify(created != nullptr,
 			"App(config, hooks) 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
 	}
 
 	inline App::~App() {
+		// api/1b：恢复全局默认队列（多 App 不互相污染），必须在场景/窗口收尾之前做。
+		if (ui::detail::DefaultPropertyDispatchQueue() == propertyQueue_.get()) {
+			ui::detail::SetDefaultPropertyDispatchQueue(previousDefaultPropertyQueue_);
+		}
 		// Run() 已经把消息循环跑完并 join 过渲染线程：这里没有收尾动作。
 		if (ran_.load(std::memory_order_acquire)) {
 			return;
@@ -1025,6 +1046,30 @@ namespace ui {
 			showDiagnostics_, layerHost_.get());
 		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		return host;
+	}
+
+	inline void App::InstallPropertyDispatch() {
+		ui::detail::PropertyChangeQueue* queue = propertyQueue_.get();
+		aver::verify(queue != nullptr,
+			"App::InstallPropertyDispatch 失败：Property 帧尾派发队列没有创建");
+		// 在用户 hooks 之外再包一层：多窗口时各窗口只动自己的队列。
+		std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
+		std::function<void()> userAfterPresent = std::move(hooks_.onAfterPresent);
+		hooks_.onFrame = [queue, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+			// 帧首：用户 onFrame / CommitFrame 期间创建的订阅与属性写都进本窗口队列。
+			ui::detail::PropertyDispatchScope scope(queue);
+			if (userOnFrame) {
+				userOnFrame(host);
+			}
+		};
+		hooks_.onAfterPresent = [queue, userAfterPresent = std::move(userAfterPresent)] {
+			// 帧尾：EndDraw/Present 之后统一派发（不持锁）；回调里再写落到下一帧。
+			ui::detail::PropertyDispatchScope scope(queue);
+			queue->Drain();
+			if (userAfterPresent) {
+				userAfterPresent();
+			}
+		};
 	}
 
 	inline D2D1_RECT_F App::RootViewport() const {

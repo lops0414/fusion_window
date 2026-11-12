@@ -179,3 +179,9 @@ build\Release\ui_caption_canvas.exe
 - 实测（2026-11-12，200% DPI）：`WM_NCHITTEST` 命中 `HTMIN/HTMAX/HTCLOSE`，
   最大化 `False→True→False`、最小化 `IsIconic=True`、关闭 exit=0 / 309ms；
   静止 3s CPU 增量 219ms（见坑位 6，未达 ≤30ms）。
+
+## 重定向位图（用户 2026-11-12 明确纠正）
+- **只有 demo（`fusion_window`）**因为有原生 Win32 子控件，才需要 `config.noRedirectionBitmap = false`。
+- **其它所有用例 / 模板 / 新程序一律 `config.noRedirectionBitmap = true`（即"不要重定向位图"）**，
+  这样不需要黑色 hack，DWM 直接合成，三键与客户区关系更干净。
+- 模板 `examples/caption_canvas_window.cpp` 必须用 `true`；文档里不要把 demo 的 `false` 当通用做法抄。

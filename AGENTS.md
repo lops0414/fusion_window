@@ -353,30 +353,17 @@
 - **记录**：`virt=<control> rows=... visible=... overscan=4 p50=... p99=... drop=... over=0 rebuilds=... pass=1`。
   完整设计见 `docs/VIRTUAL_SCROLL.md`。
 
-## R22 — 视图分割与可拖拽间隔（SplitView）是必备布局能力
+## R22 — 视图分割与可拖拽间隔（SplitView）
 
-- **API**：`ui::SplitView(orientation, {PaneSpec...})`；`PaneSpec{ id, size, minSize, maxSize, weight, collapsible }`；
-  `Property<float> ratio`（第一栏占比，拖拽写它）；`ResetToDefaults()`、`AdjustBy(pane, delta)`、
-  可选 `SaveState/RestoreState`；可嵌套。
-- **尺寸**：固定 `size` → `minSize` → 弹性 `weight` 分配剩余；每栏 ≥ `minSize`；
-  **内容尺寸优先**（R16 SizeHint > minSize 时自动抬高下限）。
-- **分隔条**：视觉 1px `border` 线，**命中区 8 DIP**（`LocalPoint`/R15）；hover 线 2px + `ring` 色，
-  90–120ms 过渡；光标 `IDC_SIZEWE`/`IDC_SIZENS`。
-- **拖拽**：按下 `CapturePointer`，拖动实时写 `ratio`（**一帧一次 Arrange**，不许每像素重排），
-  越界即停；双击恢复默认（或折叠/展开 150–250ms 动画）；键盘 ←→/↑↓ 调 8DIP、Shift ×4、Ctrl+Home 重置。
-- **约束**：拖动帧 `layout ≤0.8ms`（Release）；嵌套 3 层同样满足；栏内滚动容器 `scrollY` 不因比例变化重置；
-  分隔条动画不触发栏内容重录。
-- **验收**（真实窗口）：
-  1. 50%→30% 拖拽，释放后 `ratio=0.30±0.005`，宽度 ±1px；
-  2. 拖到 0 停在 `minSize`，另一栏不被挤没；
-  3. 双击回 50% 且动画中间值 ≥3、150–250ms；
-  4. 键盘 +8/+32DIP、Ctrl+Home 复位；
-  5. 嵌套 3 层互不影响；
-  6. 分隔条 8DIP 命中区（线外 4px 可拖），内容区不误触；
-  7. 拖动 5s：`p99≤20ms / drop<1% / over=0`；
-  8. 栏内长文本（SizeHint 200px）时下限自动抬到 200；
-  9. `artifacts/selftest/split_accept.txt` 一行记录，双配置 exit=0、关窗 <2s。
-- 设计细节见 `docs/SPLIT_VIEW.md`；shadcn 对应组件为 `Resizable`（见 `docs/SHADCN_COVERAGE.md` P1）。
+- `ui::SplitView(orientation, {PaneSpec...})`；`PaneSpec{id,size,minSize=120,maxSize,weight,collapsible}`；
+  `Property<float> ratio`；`ResetToDefaults()/AdjustBy(pane,delta)`；可嵌套。
+- 尺寸：固定 `size` → `minSize` → 弹性 `weight`；每栏 ≥ `minSize`；**内容 SizeHint 优先**。
+- 分隔条：视觉 1px `border`，命中 8DIP；hover 2px + `ring`（90–120ms）；光标 `SizeWE/SizeNS`。
+- 拖拽（R34）：`CapturePointer` + **grabOffset 绝对跟随**（误差 ≤1px），一帧一次 Arrange；
+  双击复位（150–250ms）、键盘 8DIP/Shift×4/Ctrl+Home。
+- 拖动帧 `layout≤0.8ms`；嵌套 3 层同样；栏内 `scrollY` 不因比例重置；条动画不重录内容。
+- 验收：50%→30% `ratio=0.30±0.005`；min 夹紧；双击动画中间值 ≥3；键盘；嵌套独立；8DIP 命中；
+  5s `p99≤20ms/over=0`；`split_accept.txt`；双配置 exit=0、关窗 <2s。细节见 `docs/SPLIT_VIEW.md`。
 
 ## R23 — **所有控件必须有过渡与动画**（状态变化禁止瞬变）
 
@@ -428,30 +415,18 @@
 - **验收**：1000 节点随机展开 20 个（跨视口内外）全部有动画中间值；复选点击 20 次计数正确；
   Row 组合示例（图标+文本+Badge+行内按钮）可交互；滚动条可见且拖动/滚轮同步；100 万行 `over=0`。
 
-## R26 — 动画数量**不得有固定上限**（槽池必须可增长；禁止 8/64/250/256 这类硬上限）
+## R26 — 动画数量不设固定上限（槽池/队列必须可增长）
 
-- **问题**：`AnimationRuntime` 曾用"256 槽 + 32 持久/224 短动画 + 队列 16 + 活跃 250"的固定池，
-  超出即 `Rejected`；TreeView 又用 8 槽固定池，导致"前 8 行有动画、后面瞬变"。**这些都是错的**。
-- **要求**：
-  1. **槽池可增长**：初始容量 64，按 1.5× 增长（或 chunk 链表），用 free-list 复用；
-     每个动画独立 `IUIAnimationVariable` + storyboard；**任意 N 个动画都必须能同时存在**，只受内存限制；
-  2. **队列可增长**：入队不得因固定容量返回 `Rejected`；用 chunked ring / MPSC growable，
-     满时扩容而不是丢弃（扩容失败才报 `OutOfMemory`，不静默）；
-  3. **持久/短动画分区可保留，但两区都可增长**，分区只影响淘汰优先级，不是数量上限；
-  4. **软预算**：可配置 `softLimit`（默认 4096 活跃）——超过时允许**合并/降频**（例如同属性轨道融合、
-     30Hz 步进），但必须计数 `softLimited` 并打日志；**不得** `Rejected` 或静默停掉；
-  5. **禁止**：任何"固定槽数 + 超限拒绝/静默丢弃"的实现；禁止把"8 行动画"写进 TreeView/虚拟列表
-     （行高动画应由 **行高进度**驱动，不需要每行一个槽）；
-  6. **内存**：Track 用紧凑结构 + 复用；1 万动画的内存增量必须线性可测，不许每帧分配。
-- **验收（真实窗口）**：
-  a) 同时启动 **5000** 个 opacity 动画（5000 个控件）：全部有中间值、无 `Rejected`、`over=0`、
-     关窗 <2s；内存增量线性且无泄漏；
-  b) 1 万个动画创建/取消混合 100 轮：`residual=0`、无崩溃；
-  c) 队列压满：1 万次 `animate()` 在同一帧入队 → 全部生效（队列扩容），无丢失；
-  d) TreeView 1000 节点随机展开 20 个：**每个**都有动画中间值（不许 8 槽截断）；
-  e) 软预算触发：`softLimited>0` 且动画仍在推进（降频而非停止）。
-- **记录**：`artifacts/selftest/animation_capacity.txt`：
-  `anim capacity active=5000 rejected=0 softLimited=.. peakTrackBytes=.. over=0 pass=1`。
+- `AnimationRuntime` 旧"256 槽 + 32 持久 + 队列 16 + 活跃 250"与 TreeView 8 槽**全部作废**。
+- 槽池初始 64、1.5× 增长（或 chunk 链表）+ free-list；每个动画独立 `IUIAnimationVariable`+storyboard；
+  任意 N 个可同时存在，只受内存限制。
+- 入队不得因容量 `Rejected`：chunked ring/MPSC 满则扩容；扩容失败才报 `OutOfMemory`（不静默）。
+- 持久/短分区可保留但都可增长；`softLimit`（默认 4096）超限允许**合并/降频**（同属性轨道融合、30Hz），
+  必须 `softLimited` 计数与日志，不得 `Rejected`/静默停。
+- 禁止固定槽数、禁止"8 行动画"；行高动画由**行高进度**驱动，不需要每行一槽。Track 紧凑+复用，1 万动画线性。
+- 验收：5000 opacity 并发全部有中间值/`rejected=0/over=0`/关窗 <2s；1 万创建取消 100 轮 `residual=0`；
+  1 万同帧入队全生效；TreeView 1000 节点随机展开 20 个每个 ≥3 中间值；软预算触发仍推进。
+  记录 `animation_capacity.txt`：`active=5000 rejected=0 softLimited=.. peakTrackBytes=.. over=0 pass=1`。
 
 ## R27 — 主题切换**不得破坏裁剪**（视区外不得出现内容像素）
 
@@ -749,29 +724,18 @@
 - **迁移顺序**：把 `scrollbar_unified.hpp` 内容整体搬进 `scroll_bar.hpp`（保留现有 `ui::ScrollBar` 语义），
   改所有 include，删旧文件，跑 audit + 双配置编译 + gallery 像素对拍（R39）。
 
-## R41 — 滚动条外观必须**对齐原 gallery 截图**（不许用深色粗条）：取色/量宽后写死为基准
+## R41 — 滚动条外观必须**对齐原 gallery 截图**（禁止深色粗条）
 
-- **事故**：统一后的 ScrollBar 画成了**深色、粗、几乎占满预留带**的条；而原 `ui_gallery` 的滚动条是
-  **细、浅灰、圆角 full、track 不可见**。两者肉眼一看就不是一套，属于"统一了接口、没统一外观"。
-- **基准**：`ui_gallery` 现有截图（`artifacts/gallery/*.png`）里的滚动条为**唯一外观基准**；
-  不许凭印象调，必须从截图像素量出来：
-  1. **量宽**：裁出滚动条区域，按 DPI 换算 thumb 宽度（DIP，误差 ±1px）；
-  2. **取色**：thumb 中心取 3 个点、hover 态取 3 个点，得到常态/hover 的 RGB 与 alpha；
-  3. **track**：确认是否可见；gallery 的 track 基本不可见（透明度 ≈0），不许画成实心灰条；
-  4. **圆角**：thumb 两端为 full（半圆），不是小圆角矩形；
-  5. **无边距/无描边**：thumb 不贴边 1px 描边，不画外框。
+- **事故**：统一后的条画成深色、粗、几乎占满预留带；原 gallery 是**细、浅灰、圆角 full、track 不可见**。
+- **基准**：`artifacts/gallery/*.png` 里的滚动条为唯一外观基准，必须量出来而不是凭印象：
+  量 thumb 宽（DIP，±1px）、thumb 中心 3 点与 hover 3 点取色、确认 track 是否可见（应≈不可见）、圆角 full、无描边。
 - **要求**：
-  1. 把量出的数值写成 `ScrollBar` 的具名常量（`kThumbWidthDip`、`kThumbColor`、`kThumbHoverColor`、
-     `kTrackColor`、`kThumbRadius`），并记入 `docs/SCROLLBAR.md`；
-  2. **禁止**使用深色（`#3F3F46`/`#27272A` 这类）作为 thumb 常态色；禁止 thumb 宽 ≥ 预留带 80%；
-     gallery 的条明显细于 10DIP 预留带，thumb 应视觉居中且两侧留空；
-  3. light/dark 两套都必须对齐 gallery 对应主题的截图；
-  4. **像素对拍**：控件滚动条与 gallery 滚动条同状态裁剪，`color_delta≤2/255`、`width_delta≤1px`、
-     `radius` 一致、`diff_px=0`（抗锯齿掩码除外）；
-  5. 若 gallery 自身也用了新实现，则必须先恢复 gallery 的原始外观（从提交历史找旧实现参数），
-     再让所有控件对齐它。
-- **验收**：
-  a) 记录 `artifacts/selftest/scrollbar_visual.txt`：
-     `scrollbar_visual thumbWidth=..px color=#RRGGBB hover=#RRGGBB track=a0 radius=full galleryDiff=0 pass=1`；
-  b) light/dark 各一张裁剪对比图；图1（深色粗条）形态必须消失；
-  c) hover 时只变亮/变深，不改宽度、不出现 track 底。
+  1. 数值写成具名常量（`kThumbWidthDip/kThumbColor/kThumbHoverColor/kTrackColor/kThumbRadius`）并记入
+     `docs/SCROLLBAR.md`；light/dark 两套分别对齐 gallery 对应主题；
+  2. **禁止**深色（`#3F3F46`/`#27272A`）作常态 thumb；thumb 宽不得 ≥预留带 80%；thumb 居中两侧留空；
+  3. hover 只变亮/变深，不改宽、不出现 track 底；
+  4. 像素对拍：控件条 vs gallery 条 `color_delta≤2/255`、`width_delta≤1px`、radius 一致、`diff_px=0`；
+  5. gallery 若已换新实现，先恢复 gallery 原外观（从历史提交取参数），再让控件对齐它。
+- 验收：`scrollbar_visual.txt`：`thumbWidth=..px color=#RRGGBB hover=#RRGGBB track=a0 radius=full galleryDiff=0 pass=1`
+  + light/dark 裁剪对比图；深色粗条形态必须消失。
+

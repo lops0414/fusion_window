@@ -1,27 +1,27 @@
 band t=0.0 phase=start bandActive=false alpha=0.000
-band t=515.7 phase=fadeInStart
-band t=531.7 phase=fadeIn alpha=0.0000
-band t=548.5 phase=fadeIn alpha=0.0273
-band t=565.7 phase=fadeIn alpha=0.1146
-band t=582.8 phase=fadeIn alpha=0.2644
-band t=599.7 phase=fadeIn alpha=0.4253
-band t=616.7 phase=fadeIn alpha=0.5869
-band t=632.7 phase=fadeIn alpha=0.7487
-band t=648.8 phase=fadeIn alpha=0.8856
-band t=664.9 phase=fadeIn alpha=0.9700
-band t=681.4 phase=fadeIn alpha=0.9999
-band t=681.4 phase=fadeInDone samples=8
-band t=948.8 phase=fadeOutStart
-band t=965.3 phase=fadeOut alpha=1.0000
-band t=981.7 phase=fadeOut alpha=0.9709
-band t=997.7 phase=fadeOut alpha=0.8851
-band t=1014.2 phase=fadeOut alpha=0.7480
-band t=1030.2 phase=fadeOut alpha=0.5754
-band t=1046.3 phase=fadeOut alpha=0.4387
-band t=1062.9 phase=fadeOut alpha=0.2858
-band t=1078.9 phase=fadeOut alpha=0.1362
-band t=1095.9 phase=fadeOut alpha=0.0418
-band t=1111.9 phase=fadeOut alpha=0.0009
-band t=1111.9 phase=idle alpha=0.0009 fadeInSamples=8 fadeOutSamples=8
-band t=1127.9 phase=idle-tick alpha=0.0000
+band t=515.3 phase=fadeInStart
+band t=532.5 phase=fadeIn alpha=0.0000
+band t=548.5 phase=fadeIn alpha=0.0316
+band t=564.7 phase=fadeIn alpha=0.1176
+band t=581.6 phase=fadeIn alpha=0.2571
+band t=597.6 phase=fadeIn alpha=0.4178
+band t=613.7 phase=fadeIn alpha=0.5704
+band t=629.8 phase=fadeIn alpha=0.7235
+band t=646.7 phase=fadeIn alpha=0.8669
+band t=663.6 phase=fadeIn alpha=0.9638
+band t=681.8 phase=fadeIn alpha=0.9997
+band t=681.8 phase=fadeInDone samples=8
+band t=942.0 phase=fadeOutStart
+band t=958.0 phase=fadeOut alpha=1.0000
+band t=974.7 phase=fadeOut alpha=0.9727
+band t=991.7 phase=fadeOut alpha=0.8863
+band t=1009.4 phase=fadeOut alpha=0.7406
+band t=1026.4 phase=fadeOut alpha=0.5672
+band t=1043.3 phase=fadeOut alpha=0.4102
+band t=1060.7 phase=fadeOut alpha=0.2491
+band t=1078.4 phase=fadeOut alpha=0.1038
+band t=1095.5 phase=fadeOut alpha=0.0196
+band t=1111.6 phase=fadeOut alpha=0.0000
+band t=1111.6 phase=idle alpha=0.0000 fadeInSamples=8 fadeOutSamples=8
+band t=1127.6 phase=idle-tick alpha=0.0000
 band exit=0 fadeInSamples=8 fadeOutSamples=8

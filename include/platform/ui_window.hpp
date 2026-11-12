@@ -1264,8 +1264,40 @@ namespace fusion::platform {
 			dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 		}
 
+		// R51：扩展帧把 caption 并进客户区后，指针从 DWM 三键直接进入客户区时
+		// user32 不会产生任何 band 的 WM_NCMOUSEMOVE，DWM 的 hot 状态失去驱动，
+		// 淡出会卡在高亮（实测 800ms 仍是 #C42B1C）。补一条落在 caption band
+		// 中间空白处的默认 NC move，让 DWM 把淡出播完；坐标必须避开窗口边框
+		// （y 取 band 中线）和 App 图标（x 取客户区中线），否则 DWM 不认。
+		inline void DriveDwmCaptionLeave(HWND hwnd) {
+			if (hwnd == nullptr) {
+				return;
+			}
+			POINT origin{ 0, 0 };
+			ClientToScreen(hwnd, &origin);
+			RECT client{};
+			GetClientRect(hwnd, &client);
+			const int captionPx = dwm::StandardCaptionHeight(hwnd);
+			const LONG x = origin.x + (std::max)(client.right / 2, 8L);
+			const LONG y = origin.y + (captionPx > 1 ? captionPx / 2 : 1);
+			const LPARAM bandPoint = MAKELPARAM(x, y);
+			// 走完整的默认 NC 处理路径（本窗口过程 → DwmDefWindowProc 应答
+			// HTCAPTION → DefWindowProc 的 hot-track）。这是唯一能驱动 DWM
+			// 清掉三键 hot 并播完淡出的路径；直接调 DefWindowProc 不够。
+			SendMessageW(hwnd, WM_NCMOUSEMOVE, 0, bandPoint);
+		}
+
 		inline LRESULT CALLBACK UiWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 			WindowState& state = State();
+
+			// R51 诊断：WM_MOUSEMOVE 到达时间戳/坐标/hover 状态（FUSION_NC_TRACE 开启时才写）。
+			if (msg == WM_MOUSEMOVE) {
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "t={} WM_MOUSEMOVE pt=({},{}) ncHover={}\n",
+						GetTickCount64(), GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+						state.ncButtonHovered);
+				}
+			}
 
 			// 閿洏淇グ閿繀椤诲湪**杩欎釜绾跨▼**鍙栵細娓叉煋绾跨▼娌℃湁杈撳叆闃熷垪锛孏etKeyState 涓€寰?0銆?
 			// 鑰屼笖涓嶈兘鍙俊 GetKeyState 鈥斺€?娴嬭瘯/娉ㄥ叆鐨勬寜閿紙PostMessage/SendInput 鐨?
@@ -1334,6 +1366,21 @@ namespace fusion::platform {
 				if (GetCapture() == hwnd) {
 					ReleaseCapture();
 				}
+			}
+
+			// R51：扩展帧把 caption 并进客户区后，指针从 DWM 三键**直接进入客户区**时
+			// user32 不会产生任何 band 的 WM_NCMOUSEMOVE，DWM 的 hot 状态失去驱动，
+			// 淡出会卡在高亮（实测 800ms 仍是 #C42B1C）。这里在应用 hook 之前拦住
+			// 客户区 WM_MOUSEMOVE，补一条落在 caption band 的默认 NC move 让 DWM
+			// 把淡出播完，并通知宿主收掉 band hover；只此一处，不碰三键像素。
+			if (msg == WM_MOUSEMOVE && state.ncButtonHovered && !state.frame.customCaption) {
+				state.ncButtonHovered = false;
+				QueueHostInput(state, hwnd, WM_MOUSELEAVE, 0, 0);
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "t={} client enter while ncHovered -> drive DWM leave\n",
+						GetTickCount64());
+				}
+				DriveDwmCaptionLeave(hwnd);
 			}
 
 			// 0) 搴旂敤浼樺厛锛氭暣濂楄嚜瀹剁獥鍙ｈ繃绋嬫寕鍦ㄨ繖閲屻€傝繑鍥?true 琛ㄧず瀹冨凡缁忕粰鍑虹瓟妗堬紝
@@ -1435,8 +1482,8 @@ namespace fusion::platform {
 						&& pt.y < static_cast<LONG>(state.config.captionHeight * sysDpi)
 						&& pt.x >= buttonsLeftPx;
 					if (std::ostream* stream = NcTrace()) {
-						utils::console(*stream, "hit16 pt=({},{}) cfgCapDip={} scale={} btnW={} buttonsLeft={} inMenu={} overBtns={}\n",
-							pt.x, pt.y, state.config.captionHeight, sysDpi, buttonW, buttonsLeftPx, inMenuBand, overDwmButtons);
+						utils::console(*stream, "t={} hit16 pt=({},{}) cfgCapDip={} scale={} btnW={} buttonsLeft={} inMenu={} overBtns={}\n",
+							GetTickCount64(), pt.x, pt.y, state.config.captionHeight, sysDpi, buttonW, buttonsLeftPx, inMenuBand, overDwmButtons);
 					}					if (!inMenuBand || overDwmButtons) {
 						const LRESULT sysHit = dwm::HitTest(hwnd, state.frame, pt, client, sysDpi,
 							static_cast<int>(state.config.captionHeight * sysDpi),
@@ -1627,22 +1674,30 @@ namespace fusion::platform {
 					static_cast<int>(state.config.captionHeight * dpi),
 					static_cast<int>(state.config.captionButtonsWidth * dpi),
 					WM_NCHITTEST, 0, lParam);
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "t={} nc move pt=({},{}) hit={} hover={} sys={}\n",
+						GetTickCount64(), pt.x, pt.y, static_cast<long long>(hit),
+						state.ncButtonHovered, !state.frame.customCaption);
+				}
 				if (IsCaptionButtonHit(hit)) {
-					TRACKMOUSEEVENT track{};
-					track.cbSize = sizeof(track);
-					track.dwFlags = TME_LEAVE | TME_NONCLIENT;
-					track.hwndTrack = hwnd;
-					TrackMouseEvent(&track);
 					state.ncButtonHovered = true;
 					// R14：System 的三键由系统绘制，悬停高亮必须让 DefWindowProc 走默认
 					// NC 处理（它会在 WM_NCMOUSEMOVE 里重绘按钮）；Frameless 才由自绘控件负责。
 					if (state.frame.customCaption) {
+						TRACKMOUSEEVENT track{};
+						track.cbSize = sizeof(track);
+						track.dwFlags = TME_LEAVE | TME_NONCLIENT;
+						track.hwndTrack = hwnd;
+						TrackMouseEvent(&track);
 						QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+						return 0;
 					}
-					else {
-						DefWindowProcW(hwnd, msg, wParam, lParam);
-					}
-					return 0;
+					// R51：System 三键的 NC 消息原样交回系统（不吞、不捕获）。
+					// 关键：System 下**不能**注册 TME_NONCLIENT。扩展帧把 caption 并进
+					// 客户区后 user32 认为指针一直在客户区，TME_NONCLIENT 会在每次
+					// WM_NCMOUSEMOVE 后立刻补一条**假的** WM_NCMOUSELEAVE；把它交给
+					// DefWindowProc 会让 DWM 在淡入途中反向淡出 → 停在 ~60% 再跳终值。
+					return DefWindowProcW(hwnd, msg, wParam, lParam);
 				}
 				if (state.ncButtonHovered) {
 					// 浠庝笁閿Щ鍒版爣棰樺甫/绐楀彛鍏跺畠鍦版柟锛氭竻 hover锛堝惁鍒欓珮浜崱浣忥級銆?
@@ -1664,10 +1719,11 @@ namespace fusion::platform {
 				if (hit == HTCAPTION) {
 					if (pt.y >= 0 && static_cast<float>(pt.y) < state.config.captionHeight * dpi) {
 						QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
-						if (!state.frame.customCaption) {
-							DefWindowProcW(hwnd, msg, wParam, lParam);
+						if (state.frame.customCaption) {
+							return 0;
 						}
-						return 0;
+						// R51：System 下 band 的 NC 消息同样原样交回系统。
+						return DefWindowProcW(hwnd, msg, wParam, lParam);
 					}
 				}
 				break;
@@ -1830,7 +1886,39 @@ namespace fusion::platform {
 				// 璁?MenuBar 鎶?鎸囬拡宸蹭笉鍦ㄥ甫鍐?钀芥垚鏍囬鎬併€備笉鑳戒氦鍥?DefWindowProc锛?
 				// 绯荤粺榛樿澶勭悊涓嶄細閫氱煡瀹夸富锛岃彍鍗曟€佷細涓€鐩村崱浣忋€?
 				// R13锛氫笁閿?hover 涔熷湪杩欓噷鏀跺熬锛圱ME_NONCLIENT 鍙闈炲鎴峰尯鐢熸晥锛夈€?
+				// R51：扩展帧下 user32 会补"假 leave"（指针明明还在三键上）。
+				// 此时若交给 DefWindowProc，DWM 会在淡入途中反向淡出 —— 这正是
+				// "停在 ~60% 再跳终值"的来源。指针仍命中三键就保持 hover。
+				if (!state.frame.customCaption && state.ncButtonHovered) {
+					POINT cursor{};
+					GetCursorPos(&cursor);
+					POINT cursorClient = cursor;
+					ScreenToClient(hwnd, &cursorClient);
+					RECT client{};
+					GetClientRect(hwnd, &client);
+					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
+					const LRESULT hit = dwm::HitTest(hwnd, state.frame, cursorClient, client, dpi,
+						static_cast<int>(state.config.captionHeight * dpi),
+						static_cast<int>(state.config.captionButtonsWidth * dpi),
+						0, 0, 0);
+					if (IsCaptionButtonHit(hit)) {
+						return DefWindowProcW(hwnd, msg, wParam, lParam);
+					}
+				}
+				// 指针已离开三键（进客户区或直接离开窗口都算）。扩展帧下
+				// user32/DWM 不一定能自己收尾，统一补一条 band 的默认
+				// NC move，保证淡出开始并播完。
+				if (!state.frame.customCaption && state.ncButtonHovered) {
+					DriveDwmCaptionLeave(hwnd);
+				}
 				state.ncButtonHovered = false;
+				if (std::ostream* stream = NcTrace()) {
+					POINT cursor{};
+					GetCursorPos(&cursor);
+					utils::console(*stream, "t={} nc leave hover->0 sys={} frame={} cursor=({},{})\n",
+						GetTickCount64(), !state.frame.customCaption, state.frame.extendIntoClientArea,
+						cursor.x, cursor.y);
+				}
 				FrameCommand command;
 				command.kind = FrameCommand::Kind::Win32Message;
 				command.hwnd = hwnd;
@@ -1841,7 +1929,9 @@ namespace fusion::platform {
 				state.wake.Notify();
 				state.redrawRequested.store(true, std::memory_order_relaxed);
 				if (!state.frame.customCaption) {
-					DefWindowProcW(hwnd, msg, wParam, lParam);
+					// R51：System 三键的 WM_NCMOUSELEAVE 必须原样交给系统，
+					// 否则 DWM 收不到离开事件，淡出会停在中值/卡在高亮。
+					return DefWindowProcW(hwnd, msg, wParam, lParam);
 				}
 				return 0;
 			}
@@ -1912,6 +2002,11 @@ namespace fusion::platform {
 				return DefWindowProcW(hwnd, msg, wParam, lParam);
 			}
 			if (msg == WM_MOUSEMOVE) {
+				if (std::ostream* stream = NcTrace()) {
+					utils::console(*stream, "t={} client move pt=({},{}) ncHover={}\n",
+						GetTickCount64(), GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+						state.ncButtonHovered);
+				}
 				// R47锛氭寚閽堜粠瀹㈡埛鍖虹洿鎺ョЩ鍑虹獥鍙ｆ椂涔熻鏀跺埌 WM_MOUSELEAVE锛?
 				// 鍚﹀垯鑿滃崟/鎮仠鎬佷細涓€鐩村仠鍦?鎸囬拡杩樺湪"銆?
 				TRACKMOUSEEVENT track{};
@@ -1929,7 +2024,11 @@ namespace fusion::platform {
 				command.lParam = lParam;
 				state.commands.push(command);
 				state.wake.Notify();
-				if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP
+				// R48：WM_MOUSEMOVE 不再无条件请求帧——指针只是移动、hover 目标
+				// 没变时由宿主（UiHost）在"hover/捕获拖拽/滚动真的变化"时通过
+				// frameRequest_ 请求一帧；这里只转发消息，不再假造重绘。
+				// 键盘/点击/滚轮/WM_TIMER 必然改状态或需要响应，仍照旧请求帧。
+				if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP
 					|| msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL
 					|| msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_TIMER) {
 					state.redrawRequested.store(true, std::memory_order_relaxed);

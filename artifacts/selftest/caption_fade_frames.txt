@@ -1,0 +1,1 @@
+﻿caption_fade fps=30 frames=134 monotonicIn=1 monotonicOut=1 maxPlateauMs=0 endDelta=2 pass=1

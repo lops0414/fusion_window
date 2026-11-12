@@ -11,6 +11,21 @@ namespace fusion::ui::detail {
 		return std::chrono::duration<double, std::milli>(clock::now().time_since_epoch()).count();
 	}
 
+	// R45 逐帧动画 trace（可选）：只有设了 FUSION_TREE_R45_TRACE 才打开。
+	// 函数内静态对象 + 返回地址（R2），不 new 流对象；不给正常路径增加 IO。
+	inline std::ofstream* TreeR45TraceStream() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+			if (const wchar_t* path = _wgetenv(L"FUSION_TREE_R45_TRACE")) {
+				if (path[0] != L'\0') {
+					file.open(path, std::ios::binary | std::ios::out | std::ios::trunc);
+				}
+			}
+			return file;
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
 	// ------------------------------------------------------------------
 	// 构造 / 动画槽
 	// ------------------------------------------------------------------
@@ -806,7 +821,7 @@ namespace fusion::ui::detail {
 				flatDirty_ = true;
 				RebuildFlat();
 			}
-			AnimateSlot(existing->second.key, target, 0.13);
+			AnimateSlot(existing->second.key, target, kExpandDurationSeconds);
 			MarkContentChanged();
 			return;
 		}
@@ -841,7 +856,7 @@ namespace fusion::ui::detail {
 		animation.subtreeHeight = static_cast<float>(animation.subtreeRows) * RowHeightForRow(0);
 		RegisterAnimationSlot(animation.key, from);
 		expandAnimations_[node] = animation;
-		AnimateSlot(animation.key, target, 0.13);
+		AnimateSlot(animation.key, target, kExpandDurationSeconds);
 		MarkContentChanged();
 	}
 
@@ -885,6 +900,11 @@ namespace fusion::ui::detail {
 				continue;
 			}
 			const float value = AnimationSlotValue(animation.key, animation.target);
+			if (std::ofstream* stream = TreeR45TraceStream()) {
+				*stream << std::format("tree_anim node={} progress={:.4f} subtreeRows={} rowHeight={:.2f}\n",
+					animation.node, value, animation.subtreeRows, RowHeightForRow(0));
+				stream->flush();
+			}
 			const bool finished = animation.target >= 0.5f ? value >= 0.999f : value <= 0.001f;
 			if (finished) {
 				FinalizeExpandAnimation(animation);
@@ -1341,6 +1361,22 @@ namespace fusion::ui::detail {
 		return D2D1::RectF(bounds_.right - 14.0f, bounds_.top + 1.0f, bounds_.right - 1.0f, bounds_.bottom - 1.0f);
 	}
 
+	// R45：chevron 是**一个**文本 layout（▸），每帧只换旋转角度（0° 收起 → 90° 展开），
+	// 与高度动画共用同一条进度曲线；不新建控件、不每帧重建排版。
+	inline IDWriteTextLayout* TreeView::ChevronLayout() {
+		if (chevronLayout_ || !dwriteFactory_ || !format_) {
+			return chevronLayout_.Get();
+		}
+		constexpr wchar_t kChevronGlyph[] = L"\u25B8";
+		if (FAILED(dwriteFactory_->CreateTextLayout(kChevronGlyph, 1, format_.Get(), 16.0f,
+			options_.rowHeight, &chevronLayout_)) || !chevronLayout_) {
+			return nullptr;
+		}
+		chevronLayout_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+		chevronLayout_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+		return chevronLayout_.Get();
+	}
+
 	inline D2D1_RECT_F TreeView::RowCheckboxRect(size_t row) const {
 		const D2D1_RECT_F area = ContentRect();
 		const size_t nodeIndex = row < flat_.size() ? flat_[row] : kNoVirtualRow;
@@ -1539,16 +1575,17 @@ namespace fusion::ui::detail {
 	// 绘制
 	// ------------------------------------------------------------------
 	inline void TreeView::DrawRowBackground(ID2D1DeviceContext* context, const D2D1_RECT_F& rowRect, size_t row) {
-		const D2D1_RECT_F background = D2D1::RectF(
-			rowRect.left + 2.0f, rowRect.top + 1.0f,
-			(rowRect.right - 2.0f) > (rowRect.left + 2.0f) ? rowRect.right - 2.0f : rowRect.left + 2.0f,
-			(rowRect.bottom - 1.0f) > (rowRect.top + 1.0f) ? rowRect.bottom - 1.0f : rowRect.top + 1.0f);
+		// R45：选中行 accent **撑满行宽**（左右到 rowRect 边界），圆角取 theme radiusMd（默认 6）。
+		const float top = rowRect.top + 1.0f;
+		const float bottom = (std::max)(top + 1.0f, rowRect.bottom - 1.0f);
+		const D2D1_RECT_F background = D2D1::RectF(rowRect.left, top, rowRect.right, bottom);
+		const float radius = tokens_.radiusMd;
 		const float selected = SelectionAlpha(row);
 		if (selected > 0.002f) {
 			auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.accent, selected);
 			if (brush != nullptr) {
 				context->FillRoundedRectangle(
-					D2D1::RoundedRect(background, tokens_.radiusSm, tokens_.radiusSm), brush);
+					D2D1::RoundedRect(background, radius, radius), brush);
 			}
 		}
 		const float hover = HoverAlpha(row);
@@ -1556,7 +1593,7 @@ namespace fusion::ui::detail {
 			auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens_.muted, hover * 0.85f);
 			if (brush != nullptr) {
 				context->FillRoundedRectangle(
-					D2D1::RoundedRect(background, tokens_.radiusSm, tokens_.radiusSm), brush);
+					D2D1::RoundedRect(background, radius, radius), brush);
 			}
 		}
 	}
@@ -1590,22 +1627,19 @@ namespace fusion::ui::detail {
 		const bool hasChildren = !node.children.empty() || node.hasChildrenFlag;
 		if (hasChildren) {
 			auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens_.mutedForeground, 0.9f);
-			if (brush != nullptr) {
-				const float centerX = x0 + 4.0f;
-				const float size = 3.5f;
-				const float progress = ExpandProgressByNode(nodeIndex);
-				if (progress >= 0.5f) {
-					context->DrawLine(D2D1::Point2F(centerX - size, centerY - size * 0.6f),
-						D2D1::Point2F(centerX, centerY + size * 0.6f), brush, 1.2f);
-					context->DrawLine(D2D1::Point2F(centerX, centerY + size * 0.6f),
-						D2D1::Point2F(centerX + size, centerY - size * 0.6f), brush, 1.2f);
-				}
-				else {
-					context->DrawLine(D2D1::Point2F(centerX - size * 0.5f, centerY - size),
-						D2D1::Point2F(centerX + size * 0.5f, centerY), brush, 1.2f);
-					context->DrawLine(D2D1::Point2F(centerX + size * 0.5f, centerY),
-						D2D1::Point2F(centerX - size * 0.5f, centerY + size), brush, 1.2f);
-				}
+			IDWriteTextLayout* chevron = ChevronLayout();
+			if (brush != nullptr && chevron != nullptr) {
+				// R45：chevron 连续 90° 旋转（0° 收起 → 90° 展开），进度与高度动画同源；
+				// 命中槽（16DIP）不变，符号绕槽中心旋转，不换控件。
+				const float angle = 90.0f * ExpandProgressByNode(nodeIndex);
+				const D2D1_POINT_2F center = D2D1::Point2F(
+					x0 + 8.0f, rowRect.top + RowHeightForRow(row) * 0.5f);
+				D2D1_MATRIX_3X2_F previous{};
+				context->GetTransform(&previous);
+				const D2D1_MATRIX_3X2_F rotation = D2D1::Matrix3x2F::Rotation(angle, center);
+				context->SetTransform(rotation * previous);
+				context->DrawTextLayout(D2D1::Point2F(x0, rowRect.top), chevron, brush);
+				context->SetTransform(previous);
 			}
 		}
 		if (options_.checkable) {

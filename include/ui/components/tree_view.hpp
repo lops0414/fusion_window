@@ -36,8 +36,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -417,6 +419,8 @@ namespace fusion::ui {
 			};
 
 			static constexpr size_t kCrossfadeSlots = 2;
+			// R45：展开/收起 180ms（motionBase 160 的相邻档，150–250ms 区间内）。
+			static constexpr double kExpandDurationSeconds = 0.18;
 
 			// ---- 结构 ----
 			void EnsureFrameState();
@@ -472,6 +476,8 @@ namespace fusion::ui {
 			[[nodiscard]] bool RowHitCheckbox(size_t row, D2D1_POINT_2F local) const;
 			[[nodiscard]] D2D1_RECT_F RowCheckboxRect(size_t row) const;
 			[[nodiscard]] IDWriteTextLayout* TextLayoutFor(size_t node, size_t part, const std::wstring& text, float width, float height);
+			// R45：chevron 用同一份文本 layout + 每帧 90°×进度 的旋转变换绘制。
+			[[nodiscard]] IDWriteTextLayout* ChevronLayout();
 			[[nodiscard]] float MeasureTextNaturalWidth(const std::wstring& text) const;
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const;
 			[[nodiscard]] std::vector<D2D1_RECT_F> LayoutRowParts(size_t node, const RowSpec& spec, const D2D1_RECT_F& rowRect) const;
@@ -550,6 +556,7 @@ namespace fusion::ui {
 			RowFactoryFn rowFactory_;
 			std::unordered_map<size_t, RowSpec> rowSpecs_;
 			ComPtr<IDWriteTextFormat> iconFormat_;
+			ComPtr<IDWriteTextLayout> chevronLayout_;
 			mutable std::unordered_map<std::uint64_t, ComPtr<IDWriteTextLayout>> textLayouts_;
 			UnifiedScrollBar scrollbar_;
 			size_t checkedCallbacks_ = 0;

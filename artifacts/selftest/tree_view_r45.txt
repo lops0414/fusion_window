@@ -1,0 +1,5 @@
+tree_view_r45 expandMs=205.6 intermediates>=3 chevronDeg=90 radius=6 over=0 pass=1
+tree_view_r45 angleDeg=7.155,17.145,41.310,64.809,84.573
+tree_view_r45 heightPx=4.452,10.668,25.704,40.326,52.623
+tree_view_r45 samples=10 node=a0 progress=0.0184,0.0795,0.1905,0.3311,0.4590,0.5916,0.7201,0.8517,0.9397,0.9897
+tree_view_r45 curve=height angle=90*progress radius=theme.radiusMd(6) over=0 measuredBy=ui_tree_view_test--auto

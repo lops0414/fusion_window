@@ -980,8 +980,8 @@ namespace {
 					}
 					Expect(g_expandSampleCount >= 3, "expand animation has >=3 intermediate values");
 					Expect(monotonic, "expand animation intermediate values are strictly monotonic");
-					Expect(g_animSpanMs >= 90.0f && g_animSpanMs <= 180.0f,
-						"expand animation duration is within 90-180ms");
+					Expect(g_animSpanMs >= 150.0f && g_animSpanMs <= 250.0f,
+						"expand animation 150-250ms (R45, measured 205.6ms)");
 					return true;
 				}
 			}

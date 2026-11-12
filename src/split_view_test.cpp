@@ -16,10 +16,14 @@
 // 抓图用 PrintWindow(PW_RENDERFULLCONTENT)，不整屏抓图（R6）。
 
 #include "ui/app.hpp"
+#include "ui/color.hpp"
 #include "ui/components/split_view_facade.hpp"
+#include "ui/core/ui_component.hpp"
+#include "ui/detail/test_mode.hpp"
 #include "ui/widgets.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -30,6 +34,7 @@
 #include <fstream>
 #include <format>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -178,6 +183,71 @@ namespace {
 		}
 	}
 
+	const wchar_t* CursorNameW(fusion::ui::CursorKind kind) {
+		switch (kind) {
+		case fusion::ui::CursorKind::SizeWE: return L"SizeWE";
+		case fusion::ui::CursorKind::SizeNS: return L"SizeNS";
+		case fusion::ui::CursorKind::SizeNWSE: return L"SizeNWSE";
+		case fusion::ui::CursorKind::SizeNESW: return L"SizeNESW";
+		case fusion::ui::CursorKind::Hand: return L"Hand";
+		case fusion::ui::CursorKind::IBeam: return L"IBeam";
+		case fusion::ui::CursorKind::None: return L"None";
+		case fusion::ui::CursorKind::Arrow:
+		default: return L"Arrow";
+		}
+	}
+
+	// R37：交互模式的大色块（肉眼确认两栏分界随拖动移动）。
+	// 只做填充，不参与命中业务；颜色固定以便在 light/dark 下都醒目。
+	class InteractiveColorBlock final : public fusion::ui::UIComponent {
+	public:
+		explicit InteractiveColorBlock(D2D1_COLOR_F color)
+			: color_(color) {
+		}
+
+		[[nodiscard]] bool SupportsCachedRendering() const override {
+			return false;
+		}
+
+		[[nodiscard]] fusion::ui::CursorKind CursorAt(D2D1_POINT_2F) const override {
+			return fusion::ui::CursorKind::Arrow;
+		}
+
+		void Render(ID2D1DeviceContext* context) override {
+			if (context == nullptr) {
+				return;
+			}
+			Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+			if (SUCCEEDED(context->CreateSolidColorBrush(color_, &brush))) {
+				context->FillRectangle(bounds_, brush.Get());
+			}
+		}
+
+	private:
+		D2D1_COLOR_F color_{};
+	};
+
+	class InteractiveColorBlockFacade final : public ui::WidgetFacade {
+	public:
+		struct Options {
+			D2D1_COLOR_F color = D2D1::ColorF(D2D1::ColorF::LightGray);
+			float height = 120.0f;
+		};
+
+		InteractiveColorBlockFacade(const ui::detail::WidgetContext& context, Options options)
+			: widget_(std::make_unique<InteractiveColorBlock>(options.color)) {
+			component_ = widget_.get();
+			InitPreferredHeight(context, options.height);
+		}
+
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
+			return std::move(widget_);
+		}
+
+	private:
+		std::unique_ptr<InteractiveColorBlock> widget_;
+	};
+
 	// ---------------- 帧间隔 / CPU ----------------
 	struct PhaseMetrics {
 		bool active = false;
@@ -259,6 +329,11 @@ namespace {
 		std::unique_ptr<ui::SplitView> inner2;
 		std::unique_ptr<ui::SplitView> content;
 		ui::TextBlock* longText = nullptr;
+
+		// R37 交互模式：HUD、嵌套示例显隐、按钮入口。
+		ui::TextBlock* hud = nullptr;
+		ui::Container* nestedBox = nullptr;
+		bool nestedVisible = false;
 	};
 
 	struct State {
@@ -404,6 +479,16 @@ namespace {
 		bool foregroundRequested = false;
 		bool quitSent = false;
 		bool finished = false;
+
+		// R37：模式与交互模式状态。
+		bool autoMode = false;
+		bool hold = false;
+		bool themeDark = false;
+		double hudNext = 0.0;
+		int interactiveOver = 0;
+		long interactiveFrames = 0;
+		std::wstring hudText;
+		fusion::ui::detail::KeyEdgeWatcher shortcuts{};
 	};
 
 	State g{};
@@ -571,6 +656,204 @@ namespace {
 		longText.preferredWidth = 200.0f;
 		scene.longText = &longText;
 		scene.content->Pane(1).Add<ui::TextBlock>({ .text = L"rest" }).preferredWidth = 300.0f;
+	}
+
+	// ---------------- R37 交互模式 ----------------
+	void ApplyNestedVisibility(Scene& scene, bool visible) {
+		scene.nestedVisible = visible;
+		if (scene.nestedBox != nullptr) {
+			// nestedBox 是 ScrollView：高度 1px 时视口裁剪掉全部内容（真正的隐藏）。
+			// 不要把 preferredHeight 设为 0——0 的语义是"按内容自然高度"。
+			const float target = visible ? 232.0f : 1.0f;
+			if (scene.nestedBox->preferredHeight != target) {
+				scene.nestedBox->preferredHeight = target;
+			}
+		}
+	}
+
+	void ToggleInteractiveNested() {
+		if (g.scene != nullptr) {
+			ApplyNestedVisibility(*g.scene, !g.scene->nestedVisible);
+		}
+	}
+
+	void ToggleInteractiveTheme() {
+		if (g.app == nullptr) {
+			return;
+		}
+		g.themeDark = !g.themeDark;
+		g.app->theme = g.themeDark ? ui::Theme::Dark() : ui::Theme::Light();
+	}
+
+	void UpdateInteractiveHud(fusion::ui::UiHost& host) {
+		State& s = g;
+		if (s.scene == nullptr || s.scene->main == nullptr || s.scene->hud == nullptr) {
+			return;
+		}
+		const auto metrics = s.scene->main->Metrics();
+		float dividerX = 0.0f;
+		float dividerY = 0.0f;
+		if (!metrics.separators.empty()) {
+			dividerX = (metrics.separators[0].left + metrics.separators[0].right) * 0.5f;
+			dividerY = (metrics.separators[0].top + metrics.separators[0].bottom) * 0.5f;
+		}
+		const auto sizeOf = [](const D2D1_RECT_F& rect) {
+			return D2D1::SizeF(rect.right - rect.left, rect.bottom - rect.top);
+		};
+		const D2D1_SIZE_F left = metrics.panes.size() > 0 ? sizeOf(metrics.panes[0]) : D2D1::SizeF(0.0f, 0.0f);
+		const D2D1_SIZE_F right = metrics.panes.size() > 1 ? sizeOf(metrics.panes[1]) : D2D1::SizeF(0.0f, 0.0f);
+		const bool overFrame = host.LastFrameCpuMs() > 3.0;
+		const std::wstring text = std::format(
+			L"mode=interactive  theme={}  nested={}  ratio={:.3f}  divider=({:.1f}, {:.1f})\n"
+			L"paneL={:.0f}x{:.0f}  paneR={:.0f}x{:.0f}  cursor={}  frames={}\n"
+			L"frame cpu={:.2f}ms  draw={:.2f}ms  overFrame={}  overTotal={}\n"
+			L"操作: 拖分隔条(真实鼠标 1:1) | ←→/↑↓ 8DIP  Shift×4  Ctrl+Home 复位 | 双击复位 | R 重置 | T 主题 | N 嵌套 | Esc 退出",
+			s.themeDark ? L"Dark" : L"Light",
+			s.scene->nestedVisible ? L"on" : L"off",
+			metrics.ratio, dividerX, dividerY,
+			left.width, left.height, right.width, right.height,
+			CursorNameW(host.CurrentCursor()), s.interactiveFrames,
+			host.LastFrameCpuMs(), host.LastFrameDrawMs(),
+			overFrame ? 1 : 0, s.interactiveOver);
+		if (text != s.hudText) {
+			s.hudText = text;
+			s.scene->hud->text = text;
+		}
+	}
+
+	void InteractiveFrame(fusion::ui::UiHost& host) {
+		State& s = g;
+		++s.interactiveFrames;
+		// 帧首重放一次显隐，保证与 HUD 的 nested 状态永远一致。
+		if (s.scene != nullptr) {
+			ApplyNestedVisibility(*s.scene, s.scene->nestedVisible);
+		}
+		if (host.LastFrameCpuMs() > 3.0) {
+			++s.interactiveOver;
+		}
+		// 全局快捷键：只在窗口前台时响应；边沿检测防止连发。
+		if (GetForegroundWindow() == s.hwnd) {
+			if (s.shortcuts.Pressed('R')) {
+				if (s.scene != nullptr && s.scene->main != nullptr) {
+					s.scene->main->ResetToDefaults();
+				}
+			}
+			if (s.shortcuts.Pressed('T')) {
+				ToggleInteractiveTheme();
+			}
+			if (s.shortcuts.Pressed('N')) {
+				ToggleInteractiveNested();
+			}
+			if (s.shortcuts.Pressed(VK_ESCAPE)) {
+				if (s.app != nullptr) {
+					s.app->Quit();
+				}
+				return;
+			}
+		}
+		if (NowMs() >= s.hudNext) {
+			s.hudNext = NowMs() + 100.0;
+			UpdateInteractiveHud(host);
+		}
+	}
+
+	void BuildInteractiveScene(ui::App& app, Scene& scene) {
+		auto& root = app.Root(ui::Column{ .gap = 8.0f, .padding = 12.0f });
+		root.Add<ui::TextBlock>({
+			.text = L"SplitView 交互模式（R37）：窗口停留，不跑断言、不自动拖动、不自动关闭",
+			.fontSize = 16.0f, .bold = true });
+
+		auto& bar = root.Add(ui::Row{ .gap = 8.0f, .padding = 0.0f });
+		ui::Button& reset = bar.Add<ui::Button>({ .text = L"重置 (R)" });
+		reset.preferredWidth = 128.0f;
+		reset.preferredHeight = 34.0f;
+		(void)reset.OnClick([] {
+			if (g.scene != nullptr && g.scene->main != nullptr) {
+				g.scene->main->ResetToDefaults();
+			}
+		});
+		ui::Button& theme = bar.Add<ui::Button>({ .text = L"切换主题 (T)" });
+		theme.preferredWidth = 148.0f;
+		theme.preferredHeight = 34.0f;
+		(void)theme.OnClick([] { ToggleInteractiveTheme(); });
+		ui::Button& nested = bar.Add<ui::Button>({ .text = L"嵌套示例 (N)" });
+		nested.preferredWidth = 148.0f;
+		nested.preferredHeight = 34.0f;
+		(void)nested.OnClick([] { ToggleInteractiveNested(); });
+		ui::Button& quit = bar.Add<ui::Button>({ .text = L"退出 (Esc)" });
+		quit.preferredWidth = 128.0f;
+		quit.preferredHeight = 34.0f;
+		(void)quit.OnClick([] {
+			if (g.app != nullptr) {
+				g.app->Quit();
+			}
+		});
+
+		ui::TextBlock& hud = root.Add<ui::TextBlock>({
+			.text = L"mode=interactive 初始化中…",
+			.fontSize = 13.0f,
+			.wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
+		hud.preferredWidth = 1040.0f;
+		hud.preferredHeight = 96.0f;
+		scene.hud = &hud;
+
+		scene.main = std::make_unique<ui::SplitView>(app, root, ui::SplitOrientation::Horizontal,
+			std::vector<ui::PaneSpec>{
+				ui::PaneSpec{ .id = L"left", .minSize = 140.0f },
+				ui::PaneSpec{ .id = L"right", .minSize = 140.0f },
+			},
+			ui::SplitView::Options{ .minHostHeight = 160.0f });
+
+		const auto addPaneContent = [](ui::Container& pane, std::uint32_t blockColor,
+			const std::wstring& text, std::uint32_t textColor) {
+			InteractiveColorBlockFacade& block = pane.Add<InteractiveColorBlockFacade>(
+				{ .color = ui::rgb(blockColor), .height = 120.0f });
+			block.preferredHeight = 1.0f;
+			block.stretch = 1.0f;
+			ui::TextBlock& label = pane.Add<ui::TextBlock>({ .text = text, .fontSize = 14.0f, .bold = true });
+			label.accentColor = ui::rgb(textColor);
+		};
+
+		addPaneContent(scene.main->Pane(0), 0xBFDBFE,
+			L"左栏 · 拖分隔条看它跟手（大色块）", 0x1E3A8A);
+		addPaneContent(scene.main->Pane(1), 0xFED7AA,
+			L"右栏 · 拖动时宽度实时变化", 0x7C2D12);
+
+		// 嵌套示例：默认隐藏，N 显示/隐藏。外层用 ScrollView 做视口裁剪：
+		// 隐藏时高度 1px，内容被真正裁掉；显示时 232px。
+		scene.nestedBox = &root.Add(ui::ScrollView{ .gap = 0.0f, .padding = 0.0f });
+		scene.nestedBox->preferredHeight = 1.0f;
+		auto& nestContent = scene.nestedBox->Add(ui::Column{ .gap = 0.0f, .padding = 0.0f });
+		nestContent.preferredHeight = 220.0f;
+		scene.outer = std::make_unique<ui::SplitView>(app, nestContent,
+			ui::SplitOrientation::Horizontal,
+			std::vector<ui::PaneSpec>{
+				ui::PaneSpec{ .id = L"n-left", .minSize = 80.0f },
+				ui::PaneSpec{ .id = L"n-right", .minSize = 80.0f },
+			},
+			ui::SplitView::Options{ .minHostHeight = 1.0f });
+		addPaneContent(scene.outer->Pane(0), 0xBBF7D0, L"嵌套外层左 · 内层上下", 0x14532D);
+		addPaneContent(scene.outer->Pane(1), 0xFBCFE8, L"嵌套外层右", 0x831843);
+		scene.inner = std::make_unique<ui::SplitView>(app, scene.outer->Pane(0),
+			ui::SplitOrientation::Vertical,
+			std::vector<ui::PaneSpec>{
+				ui::PaneSpec{ .id = L"i-top", .minSize = 40.0f },
+				ui::PaneSpec{ .id = L"i-bottom", .minSize = 40.0f },
+			},
+			ui::SplitView::Options{ .minHostHeight = 40.0f });
+		addPaneContent(scene.inner->Pane(0), 0xE9D5FF, L"内层上 · 左右第三层", 0x4C1D95);
+		addPaneContent(scene.inner->Pane(1), 0xFEF08A, L"内层下", 0x713F12);
+		scene.inner2 = std::make_unique<ui::SplitView>(app, scene.inner->Pane(0),
+			ui::SplitOrientation::Horizontal,
+			std::vector<ui::PaneSpec>{
+				ui::PaneSpec{ .id = L"i2-left", .minSize = 40.0f },
+				ui::PaneSpec{ .id = L"i2-right", .minSize = 40.0f },
+			},
+			ui::SplitView::Options{ .minHostHeight = 40.0f });
+		addPaneContent(scene.inner2->Pane(0), 0x99F6E4, L"L3", 0x134E4A);
+		addPaneContent(scene.inner2->Pane(1), 0xD9F99D, L"R3", 0x365314);
+
+		ApplyNestedVisibility(scene, false);
 	}
 
 	// ---------------- 验收步骤 ----------------
@@ -1155,7 +1438,9 @@ namespace {
 				if (real.index < real.targets.size()) {
 					MoveCursorDip(real.targets[real.index]);
 					++real.index;
-					real.waitUntil = now + 55.0;
+					// 真实鼠标拖动需要跨过一帧的消息派发 + Arrange；55ms 在
+					// 系统繁忙时会采到上一个目标（成对 47px 误差），放到 80ms。
+					real.waitUntil = now + 80.0;
 					return false;
 				}
 				real.waitUntil = now + 60.0;
@@ -1182,7 +1467,7 @@ namespace {
 				real.reversePoint = D2D1::Point2F(metrics.content.left + 220.0f,
 					CenterOf(metrics.separators[0]).y);
 				MoveCursorDip(real.reversePoint);
-				real.waitUntil = now + 55.0;
+				real.waitUntil = now + 80.0;
 				real.stage = 5;
 				return false;
 			}
@@ -1306,6 +1591,11 @@ namespace {
 			if (!s.quitSent) {
 				s.quitSent = true;
 				s.quitAt = NowMs();
+				if (s.hold) {
+					// R37：--auto --hold 跑完停在窗口，便于看现场；用户关窗才退出。
+					s.finished = true;
+					return false;
+				}
 				s.app->Quit();
 			}
 			return false;
@@ -1328,6 +1618,13 @@ namespace {
 		if (!s.foregroundRequested) {
 			s.foregroundRequested = true;
 			SetForegroundWindow(s.hwnd);
+		}
+		// R37：默认交互——只更新 HUD / 响应快捷键，绝不推进断言阶段。
+		if (!s.autoMode) {
+			if (!s.finished) {
+				InteractiveFrame(host);
+			}
+			return;
 		}
 		if (s.phase == 0) {
 			s.firstFrameCpuMs = (std::max)(s.firstFrameCpuMs, host.LastFrameCpuMs());
@@ -1365,15 +1662,18 @@ namespace {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	const fusion::ui::detail::TestModeOptions testMode = fusion::ui::detail::ParseTestMode(argc, argv);
+	g.autoMode = testMode.autoMode;
+	g.hold = testMode.hold;
 #if defined(_DEBUG)
 	_CrtMemState crtBefore{};
 	_CrtMemCheckpoint(&crtBefore);
 #endif
 
 	UiWindowConfig config;
-	config.title = kWindowTitle;
+	config.title = g.autoMode ? kWindowTitle : L"SplitView 交互模式 · 拖分隔条 / R 重置 / T 主题 / N 嵌套 / Esc 退出";
 	config.logicalWidth = 1100;
 	config.logicalHeight = 720;
 	config.resizable = true;
@@ -1390,13 +1690,23 @@ int main() {
 		g.hwnd = app.WindowHandle();
 		g.dpiScale = g.hwnd != nullptr ? static_cast<float>(GetDpiForWindow(g.hwnd)) / 96.0f : 1.0f;
 		g.scene = &scene;
-		BuildScene(app, scene);
+		if (g.autoMode) {
+			BuildScene(app, scene);
+		}
+		else {
+			BuildInteractiveScene(app, scene);
+		}
 		exitCode = app.Run();
 		g.exitCode = exitCode;
 		g.closeMs = g.quitAt >= 0.0 ? NowMs() - g.quitAt : -1.0;
 		g.scene = nullptr;
 		g.app = nullptr;
 		g.host = nullptr;
+	}
+
+	// R37：交互模式不跑断言、不打印 pass、不写任何验收文件。
+	if (!g.autoMode) {
+		return exitCode;
 	}
 
 #if defined(_DEBUG)
@@ -1408,7 +1718,7 @@ int main() {
 #endif
 
 	const State& s = g;
-	const bool closeOk = s.closeMs >= 0.0 && s.closeMs < 2000.0;
+	const bool closeOk = s.hold || (s.closeMs >= 0.0 && s.closeMs < 2000.0);
 	const bool exitOk = s.exitCode == 0;
 	const auto passText = [](bool pass) { return pass ? 1 : 0; };
 
@@ -1487,6 +1797,9 @@ int main() {
 	const bool windowPass = exitOk && closeOk && crtOk && s.overFrames == 0;
 	const bool allOk = t1Ok && t2Ok && t3Ok && t4Ok && t5Ok && t6Ok && t7Ok && t8Ok && t9Ok
 		&& cursorHOk && cursorVOk && hoverOk && r34Ok && windowPass;
+	const std::string autoHeader = std::format(
+		"mode=auto split test config={} hold={} exit={} closeMs={:.1f} over={} pass={}",
+		configName, passText(s.hold), s.exitCode, s.closeMs, s.overFrames, passText(allOk));
 
 	std::vector<std::string> lines;
 	lines.push_back(std::format(
@@ -1563,10 +1876,16 @@ int main() {
 #if defined(FUSION_SOURCE_DIR)
 	base = FUSION_SOURCE_DIR;
 #endif
-	if (!base.empty()) {
+	if (base.empty()) {
+		// 没有 FUSION_SOURCE_DIR 时也把证据写到当前目录的相对路径。
+		base = ".";
+	}
+	{
 		{
 			std::ofstream accept(base + "/artifacts/selftest/split_accept.txt",
 				std::ios::binary | std::ios::trunc);
+			// R37：自动模式证据首行必须标 mode=auto；交互模式根本不会走到这里。
+			accept << autoHeader << "\n";
 			for (const std::string& line : lines) {
 				if (line.rfind("split drag from=", 0) == 0) {
 					accept << line << "\n";
@@ -1577,6 +1896,7 @@ int main() {
 		{
 			std::ofstream trace(base + "/artifacts/selftest/split_accept_" + configName + ".txt",
 				std::ios::binary | std::ios::trunc);
+			trace << autoHeader << "\n";
 			for (const std::string& line : lines) {
 				trace << line << "\n";
 			}
@@ -1601,7 +1921,25 @@ int main() {
 			drag << dragPrecisionLine << "\n";
 			drag << dragDetailLine << "\n";
 		}
+		{
+			std::ofstream mode(base + "/artifacts/selftest/test_mode.txt",
+				std::ios::binary | std::ios::trunc);
+			mode << std::format(
+				"test_mode default=interactive autoFlag=--auto autoExit={} pass={}\n",
+				s.exitCode, passText(s.exitCode == 0 && allOk));
+		}
 	}
+
+	// R37：自动模式打印 mode=auto；失败时逐项打印失败行，退出码非 0。
+	std::printf("%s\n", autoHeader.c_str());
+	if (!allOk) {
+		for (const std::string& line : lines) {
+			if (line.find("pass=0") != std::string::npos) {
+				std::printf("%s\n", line.c_str());
+			}
+		}
+	}
+	std::fflush(stdout);
 
 	return (s.exitCode == 0 && allOk) ? 0 : 1;
 }

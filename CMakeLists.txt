@@ -368,3 +368,27 @@ target_link_options(ui_scrollbar_controls_test PRIVATE "/SUBSYSTEM:WINDOWS" "/EN
 target_compile_options(ui_scrollbar_controls_test PRIVATE "/bigobj")
 target_compile_definitions(ui_scrollbar_controls_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_scrollbar_controls_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== P0 primitives（Label/Kbd/Skeleton/Empty/Alert/Toast/Tooltip/Card/Pagination/Breadcrumb）（并行 track：primitives）====================
+add_executable(ui_primitives_test WIN32 "${FUSION_SRC_DIR}/primitives_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_primitives_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_primitives_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_primitives_test PRIVATE "/bigobj")
+target_compile_definitions(ui_primitives_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_primitives_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== overlay 体系（Popover/Dialog/AlertDialog/DropdownMenu/ContextMenu/Command）（并行 track：overlay）====================
+add_executable(ui_overlay_test WIN32 "${FUSION_SRC_DIR}/overlay_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_overlay_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_overlay_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_overlay_test PRIVATE "/bigobj")
+target_compile_definitions(ui_overlay_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_overlay_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== inputs（Input/Textarea/Select/Combobox/Field）（并行 track：input）====================
+add_executable(ui_input_test WIN32 "${FUSION_SRC_DIR}/input_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_input_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_input_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_input_test PRIVATE "/bigobj")
+target_compile_definitions(ui_input_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_input_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

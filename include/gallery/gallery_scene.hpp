@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -25,18 +27,27 @@
 
 #include "gallery/catalog.hpp"
 #include "ui/components/input_field.hpp"
+#include "ui/components/popover.hpp"
+#include "ui/components/label.hpp"
 #include "ui/components/select.hpp"
 #include "ui/detail/theme_color_map.hpp"
+#include "ui/facades_overlay.hpp"
 #include "ui/native_ui.hpp"
 #include "utils/aver.hpp"
 
 namespace gallery {
 
 	namespace gd = fusion::ui::detail;
+	namespace prims = fusion::ui::detail::prims;
 	using Microsoft::WRL::ComPtr;
 	using fusion::ui::UIComponent;
 	using fusion::ui::SceneGraph;
 	using fusion::ui::UiHost;
+	using fusion::ui::HorizontalAlign;
+	using fusion::ui::VerticalAlign;
+	using fusion::ui::TextStyle;
+	using fusion::ui::CursorKind;
+	using fusion::ui::KeyModifiers;
 
 	// R45：左栏分类树的持久化状态（HKCU\Software\FusionWindow\Gallery）。
 	// expandedCategories = 分类 id 列表；selectedPage = 叶子 id（== 页面 id）。
@@ -44,6 +55,372 @@ namespace gallery {
 		std::vector<std::wstring> expandedCategories;
 		std::wstring selectedPage;
 		bool fromRegistry = false;
+	};
+
+	// R45 v3：右页标题行右上角的 ghost 主题按钮（32×32 / 圆角 8 / 无边框 / hover accent）。
+	// 为什么不用左栏底部：左栏纵向堆叠到底部后会被窗口高度截断（本次 bug）。
+	// 位置由 GalleryScene 每帧按"当前页标题行"锚定，不参与左栏布局。
+	class ThemeIconButton final : public UIComponent {
+	public:
+		static constexpr float kSize = 32.0f;
+		static constexpr float kRadius = 8.0f;
+		static constexpr double kTooltipDelayMs = 400.0;
+
+		ThemeIconButton(ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> iconFormat,
+			std::function<void()> onActivate)
+			: dwriteFactory_(std::move(dwriteFactory)),
+			  iconFormat_(std::move(iconFormat)),
+			  onActivate_(std::move(onActivate)) {
+			zIndex = 50;   // 浮在右卡内容之上（Floating lane），但不进 Popup。
+			bounds = D2D1::RectF(0.0f, 0.0f, kSize, kSize);
+		}
+
+		bool IsDynamic() const override { return true; }
+		bool SupportsCachedRendering() const override { return false; }
+		bool IsFocusable() const override { return true; }
+		CursorKind Cursor() const override { return CursorKind::Hand; }
+
+		void OnAttachAnimations() override {
+			RegisterAnimationSlot(L"hover", 0.0f);
+			RegisterAnimationSlot(L"focus", 0.0f);
+			RegisterAnimationSlot(L"press", 0.0f);
+			RegisterAnimationSlot(L"tooltip", 0.0f);
+		}
+
+		// R23：hover 100ms（motionHover），按压 70ms，聚焦 90ms。
+		void OnHover(bool hovered) override {
+			if (hovered_ == hovered) {
+				return;
+			}
+			hovered_ = hovered;
+			AnimateSlot(L"hover", hovered ? 1.0f : 0.0f, 0.10);
+			hoverStartedAt_ = std::chrono::steady_clock::now();
+			tooltipPending_ = hovered;
+			if (!hovered) {
+				tooltipPending_ = false;
+				AnimateSlot(L"tooltip", 0.0f, 0.16);
+			}
+		}
+
+		void OnFocus(bool focused) override {
+			focused_ = focused;
+			AnimateSlot(L"focus", focused ? 1.0f : 0.0f, 0.09);
+		}
+
+		void OnPointerDown(D2D1_POINT_2F point) override {
+			UIComponent::OnPointerDown(point);
+			AnimateSlot(L"press", 1.0f, 0.07);
+		}
+
+		void OnPointerUp(D2D1_POINT_2F point) override {
+			const bool clicked = pressed_ && !ConsumeClickSuppression() && ContainsPoint(point);
+			UIComponent::OnPointerUp(point);
+			AnimateSlot(L"press", 0.0f, 0.07);
+			if (clicked && onActivate_) {
+				onActivate_();
+			}
+		}
+
+		void OnKeyDown(WPARAM key, const KeyModifiers&) override {
+			if ((key == VK_SPACE || key == VK_RETURN) && onActivate_) {
+				onActivate_();
+			}
+		}
+
+		bool WantsFrameTick() const override {
+			// 400ms tooltip 延迟期间必须继续要帧，否则 pending 会被冻住。
+			return tooltipPending_ || UIComponent::WantsFrameTick();
+		}
+
+		void Render(ID2D1DeviceContext* context) override {
+			if (!context) {
+				return;
+			}
+			const ::ui::ThemeTokens tokens = ::ui::detail::ActiveThemeTokens();
+			const auto slot = [this](std::wstring_view key) {
+				return (std::clamp)(AnimationSlotValue(key, 0.0f), 0.0f, 1.0f);
+			};
+			const float hover = slot(L"hover");
+			const float press = slot(L"press");
+			const float focus = slot(L"focus");
+			// ghost：常态透明，hover 才出现 accent 底；无边框（shadcn ghost 语义）。
+			if (hover > 0.001f || press > 0.001f) {
+				prims::FillRounded(context, bounds_, kRadius, tokens.accent, 0.55f * hover + 0.35f * press);
+			}
+			if (focus > 0.001f && focused_) {
+				prims::StrokeRounded(context, prims::Inset(bounds_, 1.0f, 1.0f), kRadius - 1.0f,
+					tokens.ring, 0.85f * focus, 2.0f);
+			}
+			// 浅色显示月亮（点击切暗色）；暗色显示太阳。
+			const wchar_t* glyph = dark_ ? L"\uE706" : L"\uE708";
+			TextStyle style = gd::CaptureTextStyle(iconFormat_.Get(), tokens.foreground);
+			style.horizontalAlign = HorizontalAlign::Center;
+			style.verticalAlign = VerticalAlign::Center;
+			prims::DrawText(context, dwriteFactory_.Get(), iconFormat_.Get(), bounds_, glyph, style);
+			// hover 400ms 后 160ms 淡入 tooltip（气泡由 Popup lane 的 ThemeTooltip 画）。
+			if (tooltipPending_) {
+				const double elapsed = std::chrono::duration<double, std::milli>(
+					std::chrono::steady_clock::now() - hoverStartedAt_).count();
+				if (elapsed >= kTooltipDelayMs) {
+					tooltipPending_ = false;
+					AnimateSlot(L"tooltip", 1.0f, 0.16);
+				}
+			}
+		}
+
+		void SetDark(bool dark) { dark_ = dark; }
+		[[nodiscard]] bool Dark() const { return dark_; }
+		[[nodiscard]] float TooltipAlpha() const {
+			return (std::clamp)(AnimationSlotValue(L"tooltip", 0.0f), 0.0f, 1.0f);
+		}
+		[[nodiscard]] const std::wstring& TooltipText() const { return tooltipText_; }
+		[[nodiscard]] bool Ghost() const { return true; }   // 无边框 + 透明底 + hover accent
+
+	private:
+		ComPtr<IDWriteFactory> dwriteFactory_;
+		ComPtr<IDWriteTextFormat> iconFormat_;
+		std::function<void()> onActivate_;
+		std::wstring tooltipText_ = L"切换主题";
+		std::chrono::steady_clock::time_point hoverStartedAt_{};
+		bool hovered_ = false;
+		bool focused_ = false;
+		bool dark_ = false;
+		bool tooltipPending_ = false;
+	};
+
+	// 主题按钮的 Tooltip 气泡：独立组件放 Popup lane（R7：弹层最后画、不被卡片裁剪）。
+	// 只画气泡，不参与命中（HitTest=false），显示进度由按钮的 tooltip 动画驱动。
+	class ThemeTooltip final : public UIComponent {
+	public:
+		ThemeTooltip(ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format)
+			: dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)) {
+			zIndex = 2001;
+			bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+		}
+
+		bool IsDynamic() const override { return true; }
+		bool IsFocusable() const override { return false; }
+		bool HitTest(ID2D1Factory1*, D2D1_POINT_2F) const override { return false; }
+		CursorKind CursorAt(D2D1_POINT_2F) const override { return CursorKind::None; }
+
+		void Attach(ThemeIconButton* button) { button_ = button; }
+
+		void Render(ID2D1DeviceContext* context) override {
+			if (!context || button_ == nullptr) {
+				return;
+			}
+			const float alpha = button_->TooltipAlpha();
+			if (alpha <= 0.001f) {
+				return;
+			}
+			const ::ui::ThemeTokens tokens = ::ui::detail::ActiveThemeTokens();
+			const std::wstring& text = button_->TooltipText();
+			TextStyle style = gd::CaptureTextStyle(format_.Get(), tokens.primaryForeground);
+			style.horizontalAlign = HorizontalAlign::Center;
+			style.verticalAlign = VerticalAlign::Center;
+			const float width = (std::max)(80.0f,
+				prims::TextWidth(dwriteFactory_.Get(), format_.Get(), text) + 24.0f);
+			const float height = 28.0f;
+			const D2D1_RECT_F button = button_->Bounds();
+			float top = button.top - height - 6.0f;
+			if (top < 2.0f) {
+				top = button.bottom + 6.0f;
+			}
+			const float left = (button.left + button.right) * 0.5f - width * 0.5f;
+			const D2D1_RECT_F bubble = D2D1::RectF(left, top, left + width, top + height);
+			prims::FillRounded(context, bubble, 6.0f, tokens.primary, alpha);
+			TextStyle textStyle = style;
+			textStyle.color = prims::WithAlpha(tokens.primaryForeground, alpha);
+			prims::DrawText(context, dwriteFactory_.Get(), format_.Get(), bubble, text, textStyle);
+		}
+
+	private:
+		ComPtr<IDWriteFactory> dwriteFactory_;
+		ComPtr<IDWriteTextFormat> format_;
+		ThemeIconButton* button_ = nullptr;
+	};
+
+	// R45 v3：主题 DropdownMenu。复用 OverlayBase 的 Popup lane / 焦点回弹 /
+	// 点外部关闭 / Esc / 160ms 进出动画，只把内容换成 shadcn 菜单（h32 行、accent hover、
+	// 当前项右侧 \uE73E check、R46 上下翻转）。
+	class ThemeMenu final : public fusion::ui::detail::overlay::OverlayBase {
+	public:
+		static constexpr float kWidth = 168.0f;
+		static constexpr float kRowHeight = 32.0f;
+		static constexpr float kPadding = 4.0f;
+
+		ThemeMenu(fusion::ui::detail::overlay::OverlayStyle style, ComPtr<IDWriteFactory> dwriteFactory,
+			ComPtr<IDWriteTextFormat> iconFormat, std::vector<std::wstring> labels, int selected,
+			std::function<void(int)> onPick)
+			: OverlayBase(style),
+			  dwriteFactory_(std::move(dwriteFactory)),
+			  iconFormat_(std::move(iconFormat)),
+			  labels_(std::move(labels)),
+			  selected_(selected),
+			  highlight_(selected),
+			  onPick_(std::move(onPick)) {
+			zIndex = 2000;
+			bounds = D2D1::RectF(0.0f, 0.0f, 960.0f, 680.0f);
+		}
+
+		void SetAnchorRect(const D2D1_RECT_F& anchor) { anchor_ = anchor; }
+		void SetSelected(int index) {
+			selected_ = index;
+			highlight_ = index;
+		}
+		[[nodiscard]] int Selected() const { return selected_; }
+		[[nodiscard]] int ItemCount() const { return static_cast<int>(labels_.size()); }
+		[[nodiscard]] int CheckCount() const {
+			return selected_ >= 0 && selected_ < ItemCount() ? 1 : 0;
+		}
+		[[nodiscard]] bool MenuOpen() const { return IsOpen(); }
+		[[nodiscard]] D2D1_RECT_F AnchorRect() const { return anchor_; }
+
+		[[nodiscard]] D2D1_RECT_F ItemRect(int index) const {
+			const D2D1_RECT_F surface = SurfaceRect();
+			const float top = surface.top + kPadding + static_cast<float>(index) * kRowHeight;
+			return D2D1::RectF(surface.left + 4.0f, top, surface.right - 4.0f, top + kRowHeight);
+		}
+
+		[[nodiscard]] D2D1_RECT_F SurfaceRect() const override {
+			const float height = kPadding * 2.0f + kRowHeight * static_cast<float>(labels_.size());
+			const float margin = 8.0f;
+			const D2D1_RECT_F viewport = bounds_;
+			// 右对齐锚点（按钮在标题行最右侧）；右缘越界再翻到锚点左侧 / 夹紧。
+			float left = anchor_.right - kWidth;
+			if (left < viewport.left + margin) {
+				left = anchor_.left;
+			}
+			float top = anchor_.bottom + 4.0f;
+			if (top + height > viewport.bottom - margin) {
+				top = anchor_.top - 4.0f - height;   // R46：下方不够就往上弹
+			}
+			const float maxLeft = (std::max)(viewport.left + margin, viewport.right - margin - kWidth);
+			const float maxTop = (std::max)(viewport.top + margin, viewport.bottom - margin - height);
+			left = (std::clamp)(left, viewport.left + margin, maxLeft);
+			top = (std::clamp)(top, viewport.top + margin, maxTop);
+			return D2D1::RectF(left, top, left + kWidth, top + height);
+		}
+
+		// 自动模式内部合成点击（R44）：不动物理指针，直接走组件的指针路径。
+		bool PickItem(int index) {
+			if (index < 0 || index >= ItemCount()) {
+				return false;
+			}
+			if (!IsOpen()) {
+				Open();
+			}
+			const D2D1_POINT_2F point = Center(ItemRect(index));
+			OnPointerDown(point);
+			OnPointerUp(point);
+			return Selected() == index && !IsOpen();
+		}
+
+	protected:
+		void OnOpened() override {
+			highlight_ = selected_;
+			hovered_ = -1;
+			pressed_ = -1;
+		}
+
+		int FocusItemCount() const override { return ItemCount(); }
+		int InitialFocusIndex() const override { return selected_; }
+		void OnFocusIndexChanged() override { highlight_ = FocusIndex(); }
+
+		void OnSurfaceDown(D2D1_POINT_2F point) override { pressed_ = ItemAt(point); }
+
+		void OnSurfaceUp(D2D1_POINT_2F point) override {
+			const int item = ItemAt(point);
+			const int pressed = pressed_;
+			pressed_ = -1;
+			if (item >= 0 && item == pressed) {
+				Activate(item);
+			}
+		}
+
+		void OnSurfaceHover(D2D1_POINT_2F point) override {
+			const int item = ItemAt(point);
+			if (item == hovered_) {
+				return;
+			}
+			hovered_ = item;
+			RequestHoverState(item >= 0);
+		}
+
+		void OnOverlayKey(WPARAM key, const KeyModifiers&) override {
+			if (key == VK_DOWN) {
+				highlight_ = (highlight_ + 1) % ItemCount();
+			}
+			else if (key == VK_UP) {
+				highlight_ = (highlight_ + ItemCount() - 1) % ItemCount();
+			}
+			else if (key == VK_RETURN && highlight_ >= 0 && highlight_ < ItemCount()) {
+				Activate(highlight_);
+			}
+		}
+
+		void DrawContent(ID2D1DeviceContext* context, const D2D1_RECT_F& surface, float alpha) override {
+			const ::ui::ThemeTokens tokens = ::ui::detail::ActiveThemeTokens();
+			// OverlayBase 的表面按构造期 tokens 画；主题切换后这里按当前 tokens 再覆盖一遍，
+			// 保证暗色下菜单不会残留浅色面板（R19 运行期主题）。
+			prims::FillRounded(context, surface, 8.0f, tokens.popover, alpha);
+			prims::StrokeRounded(context, surface, 8.0f, tokens.border, alpha);
+			const float hover = (std::clamp)(HoverAlpha(), 0.0f, 1.0f);
+			TextStyle labelStyle = gd::CaptureTextStyle(style_.body.Get(), tokens.foreground);
+			labelStyle.verticalAlign = VerticalAlign::Center;
+			TextStyle checkStyle = gd::CaptureTextStyle(iconFormat_.Get(), tokens.foreground);
+			checkStyle.horizontalAlign = HorizontalAlign::Center;
+			checkStyle.verticalAlign = VerticalAlign::Center;
+			for (int index = 0; index < ItemCount(); ++index) {
+				const D2D1_RECT_F row = ItemRect(index);
+				const bool hot = index == hovered_ || (Focused() && index == highlight_);
+				if (hot) {
+					prims::FillRounded(context, row, 4.0f, tokens.accent, alpha * (index == hovered_ ? hover : 1.0f));
+				}
+				const D2D1_RECT_F textRect = D2D1::RectF(row.left + 8.0f, row.top, row.right - 28.0f, row.bottom);
+				prims::DrawText(context, dwriteFactory_.Get(), style_.body.Get(), textRect, labels_[static_cast<size_t>(index)], labelStyle);
+				if (index == selected_) {
+					const D2D1_RECT_F checkRect = D2D1::RectF(row.right - 24.0f, row.top, row.right - 6.0f, row.bottom);
+					prims::DrawText(context, dwriteFactory_.Get(), iconFormat_.Get(), checkRect, L"\uE73E", checkStyle);
+				}
+			}
+		}
+
+	private:
+		static D2D1_POINT_2F Center(const D2D1_RECT_F& rect) {
+			return D2D1::Point2F((rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f);
+		}
+
+		int ItemAt(D2D1_POINT_2F point) const {
+			for (int index = 0; index < ItemCount(); ++index) {
+				if (prims::HitRect(ItemRect(index), point)) {
+					return index;
+				}
+			}
+			return -1;
+		}
+
+		void Activate(int index) {
+			if (index < 0 || index >= ItemCount()) {
+				return;
+			}
+			selected_ = index;
+			highlight_ = index;
+			if (onPick_) {
+				onPick_(index);
+			}
+			Close();
+		}
+
+		ComPtr<IDWriteFactory> dwriteFactory_;
+		ComPtr<IDWriteTextFormat> iconFormat_;
+		std::vector<std::wstring> labels_;
+		std::function<void(int)> onPick_;
+		D2D1_RECT_F anchor_{};
+		int selected_ = 0;
+		int highlight_ = 0;
+		int hovered_ = -1;
+		int pressed_ = -1;
 	};
 
 	class GalleryScene {
@@ -73,6 +450,10 @@ namespace gallery {
 		~GalleryScene() {
 			// 导航树的行工厂捕获了 this（Badge 自绘），必须先摘掉再析构。
 			host_.RemoveSceneComponentById("gallery.nav.tree");
+			// 主题按钮/Tooltip/菜单的回调都捕获了 this，销毁场景前先摘掉。
+			host_.RemoveSceneComponentById("gallery.page.theme.menu");
+			host_.RemoveSceneComponentById("gallery.page.theme.tooltip");
+			host_.RemoveSceneComponentById("gallery.page.theme.button");
 			for (auto& widget : pageWidgets_) {
 				widget->OnHostDestroyed();
 			}
@@ -90,6 +471,12 @@ namespace gallery {
 		// facade 的帧首提交：WidgetCell → 底层 Property。必须在布局/绘制之前调用，
 		// 由 src/gallery.cpp 的帧首钩子驱动（与 App 的 ShadowHost::CommitFrame 同义）。
 		void CommitFrame() {
+			// R45 v3：主题按钮/菜单的焦点回弹走 OverlayBase 的 FocusBridge。
+			// 每帧帧首安装一次，保证 Open() 记下的"打开者"就是真实焦点控件。
+			::fusion::ui::detail::overlay::SetFocusBridge(host_.FocusedComponent(),
+				[this](UIComponent* component) { host_.FocusComponentForTest(component); });
+			// 主题按钮锚在当前页标题行右端（每帧按标题真实几何重算，窗口任意高度都不截断）。
+			UpdateThemeButtonLayout();
 			// R45 v2：搜索框焦点/按键在帧首落一次（窗口线程只写原子，不碰控件）。
 			if (navSearchComponent_ != nullptr) {
 				searchFocused_.store(host_.FocusedComponent() == navSearchComponent_, std::memory_order_relaxed);
@@ -375,39 +762,78 @@ namespace gallery {
 			}
 			return icons;
 		}
-		// ---- R45 v2：底部主题 Select（ui::Select：h36 / 圆角 6 / chevron / hover accent）----
-		bool NavThemeSelectReady() const {
-			auto* select = navThemeSelect_;
-			if (select == nullptr || navThemeSelectComponent_ == nullptr) {
+		// ---- R45 v3：右页标题行 ghost 主题按钮 + DropdownMenu ----
+		bool NavThemeButtonReady() const {
+			if (themeButton_ == nullptr || themeMenu_ == nullptr) {
 				return false;
 			}
-			const D2D1_RECT_F area = select->Bounds();
-			const float height = area.bottom - area.top;
-			const auto& items = select->ItemsRef();
-			return items.size() == catalog::kThemeOptionCount && height >= 35.5f && height <= 36.5f
-				&& select->SelectedIndex() >= 0 && select->DisplayText() == catalog::kThemeLabels[0];
+			const D2D1_RECT_F area = themeButton_->Bounds();
+			const bool size = std::fabs((area.right - area.left) - ThemeIconButton::kSize) <= 0.5f
+				&& std::fabs((area.bottom - area.top) - ThemeIconButton::kSize) <= 0.5f;
+			return size && themeButton_->Ghost() && themeButton_->TooltipText() == L"切换主题"
+				&& themeMenu_->ItemCount() == static_cast<int>(catalog::kThemeOptionCount);
 		}
-		int NavThemeSelectSelected() const {
-			return navThemeSelect_ != nullptr ? navThemeSelect_->SelectedIndex() : -1;
-		}
-		// 内部合成点击（R44：不碰物理指针）：打开弹层点第 index 行，走 OnPointerDown/Up。
-		bool NavThemeSelectPick(int index) {
-			auto* select = navThemeSelect_;
-			if (select == nullptr || index < 0 || static_cast<size_t>(index) >= select->ItemsRef().size()) {
+		[[nodiscard]] float NavThemeButtonRadius() const { return ThemeIconButton::kRadius; }
+		int NavThemeMenuOpen() const { return themeMenu_ != nullptr && themeMenu_->MenuOpen() ? 1 : 0; }
+		int NavThemeMenuItemCount() const { return themeMenu_ != nullptr ? themeMenu_->ItemCount() : 0; }
+		int NavThemeCheckCount() const { return themeMenu_ != nullptr ? themeMenu_->CheckCount() : 0; }
+		int NavThemeSelected() const { return themeMenu_ != nullptr ? themeMenu_->Selected() : -1; }
+		int NavThemeCommandLast() const { return themeCommandLast_; }
+		// 按钮是否真的锚在当前页标题行：垂直中心与标题同一 y，右缘比标题右缘内缩 16。
+		bool NavThemeAnchorOnHeader() const {
+			if (!themeButton_ || currentPage_ < 0 || static_cast<size_t>(currentPage_) >= pageTitleByPage_.size()) {
 				return false;
 			}
-			select->Open();
-			const D2D1_RECT_F content = select->ContentRectForTest();
-			const float rowHeight = (content.bottom - content.top) / static_cast<float>(select->ItemsRef().size());
-			const D2D1_POINT_2F point = D2D1::Point2F(
-				content.left + 40.0f, content.top + (static_cast<float>(index) + 0.5f) * rowHeight);
-			select->OnPointerDown(point);
-			select->OnPointerUp(point);
-			return select->SelectedIndex() == index;
+			auto* title = pageTitleByPage_[static_cast<size_t>(currentPage_)];
+			if (title == nullptr) {
+				return false;
+			}
+			const D2D1_RECT_F button = themeButton_->Bounds();
+			const D2D1_RECT_F header = title->Bounds();
+			const float buttonCenterY = (button.top + button.bottom) * 0.5f;
+			const float titleCenterY = (header.top + header.bottom) * 0.5f;
+			return std::fabs(buttonCenterY - titleCenterY) <= 0.75f
+				&& std::fabs((header.right - 16.0f) - button.right) <= 0.75f;
 		}
-		// 最近一次由 Select 触发的主题命令（-1 = 还没触发过）。
-		int NavThemeCommandLast() const {
-			return themeCommandLast_;
+		// 任意窗口高度都不得被截断：按钮必须完整落在右卡视口内。
+		bool NavThemeClipped() const {
+			if (!themeButton_ || rightCard_ == nullptr || !themeButton_->Visible()) {
+				return true;
+			}
+			const D2D1_RECT_F button = themeButton_->Bounds();
+			const D2D1_RECT_F card = rightCard_->Bounds();
+			return button.top < card.top + 1.0f || button.bottom > card.bottom - 1.0f
+				|| button.left < card.left + 1.0f || button.right > card.right - 1.0f;
+		}
+		bool NavThemeGhost() const { return themeButton_ != nullptr && themeButton_->Ghost(); }
+		bool NavThemeDarkIcon() const { return themeButton_ != nullptr && themeButton_->Dark(); }
+		// 外部主题入口（F5–F8）同步图标/菜单 check 的当前项。
+		void SetThemeIndex(int index) {
+			themeIndex_ = index;
+			if (themeButton_ != nullptr) {
+				themeButton_->SetDark(index == 1 || index == 3);
+			}
+			if (themeMenu_ != nullptr) {
+				themeMenu_->SetSelected(index);
+			}
+		}
+		// R45：聚焦左栏时是否还会画出控件外圈焦点环（必须 false；焦点只用选中行 accent）。
+		bool NavFocusRingDrawn() const {
+			return navTree_ != nullptr && navTree_->focusRing && navTree_->Focused();
+		}
+		// 内部合成点击（R44：不碰物理指针）：点按钮开菜单，再点第 index 项。
+		bool NavThemeOpenMenu() {
+			OpenThemeMenu();
+			return themeMenu_ != nullptr && themeMenu_->MenuOpen();
+		}
+		bool NavThemePick(int index) {
+			if (themeMenu_ == nullptr) {
+				return false;
+			}
+			if (!themeMenu_->MenuOpen()) {
+				OpenThemeMenu();
+			}
+			return themeMenu_->PickItem(index);
 		}
 		// R45 v2：左栏不再是圆角描边卡片（无边框 / 无圆角 / 无阴影）。
 		// 返回画出来的边框边数（0..4），验收行 navBorder 就是这个数。
@@ -625,7 +1051,12 @@ namespace gallery {
 			buildingPage_ = index;
 			pageIds_.clear();
 			const catalog::PageSpec& spec = catalog::Pages()[static_cast<size_t>(index)];
-			AddPage(L"title", std::make_unique<gd::TextBlock>(spec.label, dwriteFactory_, titleFormat_, textColor_), 40.0f, false);
+			auto titleComponent = std::make_unique<gd::TextBlock>(spec.label, dwriteFactory_, titleFormat_, textColor_);
+			if (buildingPage_ >= 0 && static_cast<size_t>(buildingPage_) < pageTitleByPage_.size()) {
+				// 主题按钮锚在这块标题行的右端（每帧读取它的真实 bounds）。
+				pageTitleByPage_[static_cast<size_t>(buildingPage_)] = titleComponent.get();
+			}
+			AddPage(L"title", std::move(titleComponent), 40.0f, false);
 			AddPage(L"summary", std::make_unique<gd::TextBlock>(spec.description, dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
 			catalog::CatalogDeps deps = MakeCatalogDeps();
 			if (spec.make != nullptr) {
@@ -756,26 +1187,35 @@ namespace gallery {
 			treeComponent->zIndex = 1;
 			navTree_ = dynamic_cast<fusion::ui::detail::TreeView*>(treeComponent.get());
 			aver::verify(navTree_ != nullptr, "gallery nav: TreeView facade 的组件必须是 detail::TreeView");
+			// R45：左栏任何状态（idle/hover/focus）都不得有外圈边框/焦点环；
+			// 键盘焦点只靠选中行的 accent 背景体现。
+			navTree_->focusRing = false;
 			host_.AddSceneComponent("gallery.nav.tree", std::move(treeComponent), SceneGraph::Lane::LeftCard, true);
 
-			// R45 v2：主题选择收成一个 Select（Light/Dark/System/Brand）。
-			// 切换仍走 app.theme / app.themeMode（R19：帧边界生效，不重启）。
+			// R45 v3：主题切换从底栏挪到右页标题行右上角——ghost icon 按钮 + Popup 菜单。
+			// 按钮/气泡/菜单都不参与左栏纵向堆叠，窗口再矮也不会被截断。
 			{
-				fusion::ui::detail::SelectOptions selectOptions;
-				selectOptions.items.assign(std::begin(catalog::kThemeLabels), std::end(catalog::kThemeLabels));
-				selectOptions.selectedIndex = 0;
-				auto select = std::make_unique<fusion::ui::detail::Select>(std::move(selectOptions),
-					dwriteFactory_, bodyFormat_, iconFormat_, [this](int index) {
-						themeCommandLast_ = index;
-						if (themeCommand_) {
-							themeCommand_(index);
-						}
-					});
-				navThemeSelect_ = select.get();
-				navThemeSelectComponent_ = select.get();
-				select->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, 36.0f);
-				select->zIndex = 1;
-				host_.AddSceneComponent("gallery.nav.theme", std::move(select), SceneGraph::Lane::LeftCard, true);
+				auto button = std::make_unique<ThemeIconButton>(dwriteFactory_, iconFormat_, [this]() {
+					OpenThemeMenu();
+				});
+				themeButton_ = button.get();
+				button->bounds = D2D1::RectF(0.0f, 0.0f, ThemeIconButton::kSize, ThemeIconButton::kSize);
+				host_.AddSceneComponent("gallery.page.theme.button", std::move(button),
+					SceneGraph::Lane::Floating, true);
+
+				auto tooltip = std::make_unique<ThemeTooltip>(dwriteFactory_, captionFormat_);
+				tooltip->Attach(themeButton_);
+				themeTooltip_ = tooltip.get();
+				host_.AddSceneComponent("gallery.page.theme.tooltip", std::move(tooltip),
+					SceneGraph::Lane::Popup, false);
+
+				std::vector<std::wstring> labels(std::begin(catalog::kThemeLabels), std::end(catalog::kThemeLabels));
+				auto menu = std::make_unique<ThemeMenu>(
+					::ui::detail::MakeOverlayStyle(widgetContext_), dwriteFactory_, iconFormat_,
+					std::move(labels), 0, [this](int index) { ApplyThemePick(index); });
+				themeMenu_ = menu.get();
+				host_.AddSceneComponent("gallery.page.theme.menu", std::move(menu),
+					SceneGraph::Lane::Popup, false);
 			}
 			// facade 本体由场景持有（组件所有权已经交给宿主）。
 			for (auto& widget : navDeps.facades) {
@@ -785,6 +1225,7 @@ namespace gallery {
 			navDeps.rows.clear();
 
 			pageIdsByPage_.resize(static_cast<size_t>(PageCount()));
+			pageTitleByPage_.assign(static_cast<size_t>(PageCount()), nullptr);
 			pageBuilt_.assign(static_cast<size_t>(PageCount()), false);
 			ShowPage(navInitialPage_);
 		}
@@ -798,6 +1239,7 @@ namespace gallery {
 			}
 			pageIds_.clear();
 			pageComponentById_.clear();
+			pageTitleByPage_.assign(pageTitleByPage_.size(), nullptr);
 			pageBuilt_.assign(pageBuilt_.size(), false);
 			currentPage_ = -1;
 		}
@@ -1059,6 +1501,79 @@ namespace gallery {
 			suppressNavCallback_ = false;
 		}
 
+		// ---- R45 v3：主题按钮锚定 / 菜单开合 ----
+		static bool SameRect(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) {
+			return std::fabs(lhs.left - rhs.left) <= 0.01f && std::fabs(lhs.top - rhs.top) <= 0.01f
+				&& std::fabs(lhs.right - rhs.right) <= 0.01f && std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
+		}
+
+		// 每帧按"当前页标题行的真实 bounds"重算按钮位置（标题 40 高，按钮 32 高，垂直居中），
+		// 右缘内缩 16；再按右卡视口决定显隐（标题滚出视口时按钮一起消失，不画到卡片外）。
+		void UpdateThemeButtonLayout() {
+			if (!themeButton_ || !themeMenu_ || rightCard_ == nullptr) {
+				return;
+			}
+			const D2D1_RECT_F card = rightCard_->Bounds();
+			// 卡片 = 客户端视口内缩 24；菜单视口必须覆盖整窗（Popup lane 不裁剪）。
+			const D2D1_RECT_F viewport = D2D1::RectF(card.left - 24.0f, card.top - 24.0f,
+				card.right + 24.0f, card.bottom + 24.0f);
+			themeMenu_->bounds = viewport;
+			if (currentPage_ < 0 || static_cast<size_t>(currentPage_) >= pageTitleByPage_.size()) {
+				themeButton_->visible = false;
+				return;
+			}
+			UIComponent* title = pageTitleByPage_[static_cast<size_t>(currentPage_)];
+			if (title == nullptr || !title->Visible()) {
+				themeButton_->visible = false;
+				return;
+			}
+			const D2D1_RECT_F header = title->Bounds();
+			const float left = header.right - 16.0f - ThemeIconButton::kSize;
+			const float top = (header.top + header.bottom) * 0.5f - ThemeIconButton::kSize * 0.5f;
+			const D2D1_RECT_F desired = D2D1::RectF(left, top, left + ThemeIconButton::kSize,
+				top + ThemeIconButton::kSize);
+			if (!SameRect(themeButton_->Bounds(), desired)) {
+				themeButton_->bounds = desired;
+			}
+			const bool visible = desired.top >= card.top + 1.0f && desired.bottom <= card.bottom - 1.0f
+				&& desired.left >= card.left + 1.0f && desired.right <= card.right - 1.0f;
+			themeButton_->visible = visible;
+			themeMenu_->SetAnchorRect(desired);
+		}
+
+		void OpenThemeMenu() {
+			if (!themeButton_ || !themeMenu_) {
+				return;
+			}
+			// 先让按钮拿到焦点，再 Open()：OverlayBase 关闭时会把焦点还给它。
+			host_.FocusComponentForTest(themeButton_);
+			::fusion::ui::detail::overlay::SetFocusBridge(host_.FocusedComponent(),
+				[this](UIComponent* component) { host_.FocusComponentForTest(component); });
+			themeMenu_->SetSelected(themeIndex_);
+			themeMenu_->SetAnchorRect(themeButton_->Bounds());
+			if (!themeMenu_->MenuOpen()) {
+				themeMenu_->Open();
+			}
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+
+		void ApplyThemePick(int index) {
+			themeIndex_ = index;
+			const bool dark = index == 1 || index == 3;   // Dark / Brand 都是暗色
+			if (themeButton_ != nullptr) {
+				themeButton_->SetDark(dark);
+			}
+			themeCommandLast_ = index;
+			if (themeCommand_) {
+				themeCommand_(index);
+			}
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+
 		// 展开状态/选中项一变就写 HKCU\Software\FusionWindow\Gallery（不是每帧写）。
 		void PersistNavIfChanged() {
 			auto* tree = NavTree();
@@ -1218,17 +1733,21 @@ namespace gallery {
 		ComPtr<IDWriteTextFormat> iconFormat_;
 		// R45 分类树（左栏导航）
 		static constexpr float kNavRowHeight = 40.0f;
-		// 442 = 2px 内缩 + 11 行整行（40DIP）。比 R45 的 12 行少一行，
-		// 让底部的主题 Select 不滚动就能完整看见（左栏不再是一张可滚动卡片）。
-		static constexpr float kNavTreeHeight = 442.0f;
+		// R45 v3：482 = 2px 内缩 + 12 行整行（40DIP）。主题按钮移出左栏后，
+		// 树把之前给底部 Select 预留的高度收回来（482，不再有 442 的占位）。
+		static constexpr float kNavTreeHeight = 482.0f;
 		ui::TreeView* navTreeFacade_ = nullptr;
 		fusion::ui::detail::TreeView* navTree_ = nullptr;
 		// R45 v2：搜索框（ui::Input 的组件本体）与主题 Select（ui::Select 的组件本体）。
 		// 组件所有权在宿主；这里只留探针裸指针。
 		fusion::ui::detail::InputField* navSearch_ = nullptr;
 		UIComponent* navSearchComponent_ = nullptr;
-		fusion::ui::detail::Select* navThemeSelect_ = nullptr;
-		UIComponent* navThemeSelectComponent_ = nullptr;
+		// R45 v3：右页标题行 ghost 主题按钮 + Tooltip（Popup lane）+ DropdownMenu（Popup lane）。
+		ThemeIconButton* themeButton_ = nullptr;
+		ThemeTooltip* themeTooltip_ = nullptr;
+		ThemeMenu* themeMenu_ = nullptr;
+		int themeIndex_ = 0;
+		std::vector<UIComponent*> pageTitleByPage_;
 		std::wstring currentQuery_;
 		std::vector<std::wstring> expandedBeforeFilter_;
 		// 跨线程：窗口线程只写这三个原子，渲染线程在 CommitFrame 消费。

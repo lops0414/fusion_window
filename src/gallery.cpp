@@ -277,8 +277,14 @@ namespace {
 		bool searchTab = false;
 		bool noLeafIcon = false;
 		bool themeSelect = false;
+		bool themeAnchor = false;
+		bool themeGhost = false;
+		bool themeClipped = false;
+		int themeMenuItems = 0;
+		int themeCheck = 0;
 		int themePicks = 0;
 		int navBorder = -1;			// 画出来的左边框边数（0 = 无边框）
+		int navBorderFocus = -1;	// 聚焦左栏时的边框/焦点环（0 = 无）
 		bool navFlat = false;		// 无边框 + 无圆角
 		std::vector<float> expandSamples;
 		std::vector<float> collapseSamples;
@@ -314,6 +320,19 @@ namespace {
 		}
 	}
 
+	// R45 v3：主题按钮从左侧底栏移到右页标题行后的位置验收行。
+	void WriteGalleryThemePosArtifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_theme_pos.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
 	std::string SampleValues(const std::vector<float>& values) {
 		std::string out;
 		for (const float value : values) {
@@ -339,11 +358,14 @@ namespace {
 		// R45 v2 的四项：搜索框 / 53/53 过滤 / 无叶子图标 / 主题 Select（外加去左栏边框）。
 		const bool searchV2 = state.searchBox && state.filterAll && state.searchHits == 1 && state.searchExpanded
 			&& state.searchEmpty && state.searchEsc && state.searchTab;
-		const bool themeV2 = state.themeSelect && state.themePicks == 2;
+		const bool themeV2 = state.themeSelect && state.themePicks == 4
+			&& state.themeAnchor && state.themeGhost && state.themeMenuItems == 4
+			&& state.themeCheck == 1 && !state.themeClipped;
 		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
 			&& state.scrollbar && expandAnim && state.chevrons == 9 && state.badgeKinds == 3
 			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
-			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat;
+			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat
+			&& state.navBorderFocus == 0;
 		const std::string line = std::format(
 			"gallery_nav categories=9 leaves=53 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
 			" categoryNoSwitch={} leafSwitch={}/53 persist={} scrollbar={} pass={}",
@@ -353,14 +375,18 @@ namespace {
 		WriteGalleryNavArtifact(line);
 		// R45 v2 验收行（字段顺序是硬口径；navBorder=0 表示左栏没有画出任何边框）。
 		WriteGalleryNavV2Artifact(std::format(
-			"gallery_nav_v2 searchBox={} filter={}/53 noLeafIcon={} themeSelect={} navBorder={} autoExit={} pass={}",
+			"gallery_nav_v2 searchBox={} filter={}/53 noLeafIcon={} themeSelect={} navBorder={} navBorderFocus={} autoExit={} pass={}",
 			state.searchBox ? 1 : 0, state.filterAll ? 53 : 0, state.noLeafIcon ? 1 : 0,
-			state.themeSelect ? 1 : 0, state.navBorder, pass ? 0 : 1, pass ? 1 : 0));
+			state.themeSelect ? 1 : 0, state.navBorder, state.navBorderFocus, pass ? 0 : 1, pass ? 1 : 0));
 		WriteGalleryNavV2Artifact(std::format(
 			"gallery_nav_v2 search=\"tree\" hits={} expanded={} empty={} escClear={} tabStay={} themePicks={}"
 			" shots=artifacts/gallery/search_tree.png,artifacts/gallery/search_empty.png,artifacts/gallery/nav_flat.png pass={}",
 			state.searchHits, state.searchExpanded ? 1 : 0, state.searchEmpty ? 1 : 0,
 			state.searchEsc ? 1 : 0, state.searchTab ? 1 : 0, state.themePicks, pass ? 1 : 0));
+		WriteGalleryThemePosArtifact(std::format(
+			"gallery_theme_pos anchor={} ghost={} menu={} check={} clipped={} themePicks={} autoExit={} pass={}",
+			state.themeAnchor ? "pageHeader" : "none", state.themeGhost ? 1 : 0, state.themeMenuItems,
+			state.themeCheck, state.themeClipped ? 1 : 0, state.themePicks, pass ? 0 : 1, pass ? 1 : 0));
 		log("gallery: auto anim expandSamples={} collapseSamples={} valuesExpand={} valuesCollapse={}\n",
 			state.expandSamples.size(), state.collapseSamples.size(),
 			SampleValues(state.expandSamples), SampleValues(state.collapseSamples));
@@ -674,11 +700,14 @@ namespace {
 		case 7: {
 			switch (state.searchStep) {
 			case 0:
-				// 空查询下：53/53 命中、叶子行没有 Icon、搜索框 h36 + 放大镜、主题 Select 就绪。
+				// 空查询下：53/53 命中、叶子行没有 Icon、搜索框 h36 + 放大镜、主题按钮就绪。
 				state.filterAll = scene.NavSearchMatchCount() == kAutoLeafTotal;
 				state.noLeafIcon = scene.NavLeafRowIconCount() == 0;
 				state.searchBox = scene.NavSearchBoxReady();
-				state.themeSelect = scene.NavThemeSelectReady();
+				state.themeSelect = scene.NavThemeButtonReady();
+				state.themeGhost = scene.NavThemeGhost();
+				state.themeAnchor = scene.NavThemeAnchorOnHeader();
+				state.themeClipped = scene.NavThemeClipped();
 				state.navBorder = scene.NavDrawnBorderCount();
 				state.navFlat = scene.NavBorderless();
 				// Tab 不逃出：聚焦搜索框后走宿主拦截的同一条路径（R32）。
@@ -714,26 +743,59 @@ namespace {
 			case 4:
 				state.searchEsc = scene.NavSearchText().empty()
 					&& scene.NavSearchMatchCount() == kAutoLeafTotal && !scene.NavSearchEmptyVisible();
-				// 主题 Select：内部合成点击 Dark 再点回 Light（不碰物理指针，R44）。
-				if (scene.NavThemeSelectPick(1) && scene.NavThemeCommandLast() == 1) {
-					++state.themePicks;
-				}
+				// 主题按钮：内部合成点击打开 DropdownMenu（不碰物理指针，R44）。
+				scene.NavThemeOpenMenu();
 				++state.searchStep;
 				state.wait = 2;
 				return;
 			case 5:
-				if (scene.NavThemeSelectPick(0) && scene.NavThemeCommandLast() == 0) {
+				// 菜单打开态：4 项 + 当前项 1 个 check；随后依次选 Light/Dark/System/Brand。
+				state.themeMenuItems = scene.NavThemeMenuItemCount();
+				state.themeCheck = scene.NavThemeCheckCount();
+				if (scene.NavThemePick(0) && scene.NavThemeCommandLast() == 0) {
 					++state.themePicks;
 				}
 				++state.searchStep;
 				state.wait = 2;
 				return;
-			default:
-				log("gallery: auto v2 themePicks={} lastCommand={} select={} borderless={} border={}\n",
-					state.themePicks, scene.NavThemeCommandLast(), scene.NavThemeSelectSelected(),
-					state.navFlat, state.navBorder);
+			case 6:
+				if (scene.NavThemePick(1) && scene.NavThemeCommandLast() == 1) {
+					++state.themePicks;
+				}
+				++state.searchStep;
+				state.wait = 2;
+				return;
+			case 7:
+				if (scene.NavThemePick(2) && scene.NavThemeCommandLast() == 2) {
+					++state.themePicks;
+				}
+				++state.searchStep;
+				state.wait = 2;
+				return;
+			case 8:
+				if (scene.NavThemePick(3) && scene.NavThemeCommandLast() == 3) {
+					++state.themePicks;
+				}
+				++state.searchStep;
+				state.wait = 2;
+				return;
+			case 9:
+				// 键盘聚焦左栏：外圈不得出现边框/焦点环，焦点只用选中行 accent 体现。
+				scene.NavFocusTree();
+				++state.searchStep;
+				state.wait = 4;
+				return;
+			case 10:
+				state.navBorderFocus = (scene.NavDrawnBorderCount() == 0 && !scene.NavFocusRingDrawn()) ? 0 : 1;
+				log("gallery: auto v2 themePicks={} lastCommand={} anchor={} ghost={} menu={} check={} clipped={}"
+					" navBorder={} navBorderFocus={}\n",
+					state.themePicks, scene.NavThemeCommandLast(), state.themeAnchor ? 1 : 0,
+					state.themeGhost ? 1 : 0, state.themeMenuItems, state.themeCheck,
+					state.themeClipped ? 1 : 0, state.navBorder, state.navBorderFocus);
 				state.phase = 8;
 				state.wait = 6;
+				return;
+			default:
 				return;
 			}
 		}
@@ -756,6 +818,11 @@ namespace {
 	bool g_captureFreeze = false;
 	// FUSION_GALLERY_PAGE=n：预热结束后停在第 n 页（截图/调试用）。
 	int g_startPage = -1;
+	// R45 v3 截图钩子：FUSION_GALLERY_THEME_MENU=1 打开主题菜单；
+	// FUSION_GALLERY_NAV_FOCUS=1 键盘聚焦左栏（验证无外框/焦点环）。
+	bool g_themeMenuShot = false;
+	bool g_navFocusShot = false;
+	int g_themeMenuShotFrames = 0;
 
 	constexpr UINT_PTR kSelftestTimer = 0x51;
 	// 来回滚，每种方向 4 次，覆盖"内容从顶到底"。
@@ -1519,6 +1586,10 @@ int main() {
 	if (g_captureFreeze) {
 		g_selftest.enabled = false;
 	}
+	wchar_t themeMenuFlag[8]{};
+	g_themeMenuShot = GetEnvironmentVariableW(L"FUSION_GALLERY_THEME_MENU", themeMenuFlag, 8) != 0;
+	wchar_t navFocusFlag[8]{};
+	g_navFocusShot = GetEnvironmentVariableW(L"FUSION_GALLERY_NAV_FOCUS", navFocusFlag, 8) != 0;
 
 	// 逐帧动画探针：只在变量存在时开启。置位发生在任何线程启动之前，
 	// 渲染线程读它是无锁且安全的；关闭时钩子里只多一次 bool 判断。
@@ -1648,6 +1719,16 @@ int main() {
 		if (g_auto.enabled) {
 			AutoDriveFrame(*g_scene, log);
 		}
+		// R45 v3：截图模式——布局稳定后打开主题菜单（内部走与点击相同的 Open 路径）。
+		if (g_themeMenuShot && g_auto.warmupDone && g_themeMenuShotFrames < 6) {
+			++g_themeMenuShotFrames;
+			if (g_themeMenuShotFrames == 4) {
+				g_scene->NavThemeOpenMenu();
+				g_scene->Host().SetCacheDiagnostics(false);
+				log("gallery: theme menu shot open={} items={} check={}\n",
+					g_scene->NavThemeMenuOpen(), g_scene->NavThemeMenuItemCount(), g_scene->NavThemeCheckCount());
+			}
+		}
 		if (!g_animProbe.enabled) {
 			return;
 		}
@@ -1681,6 +1762,13 @@ int main() {
 			g_scene->NavSearchSetText(searchText);
 			log("gallery: nav search env={} matches={} page={}\n", Narrow(searchText),
 				g_scene->NavSearchMatchCount(), g_scene->NavCurrentPageIndex());
+		}
+		// R45 v3：键盘聚焦左栏截图（选中行 accent 可见、容器无外框/焦点环）。
+		if (g_navFocusShot) {
+			g_scene->NavFocusTree();
+			g_scene->Host().SetCacheDiagnostics(false);
+			log("gallery: nav focus shot ring={} border={}\n",
+				g_scene->NavFocusRingDrawn() ? 1 : 0, g_scene->NavDrawnBorderCount());
 		}
 	};
 	hooks.onShutdown = [] {
@@ -1734,14 +1822,19 @@ int main() {
 		// R19：键盘入口（F5 Light / F6 Dark / F7 System / F8 brand）——与导航区按钮同一条路径。
 		if (msg == WM_KEYDOWN && g_app != nullptr) {
 			bool themeKey = false;
-			if (wParam == VK_F5) { g_app->themeMode = ui::ThemeMode::Light; themeKey = true; }
-			if (wParam == VK_F6) { g_app->themeMode = ui::ThemeMode::Dark; themeKey = true; }
-			if (wParam == VK_F7) { g_app->themeMode = ui::ThemeMode::System; themeKey = true; }
+			int themeIndex = -1;
+			if (wParam == VK_F5) { g_app->themeMode = ui::ThemeMode::Light; themeKey = true; themeIndex = 0; }
+			if (wParam == VK_F6) { g_app->themeMode = ui::ThemeMode::Dark; themeKey = true; themeIndex = 1; }
+			if (wParam == VK_F7) { g_app->themeMode = ui::ThemeMode::System; themeKey = true; themeIndex = 2; }
 			if (wParam == VK_F8) {
 				if (const auto brand = g_app->themes.Find(L"brand")) { g_app->theme = *brand; }
 				themeKey = true;
+				themeIndex = 3;
 			}
 			if (themeKey) {
+				if (g_scene != nullptr && themeIndex >= 0) {
+					g_scene->SetThemeIndex(themeIndex);
+				}
 				// R27 回归探针：主题请求 + 当前右卡几何 / 超预算累计 / 命中索引重建数。
 				if (g_scene != nullptr) {
 					const auto clip = g_scene->RightCardClip();

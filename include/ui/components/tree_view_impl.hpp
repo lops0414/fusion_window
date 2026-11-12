@@ -1599,6 +1599,10 @@ namespace fusion::ui::detail {
 	}
 
 	inline void TreeView::DrawFocusRing(ID2D1DeviceContext* context, const D2D1_RECT_F& area) {
+		// R45：gallery 左栏等宿主可显式关掉外圈焦点环；其它控件仍保留自己的 focus-visible 环。
+		if (!focusRing) {
+			return;
+		}
 		const float progress = FocusProgress();
 		if (progress <= 0.01f) {
 			return;

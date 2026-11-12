@@ -254,6 +254,10 @@ namespace fusion::ui {
 			TreeView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> iconFormat, ::ui::ThemeTokens tokens);
 			~TreeView() override = default;
 
+			// R45：宿主可关掉控件外圈的焦点环（默认 true，保持其它控件的 focus-visible 语义）。
+			// gallery 左栏要求"键盘焦点只用选中行 accent 体现"，容器不得再画 ring/边框。
+			bool focusRing = true;
+
 			TreeView(const TreeView&) = delete;
 			TreeView& operator=(const TreeView&) = delete;
 

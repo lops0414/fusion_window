@@ -1,0 +1,1 @@
+gallery_theme_pos anchor=pageHeader ghost=1 menu=4 check=1 clipped=0 themePicks=4 autoExit=0 pass=1

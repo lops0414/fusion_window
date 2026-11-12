@@ -1397,8 +1397,44 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			boundsProperty_ = bounds;
 		}
 
+		// R55：Popup lane 的 z 基值（诊断浮层 1000 之上）；实际 z = 基值 + 打开序号。
+		static constexpr int kPopupLaneBaseZ = 2000;
+
 		int ZIndex() const {
+			// R55：弹层（Popup lane）的实际 z 由**打开序号**派生，后开的永远在最上；
+			// 不再固定 2000（固定值会让同一 lane 的弹层按场景插入顺序绘制，后开的反被压住）。
+			if (popupOrder_ != 0) {
+				return kPopupLaneBaseZ + static_cast<int>(popupOrder_);
+			}
 			return zIndex_;
+		}
+
+		// ---- R55：Popup lane 打开序号 ----
+		// 全局单调递增序号（进程级原子；多窗口共用同一序列，互相之间也保持"后开在上"）。
+		static std::uint64_t NextPopupOrder() {
+			static std::atomic<std::uint64_t> sequence{ 0 };
+			return sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+		}
+
+		// 弹层打开时调用：取新序号 → 该弹层排在所有先开弹层之上。
+		// 只改排序状态，不触发重新布局（命中/绘制都读同一份 ZIndex）。
+		void BringPopupToFront() {
+			popupOrder_ = NextPopupOrder();
+		}
+
+		// 弹层完全关闭后调用（或由宿主在"不再打开"时清）：下次打开重新取序号。
+		void ResetPopupOrder() {
+			popupOrder_ = 0;
+		}
+
+		[[nodiscard]] std::uint64_t PopupOrder() const {
+			return popupOrder_;
+		}
+
+		// R55：是否处于"参与打开序号排序"的打开态。默认等于 HasOpenPopup；
+		// Tooltip 这类没有模态生命周期的气泡单独覆写（否则一出现就被清序号）。
+		virtual bool PopupOpenForOrder() const {
+			return HasOpenPopup();
 		}
 
 		// R37.2：Popup lane 的控件不参与普通绘制列表，宿主在诊断 pass 之后单独画，
@@ -2201,6 +2237,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		Property<int> zIndex_;
+		// R55：Popup lane 打开序号（0 = 未打开/未排序）。ZIndex() 由它派生实际 z。
+		std::uint64_t popupOrder_ = 0;
 		Property<bool> visible_;
 		Property<bool> enabled_;
 		Property<bool> hovered_;

@@ -10,6 +10,7 @@
 
 #include "ui/animation.hpp"
 #include "ui/components/label.hpp"
+#include "ui/detail/popup_shadow.hpp"
 
 #include <chrono>
 
@@ -49,6 +50,10 @@ namespace fusion::ui {
 			}
 
 			[[nodiscard]] bool IsFocusable() const override { return enabled_; }
+
+			// R55：气泡可见期参与"后开在最上"的 Popup lane 排序；不改变 HasOpenPopup
+			// 的模态语义（Tooltip 依然不吃指针/不抢焦点）。
+			[[nodiscard]] bool PopupOpenForOrder() const override { return showValue_ > 0.001f; }
 
 			[[nodiscard]] bool IsAnimating() const override {
 				// Keep frames while the 400ms delay is pending; after that the
@@ -98,11 +103,12 @@ namespace fusion::ui {
 				bubbleTop += (1.0f - showValue_) * 4.0f;
 				const float bubbleLeft = centerX - bubbleWidth * 0.5f;
 				const D2D1_RECT_F bubble = D2D1::RectF(bubbleLeft, bubbleTop, bubbleLeft + bubbleWidth, bubbleTop + bubbleHeight);
-				prims::FillRounded(context, bubble, 6.0f, tokens_.primary, tipAlpha);
+				// R55：气泡与其它弹层同一个表面入口（R47 柔和阴影 + popover 底 + 1px border + 圆角 8）。
+				DrawPopupSurface(context, bubble, kPopupSurfaceRadius, tokens_, tipAlpha);
 				TextStyle tipStyle = tipStyle_.Get();
 				tipStyle.horizontalAlign = HorizontalAlign::Center;
 				tipStyle.verticalAlign = VerticalAlign::Center;
-				tipStyle.color = prims::WithAlpha(tokens_.primaryForeground, tipAlpha);
+				tipStyle.color = prims::WithAlpha(tokens_.foreground, tipAlpha);
 				prims::DrawText(context, dwriteFactory_.Get(), tipFormat_.Get(), bubble, tip_.Get(), tipStyle);
 			}
 
@@ -192,6 +198,10 @@ namespace fusion::ui {
 		private:
 			void StartShow(float target) {
 				showTarget_ = target;
+				if (target > 0.0f) {
+					// R55：气泡出现即置顶（后开的气泡压住先开的弹层）。
+					BringPopupToFront();
+				}
 				++showStarts_;
 				showAnimation_ = ::ui::animate_for(this, showDriver_,
 					{ ::ui::KeyframeOf<float>{ 1.0f, target } },

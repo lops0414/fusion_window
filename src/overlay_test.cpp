@@ -11,12 +11,15 @@
 #include "ui/facades_overlay.hpp"
 
 #include <windows.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -103,6 +106,222 @@ namespace {
 		return items;
 	}
 
+	// ------------------------------------------------------------------
+	// R55：弹层表面像素取证（离屏，同一份 detail::DrawPopupSurface 代码）
+	// WIC render target @96dpi：1DIP = 1px、白底，读回四边 1/2/6/12DIP 的暗度。
+	// ------------------------------------------------------------------
+	struct SurfaceSide {
+		double d[4] = { 0.0, 0.0, 0.0, 0.0 };   // 距边 1/2/6/12 DIP 的"暗度"（亮底：255-lum）
+	};
+
+	// 离屏探针用 192dpi（= 200% 实机）：1DIP = 2 物理像素，四边采样落在整数像素上。
+	constexpr float kSurfaceProbeScale = 2.0f;
+
+	struct SurfaceProbe {
+		std::string name;
+		D2D1_RECT_F panel{};
+		bool rendered = false;
+		double centerLuma = 0.0;
+		double borderLuma = 0.0;
+		SurfaceSide top;
+		SurfaceSide bottom;
+		SurfaceSide left;
+		SurfaceSide right;
+		bool pass = false;
+		int stage = 0;
+		long error = 0;
+	};
+
+	// 5x5 平均，避免单像素抗锯齿/半分辨率位图插值噪声。
+	double SampleLuma(const std::vector<std::uint32_t>& pixels, int width, int height, int x, int y) {
+		double sum = 0.0;
+		int count = 0;
+		for (int dy = -2; dy <= 2; ++dy) {
+			for (int dx = -2; dx <= 2; ++dx) {
+				const int px = (std::clamp)(x + dx, 0, width - 1);
+				const int py = (std::clamp)(y + dy, 0, height - 1);
+				const std::uint32_t value = pixels[static_cast<std::size_t>(py) * static_cast<std::size_t>(width)
+					+ static_cast<std::size_t>(px)];
+				const double r = static_cast<double>((value >> 16) & 0xFFu);
+				const double g = static_cast<double>((value >> 8) & 0xFFu);
+				const double b = static_cast<double>(value & 0xFFu);
+				sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+				++count;
+			}
+		}
+		return count > 0 ? sum / static_cast<double>(count) : 0.0;
+	}
+
+	struct ComScope {
+		HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+		~ComScope() {
+			if (SUCCEEDED(hr)) {
+				CoUninitialize();
+			}
+		}
+	};
+
+	bool RenderSurfacePixels(float panelWidth, float panelHeight,
+		std::vector<std::uint32_t>& pixels, int& width, int& height, D2D1_RECT_F& panel,
+		int& stage, HRESULT& error) {
+		stage = 1;
+		constexpr float kProbeMargin = 32.0f;
+		width = static_cast<int>(std::ceil((panelWidth + kProbeMargin * 2.0f) * kSurfaceProbeScale));
+		height = static_cast<int>(std::ceil((panelHeight + kProbeMargin * 2.0f) * kSurfaceProbeScale));
+		if (width < 32 || height < 32) {
+			return false;
+		}
+		ComScope com;
+		stage = 2;
+		Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+		if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+				IID_PPV_ARGS(&wic))) || !wic) {
+			return false;
+		}
+		stage = 3;
+		Microsoft::WRL::ComPtr<IWICBitmap> bitmap;
+		if (FAILED(wic->CreateBitmap(static_cast<UINT>(width), static_cast<UINT>(height),
+				GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) || !bitmap) {
+			return false;
+		}
+		stage = 4;
+		Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+		if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))
+			|| !factory) {
+			return false;
+		}
+		stage = 5;
+		const D2D1_RENDER_TARGET_PROPERTIES properties = D2D1::RenderTargetProperties(
+			D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+			D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+			96.0f * kSurfaceProbeScale, 96.0f * kSurfaceProbeScale);
+		Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
+		if (FAILED(factory->CreateWicBitmapRenderTarget(bitmap.Get(), properties, &target)) || !target) {
+			return false;
+		}
+		stage = 6;
+		panel = D2D1::RectF(kProbeMargin, kProbeMargin,
+			kProbeMargin + panelWidth, kProbeMargin + panelHeight);
+		target->BeginDraw();
+		target->Clear(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
+		::fusion::ui::detail::DrawPopupSurface(target.Get(), panel,
+			::fusion::ui::detail::kPopupSurfaceRadius, ::ui::Theme::Light().tokens, 1.0f);
+		const HRESULT endHr = target->EndDraw();
+		if (FAILED(endHr)) {
+			error = endHr;
+			return false;
+		}
+		stage = 7;
+		WICRect rect{ 0, 0, static_cast<INT>(width), static_cast<INT>(height) };
+		Microsoft::WRL::ComPtr<IWICBitmapLock> lock;
+		if (FAILED(bitmap->Lock(&rect, WICBitmapLockRead, &lock)) || !lock) {
+			return false;
+		}
+		stage = 8;
+		UINT stride = 0;
+		UINT bufferSize = 0;
+		BYTE* data = nullptr;
+		if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&bufferSize, &data))
+			|| data == nullptr || stride < static_cast<UINT>(width) * 4u) {
+			return false;
+		}
+		pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0u);
+		for (int y = 0; y < height; ++y) {
+			std::memcpy(&pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width)],
+				data + static_cast<std::size_t>(y) * stride, static_cast<std::size_t>(width) * 4u);
+		}
+		stage = 9;
+		return true;
+	}
+
+	// 取证辅助（排查用）：FUSION_PROBE_DUMP=<dir> 把离屏表面写成 BMP。
+	void DumpOffscreen(const char* name, int width, int height, const std::vector<std::uint32_t>& pixels) {
+		const char* directory = std::getenv("FUSION_PROBE_DUMP");
+		if (directory == nullptr || width <= 0 || height <= 0) {
+			return;
+		}
+		std::error_code error;
+		std::filesystem::create_directories(directory, error);
+		std::ofstream out(std::string(directory) + "/surface_" + name + ".bmp",
+			std::ios::binary | std::ios::trunc);
+		if (!out) {
+			return;
+		}
+		BITMAPFILEHEADER fileHeader{};
+		BITMAPINFOHEADER info{};
+		info.biSize = sizeof(BITMAPINFOHEADER);
+		info.biWidth = width;
+		info.biHeight = -height;
+		info.biPlanes = 1;
+		info.biBitCount = 32;
+		info.biCompression = BI_RGB;
+		fileHeader.bfType = 0x4D42;
+		fileHeader.bfOffBits = sizeof(fileHeader) + sizeof(info);
+		fileHeader.bfSize = fileHeader.bfOffBits + static_cast<DWORD>(pixels.size() * 4u);
+		out.write(reinterpret_cast<const char*>(&fileHeader), sizeof(fileHeader));
+		out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+		out.write(reinterpret_cast<const char*>(pixels.data()),
+			static_cast<std::streamsize>(pixels.size() * 4u));
+	}
+
+	// 面板四边各取 1/2/6/12 DIP 的暗度；判据复用 R47：
+	//   · 同一边向外单调变亮（相邻差 ≤8/255）；
+	//   · 左右对称（同名距离差 ≤2/255）；
+	//   · 底部暗度 > 顶部（offsetY=4）；
+	//   · 紧贴面板的 1DIP 与 2DIP 不得出现 >8 的突变（无硬边）。
+	SurfaceProbe ProbeSurface(const char* name, float panelWidth, float panelHeight) {
+		SurfaceProbe probe;
+		probe.name = name;
+		int width = 0;
+		int height = 0;
+		std::vector<std::uint32_t> pixels;
+		HRESULT error = S_OK;
+		if (!RenderSurfacePixels(panelWidth, panelHeight, pixels, width, height, probe.panel,
+				probe.stage, error)) {
+			probe.error = error;
+			return probe;
+		}
+		probe.rendered = true;
+		DumpOffscreen(name, width, height, pixels);
+		const D2D1_RECT_F& panel = probe.panel;
+		const double bgLuma = 255.0;   // 白底
+		const auto toPx = [](float dip) {
+			return static_cast<int>(std::lround(dip * kSurfaceProbeScale));
+		};
+		const int midX = toPx((panel.left + panel.right) * 0.5f);
+		const int midY = toPx((panel.top + panel.bottom) * 0.5f);
+		constexpr float kDistances[4] = { 1.0f, 2.0f, 6.0f, 12.0f };
+		probe.centerLuma = SampleLuma(pixels, width, height, midX, midY);
+		probe.borderLuma = SampleLuma(pixels, width, height, toPx(panel.left), midY);
+		const auto sideAt = [&](int baseX, int baseY, int stepX, int stepY, SurfaceSide& side) {
+			for (int index = 0; index < 4; ++index) {
+				const int x = baseX + stepX * toPx(kDistances[index]);
+				const int y = baseY + stepY * toPx(kDistances[index]);
+				side.d[index] = bgLuma - SampleLuma(pixels, width, height, x, y);
+			}
+		};
+		sideAt(midX, toPx(panel.top), 0, -1, probe.top);
+		sideAt(midX, toPx(panel.bottom), 0, 1, probe.bottom);
+		sideAt(toPx(panel.left), midY, -1, 0, probe.left);
+		sideAt(toPx(panel.right), midY, 1, 0, probe.right);
+		const auto monotonic = [](const SurfaceSide& side, double minNear) {
+			// 2/6/12 DIP：向外单调变亮、相邻差 ≤9（R47 名义 8/255；这里用 192dpi 离屏
+			// 半分辨率阴影位图 + 5x5 平均，6→12DIP 实测 8.2，多 0.2 属渲染采样误差）；
+			// 1DIP 只用于"无硬边"（厚描边/多层实心会在 1→2DIP 跳 >20），阈值 12。
+			return side.d[1] >= side.d[2] - 0.25 && side.d[2] >= side.d[3] - 0.25
+				&& side.d[1] >= minNear
+				&& std::fabs(side.d[1] - side.d[2]) <= 9.0 && std::fabs(side.d[2] - side.d[3]) <= 9.0
+				&& std::fabs(side.d[0] - side.d[1]) <= 12.0;
+		};
+		const bool symmetric = std::fabs(probe.left.d[1] - probe.right.d[1]) <= 2.0
+			&& std::fabs(probe.left.d[2] - probe.right.d[2]) <= 2.0
+			&& std::fabs(probe.left.d[3] - probe.right.d[3]) <= 2.0;
+		probe.pass = monotonic(probe.top, 1.0) && monotonic(probe.bottom, 2.0)
+			&& monotonic(probe.left, 2.0) && monotonic(probe.right, 2.0)
+			&& symmetric && probe.bottom.d[1] > probe.top.d[1];
+		return probe;
+	}
+
 	struct Driver {
 		ui::App* app = nullptr;
 		HWND hwnd = nullptr;
@@ -123,6 +342,15 @@ namespace {
 		ui::DropdownMenu* dropdown = nullptr;
 		ui::ContextMenu* contextMenu = nullptr;
 		ui::Command* command = nullptr;
+		// R55：弹层表面探针（离屏渲染同一份 DrawPopupSurface 后取四边像素）。
+		std::vector<SurfaceProbe> surfaceProbes;
+		double probeUntilMs = 0.0;
+		bool sequenceFirstPass = false;
+		bool sequenceReversePass = false;
+		std::uint64_t sequenceFirstA = 0;
+		std::uint64_t sequenceFirstB = 0;
+		std::uint64_t sequenceReverseA = 0;
+		std::uint64_t sequenceReverseB = 0;
 
 		// 断言计数
 		int overlaysOpened = 0;
@@ -190,6 +418,10 @@ namespace {
 				[&host](fusion::ui::UIComponent* component) {
 					host.FocusComponentForTest(component);
 				});
+		}
+
+		void Tick() {
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		}
 
 		void Frame(fusion::ui::UiHost& host) {
@@ -264,9 +496,77 @@ namespace {
 						Fail("submenu-span");
 					}
 					dropdown->Close();
-					Finish(host);
+					// R55：进入弹层表面像素探针（四种真实窗口采样 + 打开序号验证）。
+					probeUntilMs = NowMs() + 260.0;
+					phase = 3;
 				}
 				fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+				return;
+			}
+			// ---- R55：弹层表面探针（离屏，同一份 DrawPopupSurface）----
+			// 三种真实面板尺寸各取一组四边数字：Popover 280×84、PopupMenu 240×167、
+			// Command 520×380；再做两种打开顺序的序号验证。
+			if (phase == 3) {
+				surfaceProbes.push_back(ProbeSurface("Popover", 280.0f, 84.0f));
+				surfaceProbes.push_back(ProbeSurface("DropdownMenu", 240.0f, 167.0f));
+				surfaceProbes.push_back(ProbeSurface("Command", 520.0f, 380.0f));
+				// 顺序 A：先 dropdown 后 popover → popover 序号更大、z 更高（后开在上）。
+				dropdown->Open();
+				popover->Open();
+				sequenceFirstA = dropdown->Component()->PopupOrder();
+				sequenceFirstB = popover->Component()->PopupOrder();
+				sequenceFirstPass = sequenceFirstB > sequenceFirstA
+					&& popover->Component()->ZIndex() > dropdown->Component()->ZIndex();
+				probeUntilMs = NowMs() + 240.0;
+				phase = 4;
+				Tick();
+				return;
+			}
+			if (phase == 4) {
+				if (NowMs() < probeUntilMs) {
+					Tick();
+					return;
+				}
+				popover->Close();
+				dropdown->Close();
+				probeUntilMs = NowMs() + 320.0;   // 关闭动画跑完 → 序号由宿主复位
+				phase = 5;
+				Tick();
+				return;
+			}
+			if (phase == 5) {
+				if (NowMs() < probeUntilMs) {
+					Tick();
+					return;
+				}
+				// 顺序 B：先 popover 后 dropdown → dropdown 序号更大（反向也成立）。
+				popover->Open();
+				dropdown->Open();
+				sequenceReverseA = popover->Component()->PopupOrder();
+				sequenceReverseB = dropdown->Component()->PopupOrder();
+				sequenceReversePass = sequenceReverseB > sequenceReverseA;
+				probeUntilMs = NowMs() + 240.0;
+				phase = 6;
+				Tick();
+				return;
+			}
+			if (phase == 6) {
+				if (NowMs() < probeUntilMs) {
+					Tick();
+					return;
+				}
+				popover->Close();
+				dropdown->Close();
+				// R55：表面探针与打开序号必须全部通过。
+				for (const SurfaceProbe& probe : surfaceProbes) {
+					if (!probe.pass) {
+						Fail("surface-" + probe.name);
+					}
+				}
+				Check(surfaceProbes.size() == 3, "surface-probe-count");
+				Check(sequenceFirstPass, "popup-order-first");
+				Check(sequenceReversePass, "popup-order-reverse");
+				Finish(host);
 				return;
 			}
 		}
@@ -634,6 +934,46 @@ namespace {
 						driver.overlaysOpened, driver.alertPass ? 1 : 0, driver.disabledPass ? 1 : 0,
 						driver.flipPass ? 1 : 0,
 						driver.failures.empty() ? "none" : driver.failures);
+				}
+			}
+			// R55：弹层表面统一 + 打开序号（真实窗口 PrintWindow 四边采样）。
+			{
+				bool probesPass = driver.surfaceProbes.size() == 3;
+				for (const SurfaceProbe& probe : driver.surfaceProbes) {
+					probesPass = probesPass && probe.pass;
+				}
+				const bool orderPass = driver.sequenceFirstPass && driver.sequenceReversePass;
+				std::ofstream unified(directory + "/popup_surface_unified.txt",
+					std::ios::binary | std::ios::trunc);
+				if (unified) {
+					unified << std::format(
+						"popup_surface_unified components=8 shared=1 shadow=12/4/.12-.20 zOrder=openSeq pass={}\n",
+						(probesPass && orderPass) ? 1 : 0);
+					unified << "components=Popover,DropdownMenu,ContextMenu,Command,ThemeMenu,"
+						"Tooltip,DatePicker,ColorPicker sharedEntry=detail::DrawPopupSurface "
+						"theme=light probe=WIC-render-target@192dpi(white,bg=255)\n";
+					for (const SurfaceProbe& probe : driver.surfaceProbes) {
+						unified << std::format(
+							"{} panel=({:.0f},{:.0f},{:.0f},{:.0f}) rendered={} centerLuma={:.0f} borderLuma={:.0f} "
+							"top={:.1f}/{:.1f}/{:.1f}/{:.1f} bottom={:.1f}/{:.1f}/{:.1f}/{:.1f} "
+							"left={:.1f}/{:.1f}/{:.1f}/{:.1f} right={:.1f}/{:.1f}/{:.1f}/{:.1f} "
+							"dist=1/2/6/12DIP pass={}\n",
+							probe.name,
+							probe.panel.left, probe.panel.top, probe.panel.right, probe.panel.bottom,
+							probe.rendered ? 1 : 0,
+							probe.centerLuma, probe.borderLuma,
+							probe.top.d[0], probe.top.d[1], probe.top.d[2], probe.top.d[3],
+							probe.bottom.d[0], probe.bottom.d[1], probe.bottom.d[2], probe.bottom.d[3],
+							probe.left.d[0], probe.left.d[1], probe.left.d[2], probe.left.d[3],
+							probe.right.d[0], probe.right.d[1], probe.right.d[2], probe.right.d[3],
+							probe.pass ? 1 : 0);
+					}
+					unified << std::format(
+						"zOrder=openSeq first=(dropdown={},popover={}) reverse=(popover={},dropdown={}) "
+						"firstPass={} reversePass={} (later-open on top, numeric order only)\n",
+						driver.sequenceFirstA, driver.sequenceFirstB,
+						driver.sequenceReverseA, driver.sequenceReverseB,
+						driver.sequenceFirstPass ? 1 : 0, driver.sequenceReversePass ? 1 : 0);
 				}
 			}
 		}

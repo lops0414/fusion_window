@@ -17,6 +17,7 @@
 // 宿主侧 R32 落地后，把 FocusBridge 换成宿主 API 即可，组件逻辑不变。
 
 #include "ui/core/ui_component.hpp"
+#include "ui/detail/popup_shadow.hpp"
 #include "ui/theme.hpp"
 
 #include <d2d1.h>
@@ -199,6 +200,8 @@ namespace fusion::ui::detail::overlay {
 				return;
 			}
 			open_ = true;
+			// R55：弹层同一 Popup lane，按打开序号置顶（后开的在最上）。
+			BringPopupToFront();
 			++OpenOverlayCount();
 			FocusBridge& bridge = Bridge();
 			focusReturn_ = bridge.focused != this ? bridge.focused : nullptr;
@@ -318,17 +321,10 @@ namespace fusion::ui::detail::overlay {
 				const D2D1_POINT_2F center = SurfaceCenter();
 				context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, center) * previous);
 			}
-			// md 阴影：几层低 alpha 圆角矩形，偏移向下 2px。
+			// R55：统一弹层表面（R47 柔和阴影 + popover 底 + 1px border + 圆角 8）。
+			// 这里不再有第二处"画阴影"的多层实心圆角矩形。
 			const float radius = SurfaceRadius();
-			for (int layer = 4; layer >= 1; --layer) {
-				const float spread = static_cast<float>(layer) * 1.4f;
-				const D2D1_RECT_F shadow = D2D1::RectF(surface.left - spread, surface.top - spread + 2.0f,
-					surface.right + spread, surface.bottom + spread + 2.0f);
-				FillRounded(context, shadow, radius + spread,
-					D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.035f * alpha * (5.0f - static_cast<float>(layer))));
-			}
-			FillRounded(context, surface, radius, WithAlpha(style_.tokens.popover, alpha));
-			StrokeRounded(context, surface, radius, WithAlpha(style_.tokens.border, alpha));
+			::fusion::ui::detail::DrawPopupSurface(context, surface, radius, style_.tokens, alpha);
 			context->PushAxisAlignedClip(surface, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			DrawContent(context, surface, alpha);
 			context->PopAxisAlignedClip();

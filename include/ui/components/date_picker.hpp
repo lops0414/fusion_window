@@ -33,6 +33,7 @@
 
 #include "ui/components/calendar.hpp"
 #include "ui/core/ui_component.hpp"
+#include "ui/detail/popup_shadow.hpp"
 #include "ui/events.hpp"
 #include "ui/theme.hpp"
 #include "utils/aver.hpp"
@@ -447,6 +448,8 @@ namespace fusion::ui {
 				return;
 			}
 			open_ = true;
+			// R55：打开即取全局递增序号（后开的弹层在最上）。
+			BringPopupToFront();
 			pendingStart_ = date.Get();
 			if (pendingStart_.HasValue()) {
 				calendar_.selectDate(pendingStart_);
@@ -868,15 +871,8 @@ namespace fusion::ui {
 			context->GetTransform(&previousTransform);
 			context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, anchor));
 
-			// 阴影（md 语义用 token 的 border 低透明度近似）+ 表面。
-			context->FillRoundedRectangle(
-				D2D1::RoundedRect(D2D1::RectF(popup.left, popup.top + 2.0f, popup.right, popup.bottom + 2.0f),
-					kPopupRadius, kPopupRadius),
-				PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.border, 0.35f * opacity));
-			context->FillRoundedRectangle(D2D1::RoundedRect(popup, kPopupRadius, kPopupRadius),
-				PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.popover, opacity));
-			context->DrawRoundedRectangle(D2D1::RoundedRect(popup, kPopupRadius, kPopupRadius),
-				PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens_.border, opacity), 1.0f);
+			// R55：统一弹层表面（R47 柔和阴影 + popover 底 + 1px border + 圆角 8）。
+			::fusion::ui::detail::DrawPopupSurface(context, popup, kPopupRadius, tokens_, opacity);
 
 			const D2D1_RECT_F calendarRect = CalendarRect();
 			if (calendarRect.left != lastCalendarBounds_.left || calendarRect.top != lastCalendarBounds_.top

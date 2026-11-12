@@ -39,11 +39,16 @@ namespace fusion::ui::detail {
 		return dark ? 0.20f : 0.12f;
 	}
 
+	// R55：弹层表面统一几何（与 shadcn Popover 一致）。
+	inline constexpr float kPopupSurfaceRadius = 8.0f;
+	// R47：面板四周外扩 16DIP 画阴影（Layer bounds 必须含这段，不许裁）。
+	inline constexpr float kPopupSurfaceShadowExtent = 16.0f;
+
 	class PopupShadowRenderer {
 	public:
 		// 首帧预热：第一次建阴影位图有一次性开销；控件第一次 Render 时先建一次，
 		// 把开销留在首帧（R1：首帧单列、不计预算）。
-		void Warmup(ID2D1DeviceContext* context, const ::ui::ThemeTokens& tokens) {
+		void Warmup(ID2D1RenderTarget* context, const ::ui::ThemeTokens& tokens) {
 			if (context == nullptr || warmed_) {
 				return;
 			}
@@ -52,17 +57,26 @@ namespace fusion::ui::detail {
 		}
 
 		// 在面板位置之前画柔和阴影；alpha 随弹层淡入淡出。
-		void Draw(ID2D1DeviceContext* context, const D2D1_RECT_F& panel, float radius,
+		void Draw(ID2D1RenderTarget* context, const D2D1_RECT_F& panel, float radius,
 			const ::ui::ThemeTokens& tokens, float alpha) {
 			if (context == nullptr || alpha <= 0.001f) {
 				return;
+			}
+			// 位图是 render target 资源：换了 target（多窗口 / 离屏取证）必须重建，
+			// 否则 D2D 报 D2DERR_WRONG_RESOURCE_DOMAIN。
+			if (context != target_) {
+				target_ = context;
+				bitmap_.Reset();
+				width_ = -1.0f;
+				height_ = -1.0f;
+				radius_ = -1.0f;
 			}
 			const float width = panel.right - panel.left;
 			const float height = panel.bottom - panel.top;
 			if (width <= 1.0f || height <= 1.0f) {
 				return;
 			}
-			const float margin = kPopupShadowExtent;
+			const float margin = kPopupSurfaceShadowExtent;
 			const bool dark = IsDarkPopupTheme(tokens);
 			if (!EnsureBitmap(context, width, height, radius, dark)) {
 				return;
@@ -71,11 +85,11 @@ namespace fusion::ui::detail {
 				panel.left - margin + width + margin * 2.0f,
 				panel.top - margin + height + margin * 2.0f);
 			context->DrawBitmap(bitmap_.Get(), &dest, (std::clamp)(alpha, 0.0f, 1.0f),
-				D2D1_INTERPOLATION_MODE_LINEAR);
+				D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 		}
 
 	private:
-		bool EnsureBitmap(ID2D1DeviceContext* context, float width, float height, float radius,
+		bool EnsureBitmap(ID2D1RenderTarget* context, float width, float height, float radius,
 			bool dark) {
 			if (bitmap_ && std::fabs(width - width_) < 0.5f && std::fabs(height - height_) < 0.5f
 				&& std::fabs(radius - radius_) < 0.01f && dark == dark_) {
@@ -89,7 +103,7 @@ namespace fusion::ui::detail {
 
 			// 半分辨率剪影（1px = 2DIP），四周留 16DIP 透明，剪影下移 4DIP（offsetY）。
 			constexpr float kPixelScale = 0.25f;
-			const float margin = kPopupShadowExtent;
+			const float margin = kPopupSurfaceShadowExtent;
 			const float offsetY = 4.0f;
 			const int maskWidth = static_cast<int>(std::ceil((width + margin * 2.0f) * kPixelScale));
 			const int maskHeight = static_cast<int>(std::ceil((height + margin * 2.0f) * kPixelScale));
@@ -178,11 +192,55 @@ namespace fusion::ui::detail {
 		}
 
 		Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap_;
+		ID2D1RenderTarget* target_ = nullptr;
 		float width_ = -1.0f;
 		float height_ = -1.0f;
 		float radius_ = -1.0f;
 		bool dark_ = false;
 		bool warmed_ = false;
 	};
+
+	// R55：**唯一**弹层表面绘制入口。
+	//
+	// 所有弹层（Popover / DropdownMenu / ContextMenu / Command / Tooltip /
+	// DatePicker / ColorPicker，以及已统一的 Select / Combobox）只允许调这一个函数：
+	//   1. R47 柔和阴影：blur=12（σ=6）、offsetY=4、alpha=.12|.20、外扩 16DIP；
+	//   2. 面板：`tokens.popover` 填充 + 1px `tokens.border` 描边 + 圆角 8；
+	//   3. `alpha` = 弹层淡入进度，阴影与面板**同一个 alpha**（R7/R23）。
+	// 组件里禁止再出现第二处"画阴影"的多层实心/粗描边/二次矩形。
+	//
+	// 线程契约（R4）：渲染线程独占；thread_local 只缓存阴影位图（按 target 失效），
+	// 画刷每次现建（D2D 画刷同样是目标资源，跨目标复用会 WRONG_RESOURCE_DOMAIN）。
+	inline void DrawPopupSurface(ID2D1RenderTarget* context, const D2D1_RECT_F& panel,
+		float radius, const ::ui::ThemeTokens& tokens, float alpha = 1.0f) {
+		if (context == nullptr || alpha <= 0.001f) {
+			return;
+		}
+		if (panel.right - panel.left <= 1.0f || panel.bottom - panel.top <= 1.0f) {
+			return;
+		}
+		const float a = (std::clamp)(alpha, 0.0f, 1.0f);
+		const float r = (std::min)((std::max)(0.0f, radius),
+			0.5f * (std::min)(panel.right - panel.left, panel.bottom - panel.top));
+		thread_local PopupShadowRenderer shadow;
+		shadow.Warmup(context, tokens);
+		shadow.Draw(context, panel, r, tokens, a);
+		const D2D1_ROUNDED_RECT rounded = D2D1::RoundedRect(panel, r, r);
+		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> fill;
+		if (FAILED(context->CreateSolidColorBrush(tokens.popover, &fill)) || !fill) {
+			return;
+		}
+		fill->SetOpacity(a);
+		context->FillRoundedRectangle(rounded, fill.Get());
+		if (tokens.border.a <= 0.001f) {
+			return;
+		}
+		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> stroke;
+		if (FAILED(context->CreateSolidColorBrush(tokens.border, &stroke)) || !stroke) {
+			return;
+		}
+		stroke->SetOpacity(a);
+		context->DrawRoundedRectangle(rounded, stroke.Get(), 1.0f);
+	}
 
 } // namespace fusion::ui::detail

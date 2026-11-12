@@ -449,8 +449,9 @@ namespace fusion::ui::detail::overlay {
 				return;
 			}
 			const float submenuAlpha = alpha * SubmenuAlpha();
-			FillRounded(context, submenu, 8.0f, WithAlpha(style_.tokens.popover, submenuAlpha));
-			StrokeRounded(context, submenu, 8.0f, WithAlpha(style_.tokens.border, submenuAlpha));
+			// R55：子菜单与主面板走同一个表面入口（阴影/底色/1px border/圆角 8）。
+			::fusion::ui::detail::DrawPopupSurface(context, submenu,
+				::fusion::ui::detail::kPopupSurfaceRadius, style_.tokens, submenuAlpha);
 			context->PushAxisAlignedClip(submenu, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			DrawRows(context, submenu, submenuAlpha, SubmenuRows(), -1, submenuHoveredChild_, true);
 			context->PopAxisAlignedClip();

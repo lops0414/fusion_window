@@ -32,7 +32,7 @@ namespace fusion::ui {
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || openAnimation_.IsAnimating() || popupBar_.WantsFrameTick(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || openAnimation_.IsAnimating() || popupBar_.WantsHostFrameTick(); }
 			bool WantsFrameTick() const override { return IsAnimating() || HasOpenPopup(); }
 
 			bool HasOpenPopup() const override {

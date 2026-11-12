@@ -74,7 +74,7 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			bool SupportsCachedRendering() const override { return false; }
 			bool WantsFrameTick() const override { return IsAnimating(); }
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
 
 			void OnAttachAnimations() override {
 				for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {

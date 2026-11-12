@@ -292,7 +292,7 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			bool IsDynamic() const override { return true; }
 			bool SupportsCachedRendering() const override { return false; }
-			bool WantsFrameTick() const override { return IsAnimating() || scrollAnimActive_ || scrollAnimRetiring_ || scrollbar_.WantsFrameTick(); }
+			bool WantsFrameTick() const override { return IsAnimating() || scrollAnimActive_ || scrollAnimRetiring_ || scrollbar_.WantsHostFrameTick(); }
 			void Render(ID2D1DeviceContext* context) override;
 			void OnHover(bool hovered) override;
 			void OnPointerDown(D2D1_POINT_2F point) override;
@@ -385,7 +385,7 @@ namespace fusion::ui {
 				return std::make_unique<TreeRowView>(this);
 			}
 			void OnAttachAnimations() override;
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
 
 		private:
 			struct NodeRecord {

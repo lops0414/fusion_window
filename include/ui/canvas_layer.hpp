@@ -56,6 +56,7 @@ namespace ui::detail {
 		struct LayerStats {
 			int id = 0;
 			bool visible = false;
+			int z = 0;
 			double drawMs = 0.0;
 			double presentMs = 0.0;
 		};
@@ -71,10 +72,14 @@ namespace ui::detail {
 			record->z = z;
 			record->canvas = canvas;
 			const int id = record->id;
+			const float resolvedWidth = record->width;
+			const float resolvedHeight = record->height;
 			records_.push_back(std::move(record));
 			orderDirty_ = true;
+			// 注意：push_back 之后 record 已被移空，日志参数必须用上面保存的值
+			// （历史 bug：这里直接写 record->width，运行期层分配时 AV）。
 			LayerTrace("layer: id={} allocate mode={} z={} size={}x{}\n", id,
-				canvas ? "swapchain" : "controls-only", z, record->width, record->height);
+				canvas ? "swapchain" : "controls-only", z, resolvedWidth, resolvedHeight);
 			return id;
 		}
 
@@ -203,6 +208,10 @@ namespace ui::detail {
 				D2D1_POINT_2F origin = D2D1::Point2F(0.0f, 0.0f);
 				if (record->canvas) {
 					origin = record->canvas->LayerOrigin();
+				}
+				else if (record->customOrigin) {
+					// R36：运行期层（ScrollBar Lane）的原点由 SetBounds 决定，不归零。
+					origin = record->origin;
 				}
 				const bool originChanged = !record->originInit
 					|| std::fabs(record->origin.x - origin.x) > 0.01f
@@ -374,9 +383,75 @@ namespace ui::detail {
 		[[nodiscard]] std::vector<LayerStats> Stats() const {
 			std::vector<LayerStats> result;
 			for (const auto& record : records_) {
-				result.push_back(LayerStats{ record->id, record->visible, record->drawMs, record->presentMs });
+				result.push_back(LayerStats{ record->id, record->visible, record->z, record->drawMs, record->presentMs });
 			}
 			return result;
+		}
+
+		// R36：运行期创建的"只装控件"的层（ScrollBar Lane）。与 Canvas 层共用同一套
+		// swapchain/DComp visual/记账，但几何由调用方按宿主 bounds 直接给（不再是
+		// canvas 的 0,0 原点），因此记 customOrigin，Sync 不再把它按 (0,0) 归位。
+		void SetBounds(int id, D2D1_POINT_2F origin, float width, float height) {
+			Record* record = Find(id);
+			if (!record) {
+				return;
+			}
+			const float resolvedWidth = (std::max)(1.0f, width);
+			const float resolvedHeight = (std::max)(1.0f, height);
+			const bool originChanged = !record->customOrigin
+				|| std::fabs(record->origin.x - origin.x) > 0.01f
+				|| std::fabs(record->origin.y - origin.y) > 0.01f;
+			const bool sizeChanged = std::fabs(record->width - resolvedWidth) > 0.01f
+				|| std::fabs(record->height - resolvedHeight) > 0.01f;
+			if (!originChanged && !sizeChanged) {
+				return;   // 每帧调用：没变就什么都不做（不抖几何 epoch / 不抖脏位）
+			}
+			record->customOrigin = true;
+			record->origin = origin;
+			record->originInit = true;
+			record->width = resolvedWidth;
+			record->height = resolvedHeight;
+			if (sizeChanged) {
+				// flip swapchain 的尺寸不可改：丢掉资源，下一帧按新尺寸重建。
+				record->target.Reset();
+				record->context.Reset();
+				record->swapchain.Reset();
+				record->visual.Reset();
+				record->renderedOnce = false;
+				orderDirty_ = true;
+			}
+			record->dirty = true;
+			LayerTrace("layer: id={} bounds=({:.1f},{:.1f}) {}x{}\n", id, origin.x, origin.y,
+				resolvedWidth, resolvedHeight);
+		}
+
+		// R36：运行期释放一条层（ScrollBar Lane 销毁）。日志顺序与 DestroyAll 一致：
+		// 先 "layer release"，再 "swapchain release"（R9 销毁顺序）。
+		void Release(int id) {
+			for (auto it = records_.begin(); it != records_.end(); ++it) {
+				if ((*it)->id != id) {
+					continue;
+				}
+				(*it)->visible = false;
+				for (auto& entry : (*it)->entries) {
+					if (entry.component) {
+						entry.component->SetOwnerHidden(true);
+					}
+				}
+				(*it)->entries.clear();
+				(*it)->customOrigin = false;
+				LayerTrace("layer release id={}\n", id);
+				fusion::platform::detail::Trace("layer release id={}\n", id);
+				(*it)->visual.Reset();
+				(*it)->target.Reset();
+				(*it)->context.Reset();
+				(*it)->swapchain.Reset();
+				LayerTrace("swapchain release id={}\n", id);
+				fusion::platform::detail::Trace("swapchain release id={}\n", id);
+				records_.erase(it);
+				orderDirty_ = true;
+				return;
+			}
 		}
 
 	private:
@@ -396,6 +471,9 @@ namespace ui::detail {
 			std::atomic<bool> dirty{ true };
 			bool renderedOnce = false;
 			bool originInit = false;
+			// R36：运行期层的原点由 SetBounds 给（ScrollBar Lane 的宿主位置），
+			// Sync 不要按 canvas 的 (0,0) 归位。
+			bool customOrigin = false;
 			bool componentDirty = true;
 			D2D1_POINT_2F origin{};
 			CanvasComponent* canvas = nullptr;

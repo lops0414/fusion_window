@@ -44,7 +44,7 @@ namespace fusion::ui {
 			}
 
 			bool IsDynamic() const override { return true; }
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
 			bool WantsFrameTick() const override { return IsAnimating(); }
 
 			// 行悬停要做逐帧补间，所以必须常驻动态层。

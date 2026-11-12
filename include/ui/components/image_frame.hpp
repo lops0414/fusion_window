@@ -34,7 +34,7 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::Arrow; }
 			bool IsAnimating() const override {
-				return UIComponent::IsAnimating() || hScrollBar_.WantsFrameTick() || vScrollBar_.WantsFrameTick();
+				return UIComponent::IsAnimating() || hScrollBar_.WantsHostFrameTick() || vScrollBar_.WantsHostFrameTick();
 			}
 			bool WantsFrameTick() const override { return IsAnimating(); }
 

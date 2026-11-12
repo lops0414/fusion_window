@@ -595,6 +595,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return false;
 		}
 
+		// R36：静态段数量（取证用）。
+		[[nodiscard]] size_t StaticSegmentCount() const {
+			return staticSegments_.size();
+		}
+
 		void InvalidateStaticCaches() {
 			staticSegments_.clear();
 			// R27：归档段里烘焙的是旧主题颜色 + 旧 clip，主题切换后必须一起作废，
@@ -1701,6 +1706,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 
 		int LastFrameSegmentRebuildCountForTest() const {
 			return lastFrameSegmentRebuilds_;
+		}
+
+		// R36：本帧静态命令段数量。条动画只重绘 Lane，这个数必须不变。
+		int StaticSegmentCountForTest() const {
+			return renderEngine_.StaticSegmentCount();
 		}
 
 		bool MoveSceneComponent(UIComponent* component, SceneGraph::Lane lane) {

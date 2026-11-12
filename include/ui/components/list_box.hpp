@@ -45,7 +45,7 @@ namespace fusion::ui {
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
 			bool WantsFrameTick() const override { return IsAnimating(); }
 
 			// ---- 画廊动画探针兼容（只对前 kRowSlotLimit 行有意义）----

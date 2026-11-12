@@ -38,7 +38,7 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 
 			bool IsAnimating() const override {
-				return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick();
+				return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick();
 			}
 
 			bool WantsFrameTick() const override { return IsAnimating(); }

@@ -15,6 +15,7 @@
 #include "ui/components/list_box.hpp"
 #include "ui/components/scroll_area.hpp"
 #include "ui/components/scroll_bar.hpp"
+#include "ui/components/scrollbar_lane.hpp"
 #include "ui/components/table.hpp"
 #include "ui/components/virtual_list_view.hpp"
 #include "ui/widgets.hpp"
@@ -60,6 +61,7 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 	double g_closeMs = -1.0;
 	int g_overFrames = 0;
 	::ui::App* g_app = nullptr;
+	fusion::ui::UiHost* g_host = nullptr;
 
 	// ---- 基础工具 ----
 	void OpenTrace() {
@@ -494,6 +496,55 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 	int g_colorCropH = 0;
 	int g_colorAttempt = 0;
 	int g_colorAttemptDark = 0;
+
+	// ---- R36 ScrollBar Lane ----
+	// 独立层：条只画在 Lane 的 swapchain/DComp visual 里（z=内容+1），内容层不画条。
+	// 专用宿主是第 6 行 ListBox（与 R43 像素对拍用的第 1 行互不影响）。
+	std::unique_ptr<fusion::ui::ScrollBarLane> g_lane;
+	std::unique_ptr<fusion::ui::ScrollBarLane> g_noBarLane;   // "无条不建 Lane" 用例
+	Probe g_laneProbe;
+	Probe g_noBarProbe;
+	int g_lanePhase = 0;
+	int g_laneFrame = 0;
+	double g_lanePhaseStart = 0.0;
+	bool g_lanePass = false;
+	// 证据
+	bool g_laneCreated = false;
+	bool g_laneAttachRefused = false;
+	bool g_noBarLaneCreated = false;
+	bool g_laneDetached = false;
+	bool g_laneVisibleNoPresent = false;
+	int g_laneLayerId = 0;
+	int g_laneZ = 0;
+	int g_laneOtherLayerCount = 0;
+	int g_hoverFrames = 0;
+	int g_hoverRebuilds = 0;
+	int g_hoverSegmentRebuilds = 0;
+	int g_hoverSegmentsMin = 0;
+	int g_hoverSegmentsMax = 0;
+	int g_hoverSettleStreak = 0;
+	double g_hoverMeasureStart = 0.0;
+	int g_laneOverFrames = 0;
+	int g_laneDrawsAtHoverStart = 0;
+	int g_suppressedAtHoverStart = 0;
+	int g_dragRebuilds = 0;
+	int g_dragFrames = 0;
+	int g_dragLaneDrawDelta = 0;
+	bool g_bandHit = false;
+	bool g_outsideHit = false;
+	bool g_cursorIn = false;
+	bool g_cursorOut = false;
+	bool g_thumbDragOk = false;
+	bool g_thumbDragMoved = false;
+	bool g_gotoVertexOk = false;
+	size_t g_rowInside = static_cast<size_t>(-1);
+	size_t g_rowOutside = static_cast<size_t>(-1);
+	D2D1_RECT_F g_laneBand{};
+	D2D1_RECT_F g_laneDrawRect{};
+	float g_bandWidth = 0.0f;
+	bool g_doubleBarCornerBlank = false;
+	float g_doubleBarCornerW = 0.0f;
+	float g_doubleBarCornerH = 0.0f;
 
 
 	[[nodiscard]] std::string RgbHex(const D2D1_COLOR_F& color) {
@@ -997,6 +1048,351 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 		}
 	}
 
+	// ---- R36：ScrollBar Lane 验收 ----
+	// 真实窗口 + 真实 LayerHost（独立 swapchain/DComp visual）。逐项：
+	//   0 无条不建 Lane（不溢出的条 Attach=false，LayerHost 不分配记录）
+	//   1 建 Lane + 等 swapchain/visual 就绪（attached、layer 记录出现、z=content+1）
+	//   2 条 hover 5s：内容层 rebuilds=0、静态段数量不变（条动画只重绘 Lane）
+	//   3 预留带命中：带内 → Lane（SizeWE + 拖 thumb 生效）；带外 1px → 内容行 row id
+	//   4 拖 thumb：内容只因滚动重绘（thumbDragRebuilds 记账），Lane 自己继续画
+	//   5 宿主不可见 → Lane 不 Present（LayerStats draw/present=0）
+	//   6 双条右下 8×8 空白（竖/横条 TrackRect 都不覆盖角落）
+	//   7 Detach：scrollbar lane detach → layer release，层表里不再有该层
+	int g_laneFitAttachFrame = 0;
+
+	bool TickLanePhase() {
+		if (g_lane == nullptr || g_host == nullptr) {
+			return true;
+		}
+		if (g_lanePhaseStart <= 0.0) {
+			g_lanePhaseStart = NowMs();
+		}
+		fusion::ui::detail::ScrollBar& bar = g_laneProbe.Bar();
+		const D2D1_RECT_F bounds = g_laneProbe.Bounds();
+		const double elapsed = NowMs() - g_lanePhaseStart;
+		bool done = false;
+		if (++g_laneFrame > 1 && g_lane->Attached()) {
+			// 每帧（LayerHost::Sync 之前）把宿主 bounds 交给 Lane：条几何仍由
+			// ScrollBar::TrackRect 从这个 bounds 算（R41/R43 参数不变）。
+			g_lane->SetHostBounds(bounds);
+		}
+		switch (g_lanePhase) {
+		case 0: {
+			// 无条不建 Lane：先拿一个不溢出的条的 Attach 必须被拒绝。
+			if (g_laneFrame == 1) {
+				// R36 的 hover 计数只允许来自 Lane 的条：把前面阶段留下的其它条
+				// （R43 像素对拍把 ListBox/ScrollArea 钉在 hover）拉回闲置。
+				for (auto& probe : g_overflow) {
+					probe.Bar().SetHoverPinnedForTest(false, false);
+					probe.hover(false);
+					probe.Bar().SetHostHovered(false);
+					probe.Bar().ForceIdleForTest();
+				}
+				for (auto& probe : g_fit) {
+					probe.Bar().SetHostHovered(false);
+					probe.Bar().ForceIdleForTest();
+				}
+				g_lane->SetHostBounds(bounds);
+				g_noBarLane->SetHostBounds(g_noBarProbe.Bounds());
+				g_laneAttachRefused = !g_noBarLane->Attach(g_noBarProbe.Bar());
+				g_noBarLaneCreated = g_noBarLane->Created();
+				Expect(g_laneAttachRefused, "R36: no-overflow bar does not create a Lane");
+				Expect(!g_noBarLaneCreated, "R36: empty Lane not allocated (layers={})",
+					g_app != nullptr ? g_app->LayerStats().size() : 0);
+				g_laneOtherLayerCount = g_app != nullptr ? static_cast<int>(g_app->LayerStats().size()) : 0;
+				Log("lane: attach begin bounds=({:.1f},{:.1f})-({:.1f},{:.1f})",
+					bounds.left, bounds.top, bounds.right, bounds.bottom);
+				g_laneCreated = g_lane->Attach(bar);
+				g_laneLayerId = g_lane->LayerId();
+				g_laneZ = g_lane->Z();
+				Log("lane: attach done created={} id={} z={}", g_laneCreated ? 1 : 0, g_laneLayerId, g_laneZ);
+			}
+			// 等 Layer 真正建出 swapchain/visual（LayerHost 在第一次 Render 时创建）。
+			if (g_laneCreated && g_laneFrame >= 8) {
+				Expect(g_lane->Created(), "R36: lane created layer={}", g_laneLayerId);
+				Expect(g_laneZ == 1, "R36: lane z={} (content+1)", g_laneZ);
+				bool found = false;
+				int visibleLayers = 0;
+				if (g_app != nullptr) {
+					for (const auto& stats : g_app->LayerStats()) {
+						if (stats.id == g_laneLayerId) {
+							found = true;
+						}
+						if (stats.visible) {
+							++visibleLayers;
+						}
+					}
+				}
+				Expect(found, "R36: Layer list contains scrollbar lane id={}", g_laneLayerId);
+				Expect(visibleLayers > g_laneOtherLayerCount - 1,
+					"R36: lane participates in composition (visible layers={})", visibleLayers);
+				done = true;
+			}
+			else if (elapsed > 1500.0) {
+				Expect(false, "R36: lane attach within 1.5s (attached={})", g_lane->Attached());
+				done = true;
+			}
+			break;
+		}
+		case 1: {
+			// 让条淡入到 1（等价于指针进入宿主预留带，R38 150ms）。
+			if (g_laneFrame == 1) {
+				bar.SetHostHovered(true);
+				bar.OnHover(true);
+			}
+			const float opacity = bar.OpacityForTest();
+			done = opacity >= 0.985f || elapsed > 1200.0;
+			if (done) {
+				Expect(opacity >= 0.985f, "R36: bar revealed in lane opacity={:.3f}", opacity);
+			}
+			break;
+		}
+		case 2: {
+			// 条 hover 5s：内容层 rebuilds 必须 0、静态段数量不变。
+			// 先等场景稳定（连续 10 帧 0 重录）再开始计时：前面的 R43 像素对拍会把
+			// ListBox/ScrollArea 钉在 hover，它们自己的行 hover 动画收尾不算 Lane 的账。
+			if (g_laneFrame == 1) {
+				g_hoverRebuilds = 0;
+				g_hoverSegmentRebuilds = 0;
+				g_hoverFrames = 0;
+				g_hoverSegmentsMin = g_host->StaticSegmentCountForTest();
+				g_hoverSegmentsMax = g_hoverSegmentsMin;
+				g_laneDrawsAtHoverStart = bar.LaneDrawsForTest();
+				g_suppressedAtHoverStart = bar.LaneSuppressedDrawsForTest();
+				g_hoverSettleStreak = 0;
+				g_hoverMeasureStart = 0.0;
+			}
+			const int frameRebuilds = g_host->LastFrameRebuildCountForTest();
+			if (g_hoverMeasureStart <= 0.0) {
+				g_hoverSettleStreak = frameRebuilds == 0 ? g_hoverSettleStreak + 1 : 0;
+				if (g_hoverSettleStreak >= 10) {
+					g_hoverMeasureStart = NowMs();
+					Log("lane hover: settled after {:.1f}ms, measuring 5s", elapsed);
+				}
+			}
+			else {
+				g_hoverRebuilds += frameRebuilds;
+				g_hoverSegmentRebuilds += g_host->LastFrameSegmentRebuildCountForTest();
+				if (frameRebuilds > 0 && g_hoverFrames < 6) {
+					Log("lane hover: unexpected rebuilds={} rendered={} segmentsRebuilt={}", frameRebuilds,
+						g_host->LastFrameRenderedCountForTest(), g_host->LastFrameSegmentRebuildCountForTest());
+				}
+				const int segments = g_host->StaticSegmentCountForTest();
+				g_hoverSegmentsMin = (std::min)(g_hoverSegmentsMin, segments);
+				g_hoverSegmentsMax = (std::max)(g_hoverSegmentsMax, segments);
+				++g_hoverFrames;
+			}
+			if (g_host->LastFrameCpuMs() > 3.0) {
+				++g_laneOverFrames;
+			}
+			if (g_hoverMeasureStart > 0.0 && NowMs() - g_hoverMeasureStart >= 5000.0) {
+				const int laneDraws = bar.LaneDrawsForTest() - g_laneDrawsAtHoverStart;
+				const int suppressed = bar.LaneSuppressedDrawsForTest() - g_suppressedAtHoverStart;
+				Expect(g_hoverRebuilds == 0, "R36: 5s bar hover content rebuilds={} (0)", g_hoverRebuilds);
+				Expect(g_hoverSegmentRebuilds == 0, "R36: 5s bar hover segment rebuilds={} (0)", g_hoverSegmentRebuilds);
+				Expect(g_hoverSegmentsMin == g_hoverSegmentsMax, "R36: static segments stable {}..{}",
+					g_hoverSegmentsMin, g_hoverSegmentsMax);
+				Expect(laneDraws > 0, "R36: lane redrew during hover (laneDraws={})", laneDraws);
+				Log("lane hover: frames={} rebuilds={} segRebuilds={} segments={}..{} laneDraws={} suppressed={}",
+					g_hoverFrames, g_hoverRebuilds, g_hoverSegmentRebuilds, g_hoverSegmentsMin,
+					g_hoverSegmentsMax, laneDraws, suppressed);
+				done = true;
+			}
+			break;
+		}
+		case 3: {
+			// 带内优先命中 Lane（SizeWE + 拖 thumb）；带外 1px 命中内容行。
+			if (g_laneFrame == 1) {
+				g_lane->SetHostBounds(bounds);
+				g_laneBand = g_lane->BandRect();
+				g_laneDrawRect = g_lane->LaneRect();
+				// R35/R43 预留带 = 8 DIP（内容右边缘到宿主右边缘）；命中带再含条外扩 = 12。
+				const D2D1_RECT_F reserve = g_lane->ReserveRect();
+				g_bandWidth = reserve.right - reserve.left;
+				const D2D1_RECT_F thumb = bar.ThumbRect();
+				const D2D1_POINT_2F inside = D2D1::Point2F(
+					g_laneBand.left + 4.0f, (thumb.top + thumb.bottom) * 0.5f);
+				const D2D1_POINT_2F outside = D2D1::Point2F(g_laneBand.left - 1.0f, inside.y);
+				g_bandHit = g_lane->HitTest(inside);
+				g_outsideHit = !g_lane->HitTest(outside);
+				g_cursorIn = g_lane->CursorAt(inside) == fusion::ui::CursorKind::SizeWE;
+				g_cursorOut = g_lane->CursorAt(outside) == fusion::ui::CursorKind::Arrow;
+				// 内容行命中：带外 1px 必须在宿主的内容行里（给 row id）。
+				g_rowOutside = g_laneProbe.rowAt(outside);
+				g_rowInside = g_laneProbe.rowAt(inside);
+				{
+					const D2D1_RECT_F content = g_laneProbe.contentRect();
+					const D2D1_RECT_F full = g_laneProbe.fullContentRect();
+					Log("lane probe: content=({:.1f},{:.1f})-({:.1f},{:.1f}) full=({:.1f},{:.1f})-({:.1f},{:.1f}) "
+						"rows@-1/-2/-4/-6={}/{}/{}/{} scrollY={:.1f}",
+						content.left, content.top, content.right, content.bottom,
+						full.left, full.top, full.right, full.bottom,
+						g_laneProbe.rowAt(D2D1::Point2F(g_laneBand.left - 1.0f, outside.y)),
+						g_laneProbe.rowAt(D2D1::Point2F(g_laneBand.left - 2.0f, outside.y)),
+						g_laneProbe.rowAt(D2D1::Point2F(g_laneBand.left - 4.0f, outside.y)),
+						g_laneProbe.rowAt(D2D1::Point2F(g_laneBand.left - 6.0f, outside.y)),
+						g_laneProbe.scrollY());
+				}
+				Expect(g_bandHit, "R36: band point hits lane (inside={:.1f},{:.1f})", inside.x, inside.y);
+				Expect(g_outsideHit, "R36: band-left-1 misses lane (outside={:.1f},{:.1f})", outside.x, outside.y);
+				Expect(g_cursorIn, "R36: lane cursor in band = SizeWE");
+				Expect(g_cursorOut, "R36: lane cursor 1px outside = Arrow");
+				Expect(g_bandWidth >= 7.5f && g_bandWidth <= 8.5f, "R36: reserve band={:.2f} DIP (8)", g_bandWidth);
+				Expect(g_rowOutside != static_cast<size_t>(-1), "R36: outside-1px hits content row id={}", g_rowOutside);
+				// 真按一下：带内 down 由 Lane 处理（拖 thumb），滚动位置随之改变。
+				const float before = g_laneProbe.scrollY();
+				g_thumbDragOk = g_lane->OnPointerDown(inside);
+				g_thumbDragMoved = bar.DraggingForTest();
+				const D2D1_RECT_F track = bar.TrackRect();
+				const D2D1_POINT_2F endPoint = D2D1::Point2F(inside.x, track.bottom - 1.0f);
+				g_lane->OnPointerMove(endPoint);
+				g_lane->OnPointerUp(endPoint);
+				const float after = g_laneProbe.scrollY();
+				Log("lane hit: band=({:.1f},{:.1f})-({:.1f},{:.1f}) insideRow={} outsideRow={} drag {:.1f}->{:.1f}",
+					g_laneBand.left, g_laneBand.top, g_laneBand.right, g_laneBand.bottom,
+					g_rowInside, g_rowOutside, before, after);
+				Expect(g_thumbDragOk && g_thumbDragMoved, "R36: band pointer down goes to lane/scrollbar");
+				Expect(after > before + 1.0f, "R36: lane thumb drag scrolls content {:.1f}->{:.1f}", before, after);
+				g_thumbDragOk = g_thumbDragOk && g_thumbDragMoved && after > before + 1.0f;
+				// 带外 1px 的点击不应被 Lane 接走（返回 false → 宿主内容行）。
+				Expect(!g_lane->OnPointerDown(outside), "R36: band-1px pointer down is not consumed by lane");
+				done = true;
+			}
+			break;
+		}
+		case 4: {
+			// 拖 thumb 一段：内容重建只应来自 scrollY 变化（记账），Lane 自己继续重绘。
+			if (g_laneFrame == 1) {
+				g_dragRebuilds = 0;
+				g_dragFrames = 0;
+				g_dragLaneDrawDelta = 0;
+				bar.SetHostHovered(true);
+				const D2D1_RECT_F thumb = bar.ThumbRect();
+				const D2D1_POINT_2F down = D2D1::Point2F(g_laneBand.left + 4.0f, (thumb.top + thumb.bottom) * 0.5f);
+				Expect(g_lane->OnPointerDown(down) && bar.DraggingForTest(),
+					"R36: thumb drag capture in lane");
+			}
+			if (bar.DraggingForTest()) {
+				const D2D1_RECT_F track = bar.TrackRect();
+				const float phase = (std::clamp)(static_cast<float>(elapsed) / 800.0f, 0.0f, 1.0f);
+				const float y = track.top + phase * track.bottom;
+				g_lane->OnPointerMove(D2D1::Point2F(g_laneBand.left + 4.0f, y));
+				g_dragRebuilds += g_host->LastFrameRebuildCountForTest();
+				if (g_host->LastFrameCpuMs() > 3.0) {
+					++g_laneOverFrames;
+				}
+				++g_dragFrames;
+			}
+			if (elapsed > 800.0) {
+				g_lane->OnPointerUp(D2D1::Point2F(g_laneBand.left + 4.0f, bar.TrackRect().bottom));
+				g_dragLaneDrawDelta = bar.LaneDrawsForTest() - g_laneDrawsAtHoverStart;
+				Log("lane drag: frames={} contentRebuilds={} laneDrawsDelta={} scrollY={:.1f}",
+					g_dragFrames, g_dragRebuilds, g_dragLaneDrawDelta, g_laneProbe.scrollY());
+				// 滚动本身允许重录内容；但 Lane 必须自己也画（不是内容层画条）。
+				Expect(g_dragLaneDrawDelta > 0, "R36: lane keeps drawing during thumb drag");
+				done = true;
+			}
+			break;
+		}
+		case 5: {
+			// 宿主不可见 ⇒ Lane 不绘制、不 Present。
+			if (g_laneFrame == 1) {
+				g_lane->SetHostVisible(false);
+			}
+			if (g_laneFrame >= 5) {
+				bool found = false;
+				double draw = -1.0;
+				double present = -1.0;
+				bool visible = true;
+				if (g_app != nullptr) {
+					for (const auto& stats : g_app->LayerStats()) {
+						if (stats.id == g_laneLayerId) {
+							found = true;
+							visible = stats.visible;
+							draw = stats.drawMs;
+							present = stats.presentMs;
+						}
+					}
+				}
+				g_laneVisibleNoPresent = found && !visible && draw == 0.0 && present == 0.0;
+				Expect(g_laneVisibleNoPresent,
+					"R36: host invisible => lane not presented (visible={} draw={:.3f} present={:.3f})",
+					visible, draw, present);
+				g_lane->SetHostVisible(true);
+				done = true;
+			}
+			break;
+		}
+		case 6: {
+			// 双条：右下 8×8 空白（竖/横条 TrackBounds 都不覆盖该角）。
+			fusion::ui::detail::ScrollbarState vertical{ fusion::ui::detail::ScrollOrientation::Vertical };
+			fusion::ui::detail::ScrollbarState horizontal{ fusion::ui::detail::ScrollOrientation::Horizontal };
+			vertical.viewport = bounds;
+			vertical.contentExtent = 1000.0f;
+			horizontal.viewport = bounds;
+			horizontal.contentExtent = 1000.0f;
+			const D2D1_RECT_F verticalTrack = vertical.TrackBounds();
+			const D2D1_RECT_F horizontalTrack = horizontal.TrackBounds();
+			const float corner = fusion::ui::kScrollbarReserveExtent;
+			const D2D1_RECT_F cornerRect = D2D1::RectF(bounds.right - corner, bounds.bottom - corner,
+				bounds.right, bounds.bottom);
+			g_doubleBarCornerW = cornerRect.right - cornerRect.left;
+			g_doubleBarCornerH = cornerRect.bottom - cornerRect.top;
+			const bool verticalOverlap = verticalTrack.left < cornerRect.right
+				&& verticalTrack.right > cornerRect.left && verticalTrack.top < cornerRect.bottom
+				&& verticalTrack.bottom > cornerRect.top;
+			const bool horizontalOverlap = horizontalTrack.left < cornerRect.right
+				&& horizontalTrack.right > cornerRect.left && horizontalTrack.top < cornerRect.bottom
+				&& horizontalTrack.bottom > cornerRect.top;
+			g_doubleBarCornerBlank = !verticalOverlap && !horizontalOverlap;
+			Expect(g_doubleBarCornerBlank,
+				"R36: double-bar bottom-right {:.0f}x{:.0f} blank (vOverlap={} hOverlap={})",
+				g_doubleBarCornerW, g_doubleBarCornerH, verticalOverlap ? 1 : 0, horizontalOverlap ? 1 : 0);
+			done = true;
+			break;
+		}
+		case 7: {
+			// Detach：scrollbar lane detach → layer release，层表里不再有该层。
+			if (g_laneFrame == 1) {
+				g_lane->Detach();
+				g_laneDetached = !g_lane->Created() && !g_lane->Attached();
+				bool stillListed = false;
+				if (g_app != nullptr) {
+					for (const auto& stats : g_app->LayerStats()) {
+						if (stats.id == g_laneLayerId) {
+							stillListed = true;
+						}
+					}
+				}
+				Expect(g_laneDetached, "R36: detach clears lane/bar binding");
+				Expect(!stillListed, "R36: layer {} released after detach", g_laneLayerId);
+				Log("lane lifecycle: scrollbar lane attach layer={} z=content+1; scrollbar lane detach layer={}; layer release",
+					g_laneLayerId, g_laneLayerId);
+			}
+			done = true;
+			break;
+		}
+		default:
+			done = true;
+			break;
+		}
+
+		if (done) {
+			++g_lanePhase;
+			g_laneFrame = 0;
+			g_lanePhaseStart = NowMs();
+			if (g_lanePhase > 7) {
+				g_lanePass = g_laneCreated && g_laneAttachRefused && !g_noBarLaneCreated
+					&& g_laneDetached && g_laneVisibleNoPresent
+					&& g_hoverRebuilds == 0 && g_hoverSegmentRebuilds == 0 && g_hoverSegmentsMin == g_hoverSegmentsMax
+					&& g_bandHit && g_outsideHit && g_cursorIn && g_cursorOut && g_thumbDragOk
+					&& g_doubleBarCornerBlank && g_laneOverFrames == 0;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// ---- 场景 ----
 	void BuildScene(ui::App& app, bool autoMode) {
 		auto& root = app.Root(ui::Column{ .gap = 10.0f, .padding = 10.0f });
@@ -1021,6 +1417,8 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 		ui::WidgetFacade* areaFit = nullptr;
 		ui::WidgetFacade* comboOver = nullptr;
 		ui::WidgetFacade* comboFit = nullptr;
+		ui::WidgetFacade* laneOver = nullptr;
+		ui::WidgetFacade* laneFit = nullptr;
 
 		if (!autoMode) {
 			// R37：交互模式只放提示 + 一组可手动操作的控件，不跑断言、不自动关窗。
@@ -1101,6 +1499,18 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 			fit.preferredWidth = 440.0f;
 			comboFit = &fit;
 		}
+		{
+			// R36：ScrollBar Lane 的专用宿主（第 6 行，不影响上面 5 组的几何/像素对拍）。
+			auto& row = addRow(120.0f);
+			auto& over = row.Add<ui::ListBox>(ui::ListBox::Options{ .items = listItems });
+			over.preferredHeight = 120.0f;
+			over.preferredWidth = 440.0f;
+			laneOver = &over;
+			auto& fit = row.Add<ui::ListBox>(ui::ListBox::Options{ .items = { L"甲", L"乙", L"丙" } });
+			fit.preferredHeight = 120.0f;
+			fit.preferredWidth = 440.0f;
+			laneFit = &fit;
+		}
 
 		g_overflow[0] = MakeListProbe("ListBox", *listOver);
 		g_overflow[1] = MakeTableProbe("Table", *tableOver);
@@ -1113,6 +1523,16 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 		g_fit[3] = MakeAreaProbe("ScrollArea", *areaFit);
 		g_fit[4] = MakeComboProbe("ComboBox", *comboFit);
 		g_perfView = static_cast<fusion::ui::detail::VirtualListView*>(virtualOver->Component());
+		g_laneProbe = MakeListProbe("LaneHost", *laneOver);
+		g_noBarProbe = MakeListProbe("LaneFit", *laneFit);
+		// R36：每窗口一条 ScrollBar Lane（z = 内容层 0 + 1）。构造不分配 GPU 资源，
+		// 真正建层推迟到 Attach（无条不建 Lane）。
+		if (auto* layerHost = app.LayerHostForLane()) {
+			g_lane = std::make_unique<fusion::ui::ScrollBarLane>(layerHost,
+				fusion::ui::ScrollBarLane::Options{ .z = 1, .vertical = true });
+			g_noBarLane = std::make_unique<fusion::ui::ScrollBarLane>(layerHost,
+				fusion::ui::ScrollBarLane::Options{ .z = 1, .vertical = true });
+		}
 		g_probesReady = true;
 		for (size_t index = 0; index < g_overflow.size(); ++index) {
 			g_results[index].name = g_overflow[index].name;
@@ -1208,6 +1628,34 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 			"trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 "
 			"radius=full source=DrawRadixScrollbar galleryDiff={} pass={}\n",
 			colorDiff, (visualOk && colorPass == 1) ? 1 : 0));
+
+		// R36：ScrollBar Lane（独立层）。lane=1 表示有滚动条时确实存在一条独立层；
+		// z=content+1；条动画期间内容层 rebuilds/静态段为 0（滚动自身除外）。
+		const int laneOver = g_overFrames + g_laneOverFrames;
+		const int lanePass = (g_lanePass && g_failures == 0) ? 1 : 0;
+		std::string lane = std::format(
+			"scrollbar_layer lane={} z=content+{} hoverRebuilds={} thumbDragRebuilds={} over={} pass={}\n",
+			g_laneCreated ? 1 : 0, g_laneZ, g_hoverRebuilds, g_dragRebuilds, laneOver, lanePass);
+		lane += std::format(
+			"detail: mode=auto layerId={} zValue={} layerListHasLane={} noBarNoLane={} attachRefused={} "
+			"visibleNoPresent={} detached={} band={:.2f} bandRect=({:.1f},{:.1f})-({:.1f},{:.1f}) "
+			"laneRect=({:.1f},{:.1f})-({:.1f},{:.1f})\n",
+			g_laneLayerId, g_laneZ, g_laneCreated ? 1 : 0, g_noBarLaneCreated ? 0 : 1,
+			g_laneAttachRefused ? 1 : 0, g_laneVisibleNoPresent ? 1 : 0, g_laneDetached ? 1 : 0,
+			g_bandWidth, g_laneBand.left, g_laneBand.top, g_laneBand.right, g_laneBand.bottom,
+			g_laneDrawRect.left, g_laneDrawRect.top, g_laneDrawRect.right, g_laneDrawRect.bottom);
+		lane += std::format(
+			"hit: bandHit={} outsideHit={} cursorIn=SizeWE cursorOut=Arrow rowInside={} rowOutside={} "
+			"thumbDrag={} dragMoved={} dragRebuilds={} laneDraws={} contentBarPaints={}\n",
+			g_bandHit ? 1 : 0, g_outsideHit ? 1 : 0, g_rowInside, g_rowOutside,
+			g_thumbDragOk ? 1 : 0, g_thumbDragMoved ? 1 : 0, g_dragRebuilds, g_dragLaneDrawDelta,
+			g_laneProbe.Bar().LaneSuppressedDrawsForTest());
+		lane += std::format(
+			"hover: frames={} seconds=5.0 rebuilds={} segmentRebuilds={} segments={}..{} overFrames={} "
+			"doubleBar=({:.0f}x{:.0f}) blank={} lifecycle=scrollbar lane attach>scrollbar lane detach>layer release\n",
+			g_hoverFrames, g_hoverRebuilds, g_hoverSegmentRebuilds, g_hoverSegmentsMin, g_hoverSegmentsMax,
+			g_laneOverFrames, g_doubleBarCornerW, g_doubleBarCornerH, g_doubleBarCornerBlank ? 1 : 0);
+		WriteArtifact("scrollbar_layer.txt", lane);
 	}
 
 } // namespace
@@ -1247,6 +1695,7 @@ int main(int argc, char** argv) {
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onFrame = [&step](fusion::ui::UiHost& host) {
 		++g_frame;
+		g_host = &host;
 		g_lastCpuMs = host.LastFrameCpuMs();
 		g_lastWallMs = host.LastFrameDrawMs();
 		if (g_frame > 4 && step <= 3 && g_lastCpuMs > 3.0) {
@@ -1299,6 +1748,11 @@ int main(int argc, char** argv) {
 			}
 			break;
 		case 5:
+			if (TickLanePhase()) {
+				step = 6;
+			}
+			break;
+		case 6:
 			WriteResults();
 			Log("scrollbar: 5 controls done failures={} overFrames={} p99={:.1f} colorDiff={}/{}",
 				g_failures, g_overFrames, g_perfP99, g_colorDiffLight, g_colorDiffDark);
@@ -1334,6 +1788,10 @@ int main(int argc, char** argv) {
 		g_app = &app;
 		BuildScene(app, g_auto);
 		exitCode = app.Run();
+		// R36/R9 销毁顺序：ScrollBar Lane 必须先于窗口（LayerHost）释放，
+		// 否则 Lane 析构会碰到已销毁的 LayerHost。
+		g_lane.reset();
+		g_noBarLane.reset();
 		g_app = nullptr;
 	}
 

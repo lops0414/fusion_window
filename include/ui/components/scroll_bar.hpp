@@ -38,6 +38,8 @@
 
 namespace fusion::ui {
 
+	class ScrollBarLane;   // R36：独立层（include/ui/components/scrollbar_lane.hpp）
+
 	// R43：滚动条几何唯一来源是 `ScrollbarState` 的默认值（禁止 10/12 DIP、禁止 hover 加宽）。
 	inline constexpr float kScrollbarThickness = 8.0f;        // baseThickness == hoverThickness
 	inline constexpr float kScrollbarHoverThickness = 8.0f;    // hover 不改宽（R41/R43）
@@ -89,6 +91,28 @@ namespace fusion::ui {
 			}
 			[[nodiscard]] ScrollableContent* Content() const { return content_; }
 			[[nodiscard]] bool Vertical() const { return options_.vertical; }
+
+			// ---- R36：ScrollBar Lane 绑定 ----
+			// 只由 ScrollBarLane::Attach/Detach 调用（条本身不持有 Lane 的所有权）。
+			// 绑定后内容层 Render 直接返回（laneSuppressedDraws 计数），条只在 Lane 里画。
+			void BindLane(ScrollBarLane* lane) {
+				lane_ = lane;
+				MarkContentChanged();
+			}
+			void UnbindLane() {
+				if (lane_ == nullptr) {
+					return;
+				}
+				lane_ = nullptr;
+				MarkContentChanged();
+			}
+			[[nodiscard]] bool LaneBound() const { return lane_ != nullptr; }
+			// R36：宿主是否要为条的动画出帧。绑定 Lane 后条由 Lane 自己重绘，
+			// 宿主的 IsAnimating/WantsFrameTick 不再包含条（否则内容层每帧重录 #5）。
+			[[nodiscard]] bool WantsHostFrameTick() const { return lane_ == nullptr && WantsFrameTick(); }
+			// 取证：Lane 里画了几次 / 内容层被抑制了几次（应当 >0 且条像素只在 Lane）。
+			[[nodiscard]] int LaneDrawsForTest() const { return laneDraws_; }
+			[[nodiscard]] int LaneSuppressedDrawsForTest() const { return laneSuppressedDraws_; }
 
 			// ---- 状态（对外可观测）----
 			[[nodiscard]] bool Overflow() const {
@@ -271,6 +295,18 @@ namespace fusion::ui {
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
+				// R36：绑定 ScrollBar Lane 后，内容层**不再画条**——条只在 Lane 的
+				// swapchain 里画（RenderInLane），内容层的 rebuilds/静态段不受条动画影响。
+				if (lane_ != nullptr) {
+					++laneSuppressedDraws_;
+					return;
+				}
+				RenderInLane(context);
+			}
+
+			// R36：ScrollBar Lane 专用绘制入口。内容和 Render 完全一样，只是不经内容层。
+			void RenderInLane(ID2D1DeviceContext* context) {
+				++laneDraws_;
 				if (context == nullptr || content_ == nullptr) {
 					return;
 				}
@@ -464,6 +500,10 @@ namespace fusion::ui {
 
 			Options options_;
 			ScrollableContent* content_ = nullptr;
+			// R36：所属 ScrollBar Lane（非拥有；Lane 先于条销毁）。
+			ScrollBarLane* lane_ = nullptr;
+			int laneDraws_ = 0;
+			int laneSuppressedDraws_ = 0;
 			bool hovered_ = false;
 			bool dragging_ = false;
 			bool shiftHeld_ = false;

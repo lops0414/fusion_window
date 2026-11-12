@@ -468,6 +468,12 @@ namespace ui {
 			return layerHost_ ? layerHost_->ComponentLayer(component) : 0;
 		}
 
+		// R36：ScrollBar Lane 的入口。每窗口一条 Lane，与内容层共用同一 GPU 设备
+		// （LayerHost 的 swapchain/DComp visual 记账）。运行期可 Attach/Detach。
+		[[nodiscard]] detail::LayerHost* LayerHostForLane() const {
+			return layerHost_.get();
+		}
+
 	private:
 		template <typename T>
 		T& AddWidget(typename T::Options options, Container& parent);

@@ -243,46 +243,22 @@
 - 像素验收：bbox 误差 ≤1px、颜色逐字节相等、圆角 4 点 ≤1px、行高/基线 ≤1px；
   每组件 light/dark/focus 三图 + diff_px=0；例外登记 `docs/SHADCN_COVERAGE.md`。
 
-## R19 — 主题必须**facade 管理、可切换、可定制**，且 1:1 对齐 shadcn token
+## R19 — 主题 facade 管理、可切换、可定制
 
-- **现状**：`WidgetContext.theme` 只有 4 个色（surface/accent/outline/text），没有 theme 值类型、
-  没有注册表、没有运行期切换、没有定制入口；组件里仍有写死色。
-- **要求**：
-  1. **`ui::ThemeTokens`**：R18 全表（background/foreground/card/popover/primary/secondary/muted/accent/
-     destructive/border/input/ring + radius + spacing + typography + shadow），light/dark 两套；
-     这是**唯一**颜色来源，组件禁止硬编码 `#RRGGBB`。
-  2. **`ui::Theme`**（不可变值类型）：持有一组 tokens + `name`；`Theme::Light()` / `Theme::Dark()` /
-     `Theme::HighContrast()` 内置；`With(Overrides)` 返回新主题（定制不改全局）；
-  3. **`ui::ThemeRegistry`（App 拥有）**：`Register(name, Theme)`、`Find(name)`、`Current`；
-     `app.theme` 是 `Property<Theme>`（赋值即切换）；`app.themeMode` 支持 `Light/Dark/System`，
-     `System` 跟随 OS（`WM_SETTINGCHANGE`/注册表 AppsUseLightTheme）并在运行时自动切换；
-  4. **运行期切换**：不重启、不重建控件；切换在**帧边界**生效（同一帧内所有控件用同一主题，禁止半帧混色）；
-     只有几何类 token（radius/control height/ spacing）变化才允许重排，纯颜色切换**不得触发 layout**；
-     切换耗时 <100ms、无闪烁（不许出现一帧旧底新字）；
-  5. **子树作用域**：`container.theme = theme` 让子树使用独立主题（如暗色侧栏嵌在亮色窗口），
-     切换只影响该子树；作用域随控件销毁自动恢复；
-  6. **定制入口**：`app.theme = ui::Theme::Dark().With({ .primary = ui::rgb(0x7C3AED), .radius = 10.0f })`；
-     `app.themes.Register("brand", custom); app.theme = app.themes.Find("brand")`；
-  7. **可观测**：`app.theme.name`、`OnThemeChanged`（帧尾派发，R4/R16 语义一致）；
-- **验收（真实窗口，逐条给证据）**：
-  a) demo/gallery 运行中切 Light→Dark→自定义 brand：截图三张，所有控件（按钮/输入/卡片/菜单/弹层/滚动条）都变；
-  b) 切换耗时（点击→新主题全部生效）<100ms；切换帧 `over=0`；无 layout 重排（`rebuilds` 不因纯颜色切换增加）；
-  c) 对比度：正文/按钮文字对背景 ≥4.5:1，大字号 ≥3:1，脚本计算并打印；
-  d) 半帧混色检测：切换当天帧抓图，不得出现"旧背景 + 新文字"或反之；
-  e) 子树作用域：暗色侧栏嵌亮色窗口，切换只影响子树；
-  f) `grep` 组件源码无硬编码 `#RRGGBB`（主题文件与测试除外）；
-  g) 双配置 exit=0、关窗 <2s、无泄漏。
+- `ui::ThemeTokens`（light/dark 全表）是唯一颜色来源，组件禁硬编码 `#RRGGBB`。
+- `ui::Theme` 不可变值类型；`Theme::Light()/Dark()/HighContrast()/With(overrides)`。
+- `ui::ThemeRegistry` 由 App 拥有：`Register/Find/Current`；`app.theme` 是 `Property<Theme>`；
+  `app.themeMode` 支持 Light/Dark/System 并跟随 OS。
+- 运行期切换在帧边界生效；纯颜色切换不得触发布局；<100ms、无半帧混色。
+- 子树作用域：`container.theme = theme`；可观测 `app.theme.name`/`OnThemeChanged`。
+- 验收：Light→Dark→Brand 三张截图、切换 <100ms、`rebuilds` 不增、对比度 ≥4.5:1、双配置 exit=0。
 
-## R20 — 以 shadcn PDF 设计稿为像素基准，逐页 1:1（27 页清单见 `docs/SHADCN_PARITY_PAGES.md`）
+## R20 — 以 shadcn PDF 设计稿为像素基准（27 页）
 
-- 基准：`docs/shadcn ui/pdf/@shadcn_ui - Design System (Community).pdf`（27 页，逻辑 1056×736）；
-  必须用 LibreOffice Kit 以 144dpi 渲染到 `artifacts/shadcn_ref/`（gitignore），不许第三方截图。
-- 每页结构：大标题 + 一句描述 + 右上 `View docs` 按钮 + 分隔线 + 演示区；`ui_gallery` parity 页同结构、
-  同逻辑画布（1056×736）。
-- 逐页验收（每页一行）：`page=NN component=... bbox_delta=0 color_delta=0 radius_delta=0
-  text_baseline_delta=0 diff_px=0 pass=1`；任一页 `diff_px>0` 即整体不通过。
-- 动态内容（如 Progress 60%）按固定值渲染后再比；每完成一页更新 `SHADCN_PARITY_PAGES.md` 状态列。
-- 工具 `tools/shadcn_parity.py`；参考图/截图/diff 放 `artifacts/shadcn_ref`、`artifacts/parity`。
+- 基准 `docs/shadcn ui/pdf/...pdf`，LibreOffice Kit 144dpi 渲染到 `artifacts/shadcn_ref/`。
+- 每页同结构（大标题+描述+View docs+分隔线+演示区），逻辑画布 1056×736；`ui_gallery` parity 页同构。
+- 逐页验收：`page=NN component=.. bbox_delta=0 color_delta=0 radius_delta=0 text_baseline_delta=0 diff_px=0 pass=1`；
+  任一页 `diff_px>0` 即整体失败。工具 `tools/shadcn_parity.py`；状态写 `docs/SHADCN_PARITY_PAGES.md`。
 
 ## R21 — 一切大列表必须虚拟滚动（O(可见)）
 
@@ -663,39 +639,24 @@
   d) 记录 `artifacts/selftest/auto_drive.txt`：
      `auto_drive selfDriven=1 cursorMoved=0 clip=0 elapsedMs=.. exit=0 pass=1`。
 
-## R45 — `ui_gallery` 左侧必须是**分类树**（WinUI Gallery 形态）
+## R45 — `ui_gallery` 左侧必须是分类树（WinUI Gallery 形态）
 
-- **结构**：9 分类 + 54 叶子（`docs/GALLERY_NAV.md`）；分类行 = 可旋转 chevron（收起 ▸/展开 ▾）+ 文本；
-  叶子行 = 缩进 24DIP + 文本 + 右侧 Badge 槽（`New` / `Updated` / `Planned`，可空）。
-- **行为**：
-  1. 点分类行**只**展开/折叠（150–250ms 高度动画 + chevron 旋转同步，R23），**右页不变**；
-  2. 点叶子行才切右页；选中行给**整行** `accent` 背景（跨满宽度，圆角 6）+ 文本 `foreground`，
-     未选中 hover `accent` 50%；
-  3. 行高 40DIP、左 padding 12；分类行无 Badge；叶子 Badge 高度 20、圆角 4、`ring` 描边；
-  4. 展开状态/选中项持久化到 `HKCU\Software\FusionWindow\Gallery`，默认展开"基础/反馈"选中 Button；
-  5. 左栏 = TreeView（R25 Row）+ 统一 ScrollBar（R24/R36，8DIP 预留，右侧悬浮不压文本）；
-     左栏容器**任何状态都不得有边框/圆角卡片/焦点环**（含键盘聚焦时）；键盘焦点只靠选中行 `accent` 体现，
-     `navBorder=0` 必须对 idle / hover / focus 三种状态都成立；
-  6. 键盘 ↑↓/←→/Enter/Home/End；54 条目全可达，未实现页显示 `Planned` 占位；
-  7. **主题切换位置**：放在右页标题行右上角的 ghost 图标按钮（32×32，sun/moon），点开 DropdownMenu
-     选择 Light/Dark/System/Brand（带 check）；**不要**塞在左栏底部（会被窗口高度截断）。
-  8. **左右两栏都不得有边框/圆角卡片/阴影**：右页也不许包成卡片；两栏之间只用**一根 1px 竖线**分隔
-     （`tokens.border`，从内容区顶部到底部，左边距/右边距各 16DIP 留白；不随主题变粗）。
-- **验收**：`artifacts/selftest/gallery_nav.txt`：
-  `gallery_nav categories=9 leaves=54 chevron=1 rowH=40 badge=3 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=54/54 persist=1 scrollbar=1 pass=1`
-  + 展开中间值 ≥3、分类点击后右页 id 不变、54 叶子逐个 page id 正确、截图对比 WinUI 形态。
+- 9 分类 + 54 叶子；分类行 chevron 只展开/折叠（右页不变），叶子行才切页。
+- 选中行整行 `accent`（跨满宽、圆角 6）；未选中 hover 50%；行高 40DIP、左 padding 12；
+  叶子 Badge 高 20/圆角 4/`ring` 描边；展开态与选中项持久化到 `HKCU\Software\FusionWindow\Gallery`。
+- 左栏 TreeView + 统一 ScrollBar（8DIP 预留）；**左右两栏都无边框/圆角卡片/阴影/焦点环**，
+  只一根 1px `border` 竖线（左右各 16DIP 留白）。
+- 主题切换按钮在右页标题行右上（32×32 ghost），DropdownMenu 选 Light/Dark/System/Brand。
+- 键盘 ↑↓/←→/Enter/Home/End；54 条目全可达。
+- 验收 `gallery_nav.txt`：`categories=9 leaves=54 chevron=1 rowH=40 badge=3 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=54/54 persist=1 scrollbar=1 pass=1`。
 
-## R46 — 所有弹层必须按可用空间自适应方向（下方不够就往上弹），禁止固定向下
+## R46 — 弹层按可用空间自适应方向（禁止固定向下）
 
-- **事故**：gallery 主题 Select 贴底边打开，候选列表向下弹被窗口底边截断（只露出半行）。
-- 统一 `PlacePopup(anchor, preferredSize, workArea)`：先试下方；下方空间 < 所需高度 → 翻到**上方**
-  （底边对齐 anchor 顶边）；水平同理（右缘越界翻左）；四向都不够时取空间大的一侧并限高。
-- 最大高度 = 可用空间 − 8DIP；超出则列表内部滚动（统一 `ScrollBar`，R24/R35，8DIP 预留）。
-- 翻转**立即生效**（不闪）；已打开弹层在窗口 resize 后重算。
-- 适用：Select / Combobox / DropdownMenu / ContextMenu / Popover / DatePicker / Command / Tooltip；
-  翻转不影响键盘（↑↓/Enter/Esc）与 check/焦点环。
-- 验收：贴底边打开 → 向上弹且完整可见；贴右缘 → 左对齐；高度不足 → maxHeight + 滚动到底可见；
-  resize 后重定位；`popup_placement.txt`：`below=1 above=1 flipX=1 maxHeight=1 resizeReclip=1 pass=1`。
+- 统一 `PlacePopup(anchor, preferredSize, workArea)`：下方不够 → 上方（底边贴 anchor 顶）；
+  右缘越界 → 翻左；四向都不够取空间大的一侧并限高（可用空间 − 8DIP）。
+- 超出限高走内部 ScrollBar（R24/R35）；翻转立即生效，resize 后重算。
+- 适用 Select/Combobox/DropdownMenu/ContextMenu/Popover/DatePicker/Command/Tooltip。
+- 验收 `popup_placement.txt`：`below=1 above=1 flipX=1 maxHeight=1 resizeReclip=1 pass=1`。
 
 ## R47 — 弹层必须有柔和阴影（blur12/offsetY4/alpha .12-.20，四边不许裁）
 
@@ -768,3 +729,24 @@
   图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
 - 验收 `template_caption.txt`：`caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=1 close=0 pass=1`
   + 整窗截图 + 三键/菜单真实可操作（关闭 <2s）。
+
+## R53 — 窗口 chrome 必须是 `App` 上的可选装饰器（pipe），不许另起构造参数
+
+- **App 必须先写**（`ui::App app(config, hooks);`），config/hooks 自由度不得被 facade 收走。
+- 标题来自 `config.title`；**菜单来自 `app.menus`**（`Property<std::vector<MenuBar::Item>>`，
+  运行期赋值在帧边界重建 band；空则 band 只显示图标+标题）。禁止 `ChromeWindow({ .title=..., .menus=... })`。
+- facade 是**空 tag**：`ui::ChromeWindow` / `ui::FramelessWindow`，只用 pipe：
+  ```cpp
+  auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 }) | ui::ChromeWindow;
+  form.Add<ui::TextBlock>({ .text = L"Hello" });
+  ```
+  `operator|` 返回 content 容器引用（可继续 `.Add<T>()`）；band 在 content 上方、不继承用户 padding。
+- `ChromeWindow`：System + 扩展帧 + **DWM 三键**（R14/R51）+ 真实 HICON + 左边界对齐原生
+  + band 双态（仅菜单区激活，R35–R47）+ `noRedirectionBitmap=true`（仅 demo 例外）。
+- `FramelessWindow`：自绘三键（R13：E921/E922/E923、hover 100–150ms、关闭 `#C42B1C`/按下 `#B22A1D`），
+  其余行为同 ChromeWindow。
+- core 允许的最小支撑：`Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时，`aver::verify`）
+  与 `App::AddWindowProcHook/AddFrameCallback`（attach-before-Run），空 vector 快路径；不改 platform/components。
+- 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1
+  noOptionsArg=1 contentCustom=1 dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1`
+  + 两个 demo 截图 + 「原 `app.Root` 写法 vs 加 pipe」对照；默认路径回归（demo/gallery）双配置绿。

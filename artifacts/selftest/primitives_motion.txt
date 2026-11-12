@@ -1,0 +1,6 @@
+motion=Skeleton property=shimmer samples=67 intermediate=66 span=796.6ms from=0.000 to=0.662 reached=0 pass=1
+motion=Alert property=appear samples=85 intermediate=6 span=1182.7ms from=0.043 to=1.000 reached=1 pass=1
+motion=Toast property=enter samples=86 intermediate=8 span=1417.3ms from=0.024 to=1.000 reached=1 pass=1
+motion=Toast property=exit samples=18 intermediate=8 span=285.1ms from=0.000 to=1.000 reached=1 pass=1
+motion=Tooltip property=show samples=28 intermediate=8 span=462.2ms from=0.000 to=1.000 reached=1 pass=1
+motion=Empty property=actionHover samples=10 intermediate=5 span=133.7ms from=0.000 to=1.000 reached=1 pass=1

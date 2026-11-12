@@ -1,0 +1,1 @@
+mode=auto primitives=10 elapsed=5165.3ms ready=31.4ms motionTraces=6 over=0 peak=1.90ms first=0.00ms close=25.9ms exit=0 pass=1

@@ -13,6 +13,7 @@
 // FUSION_ANIM_PROBE 的寻址键，必须与 v1 逐字一致（页内 id 不允许因为搬家而变）。
 
 #include <cstddef>
+#include <cwctype>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -733,6 +734,54 @@ namespace gallery {
 
 		inline constexpr size_t kCategoryCount = std::size(kCategories);
 		inline constexpr size_t kLeafCount = std::size(kLeaves);
+
+		// ------------------------------------------------------------------
+		// R45 v2：左栏搜索框 / 主题 Select 的纯数据（不含任何控件状态）
+		// ------------------------------------------------------------------
+		inline constexpr wchar_t kNavSearchPlaceholder[] = L"Type here...";
+		// Segoe Fluent Icons / MDL2 的放大镜（Search）；ui::Input 的 prefixIcon 用它。
+		inline constexpr wchar_t kNavSearchIcon[] = L"\uE721";
+		// 无匹配时的 Empty 行（树里唯一一行；不是叶子，点击无动作）。
+		inline constexpr wchar_t kNavEmptyRowId[] = L"gallery.empty";
+		inline constexpr wchar_t kNavEmptyText[] = L"没有匹配的控件";
+		// 主题下拉的选项（顺序 == themeCommand 的 which：0 Light / 1 Dark / 2 System / 3 Brand）。
+		inline constexpr const wchar_t* kThemeLabels[] = { L"Light", L"Dark", L"System", L"Brand" };
+		inline constexpr size_t kThemeOptionCount = std::size(kThemeLabels);
+
+		// 大小写不敏感的"叶子名称包含 query"。空 query = 全部命中。
+		inline bool LeafNameMatches(const LeafSpec& leaf, std::wstring_view query) {
+			if (query.empty()) {
+				return true;
+			}
+			const std::wstring_view name = leaf.name != nullptr ? std::wstring_view(leaf.name) : std::wstring_view{};
+			if (query.size() > name.size()) {
+				return false;
+			}
+			for (size_t start = 0; start + query.size() <= name.size(); ++start) {
+				size_t offset = 0;
+				for (; offset < query.size(); ++offset) {
+					const wchar_t lhs = static_cast<wchar_t>(std::towlower(name[start + offset]));
+					const wchar_t rhs = static_cast<wchar_t>(std::towlower(query[offset]));
+					if (lhs != rhs) {
+						break;
+					}
+				}
+				if (offset == query.size()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		inline int MatchedLeafCount(std::wstring_view query) {
+			int matched = 0;
+			for (const LeafSpec& leaf : kLeaves) {
+				if (LeafNameMatches(leaf, query)) {
+					++matched;
+				}
+			}
+			return matched;
+		}
 
 		inline int CategoryIndex(std::wstring_view id) {
 			for (size_t index = 0; index < kCategoryCount; ++index) {

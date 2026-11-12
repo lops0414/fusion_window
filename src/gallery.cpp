@@ -266,6 +266,20 @@ namespace {
 		int kbdStep = 0;
 		std::wstring keyboardPageBefore;
 		int finalStep = 0;
+		// R45 v2：搜索框 / 主题 Select / 去叶子图标 / 去左栏边框
+		int searchStep = 0;
+		bool searchBox = false;
+		bool filterAll = false;
+		int searchHits = 0;
+		bool searchExpanded = false;
+		bool searchEmpty = false;
+		bool searchEsc = false;
+		bool searchTab = false;
+		bool noLeafIcon = false;
+		bool themeSelect = false;
+		int themePicks = 0;
+		int navBorder = -1;			// 画出来的左边框边数（0 = 无边框）
+		bool navFlat = false;		// 无边框 + 无圆角
 		std::vector<float> expandSamples;
 		std::vector<float> collapseSamples;
 		ULONGLONG startedAt = 0;
@@ -280,6 +294,19 @@ namespace {
 			std::error_code ec;
 			std::filesystem::create_directories("artifacts/selftest", ec);
 			return std::ofstream("artifacts/selftest/gallery_nav.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
+	// R45 v2：搜索框 / 去叶子图标 / 主题 Select / 去左栏边框的验收行。
+	void WriteGalleryNavV2Artifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_nav_v2.txt", std::ios::binary | std::ios::trunc);
 		}();
 		if (stream.is_open()) {
 			stream << line << '\n';
@@ -309,9 +336,14 @@ namespace {
 		}
 		const bool expandAnim = state.expandSamples.size() >= 3 && state.collapseSamples.size() >= 3;
 		const bool leafSwitch = state.leafSwitchOk == kAutoLeafTotal;
+		// R45 v2 的四项：搜索框 / 53/53 过滤 / 无叶子图标 / 主题 Select（外加去左栏边框）。
+		const bool searchV2 = state.searchBox && state.filterAll && state.searchHits == 1 && state.searchExpanded
+			&& state.searchEmpty && state.searchEsc && state.searchTab;
+		const bool themeV2 = state.themeSelect && state.themePicks == 2;
 		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
 			&& state.scrollbar && expandAnim && state.chevrons == 9 && state.badgeKinds == 3
-			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f;
+			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
+			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat;
 		const std::string line = std::format(
 			"gallery_nav categories=9 leaves=53 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
 			" categoryNoSwitch={} leafSwitch={}/53 persist={} scrollbar={} pass={}",
@@ -319,17 +351,35 @@ namespace {
 			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
 			state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
 		WriteGalleryNavArtifact(line);
+		// R45 v2 验收行（字段顺序是硬口径；navBorder=0 表示左栏没有画出任何边框）。
+		WriteGalleryNavV2Artifact(std::format(
+			"gallery_nav_v2 searchBox={} filter={}/53 noLeafIcon={} themeSelect={} navBorder={} autoExit={} pass={}",
+			state.searchBox ? 1 : 0, state.filterAll ? 53 : 0, state.noLeafIcon ? 1 : 0,
+			state.themeSelect ? 1 : 0, state.navBorder, pass ? 0 : 1, pass ? 1 : 0));
+		WriteGalleryNavV2Artifact(std::format(
+			"gallery_nav_v2 search=\"tree\" hits={} expanded={} empty={} escClear={} tabStay={} themePicks={}"
+			" shots=artifacts/gallery/search_tree.png,artifacts/gallery/search_empty.png,artifacts/gallery/nav_flat.png pass={}",
+			state.searchHits, state.searchExpanded ? 1 : 0, state.searchEmpty ? 1 : 0,
+			state.searchEsc ? 1 : 0, state.searchTab ? 1 : 0, state.themePicks, pass ? 1 : 0));
 		log("gallery: auto anim expandSamples={} collapseSamples={} valuesExpand={} valuesCollapse={}\n",
 			state.expandSamples.size(), state.collapseSamples.size(),
 			SampleValues(state.expandSamples), SampleValues(state.collapseSamples));
 		log("gallery: auto leafSwitch={}/{} categoryNoSwitch={} persist={} scrollbar={} keyboard={} reason={}\n",
 			state.leafSwitchOk, kAutoLeafTotal, state.categoryNoSwitch, state.persist, state.scrollbar,
 			state.keyboard, reason);
+		log("gallery: auto v2 searchBox={} filter={}/53 hits={} expanded={} empty={} escClear={} tabStay={}"
+			" noLeafIcon={} themeSelect={} themePicks={} navBorder={} navFlat={} searchV2={} themeV2={}\n",
+			state.searchBox, state.filterAll ? 53 : 0, state.searchHits, state.searchExpanded,
+			state.searchEmpty, state.searchEsc, state.searchTab, state.noLeafIcon, state.themeSelect,
+			state.themePicks, state.navBorder, state.navFlat, searchV2, themeV2);
 		log("gallery: mode=auto categories=9 leaves=53 chevron={} rowH={} badge={} selectedFullRow={}"
-			" categoryNoSwitch={} leafSwitch={}/53 expandAnim={} persist={} scrollbar={} pass={}\n",
+			" categoryNoSwitch={} leafSwitch={}/53 expandAnim={} persist={} scrollbar={} searchBox={}"
+			" filter={}/53 noLeafIcon={} themeSelect={} navBorder={} pass={}\n",
 			state.chevrons, static_cast<int>(state.rowHeight + 0.5f), state.badgeKinds,
 			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
-			expandAnim ? 1 : 0, state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
+			expandAnim ? 1 : 0, state.persist ? 1 : 0, state.scrollbar ? 1 : 0, state.searchBox ? 1 : 0,
+			state.filterAll ? 53 : 0, state.noLeafIcon ? 1 : 0, state.themeSelect ? 1 : 0,
+			state.navBorder, pass ? 1 : 0);
 		if (!state.hold && state.hwnd != nullptr) {
 			PostMessageW(state.hwnd, WM_CLOSE, 0, 0);
 		}
@@ -615,9 +665,81 @@ namespace {
 			log("gallery: auto persist stored={} selected={} expanded={} match={}\n", haveStored,
 				Narrow(stored.selectedPage.c_str()), stored.expandedCategories.size(), state.persist);
 			log("gallery: auto categories clicked={} noSwitch={}\n", state.categoryClicks, state.categoryNoSwitch);
-			AutoFinish(log, !state.failed, "finished");
+			// R45 v2：接着验搜索框 / 过滤 / Empty / Esc / Tab / 主题 Select / 去边框。
+			state.phase = 7;
+			state.searchStep = 0;
+			state.wait = 4;
 			return;
 		}
+		case 7: {
+			switch (state.searchStep) {
+			case 0:
+				// 空查询下：53/53 命中、叶子行没有 Icon、搜索框 h36 + 放大镜、主题 Select 就绪。
+				state.filterAll = scene.NavSearchMatchCount() == kAutoLeafTotal;
+				state.noLeafIcon = scene.NavLeafRowIconCount() == 0;
+				state.searchBox = scene.NavSearchBoxReady();
+				state.themeSelect = scene.NavThemeSelectReady();
+				state.navBorder = scene.NavDrawnBorderCount();
+				state.navFlat = scene.NavBorderless();
+				// Tab 不逃出：聚焦搜索框后走宿主拦截的同一条路径（R32）。
+				scene.NavFocusSearch();
+				scene.NavSearchKey(VK_TAB);
+				++state.searchStep;
+				state.wait = 3;
+				return;
+			case 1:
+				state.searchTab = scene.NavSearchFocused();
+				scene.NavSearchSetText(L"tree");
+				++state.searchStep;
+				state.wait = 3;
+				return;
+			case 2: {
+				state.searchHits = scene.NavSearchMatchCount();
+				const int category = gallery::catalog::LeafCategoryIndex(gallery::catalog::LeafIndex(L"tree-view"));
+				state.searchExpanded = category >= 0 && scene.NavCategoryExpanded(category);
+				log("gallery: auto search tree hits={} category={} expanded={} text={}\n", state.searchHits, category,
+					state.searchExpanded, Narrow(scene.NavSearchText().c_str()));
+				scene.NavSearchSetText(L"zzz-无匹配");
+				++state.searchStep;
+				state.wait = 3;
+				return;
+			}
+			case 3:
+				state.searchEmpty = scene.NavSearchEmptyVisible();
+				log("gallery: auto search empty visible={} matches={}\n", state.searchEmpty, scene.NavSearchMatchCount());
+				scene.NavSearchKey(VK_ESCAPE);   // 帧首清空（与窗口线程同一条路径）
+				++state.searchStep;
+				state.wait = 4;
+				return;
+			case 4:
+				state.searchEsc = scene.NavSearchText().empty()
+					&& scene.NavSearchMatchCount() == kAutoLeafTotal && !scene.NavSearchEmptyVisible();
+				// 主题 Select：内部合成点击 Dark 再点回 Light（不碰物理指针，R44）。
+				if (scene.NavThemeSelectPick(1) && scene.NavThemeCommandLast() == 1) {
+					++state.themePicks;
+				}
+				++state.searchStep;
+				state.wait = 2;
+				return;
+			case 5:
+				if (scene.NavThemeSelectPick(0) && scene.NavThemeCommandLast() == 0) {
+					++state.themePicks;
+				}
+				++state.searchStep;
+				state.wait = 2;
+				return;
+			default:
+				log("gallery: auto v2 themePicks={} lastCommand={} select={} borderless={} border={}\n",
+					state.themePicks, scene.NavThemeCommandLast(), scene.NavThemeSelectSelected(),
+					state.navFlat, state.navBorder);
+				state.phase = 8;
+				state.wait = 6;
+				return;
+			}
+		}
+		case 8:
+			AutoFinish(log, !state.failed, "finished");
+			return;
 		default:
 			return;
 		}
@@ -1553,6 +1675,13 @@ int main() {
 			log("gallery: requested page={}\n", g_scene->CurrentPage());
 			g_startPage = -1;
 		}
+		// R45 v2：截图/取证用的搜索词（FUSION_GALLERY_SEARCH=tree / 无匹配串）。
+		wchar_t searchText[256]{};
+		if (GetEnvironmentVariableW(L"FUSION_GALLERY_SEARCH", searchText, 256) != 0) {
+			g_scene->NavSearchSetText(searchText);
+			log("gallery: nav search env={} matches={} page={}\n", Narrow(searchText),
+				g_scene->NavSearchMatchCount(), g_scene->NavCurrentPageIndex());
+		}
 	};
 	hooks.onShutdown = [] {
 		// 场景必须先于宿主销毁：宿主里的控件回调还指着 GalleryScene。
@@ -1590,6 +1719,17 @@ int main() {
 				g_scene->ShowPage(static_cast<int>(wParam));
 			}
 			return true;
+		}
+		// R45 v2 / R32：搜索框聚焦时 Tab 不逃出、Esc 清空。窗口线程只写原子，
+		// 真正的清空在渲染线程帧首（CommitFrame）执行，不跨线程碰控件。
+		// Ctrl+Tab 仍留给宿主（切页/切窗口）。
+		if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && g_scene != nullptr
+			&& (wParam == VK_TAB || wParam == VK_ESCAPE)) {
+			const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+			if (!(wParam == VK_TAB && ctrl) && g_scene->NavSearchFocused()) {
+				g_scene->NavSearchKey(static_cast<int>(wParam));
+				return true;
+			}
 		}
 		// R19：键盘入口（F5 Light / F6 Dark / F7 System / F8 brand）——与导航区按钮同一条路径。
 		if (msg == WM_KEYDOWN && g_app != nullptr) {

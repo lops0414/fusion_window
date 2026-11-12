@@ -65,31 +65,37 @@ Pointer Events + `setPointerCapture`。我们采用**后者**（更适合游戏/
 
 | Web | 这里 | 参数 | 说明 |
 | --- | --- | --- | --- |
-| `pointerdown` + `setPointerCapture` | `widget.CapturePointer()` / `ReleasePointer()` | — | 动作（方法，允许括号）；捕获后所有 move/up 都发给该控件 |
-| （阈值后开始拖） | `OnDragStart` | `DragEvent` → `bool` | 按下后位移超过 4 DIP 才触发（可配置 `dragThreshold`），返回 `false` 取消本次拖拽 |
+| `pointerdown` + `setPointerCapture` | `widget.CapturePointer()` / `CapturePointer(pointerId)` + `ReleasePointer(...)` | `pointerId` 可省（=当前指针） | 动作（方法，允许括号）；捕获后该指针的所有 move/up 都发给该控件 |
+| （阈值后开始拖） | `OnDragStart` | `DragEvent` → `bool` | 按下后位移超过 4 DIP 才触发（可配置 `dragThreshold`），返回 `false` 取消本次拖拽；**越过阈值后本次按下不再触发 OnClick** |
 | `drag` | `OnDrag` | `DragEvent` → `bool` | 拖拽中每个 move 一次，`delta` 为相对上一次的增量 |
 | `dragend` | `OnDragEnd` | `DragEvent` | `cancelled=true` 表示被 `Esc`/捕获丢失/控件销毁终止 |
 | `dragover`/`drop` | `OnDropTarget`（可选扩展） | `DragEvent` | 第一阶段只做"自己拖自己"，跨控件投放留到第二阶段 |
 
-`DragEvent` 字段（与 PointerEvent 对齐）：`clientX/clientY`、`offsetX/offsetY`（相对本控件）、
-`startX/startY`（按下点）、`deltaX/deltaY`（相对上一次）、`totalX/totalY`（相对起点）、
-`button`、`buttons`、`ctrlKey/shiftKey/altKey/metaKey`、`captureLost`。
+`DragEvent` 字段（与 PointerEvent 对齐）：`position/startPosition/delta`（`D2D1_POINT_2F`，客户端 DIP）、
+`clientX/clientY`、`offsetX/offsetY`（相对本控件当前可视几何）、`startX/startY`（按下点）、
+`deltaX/deltaY`（相对上一次）、`totalX/totalY`（相对起点）、`pointerId`、
+`button`、`buttons`、`ctrlKey/shiftKey/altKey/metaKey`、`cancelled`、`captureLost`。
 
 规则：
 
 - 捕获期间即使指针移出控件，`OnDrag` 仍发给捕获者（这就是 FreeCell 拖牌能跟手的原因）；
 - 捕获是**每指针**的：左键拖拽中右键按下不会打断（`button` 区分）；
 - `ReleasePointer()` 或 `OnDragEnd` 后自动释放；控件销毁时自动释放并给一次
-  `OnDragEnd{ cancelled=true }`；
+  `OnDragEnd{ cancelled=true }`。若捕获者在自己被销毁的同一帧里还要 `Remove` 自己，
+  先 `ReleasePointer(pointerId)` 再投递 Remove：宿主在本次派发结束时先派发 cancelled 的
+  OnDragEnd，再在帧边界销毁组件，不留悬垂 target；
 - 拖拽不产生隐式重排：`OnDrag` 里改属性/位置只置脏，帧边界统一生效（R27）。
 
 > **实现状态（v2 第 8 步 8a）**：`WidgetFacade` 已提供 `CapturePointer()/ReleasePointer()`、
 > `OnDragStart/OnDrag/OnDragEnd`、`dragThreshold`、只读 `pointerCaptured`；
-> 宿主 `UiHost` 用 3 个独立槽位（左/右/中，`pointerId = 1/2/3`）路由，槽位互不打断。
-> `DragEvent` 字段与上文一致；`pointerId` 明确写出，`offset` 相对组件 `bounds`。
+> 宿主 `UiHost` 用 3 个独立槽位（左/右/中，`pointerId = 1/2/3`）路由，槽位互不打断；
+> `CapturePointer/ReleasePointer` 也带 `pointerId` 重载，捕获状态按指针独立。
+> `DragEvent` 字段与上文一致；`pointerId` 明确写出，`offset` 用 `LocalPoint()` 逆变换后
+> 相对组件 `bounds`（拖动中 translate/scale 动画仍跟手，R15）。
 > 事件顺序：`WM_LBUTTONDOWN` → 阈值后 `OnDragStart` → 每次 move `OnDrag` →
 > `WM_LBUTTONUP` 时 `OnDragEnd`（在 `OnPointerUp` 之前）；`Esc` 取消 = `OnDragEnd{cancelled=true}`。
-> 验收：`src/ui_step8_test.cpp` + `tools/probes/step8_probe.ps1`（8 条 drag 断言全绿）。
+> 验收：`src/ui_step8_test.cpp` + `tools/probes/step8_probe.ps1`（未超阈值=点击、超阈值=拖拽且不点击、
+> 双指针独立、拖动中动画仍跟手、捕获者销毁 cancelled=1，全部数值 trace）。
 
 ### 富文本 run 命中与链接（v2 第 8 步 8c）
 
@@ -100,6 +106,8 @@ Pointer Events + `setPointerCapture`。我们采用**后者**（更适合游戏/
 | 链接 | `TextBlock.OnLinkClicked(cb(link, charOffset))` | `styledRanges` 里 `link` 非空的区间可点击；按 3 DIP 手抖容错 |
 
 实现只做 `IDWriteTextLayout::HitTestPoint` / `HitTestTextRange` + 区间查表，**不复制正文**（R23）。
+run 级颜色走 `IDWriteTextLayout::SetDrawingEffect(ID2D1Brush*)`（画完即清，避免缓存 layout 持有
+已释放 brush）；`RunRect` 与渲染同帧同 `bounds`，滚动容器里也是客户端 DIP，下划线/命中区直接复用。
 
 
 

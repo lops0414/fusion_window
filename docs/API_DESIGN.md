@@ -79,11 +79,14 @@ overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z
 
 - `preferredWidth` / `preferredHeight`：期望尺寸；`0` = 不指定。
 - **SizeHint（v2 第 8 步）**：没有显式写 `preferredHeight` 时，高度由内容算：
-  `TextBlock` 按排版行数（`DWRITE_TEXT_METRICS.height`）、`TextInput` 多行按内容排版高度、
-  `ImageFrame` 按 `contentWidth:contentHeight`（0 = 未指定，沿用默认高度）。
-  显式 `preferredHeight` 永远优先；`Column/Row/ScrollView` 调 `PreferredHeight(availableWidth)`
-  时把可用宽度传下去，换行类内容按真实宽度排版。内容变化（含运行期改 `text`、TSF 编辑）
-  只投递一次"请求重排"，在帧首合并。
+  `TextBlock` 按排版行数（`DWRITE_TEXT_METRICS.height`，跟随 format 的 WRAP/NO_WRAP）、
+  `TextInput` 多行按内容排版高度、`ImageFrame` 按 `contentWidth:contentHeight`（0 = 未指定，沿用默认高度）。
+  `UIComponent::ContentSize(availableWidth)` / facade `ContentSize()` 返回**内容实际宽高**；
+  `TextBlock/TextInput/Button/ImageFrame` 都有实现。
+  显式 `preferredWidth/Height` 永远优先；`Column/Row/ScrollView` 调 `PreferredHeight(availableWidth)`
+  时把可用宽度传下去，换行类内容按真实宽度排版；Row 在没有显式宽度且不 stretch 时用内容宽度落位。
+  内容变化（含运行期改 `text`、TSF 编辑）只投递一次"请求重排"，在帧首合并。
+  ScrollView 的 `MaxScrollY()` / `ContentHeight()` 跟随重排更新（长文本换行 → 内容高变高 → 滚动范围变大）。
 - `stretch`：>0 参与父容器剩余空间按权重分配（Column 分高度、Row 分宽度）。
   ScrollView 建议配合 `stretch` 使用，否则它会按内容高度撑开。
 - `minWidth` / `maxWidth` / `minHeight` / `maxHeight`：约束；`0` = 该方向不限制。
@@ -93,12 +96,15 @@ overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z
   没有底层组件，只占布局空间。
 - `Overlay`：子项写 `bounds` 绝对定位；不写则填满层。
   z 序 = 子项加入顺序（vector 末尾最高）；`BringToFront(child)` 挪到末尾、`SendToBack(child)`
-  挪到开头、`HitTest(point)` 按层内 z 从上到下命中（与宿主 `Pick()` 同口径）。
+  挪到开头、`HitTest(point)` 按**当前组件 z**（不是 vector 下标）从上到下命中，用 `VisualBounds()`
+  与逆变换后的本地坐标（动画中的 translate/scale 与渲染同帧，R15）。
   写 `bounds` 会请求**重排**（不只是重绘），所以拖拽中逐帧改 `bounds` 能跟手。
-  不做跨层搬家。
+  不做跨层搬家。z 变化会让 `hitIndex` 同帧失效并重建一次（探针断 `delta=1`）。
 - **z 契约（层内）**：卡片表面 0 / 容器表面 1 / 普通控件 2 / Overlay 子项 3 起 /
   诊断浮层 1000 / Popup lane 2000（菜单弹层必须压过诊断）。宿主按 `zIndex` 从上到下派发
   命中，第一个消费即止；跨层再由 Layer 的 `z` 决定合成顺序（见 `docs/LAYERS.md`）。
+  Overlay 的 `BringToFront/SendToBack` 只在层内改序，`popupLane=true` 的子项恒为 2000，
+  因此不会被压到弹层下面。
 
 ### 窗口边框与系统外观是 `App` 的职责，不是各 app 的
 

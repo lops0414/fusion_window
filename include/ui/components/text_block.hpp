@@ -32,30 +32,64 @@ namespace fusion::ui {
 				auto* layout = layoutCache_.GetOrCreate(dwriteFactory_.Get(), format_.Get(), text_.Get(), bounds_.right - bounds_.left, bounds_.bottom - bounds_.top, &textStyle_.Get(), styledRanges_.Get());
 				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Primary, textStyle_->color);
 				if (layout) {
+					// 8c：run 级颜色。D2D 的默认文字渲染器在 range 上带
+					// ID2D1Brush 类型的 drawing effect 时用该 brush 上色；画完立刻
+					// 清掉，避免缓存 layout 里留下已释放的 brush 指针。
+					const auto& ranges = styledRanges_.Get();
+					std::vector<ComPtr<ID2D1SolidColorBrush>> runBrushes;
+					runBrushes.resize(ranges.size());
+					for (std::size_t index = 0; index < ranges.size(); ++index) {
+						const auto& range = ranges[index];
+						if (range.length == 0 || range.start >= text_.Get().size()) {
+							continue;
+						}
+						ComPtr<ID2D1SolidColorBrush> runBrush;
+						if (SUCCEEDED(context->CreateSolidColorBrush(range.style.color, &runBrush)) && runBrush) {
+							const UINT32 start = static_cast<UINT32>(range.start);
+							const UINT32 length = static_cast<UINT32>((std::min)(range.length, text_.Get().size() - range.start));
+							if (SUCCEEDED(layout->SetDrawingEffect(runBrush.Get(), DWRITE_TEXT_RANGE{ start, length }))) {
+								runBrushes[index] = runBrush;
+							}
+						}
+					}
 					context->DrawTextLayout(D2D1::Point2F(bounds_.left, bounds_.top), layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+					for (std::size_t index = 0; index < ranges.size(); ++index) {
+						if (runBrushes[index]) {
+							const UINT32 start = static_cast<UINT32>(ranges[index].start);
+							const UINT32 length = static_cast<UINT32>((std::min)(ranges[index].length, text_.Get().size() - ranges[index].start));
+							layout->SetDrawingEffect(nullptr, DWRITE_TEXT_RANGE{ start, length });
+						}
+					}
 				}
 			}
 
 			// ---- 8b：内容驱动高度（SizeHint）----
 			// 按当前宽度排版后取 DWRITE_TEXT_METRICS.height（显式 \n 与换行都会体现在
 			// 行数里）。宽度未知时按 4096 排版——NO_WRAP 下高度与宽度无关。
+			// 换行方式从 format 读取（WRAP 时窄宽度会让长文本换行、高度增长）。
 			[[nodiscard]] float MeasureContentHeight(float width) const {
+				return ContentSize(width).height;
+			}
+
+			// 8b：内容实际尺寸（宽/高），口径与 Render 的排版一致。
+			[[nodiscard]] D2D1_SIZE_F ContentSize(float width) const override {
 				if (!format_) {
-					return 0.0f;
+					return D2D1::SizeF(0.0f, 0.0f);
 				}
 				const std::wstring& content = text_.Get();
 				if (content.empty()) {
-					return 0.0f;
+					return D2D1::SizeF(0.0f, 0.0f);
 				}
+				DWRITE_WORD_WRAPPING wrapping = format_->GetWordWrapping();
+				const float layoutWidth = width > 0.0f ? width : 4096.0f;
 				auto* layout = measureCache_.GetOrCreate(dwriteFactory_.Get(), format_.Get(), content,
-					width > 0.0f ? width : 4096.0f, 4096.0f, &textStyle_.Get(), styledRanges_.Get(),
-					DWRITE_WORD_WRAPPING_NO_WRAP);
+					layoutWidth, 4096.0f, &textStyle_.Get(), styledRanges_.Get(), wrapping);
 				if (!layout) {
-					return 0.0f;
+					return D2D1::SizeF(0.0f, 0.0f);
 				}
 				DWRITE_TEXT_METRICS metrics{};
 				layout->GetMetrics(&metrics);
-				return metrics.height;
+				return D2D1::SizeF(metrics.width, metrics.height);
 			}
 
 			// ---- 8c：富文本 run 命中 ----

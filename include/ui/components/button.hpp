@@ -48,6 +48,20 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::Hand; }
 
+			// 8b：按钮内容实际尺寸 = 文本排版尺寸 + 内边距 + 1px 边框（不读 preferred）。
+			// 布局默认高度仍由 facade 的 InitPreferredHeight 决定，保持 v1 视觉基线；
+			// 需要自适应时读 facade.ContentSize()。
+			[[nodiscard]] D2D1_SIZE_F ContentSize(float availableWidth) const override {
+				(void)availableWidth;
+				if (!format_ || text_.Get().empty()) {
+					return D2D1::SizeF(0.0f, 0.0f);
+				}
+				const DWRITE_TEXT_METRICS metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(),
+					text_.Get(), &textStyle_.Get(), DWRITE_WORD_WRAPPING_NO_WRAP);
+				return D2D1::SizeF(metrics.width + textPaddingX_ * 2.0f + 2.0f,
+					metrics.height + textPaddingY_ * 2.0f + 2.0f);
+			}
+
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"scrollbarVisibility", 0.0f);
 			}
@@ -89,7 +103,8 @@ namespace fusion::ui {
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
 				// R15：用未变换的本地坐标判 pressed/click，与 HitTest 的逆变换同步。
-				bool shouldFire = pressed_ && ContainsPoint(point);
+				// 8a：拖拽越过阈值后与点击互斥（宿主已 SuppressClickForDrag）。
+				bool shouldFire = pressed_ && !ConsumeClickSuppression() && ContainsPoint(point);
 				UIComponent::OnPointerUp(point);
 				if (shouldFire && onClick_) {
 					onClick_();

@@ -336,11 +336,22 @@ namespace fusion::platform {
 			std::atomic<bool> caretDirty{ false };
 		};
 
-		inline WindowState& State() {
-			// 鏁呮剰涓嶆瀽鏋勶細杩涚▼閫€鍑烘椂鎵嶈疆鍒板畠锛岃繖鏃跺€欏啀鎸夋垚鍛橀『搴忛噴鏀捐澶?浜ゆ崲閾?
-			// 瀹规槗韪╅潤鎬佹瀽鏋勯『搴忛棶棰橈紙瀹為檯韪╁埌杩?AV锛夈€傚涓诲湪 RunUiWindow 鏈熬鏄惧紡 reset銆?
+		inline WindowState*& StatePtr() {
 			static WindowState* state = new WindowState();
-			return *state;
+			return state;
+		}
+
+		inline WindowState& State() {
+			return *StatePtr();
+		}
+
+		// Deterministic teardown for leak-checking: call only after the message
+		// loop exited and the render thread joined (RunUiWindowLoop done).
+		inline void ReleaseWindowState() {
+			if (StatePtr() != nullptr) {
+				delete StatePtr();
+				StatePtr() = nullptr;
+			}
 		}
 
 		// R46 #2锛氭妸"杩欎竴娆＄偣鍑昏鎵撳紑鑿滃崟"鍚堝苟鎴愪竴娆°€傚涓秷鎭矾寰?
@@ -1190,6 +1201,11 @@ namespace fusion::platform {
 					if (std::ostream* stream = LifecycleProbeStream()) {
 						utils::console(*stream, "render shutdown deferred_destroy=1 inFlight\n");
 					}
+				}
+				else {
+					// 动画无 in-flight：此刻仍在渲染线程上，host 与设备/场景都有效，
+					// 直接销毁是安全点；留给进程退出会泄漏整棵场景（Debug CRT 会报）。
+					state.host.reset();
 				}
 			}
 			for (int attempt = 0; attempt < 50 && !state.pendingHosts.empty(); ++attempt) {

@@ -2024,6 +2024,21 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return overBudgetFrameCount_;
 		}
 
+		// 自检：丢弃启动/warmup 阶段的峰值与超预算计数（首帧本来就不计预算）。
+		// 只在真实窗口稳定后调用一次，之后所有交互帧照常记账。
+		void ResetFrameDrawStats() {
+			overBudgetFrameCount_ = 0;
+			lastOverBudgetMs_ = 0.0;
+			lastOverBudgetWallMs_ = 0.0;
+			lastOverBudgetFrameIndex_ = -1;
+			lastOverBudgetRebuilds_ = 0;
+			lastOverBudgetRendered_ = 0;
+			maxFrameDrawMs_ = 0.0;
+			maxFrameWallMs_ = 0.0;
+			frameDrawSampleCount_ = 0;
+			frameDrawSampleCursor_ = 0;
+		}
+
 		// 超预算回调：参数是 (本帧耗时, 本帧重录数, 本帧渲染数)。
 		// 宿主把它接到自己的日志上，出问题时能直接看到"哪一帧、在画什么"。
 		void SetDrawBudgetViolationCallback(std::function<void(double, int, int, int, double, const std::string&)> callback) {
@@ -2675,12 +2690,15 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			const KeyModifiers& modifiers, bool cancelled, bool captureLost) {
 			::ui::DragEvent event;
 			event.pointerId = pointerId;
+			event.position = point;
+			event.startPosition = slot.start;
 			event.clientX = point.x;
 			event.clientY = point.y;
 			event.startX = slot.start.x;
 			event.startY = slot.start.y;
 			event.deltaX = point.x - slot.last.x;
 			event.deltaY = point.y - slot.last.y;
+			event.delta = D2D1::Point2F(event.deltaX, event.deltaY);
 			event.totalX = point.x - slot.start.x;
 			event.totalY = point.y - slot.start.y;
 			event.button = slot.button;
@@ -2692,8 +2710,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			event.captureLost = captureLost;
 			if (slot.target != nullptr) {
 				const D2D1_RECT_F bounds = slot.target->Bounds();
-				event.offsetX = point.x - bounds.left;
-				event.offsetY = point.y - bounds.top;
+				// R15：offset 必须相对**当前帧可视几何**。控件带 translate/scale/rotate
+				// 动画时，先把指针逆变换回本地坐标，再减 bounds 左上角；否则拖动中
+				// 动画一改几何，offset 就会跳变（看着在动、抓取点却跑了）。
+				const D2D1_POINT_2F local = slot.target->LocalPoint(point);
+				event.offsetX = local.x - bounds.left;
+				event.offsetY = local.y - bounds.top;
 			}
 			return event;
 		}
@@ -2703,14 +2725,15 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				return;
 			}
 			const int request = slot.target->ConsumePointerCaptureRequest();
-			if (request > 0) {
+			const int requestPointer = slot.target->PendingCapturePointerId();
+			if (request > 0 && (requestPointer == 0 || requestPointer == pointerId)) {
 				slot.captured = true;
-				slot.target->SetPointerCaptured(true);
+				slot.target->SetPointerCapturedForPointer(true, pointerId);
 			}
-			else if (request < 0) {
+			else if (request < 0 && (requestPointer == 0 || requestPointer == pointerId)) {
 				if (slot.captured) {
 					slot.captured = false;
-					slot.target->SetPointerCaptured(false);
+					slot.target->SetPointerCapturedForPointer(false, 0);
 				}
 				if (slot.dragging) {
 					// ReleasePointer() 在拖拽中途被调用：按"取消"结束本次拖拽。
@@ -2766,6 +2789,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					}
 					slot.dragging = true;
 					slot.last = point;
+					// 8a：越过阈值即与点击互斥——本次按下在松开时不得再触发 OnClick。
+					slot.target->SuppressClickForDrag();
 					slot.target->MarkDirty();
 					dynamicDirty_ = true;
 					ApplyPointerCaptureRequest(slot, pointerId);
@@ -2800,6 +2825,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				if (slot.dragging) {
 					const ::ui::DragEvent event = MakeDragEvent(pointerId, slot, point, modifiers, cancelled, captureLost);
 					slot.last = point;
+					slot.dragging = false;
 					target->OnDragEnd(event);
 					target->MarkDirty();
 					dynamicDirty_ = true;

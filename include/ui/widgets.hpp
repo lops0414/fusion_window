@@ -191,6 +191,25 @@ namespace ui {
 			return 0.0f;
 		}
 
+		// 8b：内容实际宽度（文本排版后的宽度）。0 = 不提供。
+		// 只在父容器**没有**显式 preferredWidth 且不参与 stretch 时作为落点宽度；
+		// 显式 preferredWidth 永远优先（旧布局不变）。
+		[[nodiscard]] virtual float ContentWidth(float availableWidth) const {
+			(void)availableWidth;
+			return 0.0f;
+		}
+
+		// 内容实际尺寸（8b 的对外测量口径）：{宽,高}，单位 DIP。
+		[[nodiscard]] D2D1_SIZE_F ContentSize(float availableWidth) const {
+			if (const auto* component = Component()) {
+				const D2D1_SIZE_F hint = component->ContentSize(availableWidth);
+				if (hint.width > 0.0f || hint.height > 0.0f) {
+					return hint;
+				}
+			}
+			return D2D1::SizeF(ContentWidth(availableWidth), ContentHeight(availableWidth));
+		}
+
 		// 是否显式设过 preferredHeight（0 = 没设过，走内容/默认值）。
 		[[nodiscard]] bool HasExplicitHeight() const {
 			return preferredHeightValue_ > 0.0f;
@@ -555,13 +574,26 @@ namespace ui {
 		// 宿主在同一次输入派发结束时消费请求，之后的 move/up 优先发给捕获者。
 		void CapturePointer() {
 			if (component_ != nullptr) {
-				component_->RequestPointerCapture(true);
+				component_->CapturePointer(component_->ActivePointerId());
+			}
+		}
+
+		// 显式指针 id 版本（8a 多指针）：触摸/笔/右键各自独立捕获。
+		void CapturePointer(int pointerId) {
+			if (component_ != nullptr) {
+				component_->CapturePointer(pointerId);
 			}
 		}
 
 		void ReleasePointer() {
 			if (component_ != nullptr) {
-				component_->RequestPointerCapture(false);
+				component_->ReleasePointer(component_->ActivePointerId());
+			}
+		}
+
+		void ReleasePointer(int pointerId) {
+			if (component_ != nullptr) {
+				component_->ReleasePointer(pointerId);
 			}
 		}
 
@@ -787,6 +819,19 @@ namespace ui {
 			return widget->MeasureContentHeight(width);
 		}
 
+		// 8b：内容实际宽度（WRAP 时取排版宽度；NO_WRAP 时取文本宽度，受可用宽度夹取）。
+		[[nodiscard]] float ContentWidth(float availableWidth) const override {
+			const auto* widget = Raw();
+			if (widget == nullptr) {
+				return 0.0f;
+			}
+			float width = availableWidth;
+			if (PreferredWidth() > 0.0f) {
+				width = PreferredWidth();
+			}
+			return widget->ContentSize(width).width;
+		}
+
 		// ---- 8c：富文本 run 命中（链接点击/选择用）----
 		// 坐标是客户端 DIP；runIndex 是 styledRanges 下标（-1 = 不在任何 run 内）。
 		[[nodiscard]] TextHitResult HitTestText(D2D1_POINT_2F point) const {
@@ -885,6 +930,12 @@ namespace ui {
 
 		Connection OnClick(std::function<void()> callback) {
 			return onClick_.Connect(std::move(callback));
+		}
+
+		// 8b：按钮内容实际宽度（文本 + padding + 边框）。显式 preferredWidth 优先。
+		[[nodiscard]] float ContentWidth(float availableWidth) const override {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->ContentSize(availableWidth).width : 0.0f;
 		}
 
 		Property<std::wstring> text;

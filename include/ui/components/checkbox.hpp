@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Checkbox：复选框。
 
@@ -69,7 +69,7 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && ContainsPoint(point)) {
+				if (pressed_ && !ConsumeClickSuppression() && ContainsPoint(point)) {
 					// 补间由 checked_ 的属性回调统一启动：点击、键盘、外部
 					// `checkbox.checked = ...` 三条路径都必须走同一段渐变。
 					checked_ = !checked_;

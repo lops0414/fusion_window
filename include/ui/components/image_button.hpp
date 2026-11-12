@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ImageButton：带图标位的按钮。
 
@@ -109,7 +109,7 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				bool shouldFire = pressed_ && ContainsPoint(point);
+				bool shouldFire = pressed_ && !ConsumeClickSuppression() && ContainsPoint(point);
 				UIComponent::OnPointerUp(point);
 				if (shouldFire && onClick_) {
 					onClick_();

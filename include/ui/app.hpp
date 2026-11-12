@@ -123,6 +123,11 @@ namespace ui {
 		bool manageTextService = true;
 		// 右上角 "Dirty redraws" 诊断浮层（R15 取证）。默认关；demo 设 true。
 		bool showDiagnostics = false;
+		// 8 步自检：每帧帧首（CommitFrame/Arrange 之前）回调，能拿到 UiHost 的
+		// 只读统计（HitIndexRebuilds / LastFrameCpuMs / OverBudgetFrameCount…）。
+		std::function<void(fusion::ui::UiHost&)> onFrame;
+		// 帧尾（EndDraw/Present 之后）：读数才是本帧最终值。
+		std::function<void()> onAfterPresent;
 	};
 
 	namespace detail {
@@ -631,7 +636,12 @@ namespace ui {
 		hooks_.hostViewport = [this]() { return RootViewport(); };
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
-		hooks_.onFrame = [this](fusion::ui::UiHost& host) {
+		std::function<void(fusion::ui::UiHost&)> frameCallback = std::move(options_.onFrame);
+		hooks_.onFrame = [this, frameCallback = std::move(frameCallback)](fusion::ui::UiHost& host) {
+			// 8 步自检：用户回调先跑（只读取统计，不改场景结构）。
+			if (frameCallback) {
+				frameCallback(host);
+			}
 			// 记下帧回调线程：结构变更（Add/Remove/Clear）只允许在这条线程上投递。
 			renderThreadHash_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
 				std::memory_order_release);
@@ -647,6 +657,13 @@ namespace ui {
 			}
 		};
 		hooks_.wantsFrame = [this] { return layerHost_ && layerHost_->WantsFrame(); };
+		if (options_.onAfterPresent) {
+			hooks_.onAfterPresent = [callback = std::move(options_.onAfterPresent)] {
+				if (callback) {
+					callback();
+				}
+			};
+		}
 		hooks_.onShutdown = [this] {
 			if (layerHost_) {
 				layerHost_->DestroyAll();
@@ -1285,8 +1302,8 @@ namespace ui {
 				item.weight = child.container->Stretch();
 				item.minHeight = child.container->MinHeight();
 				item.maxHeight = child.container->MaxHeight();
-				if (child.container->Stretch() <= 0.0f && child.container->PreferredWidth() > 0.0f) {
-					item.width = (std::min)(child.container->PreferredWidth(), inner.right - inner.left);
+				if (child.container->Stretch() <= 0.0f && child.container->ExplicitWidth() > 0.0f) {
+					item.width = (std::min)(child.container->ExplicitWidth(), inner.right - inner.left);
 				}
 			}
 			// stretch 子项的基准是 minHeight（不是内容自然高度）：它要的是
@@ -1370,6 +1387,11 @@ namespace ui {
 			item.child = &child;
 			item.width = (std::max)(0.0f, ChildMeasureWidth(child));
 			if (child.facade) {
+				// 8b：preferredWidth 未显式设置、也不参与 stretch 时，用内容实际宽度
+				// （文本排版后的宽度）；显式 preferredWidth 永远优先。
+				if (item.width <= 0.0f && child.facade->Stretch() <= 0.0f) {
+					item.width = (std::max)(0.0f, child.facade->ContentWidth(inner.right - inner.left));
+				}
 				item.weight = child.facade->Stretch();
 				item.minWidth = child.facade->MinWidth();
 				item.maxWidth = child.facade->MaxWidth();
@@ -1481,8 +1503,8 @@ namespace ui {
 					childWidth = (std::min)(available, child->facade->PreferredWidth());
 				}
 			}
-			else if (child->container && child->container->Stretch() <= 0.0f && child->container->PreferredWidth() > 0.0f) {
-				childWidth = (std::min)(available, child->container->PreferredWidth());
+			else if (child->container && child->container->Stretch() <= 0.0f && child->container->ExplicitWidth() > 0.0f) {
+				childWidth = (std::min)(available, child->container->ExplicitWidth());
 			}
 			float childLeft = left;
 			if (childAlign == Align::Center) {
@@ -1574,6 +1596,14 @@ namespace ui {
 		return scrollRaw_ ? scrollRaw_->ScrollOffset() : 0.0f;
 	}
 
+	inline float Container::MaxScrollY() const {
+		return scrollRaw_ ? scrollRaw_->MaxScrollOffset() : 0.0f;
+	}
+
+	inline float Container::ContentHeight() const {
+		return scrollRaw_ ? scrollRaw_->contentHeight.Get() : 0.0f;
+	}
+
 	inline bool Container::SyncScrollState() {
 		bool changed = false;
 		if (scrollRaw_ && std::fabs(scrollRaw_->ScrollOffset() - lastScrollOffset_) > 0.01f) {
@@ -1630,21 +1660,39 @@ namespace ui {
 	}
 
 	inline WidgetFacade* Container::HitTest(D2D1_POINT_2F point) {
-		// 与 OverlayArrange 一致：vector 末尾 z 最高，所以从后往前找。
-		for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
-			if (it->facade) {
-				const auto* component = it->facade->Component();
-				if (component != nullptr && component->Visible() && fusion::ui::UIComponent::PointInRect(component->Bounds(), point)) {
-					return it->facade;
+		// 8d/R15：按**组件当前 z**（不是 vector 下标）从高到低命中。OverlayArrange
+		// 每次布局都会把 z 重新写成 3,4,5…；popupLane 子项固定 2000，所以无论
+		// BringToFront 怎么挪，弹层仍是最上层。命中用 VisualBounds + 逆变换后的
+		// 本地坐标判 bounds，动画中的 translate/scale 与渲染同帧。
+		WidgetFacade* best = nullptr;
+		int bestZ = (std::numeric_limits<int>::min)();
+		for (const Child& child : children_) {
+			WidgetFacade* candidate = nullptr;
+			int z = (std::numeric_limits<int>::min)();
+			if (child.facade) {
+				auto* component = child.facade->Component();
+				if (component != nullptr && component->Visible()
+					&& fusion::ui::UIComponent::PointInRect(component->VisualBounds(), point)
+					&& component->HitTest(nullptr, point)) {
+					candidate = child.facade;
+					z = component->ZIndex();
 				}
 			}
-			else if (it->container) {
-				if (WidgetFacade* nested = it->container->HitTest(point)) {
-					return nested;
+			else if (child.container) {
+				if (WidgetFacade* nested = child.container->HitTest(point)) {
+					candidate = nested;
+					if (const auto* component = nested->Component()) {
+						z = component->ZIndex();
+					}
 				}
+			}
+			// 同 z 时后加入者在上（与绘制顺序一致）。
+			if (candidate != nullptr && z >= bestZ) {
+				best = candidate;
+				bestZ = z;
 			}
 		}
-		return nullptr;
+		return best;
 	}
 
 	inline Container& Container::Add(Column options) {

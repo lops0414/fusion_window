@@ -1614,6 +1614,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		virtual void OnPointerDown(D2D1_POINT_2F) {
 			pressed_ = true;
+			// 新一次按下：清掉上一轮拖拽留下的"抑制点击"标记。
+			clickSuppressed_ = false;
 			Animate(pressAnimation_, 1.0f);
 		}
 
@@ -1636,6 +1638,57 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		[[nodiscard]] virtual float DragThreshold() const {
 			return dragTarget_ != nullptr ? dragTarget_->DragThreshold() : 4.0f;
 		}
+		// 拖拽真正越过阈值（OnDragStart 已派发）时由宿主置位：本指针松开时
+		// 不得再派发 OnClick（docs/EVENTS.md §2.5 "与点击互斥"）。
+		// 派生控件在点击判定里调用 ConsumeClickSuppression()（读并清零）。
+		void SuppressClickForDrag() { clickSuppressed_ = true; }
+		[[nodiscard]] bool ClickSuppressed() const { return clickSuppressed_; }
+		[[nodiscard]] bool ConsumeClickSuppression() {
+			const bool suppressed = clickSuppressed_;
+			clickSuppressed_ = false;
+			return suppressed;
+		}
+
+		// ---- 8b：内容驱动 SizeHint ----
+		// 返回内容在该宽度下排版后的实际尺寸（不是 preferred 默认值）。
+		// {0,0} = 控件没有内容尺寸，调用方回退到 preferred/default。
+		[[nodiscard]] virtual D2D1_SIZE_F ContentSize(float availableWidth) const {
+			(void)availableWidth;
+			return D2D1::SizeF(0.0f, 0.0f);
+		}
+		[[nodiscard]] virtual float MeasureHint(float availableWidth) const {
+			return ContentSize(availableWidth).height;
+		}
+
+		// ---- 8a：指针捕获（按指针 id）----
+		// 输入线程在派发前 SetActivePointerId；facade 的 CapturePointer(pointerId) 只
+		// 登记请求，宿主在该指针本次派发结束时消费（单线程、无锁）。捕获关系按指针
+		// 独立：左键拖拽中右键按下不会改写这里的 pointerId。
+		void CapturePointer(int pointerId) {
+			if (pointerId >= 1 && pointerId <= 3) {
+				pendingCapturePointerId_ = pointerId;
+				pointerCaptureRequest_ = 1;
+			}
+		}
+		void ReleasePointer(int pointerId) {
+			if (pointerId >= 1 && pointerId <= 3) {
+				pendingCapturePointerId_ = pointerId;
+				pointerCaptureRequest_ = -1;
+			}
+		}
+		[[nodiscard]] int PendingCapturePointerId() const { return pendingCapturePointerId_; }
+		[[nodiscard]] bool IsPointerCaptured() const { return pointerCaptured_; }
+		[[nodiscard]] int CapturedPointerId() const { return capturedPointerId_; }
+		void SetPointerCaptured(bool captured) {
+			pointerCaptured_ = captured;
+			if (!captured) {
+				capturedPointerId_ = 0;
+			}
+		}
+		void SetPointerCapturedForPointer(bool captured, int pointerId) {
+			pointerCaptured_ = captured;
+			capturedPointerId_ = captured ? pointerId : 0;
+		}
 		virtual bool OnDragStart(const ::ui::DragEvent& event) {
 			return dragTarget_ != nullptr && dragTarget_->DragStart(event);
 		}
@@ -1652,14 +1705,19 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		// ReleasePointer() 只登记请求，宿主在同一次派发结束时消费（单线程、无锁）。
 		void SetActivePointerId(int id) { activePointerId_ = id; }
 		[[nodiscard]] int ActivePointerId() const { return activePointerId_; }
-		void RequestPointerCapture(bool capture) { pointerCaptureRequest_ = capture ? 1 : -1; }
+		void RequestPointerCapture(bool capture) {
+			if (capture) {
+				CapturePointer(activePointerId_);
+			}
+			else {
+				ReleasePointer(activePointerId_);
+			}
+		}
 		[[nodiscard]] int ConsumePointerCaptureRequest() {
 			const int request = pointerCaptureRequest_;
 			pointerCaptureRequest_ = 0;
 			return request;
 		}
-		void SetPointerCaptured(bool captured) { pointerCaptured_ = captured; }
-		[[nodiscard]] bool IsPointerCaptured() const { return pointerCaptured_; }
 		virtual bool OnMouseWheel(int, D2D1_POINT_2F) { return false; }
 		virtual void OnKeyDown(WPARAM, const KeyModifiers&) {}
 		virtual void OnChar(wchar_t) {}
@@ -1929,7 +1987,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		::ui::DragTarget* dragTarget_ = nullptr;
 		int activePointerId_ = 1;
 		int pointerCaptureRequest_ = 0;
+		int pendingCapturePointerId_ = 0;
+		int capturedPointerId_ = 0;
 		bool pointerCaptured_ = false;
+		bool clickSuppressed_ = false;
 		Property<bool> pressed_;
 		Property<bool> focused_;
 		UIAnimationSystem* animator_ = nullptr;

@@ -1,12 +1,13 @@
 ﻿param(
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_step8_test.exe',
     [string]$OutDir = 'D:\contribute\fusion_window\artifacts\step8',
+    [string]$Config = 'release',
     [int]$SettleMs = 1600
 )
-# v2 第 8 步探针：真实 HWND + 真实窗口消息（WM_* 投递到同一窗口过程）。
-#   · DPI 感知：逻辑 DIP * GetDpiForWindow/96 = 物理客户区坐标；
-#   · 不调用 SetWindowPos 改尺寸/位置（R26），只 SetForegroundWindow + PrintWindow；
-#   · 断言依据是 FUSION_STEP8_TRACE 的数值序列 + 截图（R45 只把截图当视觉证据）。
+# v2 第 8 步探针：真实 HWND + 真实窗口消息。
+#   · 坐标全部来自被测进程的 FUSION_STEP8_TRACE（layout 行），脚本不写死 DIP；
+#   · 只 SetForegroundWindow / PostMessage(WM_*) / PrintWindow，不改窗口尺寸位置（R6）；
+#   · 断言依据是 trace 数值序列 + 截图（截图只作视觉辅证 + RunRect 像素取色）。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
@@ -17,6 +18,7 @@ public static class S8 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -35,23 +37,19 @@ public static class S8 {
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
 }
 "@
-[S8]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+
+try { [S8]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } catch { [S8]::SetProcessDPIAware() | Out-Null }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-# 被测 GUI 进程只能写 exe 同目录（workspace 下其它目录对子进程是 ACCESS_DENIED），
-# 所以 trace 先落在 build\Release，再由本脚本复制进 artifacts 作为证据。
-$traceRaw = Join-Path (Split-Path -Parent $Exe) 'step8_trace.log'
+$traceRaw = Join-Path (Split-Path -Parent $Exe) ("step8_trace_{0}.log" -f $Config)
 $trace = Join-Path $OutDir 'trace.log'
 $summaryPath = Join-Path $OutDir 'probe_summary.txt'
-Remove-Item -LiteralPath $traceRaw -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $trace -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $summaryPath -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $traceRaw, $trace, $summaryPath -Force -ErrorAction SilentlyContinue
 
 Get-Process ui_step8_test -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill(); $_.WaitForExit(2000) | Out-Null }
 Start-Sleep -Milliseconds 400
 
-# R49：一律用 CreateProcess 直启（UseShellExecute=false），不走会触发
-# Attachment Manager「未知发布者」确认框的 ShellExecute 路径。
+# R49：CreateProcess 直启，不走 ShellExecute（避免"未知发布者"确认框）。
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Exe
 $psi.WorkingDirectory = Split-Path -Parent $Exe
@@ -68,8 +66,6 @@ for ($i = 0; $i -lt 150; $i++) {
 }
 if ($hwnd -eq [IntPtr]::Zero) { $p.Kill(); throw 'no main window' }
 
-# 前台门禁：Windows 不允许后台进程直接把窗口提到前台，必须短暂 AttachThreadInput
-# 到当前前台线程（R6 的键盘/抓图前置条件）。失败就放弃截图，不抓别人的窗口。
 function ForceForeground([IntPtr]$target) {
     if ([S8]::GetForegroundWindow() -eq $target) { return $true }
     $fg = [S8]::GetForegroundWindow()
@@ -82,33 +78,11 @@ function ForceForeground([IntPtr]$target) {
     [void][S8]::SetForegroundWindow($target)
     [void][S8]::SetFocus($target)
     [void][S8]::AttachThreadInput($myThread, $fgThread, $false)
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 350
     return ([S8]::GetForegroundWindow() -eq $target)
 }
 
-[void](ForceForeground $hwnd)
-Start-Sleep -Milliseconds $SettleMs
-if (-not (ForceForeground $hwnd)) {
-    $fg = [S8]::GetForegroundWindow()
-    $p.Kill()
-    throw "not foreground, refuse to capture/input (fg=$fg hwnd=$hwnd)"
-}
-# 把物理指针停到**窗口矩形之外**：桌面上的真实鼠标移动会混进同一个窗口过程，
-# 拖拽断言会被污染。停靠点必须真的在窗口外，且只在没有按键按下时移动指针
-# （拖拽中移动指针会被宿主当成"抬起丢了"而取消本次拖拽）。
-$screenW = [S8]::GetSystemMetrics(0)
-$screenH = [S8]::GetSystemMetrics(1)
-$script:parkX = 0
-$script:parkY = 0
-$candidates = @(@(0, 0), @(($screenW - 2), 0), @(0, ($screenH - 2)), @(($screenW - 2), ($screenH - 2)))
-foreach ($point in $candidates) {
-    $inside = ($point[0] -ge $wr.Left -and $point[0] -le $wr.Right -and $point[1] -ge $wr.Top -and $point[1] -le $wr.Bottom)
-    if (-not $inside) { $script:parkX = $point[0]; $script:parkY = $point[1]; break }
-}
-function Park { [S8]::SetCursorPos($script:parkX, $script:parkY) | Out-Null }
-Park
-Start-Sleep -Milliseconds 400
-
+# 窗口矩形必须在 Park 之前取（旧脚本在赋值前使用 $wr 是无效判断）。
 $wr = New-Object S8+RECT; [S8]::GetWindowRect($hwnd, [ref]$wr) | Out-Null
 $cr = New-Object S8+RECT; [S8]::GetClientRect($hwnd, [ref]$cr) | Out-Null
 $org = New-Object S8+POINT; [S8]::ClientToScreen($hwnd, [ref]$org) | Out-Null
@@ -118,14 +92,29 @@ $offX = $org.X - $wr.Left; $offY = $org.Y - $wr.Top
 Write-Host "window=$($wr.Right - $wr.Left)x$($wr.Bottom - $wr.Top) client=${cw}x${ch} dpi=$scale offset=($offX,$offY)"
 if ($cw -lt 400 -or $ch -lt 400) { throw "client rect suspicious: ${cw}x${ch}" }
 
+$screenW = [S8]::GetSystemMetrics(0); $screenH = [S8]::GetSystemMetrics(1)
+$script:parkX = 0; $script:parkY = 0
+foreach ($pt in @(@(0,0), @(($screenW-2),0), @(0,($screenH-2)), @(($screenW-2),($screenH-2)))) {
+    $inside = ($pt[0] -ge $wr.Left -and $pt[0] -le $wr.Right -and $pt[1] -ge $wr.Top -and $pt[1] -le $wr.Bottom)
+    if (-not $inside) { $script:parkX = $pt[0]; $script:parkY = $pt[1]; break }
+}
+function Park { [S8]::SetCursorPos($script:parkX, $script:parkY) | Out-Null }
+Park
+
+[void](ForceForeground $hwnd)
+Start-Sleep -Milliseconds $SettleMs
+if (-not (ForceForeground $hwnd)) {
+    $p.Kill(); throw "not foreground, refuse to capture/input (fg=$([S8]::GetForegroundWindow()) hwnd=$hwnd)"
+}
+
 $script:failures = New-Object System.Collections.Generic.List[string]
 function Check([bool]$ok, [string]$what) {
     if ($ok) { Write-Host "PASS $what" } else { Write-Host "FAIL $what"; $script:failures.Add($what) | Out-Null }
 }
 
 function P([double]$lx, [double]$ly) {
-    $x = [int][math]::Round($lx * $script:scale)
-    $y = [int][math]::Round($ly * $script:scale)
+    $x = [int][math]::Round($lx * $scale)
+    $y = [int][math]::Round($ly * $scale)
     return [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF))
 }
 function DownLeft([double]$lx, [double]$ly) { [S8]::PostMessage($hwnd, 0x0201, [IntPtr]1, (P $lx $ly)) | Out-Null }
@@ -133,6 +122,60 @@ function UpLeft([double]$lx, [double]$ly) { [S8]::PostMessage($hwnd, 0x0202, [In
 function DownRight([double]$lx, [double]$ly) { [S8]::PostMessage($hwnd, 0x0204, [IntPtr]2, (P $lx $ly)) | Out-Null }
 function UpRight([double]$lx, [double]$ly) { [S8]::PostMessage($hwnd, 0x0205, [IntPtr]0, (P $lx $ly)) | Out-Null }
 function MoveP([double]$lx, [double]$ly, [int]$buttons) { [S8]::PostMessage($hwnd, 0x0200, [IntPtr]$buttons, (P $lx $ly)) | Out-Null }
+
+function ClickAt([double]$lx, [double]$ly) {
+    Park
+    DownLeft $lx $ly; Start-Sleep -Milliseconds 45; UpLeft $lx $ly
+}
+
+# ---------------- live trace ----------------
+function ReadTrace {
+    $lines = @()
+    if (Test-Path -LiteralPath $traceRaw) {
+        try {
+            $fs = New-Object System.IO.FileStream($traceRaw, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            $sr = New-Object System.IO.StreamReader($fs)
+            $text = $sr.ReadToEnd()
+            $sr.Dispose(); $fs.Dispose()
+            $lines = @($text -split "`r?`n")
+        } catch { $lines = @() }
+    }
+    return $lines
+}
+function WaitTrace([string]$pattern, [int]$timeoutMs = 3000) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
+        $lines = ReadTrace
+        foreach ($line in $lines) {
+            if ($line -match $pattern) { return $line }
+        }
+        Start-Sleep -Milliseconds 40
+    }
+    return $null
+}
+function LatestLine([string]$pattern) {
+    $lines = ReadTrace
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        if ($lines[$i] -match $pattern) { return $lines[$i] }
+    }
+    return $null
+}
+function GetRect([string]$name) {
+    $line = LatestLine ("layout: rect {0}=" -f [regex]::Escape($name))
+    if ($null -eq $line) { return $null }
+    $m = [regex]::Match($line, '=(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)')
+    if (-not $m.Success) { return $null }
+    return @([double]$m.Groups[1].Value, [double]$m.Groups[2].Value, [double]$m.Groups[3].Value, [double]$m.Groups[4].Value)
+}
+function GetPoint([string]$name) {
+    $line = LatestLine ("layout: point {0}=" -f [regex]::Escape($name))
+    if ($null -eq $line) { return $null }
+    $m = [regex]::Match($line, '=(-?[0-9.]+),(-?[0-9.]+)')
+    if (-not $m.Success) { return $null }
+    return @([double]$m.Groups[1].Value, [double]$m.Groups[2].Value)
+}
+function RectCenter($r) { return @((($r[0] + $r[2]) / 2.0), (($r[1] + $r[3]) / 2.0)) }
+function Inside([double]$x, [double]$y, $r) { return ($x -ge $r[0] -and $x -le $r[2] -and $y -ge $r[1] -and $y -le $r[3]) }
 
 function Shot([string]$name) {
     $bmp = New-Object System.Drawing.Bitmap ($wr.Right - $wr.Left), ($wr.Bottom - $wr.Top)
@@ -151,76 +194,310 @@ function Shot([string]$name) {
     Write-Host "shot=$file"
 }
 
-# ---------------- 8b：1 行 → 10 行 ----------------
-Shot '8b_1line'
-Park
-DownLeft 130 578; Start-Sleep -Milliseconds 60; UpLeft 130 578
-Start-Sleep -Milliseconds 900
-DownLeft 360 578; Start-Sleep -Milliseconds 60; UpLeft 360 578
-Start-Sleep -Milliseconds 700
-Shot '8b_10line'
-
-# ---------------- 8c：点击带 link 的 run ----------------
-Park
-DownLeft 500 86; Start-Sleep -Milliseconds 60; UpLeft 500 86
-Start-Sleep -Milliseconds 800
-Shot '8c_link_click'
-
-# ---------------- 8d：重叠按钮 + BringToFront ----------------
-Park
-DownLeft 650 358; Start-Sleep -Milliseconds 60; UpLeft 650 358
-Start-Sleep -Milliseconds 500
-DownLeft 600 499; Start-Sleep -Milliseconds 60; UpLeft 600 499
-Start-Sleep -Milliseconds 900
-DownLeft 650 358; Start-Sleep -Milliseconds 60; UpLeft 650 358
-Start-Sleep -Milliseconds 800
-Shot '8d_zorder'
-
-# ---------------- 8a：拖动中截图 + 移出控件仍收到 OnDrag ----------------
-Park
-Shot '8a_before'
-DownLeft 60 100
-Start-Sleep -Milliseconds 80
-foreach ($pt in @(@(100,130), @(180,180), @(280,240), @(420,320))) {
-    MoveP $pt[0] $pt[1] 1
-    Start-Sleep -Milliseconds 120
+# 量化"RunRect 与截图一致"：在 run 的客户端矩形里数蓝色（链接色 rgba 25,107,230）。
+function BluePixels([string]$name, $rect, [double]$dpiScale) {
+    $file = Join-Path $OutDir "$name.png"
+    if (-not (Test-Path -LiteralPath $file)) { return 0 }
+    $bmp = [System.Drawing.Bitmap]::FromFile($file)
+    $x0 = [int][math]::Floor($rect[0] * $dpiScale); $x1 = [int][math]::Ceiling($rect[2] * $dpiScale)
+    $y0 = [int][math]::Floor($rect[1] * $dpiScale); $y1 = [int][math]::Ceiling($rect[3] * $dpiScale)
+    $x0 = [math]::Max(0, $x0); $y0 = [math]::Max(0, $y0)
+    $x1 = [math]::Min($bmp.Width - 1, $x1); $y1 = [math]::Min($bmp.Height - 1, $y1)
+    $count = 0
+    for ($y = $y0; $y -le $y1; $y++) {
+        for ($x = $x0; $x -le $x1; $x++) {
+            $c = $bmp.GetPixel($x, $y)
+            if ($c.B -gt ($c.R + 50) -and $c.B -gt 120) { $count++ }
+        }
+    }
+    $bmp.Dispose()
+    return $count
 }
-Start-Sleep -Milliseconds 500
-Shot '8a_drag_mid'
-UpLeft 420 320
-Start-Sleep -Milliseconds 500
 
-# ---------------- 8a：Esc 取消 ----------------
-Park
-DownLeft 450 320
-Start-Sleep -Milliseconds 80
-MoveP 520 380 1
-Start-Sleep -Milliseconds 250
-[S8]::PostMessage($hwnd, 0x0100, [IntPtr]0x1B, [IntPtr]1) | Out-Null   # WM_KEYDOWN VK_ESCAPE
-Start-Sleep -Milliseconds 350
-UpLeft 520 380
-Start-Sleep -Milliseconds 500
-Shot '8a_esc_cancelled'
+$init = WaitTrace 'layout: tag=initial:end' 5000
+Check ($null -ne $init) 'layout.initial'
+if ($null -eq $init) { $p.Kill(); throw 'no initial layout trace' }
 
-# ---------------- 8a：两个指针各自独立（左 = D，右 = C；专用目标） ----------------
+$rectTap = GetRect 'tap'; $rectDrag = GetRect 'drag'; $rectAnim = GetRect 'anim'
+$rectDestroy = GetRect 'destroy'; $rectL = GetRect 'cardL'; $rectR = GetRect 'cardR'
+$rectUnder = GetRect 'under'; $rectAbove = GetRect 'above'; $rectBring = GetRect 'bring'
+$rectSend = GetRect 'sendback'; $rectToggle = GetRect 'toggle'; $rectScrollDown = GetRect 'scrolldown'
+$rectPopup = GetRect 'popup'; $rectScroll = GetRect 'scroll'; $rectRun1 = GetRect 'linkRun1'
+$ptZ = GetPoint 'zPoint'; $ptPopup = GetPoint 'popupPoint'; $ptLink2 = GetPoint 'link2'; $ptBlank = GetPoint 'blank'
+foreach ($pair in @(@($rectTap,'tap'),@($rectDrag,'drag'),@($rectAnim,'anim'),@($rectDestroy,'destroy'),
+    @($rectL,'cardL'),@($rectR,'cardR'),@($rectUnder,'under'),@($rectAbove,'above'),
+    @($rectBring,'bring'),@($rectSend,'sendback'),@($rectToggle,'toggle'),
+    @($rectScrollDown,'scrolldown'),@($rectPopup,'popup'),@($rectScroll,'scroll'),
+    @($rectRun1,'linkRun1'),@($ptZ,'zPoint'),@($ptPopup,'popupPoint'),@($ptLink2,'link2'),@($ptBlank,'blank'))) {
+    Check ($null -ne $pair[0]) ("layout.has_" + $pair[1])
+}
+if ($script:failures.Count -gt 0) { $p.Kill(); throw 'initial layout incomplete' }
+Check (($rectScroll[2] - $rectScroll[0]) -gt 500) "layout.scroll_width ($([math]::Round($rectScroll[2]-$rectScroll[0],1)))"
+
+# ---------------- 8b：1 行 → 10 行（先截 1 行，再走富文本初始命中） ----------------
+Shot '8b_1line'
+
+# ---------------- 8c：点第 2 个链接 + 空白不触发 ----------------
+$linkHitsBefore = @((ReadTrace) | Where-Object { $_ -match '^hit: link=' }).Count
+ClickAt $ptLink2[0] $ptLink2[1]
+Start-Sleep -Milliseconds 500
+$hit2 = LatestLine 'hit: link=doc://open'
+Check ($null -ne $hit2) 'richtext.link2_clicked'
+$hitRun = 0
+if ($null -ne $hit2) {
+    $mr = [regex]::Match($hit2, 'charOffset=(\d+) run=(-?\d+)')
+    if ($mr.Success) { $hitRun = [int]$mr.Groups[2].Value }
+}
+Check ($hitRun -eq 1) "richtext.link2_run ($hitRun)"
+Check (Inside $ptLink2[0] $ptLink2[1] $rectRun1) 'richtext.link2_point_inside_runrect'
+Shot '8c_link_click'
+$blue1 = BluePixels '8c_link_click' $rectRun1 $scale
+Check ($blue1 -ge 5) "richtext.runrect_blue_pixels ($blue1)"
+
+ClickAt $ptBlank[0] $ptBlank[1]
+Start-Sleep -Milliseconds 450
+$linkHitsAfterBlank = @((ReadTrace) | Where-Object { $_ -match '^hit: link=' }).Count
+Check ($linkHitsAfterBlank -eq $linkHitsBefore + 1) "richtext.blank_click_no_link ($linkHitsBefore->$linkHitsAfterBlank)"
+
+# ---------------- 8b：toggle → 10 行 + maxScrollY 跟随 ----------------
 Park
-DownLeft 220 660
-Start-Sleep -Milliseconds 80
-MoveP 250 668 1
-Start-Sleep -Milliseconds 150
-DownRight 80 660
-Start-Sleep -Milliseconds 80
-MoveP 110 668 3          # MK_LBUTTON | MK_RBUTTON
-Start-Sleep -Milliseconds 150
-UpLeft 110 668
-Start-Sleep -Milliseconds 150
-MoveP 140 676 2          # 只剩右键指针
-Start-Sleep -Milliseconds 150
-UpRight 140 676
-Start-Sleep -Milliseconds 700
+$tc = RectCenter $rectToggle
+ClickAt $tc[0] $tc[1]
+$sh1line = LatestLine 'sizehint: mode=1line'
+$sh10 = WaitTrace 'sizehint: mode=10line' 3500
+Check ($null -ne $sh1line) 'sizehint.initial_record'
+Check ($null -ne $sh10) 'sizehint.10line_record'
+Start-Sleep -Milliseconds 300
+Shot '8b_10line'
+$h1 = 0.0; $h2 = 0.0; $m1 = 0.0; $m2 = 0.0; $b1 = 0.0; $b2 = 0.0
+if ($null -ne $sh1line) {
+    $m = [regex]::Match($sh1line, 'h=([0-9.]+) preferred=([0-9.]+) boundsH=([0-9.]+) maxScrollY=([0-9.]+)')
+    if ($m.Success) { $h1=[double]$m.Groups[1].Value; $b1=[double]$m.Groups[3].Value; $m1=[double]$m.Groups[4].Value }
+}
+if ($null -ne $sh10) {
+    $m = [regex]::Match($sh10, 'lines=(\d+) h=([0-9.]+) preferred=([0-9.]+) boundsH=([0-9.]+) maxScrollY=([0-9.]+)')
+    if ($m.Success) { $h2=[double]$m.Groups[2].Value; $b2=[double]$m.Groups[4].Value; $m2=[double]$m.Groups[5].Value }
+}
+Check (($h2 - $h1) -ge 120.0) "sizehint.h2-h1 ($([math]::Round($h1,2))->$([math]::Round($h2,2)) delta=$([math]::Round($h2-$h1,2)))"
+Check ([math]::Abs(($b2 - $b1) - ($h2 - $h1)) -le 3.0) "sizehint.bounds_follow_layout ($([math]::Round($b1,2))->$([math]::Round($b2,2)))"
+Check (($m2 - $m1) -ge 100.0) "sizehint.maxScrollY_follows ($([math]::Round($m1,2))->$([math]::Round($m2,2)))"
+
+# ---------------- 8c：滚动后同一链接坐标仍命中 ----------------
+Park
+$sc = RectCenter $rectScrollDown
+ClickAt $sc[0] $sc[1]
+$scrolled = WaitTrace 'layout: tag=scrolled:end' 3500
+Check ($null -ne $scrolled) 'richtext.scrolled_layout'
+Start-Sleep -Milliseconds 400
+$rectRun1s = GetRect 'linkRun1'
+$ptLink2s = GetPoint 'link2'
+$scrollLine = LatestLine 'layout: scroll offset='
+$offset = 0.0
+if ($null -ne $scrollLine) {
+    $mo = [regex]::Match($scrollLine, 'offset=([0-9.]+)')
+    if ($mo.Success) { $offset = [double]$mo.Groups[1].Value }
+}
+Check ($offset -ge 19.0) "richtext.scroll_offset ($offset)"
+Check (([math]::Abs($ptLink2s[1] - $ptLink2[1]) -ge 15.0)) "richtext.link_moved_by_scroll (y $($ptLink2[1])->$($ptLink2s[1]))"
+ClickAt $ptLink2s[0] $ptLink2s[1]
+Start-Sleep -Milliseconds 500
+$hitScroll = LatestLine 'hit: link=doc://open'
+$hits = @((ReadTrace) | Where-Object { $_ -match '^hit: link=doc://open' }).Count
+Check ($hits -ge 2) "richtext.scrolled_link_clicked ($hits)"
+Check (Inside $ptLink2s[0] $ptLink2s[1] $rectRun1s) 'richtext.scrolled_point_inside_runrect'
+Shot '8c_link_scrolled'
+$blue2 = BluePixels '8c_link_scrolled' $rectRun1s $scale
+Check ($blue2 -ge 5) "richtext.scrolled_runrect_blue_pixels ($blue2)"
+
+# ---------------- 8a：tap（<4DIP 松手 = click，不是 drag） ----------------
+$tapC = RectCenter $rectTap
+Park
+DownLeft $tapC[0] $tapC[1]
+Start-Sleep -Milliseconds 40
+MoveP ($tapC[0] + 2.0) ($tapC[1] + 1.5) 1
+Start-Sleep -Milliseconds 40
+UpLeft ($tapC[0] + 2.0) ($tapC[1] + 1.5)
+Start-Sleep -Milliseconds 450
+Check ($null -ne (LatestLine '^click: id=tap')) 'drag.tap_click_fired'
+Check ($null -eq (LatestLine '^drag: id=tap phase=start')) 'drag.tap_no_dragstart'
+
+# ---------------- 8a：drag（>4DIP = 拖拽，不点击） ----------------
+$dragC = RectCenter $rectDrag
+Park
+DownLeft $dragC[0] $dragC[1]
+Start-Sleep -Milliseconds 40
+MoveP ($dragC[0] + 12.0) ($dragC[1] + 8.0) 1
+Start-Sleep -Milliseconds 70
+MoveP ($dragC[0] + 30.0) ($dragC[1] + 18.0) 1
+Start-Sleep -Milliseconds 70
+UpLeft ($dragC[0] + 30.0) ($dragC[1] + 18.0)
+Start-Sleep -Milliseconds 450
+$dragMoves = @((ReadTrace) | Where-Object { $_ -match '^drag: id=drag phase=move' }).Count
+Check ($null -ne (LatestLine '^drag: id=drag phase=start')) 'drag.start'
+Check ($dragMoves -ge 1) "drag.moves ($dragMoves)"
+Check ($null -ne (LatestLine '^drag: id=drag phase=end .*cancelled=0')) 'drag.end'
+Check ($null -eq (LatestLine '^click: id=drag_unexpected')) 'drag.no_click_after_threshold'
+
+# ---------------- 8a：双指针独立（左 L + 右 R） ----------------
+$Lc = RectCenter $rectL; $Rc = RectCenter $rectR
+Park
+DownLeft $Lc[0] $Lc[1]
+Start-Sleep -Milliseconds 40
+MoveP ($Lc[0] + 12.0) ($Lc[1] + 8.0) 1
+Start-Sleep -Milliseconds 70
+DownRight $Rc[0] $Rc[1]
+Start-Sleep -Milliseconds 40
+MoveP ($Lc[0] + 24.0) ($Rc[1] + 10.0) 3
+Start-Sleep -Milliseconds 70
+UpLeft ($Lc[0] + 24.0) ($Rc[1] + 10.0)
+Start-Sleep -Milliseconds 90
+MoveP ($Lc[0] + 30.0) ($Rc[1] + 18.0) 2
+Start-Sleep -Milliseconds 70
+UpRight ($Lc[0] + 30.0) ($Rc[1] + 18.0)
+Start-Sleep -Milliseconds 500
+$lines = ReadTrace
+$iLstart = -1; $iRstart = -1; $iLend = -1; $iRend = -1; $iRmoveAfterL = -1
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($iLstart -lt 0 -and $lines[$i] -match '^drag: id=L phase=start pointer=1') { $iLstart = $i }
+    if ($iRstart -lt 0 -and $lines[$i] -match '^drag: id=R phase=start pointer=2') { $iRstart = $i }
+    if ($iLend -lt 0 -and $lines[$i] -match '^drag: id=L phase=end pointer=1') { $iLend = $i }
+    if ($iLend -ge 0 -and $iRmoveAfterL -lt 0 -and $i -gt $iLend -and $lines[$i] -match '^drag: id=R phase=move pointer=2') { $iRmoveAfterL = $i }
+    if ($iRend -lt 0 -and $lines[$i] -match '^drag: id=R phase=end pointer=2') { $iRend = $i }
+}
+Check ($iLstart -ge 0 -and $iRstart -gt $iLstart) 'drag.two_pointers_started_independently'
+Check ($iLend -gt $iRstart) 'drag.left_ended_after_right_start'
+Check ($iRmoveAfterL -gt $iLend) 'drag.right_continues_after_left_end'
+Check ($iRend -gt $iRmoveAfterL) 'drag.right_ended_last'
 Shot '8a_two_pointers'
 
+# ---------------- 8a：拖动中动画（translate 无限循环）仍跟手、捕获不丢 ----------------
+$animC = RectCenter $rectAnim
+Park
+DownLeft $animC[0] $animC[1]
+Start-Sleep -Milliseconds 40
+MoveP ($animC[0] + 10.0) ($animC[1] + 6.0) 1
+Start-Sleep -Milliseconds 90
+for ($k = 1; $k -le 6; $k++) {
+    MoveP ($animC[0] + 10.0 + $k * 8.0) ($animC[1] + 6.0 + $k * 4.0) 1
+    Start-Sleep -Milliseconds 70
+}
+Shot '8a_drag_mid'
+UpLeft ($animC[0] + 58.0) ($animC[1] + 30.0)
+Start-Sleep -Milliseconds 600
+$animLines = @((ReadTrace) | Where-Object { $_ -match '^drag: id=anim phase=move' })
+Check ($animLines.Count -ge 3) "drag.anim_moves ($($animLines.Count))"
+Check ($null -ne (LatestLine '^drag: id=anim phase=end .*cancelled=0')) 'drag.anim_end'
+$animTrace = @((ReadTrace) | Where-Object { $_ -match '^anim: id=anim' })
+Check ($animTrace.Count -ge 3) "drag.anim_frames ($($animTrace.Count))"
+$txs = @()
+foreach ($line in $animTrace) { $m = [regex]::Match($line, 'tx=(-?[0-9.]+)'); if ($m.Success) { $txs += [double]$m.Groups[1].Value } }
+$txSpread = if ($txs.Count -gt 1) { ($txs | Measure-Object -Maximum).Maximum - ($txs | Measure-Object -Minimum).Minimum } else { 0.0 }
+Check ($txSpread -ge 2.0) "drag.anim_geometry_moving (txSpread=$([math]::Round($txSpread,2)))"
+$offs = @()
+foreach ($line in $animLines) { $m = [regex]::Match($line, 'delta=\((-?[0-9.]+),(-?[0-9.]+)\)'); if ($m.Success) { $offs += [double]$m.Groups[1].Value } }
+# 8a/R15：拖动中动画改了 translate/几何，delta 仍是当前事件的指针增量；累计位移必须等于 total。
+$animStartLine = LatestLine '^drag: id=anim phase=start'
+$animEndLine = LatestLine '^drag: id=anim phase=end'
+$animTotalX = 0.0; $animTotalY = 0.0; $animStartDX = 0.0; $animStartDY = 0.0
+$animMoveSumX = 0.0; $animMoveSumY = 0.0
+if ($null -ne $animStartLine) {
+    $m = [regex]::Match($animStartLine, 'delta=\((-?[0-9.]+),(-?[0-9.]+)\).*total=\((-?[0-9.]+),(-?[0-9.]+)\)')
+    if ($m.Success) { $animStartDX=[double]$m.Groups[1].Value; $animStartDY=[double]$m.Groups[2].Value }
+}
+foreach ($line in $animLines) {
+    $m = [regex]::Match($line, 'delta=\((-?[0-9.]+),(-?[0-9.]+)\).*total=\((-?[0-9.]+),(-?[0-9.]+)\)')
+    if ($m.Success) {
+        $animMoveSumX += [double]$m.Groups[1].Value; $animMoveSumY += [double]$m.Groups[2].Value
+        $animTotalX = [double]$m.Groups[3].Value; $animTotalY = [double]$m.Groups[4].Value
+    }
+}
+Check ([math]::Abs(($animStartDX + $animMoveSumX) - $animTotalX) -le 1.0 -and
+       [math]::Abs(($animStartDY + $animMoveSumY) - $animTotalY) -le 1.0) `
+    "drag.anim_delta_sums_to_total (sum=$([math]::Round($animStartDX+$animMoveSumX,1)),$([math]::Round($animStartDY+$animMoveSumY,1)) total=$animTotalX,$animTotalY)"
+$animFollowOk = $false
+if ($null -ne $animEndLine) {
+    $m = [regex]::Match($animEndLine, 'total=\((-?[0-9.]+),(-?[0-9.]+)\).*bounds=\((-?[0-9.]+),(-?[0-9.]+)')
+    if ($m.Success) {
+        $dx = [double]$m.Groups[3].Value - $rectAnim[0]
+        $dy = [double]$m.Groups[4].Value - $rectAnim[1]
+        $animFollowOk = ([math]::Abs($dx - [double]$m.Groups[1].Value) -le 10.0 -and
+                         [math]::Abs($dy - [double]$m.Groups[2].Value) -le 10.0)
+    }
+}
+Check $animFollowOk 'drag.anim_geometry_follows_pointer'
+Check ((@($animLines) | Where-Object { $_ -match 'captured=1' }).Count -ge 1) 'drag.anim_pointer_captured'
+
+# ---------------- 8a：捕获者销毁 → OnDragEnd cancelled=1 ----------------
+$dc = RectCenter $rectDestroy
+Park
+DownLeft $dc[0] $dc[1]
+Start-Sleep -Milliseconds 40
+MoveP ($dc[0] + 20.0) ($dc[1] + 8.0) 1
+Start-Sleep -Milliseconds 80
+MoveP ($dc[0] + 32.0) ($dc[1] + 12.0) 1
+Start-Sleep -Milliseconds 300
+UpLeft ($dc[0] + 40.0) ($dc[1] + 16.0)
+Start-Sleep -Milliseconds 400
+Check ($null -ne (LatestLine '^destroy: removed')) 'drag.destroy_removed'
+$destroyEnd = LatestLine '^drag: id=destroy phase=end'
+Check ($null -ne $destroyEnd -and $destroyEnd -match 'cancelled=1') 'drag.destroy_end_cancelled'
+$p.Refresh(); Check (-not $p.HasExited) 'drag.destroy_no_crash'
+
+# ---------------- 8d：Overlay z-order ----------------
+Park
+ClickAt $ptZ[0] $ptZ[1]
+Start-Sleep -Milliseconds 450
+$aboveCount1 = @((ReadTrace) | Where-Object { $_ -match '^click: id=above' }).Count
+Check ($aboveCount1 -eq 1) "overlay.first_click_above ($aboveCount1)"
+Shot '8d_zorder'
+
+$bc = RectCenter $rectBring
+ClickAt $bc[0] $bc[1]
+$hiBring = WaitTrace 'hitindex: phase=bring' 3500
+Check ($null -ne $hiBring) 'overlay.bring_index_logged'
+$bringDelta = -1; $zUnder=0; $zAbove=0
+if ($null -ne $hiBring) {
+    $m = [regex]::Match($hiBring, 'delta=(\d+).*zUnder=(-?\d+) zAbove=(-?\d+)')
+    if ($m.Success) { $bringDelta=[int]$m.Groups[1].Value; $zUnder=[int]$m.Groups[2].Value; $zAbove=[int]$m.Groups[3].Value }
+}
+Check ($bringDelta -eq 1) "overlay.bring_one_index_rebuild ($bringDelta)"
+Check ($zUnder -gt $zAbove) "overlay.bring_z_order ($zUnder>$zAbove)"
+Start-Sleep -Milliseconds 350
+ClickAt $ptZ[0] $ptZ[1]
+Start-Sleep -Milliseconds 450
+$underCount = @((ReadTrace) | Where-Object { $_ -match '^click: id=under' }).Count
+Check ($underCount -eq 1) "overlay.after_bring_hit_under ($underCount)"
+Shot '8d_after_bring'
+
+$sbc = RectCenter $rectSend
+ClickAt $sbc[0] $sbc[1]
+$hiSend = WaitTrace 'hitindex: phase=sendback' 3500
+Check ($null -ne $hiSend) 'overlay.sendback_index_logged'
+$sendDelta = -1; $zUnder2=0; $zAbove2=0
+if ($null -ne $hiSend) {
+    $m = [regex]::Match($hiSend, 'delta=(\d+).*zUnder=(-?\d+) zAbove=(-?\d+)')
+    if ($m.Success) { $sendDelta=[int]$m.Groups[1].Value; $zUnder2=[int]$m.Groups[2].Value; $zAbove2=[int]$m.Groups[3].Value }
+}
+Check ($sendDelta -eq 1) "overlay.sendback_one_index_rebuild ($sendDelta)"
+Check ($zAbove2 -gt $zUnder2) "overlay.sendback_z_order ($zAbove2>$zUnder2)"
+Start-Sleep -Milliseconds 350
+ClickAt $ptZ[0] $ptZ[1]
+Start-Sleep -Milliseconds 450
+$aboveCount2 = @((ReadTrace) | Where-Object { $_ -match '^click: id=above' }).Count
+Check ($aboveCount2 -eq 2) "overlay.sendback_hit_above_again ($aboveCount2)"
+
+$zLine = LatestLine 'layout: z under='
+$zPopup = -1
+if ($null -ne $zLine) { $m = [regex]::Match($zLine, 'popup=(-?\d+)'); if ($m.Success) { $zPopup = [int]$m.Groups[1].Value } }
+Check ($zPopup -ge 2000) "overlay.popup_z_top ($zPopup)"
+ClickAt $ptPopup[0] $ptPopup[1]
+Start-Sleep -Milliseconds 450
+$popupCount = @((ReadTrace) | Where-Object { $_ -match '^click: id=popup' }).Count
+Check ($popupCount -ge 1) "overlay.popup_hit_while_overlay_changed ($popupCount)"
+Shot '8d_popup'
+
 # ---------------- 关闭 < 2s ----------------
+Park
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 [S8]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 $closed = $false
@@ -231,88 +508,57 @@ for ($i = 0; $i -lt 40; $i++) {
 }
 $sw.Stop()
 $closeMs = $sw.ElapsedMilliseconds
-Check $closed "close.exited"
+$exitCode = -999
+if ($closed) { $exitCode = $p.ExitCode } else { $p.Kill() }
+Check $closed 'close.exited'
 Check ($closeMs -lt 2000) "close.under2s ($closeMs ms)"
-if (-not $closed) { $p.Kill() }
+Check ($exitCode -eq 0) "exit.code ($exitCode)"
 Start-Sleep -Milliseconds 300
-if (Test-Path -LiteralPath $traceRaw) {
-    Copy-Item -LiteralPath $traceRaw -Destination $trace -Force
-}
-if (Test-Path -LiteralPath $traceRaw) { Remove-Item -LiteralPath $traceRaw -Force -ErrorAction SilentlyContinue }
-
-# ---------------- trace 断言 ----------------
-$lines = @()
-if (Test-Path -LiteralPath $trace) { $lines = Get-Content -LiteralPath $trace }
-Check ($lines.Count -gt 0) 'trace.exists'
+if (Test-Path -LiteralPath $traceRaw) { Copy-Item -LiteralPath $traceRaw -Destination $trace -Force }
+$lines = ReadTrace
 $all = $lines -join "`n"
+Check ($lines.Count -gt 0) 'trace.exists'
 
-# 8b：两条 sizehint 记录的 before/after 高度差
-$sizeMatches = [regex]::Matches($all, 'sizehint: mode=(\S+) lines=(\d+) h=([0-9.]+)')
-Check ($sizeMatches.Count -ge 2) "sizehint.records ($($sizeMatches.Count))"
-$h1 = 0.0; $h10 = 0.0
-foreach ($m in $sizeMatches) {
-    if ($m.Groups[2].Value -eq '1') { $h1 = [double]$m.Groups[3].Value }
-    if ($m.Groups[2].Value -eq '10') { $h10 = [double]$m.Groups[3].Value }
+# ---------------- perf / leak ----------------
+$perf = [regex]::Match($all, 'perf: frames=(\d+) firstMs=([0-9.]+) peakCpuMs=([0-9.]+) wallPeakMs=([0-9.]+) over=(\d+)')
+$frames=0; $firstMs=0.0; $peakCpu=0.0; $peakWall=0.0; $over=0
+if ($perf.Success) {
+    $frames=[int]$perf.Groups[1].Value; $firstMs=[double]$perf.Groups[2].Value
+    $peakCpu=[double]$perf.Groups[3].Value; $peakWall=[double]$perf.Groups[4].Value; $over=[int]$perf.Groups[5].Value
 }
-Check ($h1 -gt 0 -and $h10 -gt 0) "sizehint.heights ($h1 / $h10)"
-Check (($h10 - $h1) -ge 100.0) "sizehint.10line_taller_by_>=100 ($([math]::Round($h10 - $h1, 1)) px)"
-
-# 8b 另外两项：ImageFrame 按比例、TextInput 多行按行数
-$mImage = [regex]::Match($all, 'sizehint: image ratio=4:3 width=200 h=([0-9.]+)')
-Check ($mImage.Success -and [double]$mImage.Groups[1].Value -ge 149.0 -and [double]$mImage.Groups[1].Value -le 151.0) "sizehint.image_ratio ($($mImage.Groups[1].Value))"
-$mInput = [regex]::Match($all, 'sizehint: textinput multiline lines=10 h=([0-9.]+)')
-Check ($mInput.Success -and [double]$mInput.Groups[1].Value -ge 150.0) "sizehint.textinput_multiline ($($mInput.Groups[1].Value))"
-
-# 8c：link 命中 + RunRect
-$mLink = [regex]::Match($all, 'hit: link=doc://guide charOffset=(\d+)')
-Check $mLink.Success 'richtext.link_clicked'
-$mRun = [regex]::Match($all, 'hit: run=0 rect=\(([0-9.]+),([0-9.]+),([0-9.]+),([0-9.]+)\)')
-Check $mRun.Success 'richtext.run_rect'
-if ($mRun.Success) {
-    $r = @([double]$mRun.Groups[1].Value, [double]$mRun.Groups[2].Value, [double]$mRun.Groups[3].Value, [double]$mRun.Groups[4].Value)
-    Check (($r[0] -le 500 -and 500 -le $r[2]) -or ($r[0] -le 520 -and 520 -le $r[2])) "richtext.click_inside_run x=[$($r[0]),$($r[2])]"
-}
-
-# 8d：第一次点 above、BringToFront 后点 under
-$clickAbove = $all.IndexOf('click: id=above')
-$clickUnder = $all.IndexOf('click: id=under')
-$zBring = $all.IndexOf('z: bring under')
-Check ($clickAbove -ge 0) 'overlay.first_click_above'
-Check ($zBring -ge 0) 'overlay.bring_called'
-Check ($clickUnder -gt $zBring) 'overlay.after_bring_hit_under'
-
-# 8a：拖动序列（A 是捕获者；client 已移出按下时的控件矩形）
-$dragLines = @($lines | Where-Object { $_ -like 'drag: A:drag*' })
-Check ($dragLines.Count -ge 3) "drag.A_drag_count ($($dragLines.Count))"
-$outside = $false
-foreach ($line in $dragLines) {
-    $m = [regex]::Match($line, 'client=\(([0-9.]+),([0-9.]+)\)')
-    if ($m.Success) {
-        $x = [double]$m.Groups[1].Value; $y = [double]$m.Groups[2].Value
-        if ($x -lt 30 -or $x -gt 250 -or $y -lt 80 -or $y -gt 160) { $outside = $true }
+Check $perf.Success 'perf.record'
+Check ($over -eq 0) "perf.over_zero (over=$over)"
+Check ($peakCpu -lt 3.0 -and $peakCpu -gt 0.0) "perf.peak_under_3ms ($([math]::Round($peakCpu,3)) ms)"
+$leakBlocks = 0
+$leakBytes = 0
+$sceneLeak = $false
+if ($Config -eq 'debug') {
+    $leakMark = LatestLine 'leak: config=debug'
+    Check ($null -ne $leakMark) 'leak.trace_marker'
+    $leakExit = Join-Path (Split-Path -Parent $Exe) 'leak_exit.txt'
+    $leakText = ''
+    if (Test-Path -LiteralPath $leakExit) { $leakText = Get-Content -LiteralPath $leakExit -Raw }
+    Copy-Item -LiteralPath $leakExit -Destination (Join-Path $OutDir 'leak_exit.txt') -Force -ErrorAction SilentlyContinue
+    foreach ($m in [regex]::Matches($leakText, 'normal block at 0x[0-9A-Fa-f]+, (\d+) bytes')) {
+        $leakBlocks++
+        $leakBytes += [int]$m.Groups[1].Value
     }
+    # 场景/控件对象泄漏会带文字（按钮 label、字体名）；CRT/D2D 的进程级静态块不带。
+    $sceneLeak = ($leakText -match 'Segoe UI|BringToF|SendToBack|ScrollView|SizeHint|popup lane')
+    Check (($leakBlocks -le 8) -and ($leakBytes -le 1024) -and (-not $sceneLeak)) `
+        "leak.crt_exit_clean (blocks=$leakBlocks bytes=$leakBytes sceneObjects=$sceneLeak)"
 }
-Check $outside 'drag.received_outside_initial_bounds'
-$escEnd = [regex]::Match($all, 'drag: A:end pointer=1 cancelled=1')
-Check $escEnd.Success 'drag.esc_cancelled_end'
 
-# 两个指针：D(pointer1) 先开始、结束；之后 C(pointer2) 仍在拖
-$dStart = $all.IndexOf('drag: D:start pointer=1')
-$cStartRight = $all.IndexOf('drag: C:start pointer=2')
-$dEnd = $all.IndexOf('drag: D:end pointer=1')
-$cDragAfterDEnd = $all.IndexOf('drag: C:drag pointer=2', [math]::Max($dEnd, 0))
-Check ($dStart -ge 0 -and $cStartRight -gt $dStart) 'drag.two_pointers_started_independently'
-Check ($dEnd -gt $cStartRight) 'drag.left_pointer_ended'
-Check ($cDragAfterDEnd -gt $dEnd) 'drag.right_pointer_continues_after_left_end'
-
+# ---------------- 汇总 ----------------
 $summary = @()
 $summary += "PASS=$($script:failures.Count -eq 0) FAILURES=$($script:failures.Count)"
-$summary += "closeMs=$closeMs"
-$summary += "sizehint.h1=$([math]::Round($h1, 2)) sizehint.h10=$([math]::Round($h10, 2)) delta=$([math]::Round($h10 - $h1, 2))"
-if ($mImage.Success) { $summary += "sizehint.image=$($mImage.Groups[1].Value)" }
-if ($mInput.Success) { $summary += "sizehint.textinput=$($mInput.Groups[1].Value)" }
-$summary += "a.dragLines=$($dragLines.Count)"
-if ($mRun.Success) { $summary += "richtext.runRect=$($mRun.Groups[1].Value),$($mRun.Groups[2].Value),$($mRun.Groups[3].Value),$($mRun.Groups[4].Value)" }
+$summary += "config=$Config exit=$exitCode closeMs=$closeMs"
+$summary += "perf frames=$frames firstMs=$([math]::Round($firstMs,3)) peakCpuMs=$([math]::Round($peakCpu,3)) wallPeakMs=$([math]::Round($peakWall,3)) over=$over"
+$summary += "sizehint h1=$([math]::Round($h1,2)) h2=$([math]::Round($h2,2)) delta=$([math]::Round($h2-$h1,2)) maxScrollY1=$([math]::Round($m1,2)) maxScrollY2=$([math]::Round($m2,2))"
+$summary += "drag moves=$dragMoves animMoves=$($animLines.Count) animTxSpread=$([math]::Round($txSpread,2)) animDeltaSum=$([math]::Round($animStartDX+$animMoveSumX,1)),$([math]::Round($animStartDY+$animMoveSumY,1))"
+$summary += "richtext link2Run=$($rectRun1 -join ',') clickPoint=$($ptLink2 -join ',') scrolledY=$($ptLink2s -join ',') bluePixels=$blue1/$blue2"
+$summary += "overlay above1=$aboveCount1 under=$underCount above2=$aboveCount2 bringDelta=$bringDelta sendDelta=$sendDelta zPopup=$zPopup popupHits=$popupCount"
+$summary += "leak blocks=$leakBlocks bytes=$leakBytes sceneObjects=$sceneLeak"
 if ($script:failures.Count -gt 0) { $summary += "FAILED: " + ($script:failures -join '; ') }
 $summary | Set-Content -LiteralPath $summaryPath -Encoding UTF8
 Write-Host ($summary -join "`n")

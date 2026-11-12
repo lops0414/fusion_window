@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ToggleButton：可按下/弹起的按钮（Radix Toggle）。
 
@@ -75,7 +75,7 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && ContainsPoint(point)) {
+				if (pressed_ && !ConsumeClickSuppression() && ContainsPoint(point)) {
 					pressedValue_ = !pressedValue_;
 					Animate(pressAnimation_, pressedValue_.Get() ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
 					if (onChanged_) {

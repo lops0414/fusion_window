@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // RadioButton：共享值的单选项。
 
@@ -77,7 +77,7 @@ namespace fusion::ui {
 
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (pressed_ && ContainsPoint(point)) {
+				if (pressed_ && !ConsumeClickSuppression() && ContainsPoint(point)) {
 					ActivateSelection();
 				}
 				UIComponent::OnPointerUp(point);

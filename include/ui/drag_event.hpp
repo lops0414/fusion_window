@@ -22,6 +22,12 @@ namespace ui {
 	// 与 Web DragEvent/PointEvent 字段对齐。坐标单位是 DIP（客户端坐标），
 	// offset 相对控件 bounds 左上角，start 是按下点，delta 相对上一次 move。
 	struct DragEvent {
+		// 标准字段（与 PointerEvent 同名）：position 是当前客户端坐标，
+		// startPosition 是按下点，delta 是相对**上一次**派发的增量（DIP）。
+		// x/y 分量保留为 clientX/… ，方便现有回调与文档公式直接使用。
+		D2D1_POINT_2F position{};
+		D2D1_POINT_2F startPosition{};
+		D2D1_POINT_2F delta{};
 		float clientX = 0.0f;
 		float clientY = 0.0f;
 		float offsetX = 0.0f;

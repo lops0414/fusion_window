@@ -332,6 +332,15 @@ namespace fusion::ui {
 				return contentHintHeight_;
 			}
 
+			// 8b：内容实际尺寸。多行的宽度由外框决定（0 = 不提供内容宽），高度按行数。
+			[[nodiscard]] D2D1_SIZE_F ContentSize(float availableWidth) const override {
+				const float height = ContentPreferredHeight(availableWidth);
+				if (height <= 0.0f) {
+					return D2D1::SizeF(0.0f, 0.0f);
+				}
+				return D2D1::SizeF(0.0f, height);
+			}
+
 			// 光标这一帧会不会被画出来（见 CaretVisibleInLayout）。
 			// 自检用它断言"滚出可视区就不画"，避免再出现"假光标贴在视口顶部"。
 			// 自检用：多行纵向滚动条此刻是否显示、可滚距离（像素）。

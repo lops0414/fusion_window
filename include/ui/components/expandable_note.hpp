@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // ExpandableNote：可折叠说明块。
 
@@ -81,7 +81,7 @@ namespace fusion::ui {
 			void OnPointerDown(D2D1_POINT_2F point) override { UIComponent::OnPointerDown(point); }
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				const bool shouldToggle = pressed_ && ContainsPoint(point);
+				const bool shouldToggle = pressed_ && !ConsumeClickSuppression() && ContainsPoint(point);
 				UIComponent::OnPointerUp(point);
 				if (shouldToggle) {
 					// 展开/收起的补间由 expanded_ 的属性回调统一启动，

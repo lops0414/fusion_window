@@ -138,6 +138,12 @@ namespace ui {
 		// （TextBlock 排版行数 / TextInput 多行 / ImageFrame 比例）。
 		[[nodiscard]] float PreferredHeight(float availableWidth = 0.0f) const;
 		[[nodiscard]] float PreferredWidth() const;
+		// 只返回**显式写过的** preferredWidth（0 = 没写）。布局用这个值决定
+		// "要不要按自身宽度落位"；PreferredWidth() 可能算的是子项固有宽度，
+		// 不能拿来当显式宽度（会把 ScrollView 夹成内容最宽子项的 4px）。
+		[[nodiscard]] float ExplicitWidth() const {
+			return preferredWidthValue_;
+		}
 		[[nodiscard]] float Stretch() const {
 			return stretchValue_;
 		}
@@ -193,6 +199,10 @@ namespace ui {
 		[[nodiscard]] fusion::ui::UIComponent* Component() const;
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent();
 		[[nodiscard]] float ScrollOffset() const;
+		// 8b：ScrollView 的滚动范围（= max(0, 内容高 − 视口高)）。内容变高后
+		// 下一帧布局就会更新；非 ScrollView 返回 0。自检用它证明 SizeHint 生效。
+		[[nodiscard]] float MaxScrollY() const;
+		[[nodiscard]] float ContentHeight() const;
 		// ScrollView 的滚动偏移变了就返回 true（ShadowHost 帧首据此重排）。
 		[[nodiscard]] bool SyncScrollState();
 

@@ -83,3 +83,27 @@ dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1
   必须用 `app.Root(...) | ui::ChromeWindow` 写法；
 - 截图：`artifacts/template/chrome_demo.png`、`frameless_demo.png`；
 - 默认路径回归（`demo_regress`、`ui_gallery --auto`）双配置绿，证明 core 改动不影响老写法。
+
+## 7. 最小 config（默认值原则）
+
+用户**只写真正定制的项**（通常只有 `title`）：
+
+```cpp
+ui::App app({ .title = L"ChromeWindow Demo", .size = { 960, 600 } }, hooks);
+```
+
+以下由默认值提供，不需要写：
+
+| 字段 | 默认 |
+| --- | --- |
+| `resizable` / `manageTextService` / `noRedirectionBitmap` | `true` |
+| `logicalWidth/Height` | `960×600` |
+| `className` | 自动生成唯一类名 |
+| `clearColor` | 主题 background（需要透明才显式设） |
+| `frame.captionHeightLogical` | `StandardCaptionHeight(hwnd)`（DPI 感知） |
+| `config.captionHeight` / `captionButtonsWidth` | 由上面自动派生 |
+
+`frame` 相关**由装饰器要求并覆盖**：
+- `| ui::ChromeWindow` → `frameless=false / extendIntoClientArea=true / customCaption=false` + 重新下发 frame style；
+- `| ui::FramelessWindow` → `frameless=true / customCaption=true / extendIntoClientArea=true`；
+- 若某属性（如 `noRedirectionBitmap`）必须在 CreateWindow 前确定，靠**默认 true** 解决，不要求用户写。

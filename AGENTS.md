@@ -747,6 +747,9 @@
   其余行为同 ChromeWindow。
 - core 允许的最小支撑：`Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时，`aver::verify`）
   与 `App::AddWindowProcHook/AddFrameCallback`（attach-before-Run），空 vector 快路径；不改 platform/components。
+- **config 最小化**：`resizable/manageTextService/noRedirectionBitmap` 默认 true、尺寸 960×600、`className` 自动、
+  `clearColor` 默认主题背景、caption 高度/按钮宽度自动派生；frame/extend/caption 由 `|` 装饰器**要求并覆盖**，
+  用户只为真正定制写 config（demo 的 config ≤5 行）。
 - 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1
   noOptionsArg=1 contentCustom=1 dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1`
   + 两个 demo 截图 + 「原 `app.Root` 写法 vs 加 pipe」对照；默认路径回归（demo/gallery）双配置绿。

@@ -236,55 +236,29 @@
   d) 200 个控件用 20 个不同 `FontSpec`：`cacheHits` 占主导、`over=0`、排版耗时数字；
   e) 删除某个 family 的文件后回退链仍然渲染（给回退命中日志）。
 
-## R17 — 必须补齐 shadcn 类热门控件：**TreeView / SpinButton / DatePicker / ColorPicker**
+## R17 — 必须补齐 shadcn 类热门控件：TreeView / SpinButton / DatePicker / ColorPicker
 
-当前控件集缺这四类，属于"库不完整"，不是可选项。四个都必须是 **facade（公开 API）+ `Property`**、
-**真实窗口验收**、**参与命中（R15）**，禁止只做 detail 内部件。
-
-### 17.1 通用要求（四个控件都适用）
-- 公开 facade：`ui::TreeView` / `ui::SpinButton` / `ui::DatePicker` / `ui::ColorPicker`，构造即 `Add<T>`；
-  状态一律 `Property`（`expanded`/`value`/`date`/`color` 等），动作带括号（`expand()`/`stepUp()`）；
-- **键盘可达**：方向键/Enter/Space/Esc/Tab 全部定义；焦点环可见；禁用态不可交互；
-- **动画**：展开/收起、弹层开合走 `AnimateSlot`/`transition`（90–180ms），遵守 R7 同 alpha、不许瞬变；
-- **命中**：行/按钮/滑块命中必须走 `HitTest`/`LocalPoint`（R15），滚动/动画/弹层中同样准确；
-- **弹层**：DatePicker/ColorPicker 的浮层走 `Popup` lane（压诊断、点外部/Esc 关闭、Esc 逐级）；
-- **DPI/主题**：所有尺寸按 DPI 缩放，颜色取主题（不写死）。
-
-### 17.2 TreeView
-- 数据：`ui::TreeNode { std::wstring text; std::wstring id; bool hasChildren; }`；
-  `tree.AddNode(parentId, node)` / `tree.RemoveNode(id)` / `tree.Clear()`；
-- 行为：展开/收起（动画）、单选 + 可选多选、`Property<std::wstring> selectedId`、`OnSelectionChanged`；
-  可选复选框（三态：勾/半勾/空）；键盘：上下移动、左右展开收起、Enter 选择；
-- 规模：**1 万节点虚拟化**（只排可见行），滚动 60Hz、`over=0`；节点增删走帧边界合并（R4）；
-- 验收：展开 10 层、折叠父节点子树隐藏、键盘全路径、1 万节点滚动 `over=0`、命中随滚动正确。
-
-### 17.3 SpinButton（Up-Down 微调）
-- API：`SpinButton{ min, max, step, value, wrap, decimals }`；`Property<double> value`；
-  `stepUp()/stepDown()`、`OnValueChanged`；
-- 行为：上下按钮（按住**长按连续步进**，加速曲线：500ms 后 3×）、键盘 Up/Down/PageUp/PageDown/Home/End、
-  直接键入数字（内嵌 `TextInput`，失焦/Enter 提交、非法输入回退旧值）、到达边界时禁用对应按钮；
-- 动画：按钮 press 反馈、数值变化时文本 `transition`（80–120ms）；命中与 R15 一致；
-- 验收：步进精度（0.1 步长不出浮点毛刺）、长按 2s 连续、边界 clamp/wrap、键盘全路径、非法输入回退。
-
-### 17.4 DatePicker
-- API：`DatePicker{ .mode = Date|DateTime, .min, .max, .firstDayOfWeek }`；`Property<ui::Date> date`；
-  `Open()/Close()`、`OnDateChanged`；
-- 行为：文本框（可键入 `YYYY-MM-DD` 并校验，非法回退）+ 日历弹层（月/年切换、今天、清除）；
-  min/max 置灰；键盘：方向键选日、PageUp/Down 换月、Enter 提交、Esc 取消；
-- 动画：弹层 140–180ms 淡入缩放，与 R7 一致；弹层压诊断；点外部关闭；
-- 验收：跨月/跨年选择正确、min/max 置灰、键盘全路径、键入非法日期回退、弹层 Esc/点外关闭、60Hz。
-
-### 17.5 ColorPicker
-- API：`ColorPicker{ .mode = RGB|HSV|Both, .alpha }`；`Property<ColorF> color`；`OnColorChanged`；
-- 行为：色块预览 + 饱和度/明度面板 + 色相滑块 + alpha 滑块 + hex 输入（`#RRGGBB`/`#AARRGGBB`，走 R16 的 `ui::rgba`）；
-  最近使用色 6–8 个；键盘：Tab 切分区、方向键微调（±1，Shift ±10）；
-- 动画：滑块 thumb 拖动跟手、弹层 140–180ms；命中用 `LocalPoint`；
-- 验收：hex 输入解析/格式化一致（往返相等）、HSV↔RGB 转换误差 ΔE ≤1、alpha 合成正确、键盘微调、弹层关闭路径。
-
-### 17.6 画廊与文档
-- `ui_gallery` 增加 4 页（或并入现有分类），每页有可交互示例 + 状态显示；`pages` 计数随之更新；
-- `docs/API_DESIGN.md` 增"控件目录"一节，列出 shadcn 对照表（已有/新增/未做）；
-- 每个控件的验收输出落 `artifacts/selftest/`（文本），截图/录屏落 `artifacts/<控件>/`（gitignore）。
+- 四个都必须：**facade（`ui::TreeView/SpinButton/DatePicker/ColorPicker`）+ `Property` + 真实窗口验收 + 参与命中**；
+  禁止只做 detail 内部件。
+- **通用**：状态一律 `Property`（`expanded/value/date/color/checkedIds` 等），动作带括号（`expand()/stepUp()`）；
+  键盘方向键/Enter/Space/Esc/Tab 全定义；焦点环可见；禁用不可交互；
+  动画走 `AnimateSlot/transition`（90–180ms，R23）；行/按钮/滑块命中走 `HitTest/LocalPoint`（R15）；
+  弹层走 Popup lane（压诊断、点外部/Esc 关、Esc 逐级）；尺寸按 DPI、颜色取 tokens（R18/R19）。
+- **TreeView**：`TreeNode{text,id,hasChildren}`；`AddNode/RemoveNode/Clear`（R4 帧边界合并）；
+  展开/收起动画、单选/多选、复选三态、`selectedId`、`OnSelectionChanged`；**可组合 Row（R25）**、
+  **每节点都有动画（R26 不设槽上限）**、**复选命中 ≥20DIP 且不触发行选中**、**必须带统一 ScrollBar（R24/R36）**；
+  1 万节点虚拟化（R21）、10 层展开、键盘全路径、命中随滚动正确。
+- **SpinButton**：`min/max/step/value/wrap/decimals`、`Property<double> value`、`stepUp/stepDown`；
+  长按 500ms 后 3× 加速、键盘 Up/Down/PageUp/Down/Home/End、内嵌输入（Enter/失焦提交、非法回退）、
+  边界禁用；验收 0.1 步长无浮点毛刺、长按 2s、clamp/wrap、键盘、回退。
+- **DatePicker**：`Property<ui::Date> date`、`Open/Close`、`OnDateChanged`；键入 `YYYY-MM-DD` 校验回退 +
+  日历弹层（月/年、今天、清除）；min/max 置灰；键盘方向键/PageUp/Down/Enter/Esc；弹层 140–180ms；
+  验收跨月/跨年、min/max、键盘、非法回退、Esc/点外关闭、60Hz。
+- **ColorPicker**：`Property<ColorF> color`；SV 面板 + 色相 + alpha + hex（`#RRGGBB`/`#AARRGGBB`，R16 `rgba`）+
+  最近色 8；键盘 Tab 分区（R32 焦点作用域）/方向键 ±1、Shift ±10；验收 hex 往返、HSV↔RGB ΔE≤1、alpha、
+  键盘、弹层关闭。
+- **画廊/文档**：4 页可交互示例 + `pages` 更新；`docs/API_DESIGN.md` 控件目录；证据落
+  `artifacts/selftest/` 与 `artifacts/<控件>/`。细节见 `docs/` 对应控件文档与 `docs/SHADCN_COVERAGE.md`。
 
 ## R18 — 主体必须**严格 1:1 对齐 shadcn/ui 设计稿**（token / 几何 / 像素）
 
@@ -363,33 +337,20 @@
 - **工具**：`tools/shadcn_parity.py`（裁剪 + diff + 输出上面的行格式）；参考图/截图/diff 图放
   `artifacts/shadcn_ref`、`artifacts/parity`（均 gitignore），文本结果放 `artifacts/selftest/`。
 
-## R21 — 一切大列表必须**虚拟滚动**（O(可见)），禁止为全部行创建控件
+## R21 — 一切大列表必须虚拟滚动（O(可见)），禁止为全部行创建控件
 
-- **适用范围**：TreeView、ListBox、Table、Select/Combobox、MessageScroller、日志/命令结果列表、
-  颜色/字体选择列表等所有"行数可能很大"的控件；**新增列表控件一律先接虚拟化**。
-- **模型**：行控件**复用池**（可见 + overscan 4）只 re-bind 数据，不新建/销毁；
-  固定行高 O(1)；变高行用**测高缓存 + 前缀和（Fenwick）**，未知行先估后回填；
-  区间 `first = floor(scrollY/h) − overscan`、`count = ceil(viewport/h) + 2×overscan` 并 clamp。
-- **交互**：键盘 ↑↓/PageUp/Down/Home/End/Ctrl+End 且 `EnsureVisible(row)`；命中只对已实现行；
-  选择状态跟 **row id** 不跟控件实例；TreeView 展开/折叠后重算区间、隐藏焦点回落父节点；
-  `ScrollToIndex` 顶对齐/最小滚动，带动画 150–250ms；空态/增量加载不跳 scrollY。
-- **禁止**：为全部行创建控件或布局；每帧全量 `Arrange()`；"渲染全部再裁剪"假装虚拟化；
-  变高行每次滚动全量重测；只给静态列表做虚拟化而 TreeView/Table 例外。
-- **性能验收（真实窗口，硬指标）**：
-  1. **10 万行固定高滚动 10s**：`p50≤17.5ms / p99≤20ms / dropRate<1% / over=0`
-     （60Hz 平台是 16ms 等待 + 1ms 定时器量化，实测下限 17.2–17.4ms；报表必须附 `rawP50`，
-     不得用四舍五入把 17.4 报成 17.0），
-     行控件数 ≤ 可见行 + 2×overscan；
-  2. **100 万行**：指标同上（证明与总行数无关），内存增量 ≤ 可见行×行控件 + 常数；
-  3. **1 万行变高（18–80px）**：`p99≤25ms`，测高缓存命中率 >95%；
-  4. **TreeView 1 万节点展开 10 层**：展开/折叠后区间正确、无全量重排、`over=0`；
-  5. **命中/选择**：滚动 500px 后点同一行命中同一 row id；Ctrl/Shift 选择后滚动回来集合不变；
-  6. **键盘**：Home/End/Ctrl+End 后焦点行可见，PageDown 方向正确。
-- **落点**：`include/ui/components/virtual_list.hpp`（区间 + 复用池 + 变高缓存 + EnsureVisible）作为
-  TreeView/ListBox/Table/Select/MessageScroller 的共同基类；`ScrollView::Virtualize(model)`；
+- **范围**：TreeView/ListBox/Table/Select/Combobox/MessageScroller/日志/命令结果/颜色字体列表等所有可能很大的列表；
+  新列表控件一律先接虚拟化。基类 `include/ui/components/virtual_list.hpp`；`ScrollView::Virtualize(model)`。
+- **模型**：行控件复用池（可见 + overscan 4）只 re-bind；固定高 O(1)；变高用测高缓存 + Fenwick 前缀和；
+  区间 `first=floor(scrollY/h)−overscan`、`count=ceil(viewport/h)+2×overscan` 后 clamp；
   行控件实现 `RowView{bind/unbind}`，复用时不得重建动画 owner。
-- **记录**：每个虚拟化控件在 `artifacts/selftest/` 输出
-  `virt=<control> rows=... visible=... overscan=4 p50=... p99=... drop=... over=0 rebuilds=... pass=1`。
+- **交互**：↑↓/PageUp/Down/Home/End/Ctrl+End + `EnsureVisible`；命中只对已实现行；选择跟 row id；
+  TreeView 展开/折叠重算区间、隐藏焦点回落父节点；`ScrollToIndex` 150–250ms；空态/增量加载不跳 scrollY。
+- **禁止**：全量建控件/全量 Arrange/"渲染全部再裁剪"冒充虚拟化/变高全量重测/给 Table 开例外。
+- **验收（真实窗口）**：10 万行滚动 10s `p50≤17.5/p99≤20/drop<1%/over=0`，行控件 ≤ 可见+8；
+  100 万行同指标、内存增量 ≤ 可见行×行控件+常数；1 万变高 `p99≤25ms`、测高命中 >95%；
+  TreeView 1 万节点 10 层；滚动 500px 后同 row id 命中；Ctrl/Shift 选择滚回不变；Home/End/Ctrl+End 焦点可见。
+- **记录**：`virt=<control> rows=... visible=... overscan=4 p50=... p99=... drop=... over=0 rebuilds=... pass=1`。
   完整设计见 `docs/VIRTUAL_SCROLL.md`。
 
 ## R22 — 视图分割与可拖拽间隔（SplitView）是必备布局能力

@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -294,6 +295,33 @@ namespace {
 
 	AutoDriveState g_auto;
 
+	// R48：静止零重绘探针。用 UI 线程定时器采样（**不**请求渲染帧），
+	// 这样测到的 drawDelta 才不是探针自己催出来的。
+	constexpr UINT_PTR kIdleProbeTimer = 0x52;
+	struct IdleProbeState {
+		bool enabled = false;
+		bool started = false;
+		bool observing = false;
+		bool done = false;
+		ULONGLONG startedAt = 0;
+		size_t baseRendered = 0;
+		size_t lastRendered = 0;
+		uint64_t baseHitRebuilds = 0;
+		uint64_t hitRebuilds = 0;
+		int draws = 0;
+		int dirtyTicks = 0;
+		int ticks = 0;
+		// 滚动/动画没有修死：滚动段 draw>0，停止后再回 0。
+		int stage = 0;             // 0 观察静止 / 1 滚动中 / 2 滚动后冷却 / 3 最终静止
+		ULONGLONG stageStart = 0;
+		size_t scrollBase = 0;
+		int scrollDraws = 0;
+		size_t finalBase = 0;
+		int finalDraws = 0;
+		int finalDirtyTicks = 0;
+	};
+	IdleProbeState g_idleProbe;
+
 	void WriteGalleryNavArtifact(const std::string& line) {
 		// 函数内静态对象 + 返回地址（R2：不 new 流对象、不就地 ofstream）。
 		static std::ofstream stream = [] {
@@ -326,6 +354,19 @@ namespace {
 			std::error_code ec;
 			std::filesystem::create_directories("artifacts/selftest", ec);
 			return std::ofstream("artifacts/selftest/gallery_theme_pos.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
+	// R48：静止 3s 零重绘的验收行。
+	void WriteIdleRedrawArtifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/idle_redraw.txt", std::ios::binary | std::ios::trunc);
 		}();
 		if (stream.is_open()) {
 			stream << line << '\n';
@@ -779,12 +820,13 @@ namespace {
 				++state.searchStep;
 				state.wait = 2;
 				return;
-			case 9:
+			case 9: {
 				// 键盘聚焦左栏：外圈不得出现边框/焦点环，焦点只用选中行 accent 体现。
 				scene.NavFocusTree();
 				++state.searchStep;
 				state.wait = 4;
 				return;
+			}
 			case 10:
 				state.navBorderFocus = (scene.NavDrawnBorderCount() == 0 && !scene.NavFocusRingDrawn()) ? 0 : 1;
 				log("gallery: auto v2 themePicks={} lastCommand={} anchor={} ghost={} menu={} check={} clipped={}"
@@ -1590,6 +1632,8 @@ int main() {
 	g_themeMenuShot = GetEnvironmentVariableW(L"FUSION_GALLERY_THEME_MENU", themeMenuFlag, 8) != 0;
 	wchar_t navFocusFlag[8]{};
 	g_navFocusShot = GetEnvironmentVariableW(L"FUSION_GALLERY_NAV_FOCUS", navFocusFlag, 8) != 0;
+	wchar_t idleProbeFlag[8]{};
+	g_idleProbe.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_IDLE_PROBE", idleProbeFlag, 8) != 0;
 
 	// 逐帧动画探针：只在变量存在时开启。置位发生在任何线程启动之前，
 	// 渲染线程读它是无锁且安全的；关闭时钩子里只多一次 bool 判断。
@@ -1670,6 +1714,11 @@ int main() {
 				[](const gallery::NavPersistState& nav) { SaveGalleryNavState(nav); },
 				state.hwnd);
 			g_scene = g_sceneOwner.get();
+			if (g_idleProbe.enabled && g_auto.hwnd != nullptr) {
+				// R48：100ms 采样一次；定时器只在 UI 线程跑，不请求渲染帧。
+				SetTimer(g_auto.hwnd, kIdleProbeTimer, 100, nullptr);
+				log("gallery: idle probe armed (settle 2000ms + observe 3000ms)\n");
+			}
 			// R19：导航区主题按钮 → app.theme / app.themeMode（帧边界生效）。
 			g_scene->SetThemeCommand([](int which) {
 				if (g_app == nullptr) {
@@ -1715,6 +1764,18 @@ int main() {
 		// 帧首提交 facade 的 WidgetCell（与 App 的 ShadowHost::CommitFrame 同义）：
 		// 必须早于布局/绘制，且每帧一次。
 		g_scene->CommitFrame();
+		// R48 定位：只有探针开启时才在渲染线程上打印"谁还要求下一帧"。
+		if (g_idleProbe.enabled) {
+			static ULONGLONG lastCulpritLogAt = 0;
+			const ULONGLONG now = GetTickCount64();
+			if (now - lastCulpritLogAt >= 200) {
+				lastCulpritLogAt = now;
+				log("idle-render: renders={} rebuilds={} needsRedraw={} dirty={} culprits={}\n",
+					host.RenderedFrameCount(), host.LastFrameRebuildCountForTest(),
+					host.NeedsRedraw() ? 1 : 0,
+					Narrow(g_scene->IdleDirtyCulprits().c_str()), Narrow(g_scene->IdleFrameCulprits().c_str()));
+			}
+		}
 		// R44：--auto 在渲染线程自己推进（内部合成点击/键盘；不依赖 OS 输入）。
 		if (g_auto.enabled) {
 			AutoDriveFrame(*g_scene, log);
@@ -1855,6 +1916,104 @@ int main() {
 					clip.viewport.left, clip.viewport.top, clip.viewport.right, clip.viewport.bottom, clip.maxScroll);
 				return true;
 			}
+		}
+		// R48：静止零重绘探针（UI 线程定时器；不请求渲染帧）。
+		if (msg == WM_TIMER && wParam == kIdleProbeTimer && g_idleProbe.enabled) {
+			if (g_idleProbe.done) {
+				return true;
+			}
+			if (g_scene == nullptr) {
+				return true;   // 场景还没挂上，等下一 tick
+			}
+			auto& host = g_scene->Host();
+			const ULONGLONG now = GetTickCount64();
+			if (!g_idleProbe.started) {
+				g_idleProbe.started = true;
+				g_idleProbe.startedAt = now;
+				log("idle: settle start settleMs=2000 rendered={} hitRebuilds={}\n",
+					host.RenderedFrameCount(), host.HitIndexRebuilds());
+				return true;
+			}
+			const ULONGLONG elapsed = now - g_idleProbe.startedAt;
+			if (!g_idleProbe.observing) {
+				if (elapsed < 2000) {
+					return true;
+				}
+				g_idleProbe.observing = true;
+				g_idleProbe.baseRendered = host.RenderedFrameCount();
+				g_idleProbe.lastRendered = g_idleProbe.baseRendered;
+				g_idleProbe.baseHitRebuilds = host.HitIndexRebuilds();
+				g_idleProbe.ticks = 0;
+				g_idleProbe.draws = 0;
+				g_idleProbe.dirtyTicks = 0;
+				log("idle: observe start observeMs=3000 rendered={} hitRebuilds={}\n",
+					g_idleProbe.baseRendered, g_idleProbe.baseHitRebuilds);
+				return true;
+			}
+			const size_t rendered = host.RenderedFrameCount();
+			const uint64_t hitRebuilds = host.HitIndexRebuilds();
+			++g_idleProbe.ticks;
+			const int delta = static_cast<int>(rendered - g_idleProbe.lastRendered);
+			if (delta > 0) {
+				g_idleProbe.draws += delta;
+				++g_idleProbe.dirtyTicks;
+			}
+			g_idleProbe.lastRendered = rendered;
+			g_idleProbe.hitRebuilds = hitRebuilds;
+			log("idle: ms={} rendered={} drawDelta={} totalDraws={} hitRebuilds={} dirtyTicks={}\n",
+				elapsed - 2000, rendered, delta, g_idleProbe.draws, hitRebuilds, g_idleProbe.dirtyTicks);
+			if (g_idleProbe.stage == 0) {
+				if (elapsed >= 5000) {
+					const uint64_t rebuildDelta = hitRebuilds - g_idleProbe.baseHitRebuilds;
+					const bool idlePass = g_idleProbe.draws == 0 && g_idleProbe.dirtyTicks == 0
+						&& rebuildDelta == 0;
+					WriteIdleRedrawArtifact(std::format(
+						"idle_redraw window=3s drawDelta={} presentDelta={} rebuildsDelta={} dirtyFrames={} pass={}",
+						g_idleProbe.draws, g_idleProbe.draws, rebuildDelta,
+						g_idleProbe.dirtyTicks, idlePass ? 1 : 0));
+					log("gallery: idle probe done samples={} drawDelta={} presentDelta={} rebuildsDelta={} dirtyFrames={} pass={}\n",
+						g_idleProbe.ticks, g_idleProbe.draws, g_idleProbe.draws, rebuildDelta,
+						g_idleProbe.dirtyTicks, idlePass ? 1 : 0);
+					// 反向验证：滚动/动画没有被修死。F10 = 右卡滚到 50%，
+					// 与滚轮共用 ScrollArea::ApplyScrollOffset + ScrollBar reveal 动画。
+					g_idleProbe.stage = 1;
+					g_idleProbe.stageStart = now;
+					g_idleProbe.scrollBase = rendered;
+					g_idleProbe.scrollDraws = 0;
+					PostMessageW(hwnd, WM_KEYDOWN, VK_F10, 0);
+					log("idle: scroll test start (F10 -> 50%%) rendered={}\n", rendered);
+				}
+			}
+			else if (g_idleProbe.stage == 1) {
+				if (now - g_idleProbe.stageStart >= 1500) {
+					g_idleProbe.scrollDraws = static_cast<int>(rendered - g_idleProbe.scrollBase);
+					log("gallery: idle scroll active drawDelta={} span=1500ms pass={}\n",
+						g_idleProbe.scrollDraws, g_idleProbe.scrollDraws > 0 ? 1 : 0);
+					g_idleProbe.stage = 2;
+					g_idleProbe.stageStart = now;
+				}
+			}
+			else if (g_idleProbe.stage == 2) {
+				// 等 reveal 淡出（150+800+200ms）跑完，再验"停止后回 0"。
+				if (now - g_idleProbe.stageStart >= 2000) {
+					g_idleProbe.stage = 3;
+					g_idleProbe.stageStart = now;
+					g_idleProbe.finalBase = rendered;
+					g_idleProbe.finalDraws = 0;
+					log("idle: after-scroll settle start rendered={}\n", rendered);
+				}
+			}
+			else if (g_idleProbe.stage == 3) {
+				g_idleProbe.finalDraws = static_cast<int>(rendered - g_idleProbe.finalBase);
+				if (now - g_idleProbe.stageStart >= 3000) {
+					log("gallery: idle after scroll drawDelta={} span=3000ms pass={}\n",
+						g_idleProbe.finalDraws, g_idleProbe.finalDraws == 0 ? 1 : 0);
+					g_idleProbe.done = true;
+					KillTimer(hwnd, kIdleProbeTimer);
+					PostMessageW(hwnd, WM_CLOSE, 0, 0);
+				}
+			}
+			return true;
 		}
 		if (!g_selftest.enabled || msg != WM_TIMER || wParam != kSelftestTimer) {
 			return false;

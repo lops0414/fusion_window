@@ -1,0 +1,1 @@
+idle_redraw window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1

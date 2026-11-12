@@ -495,6 +495,11 @@ namespace gallery {
 			}
 			// R45：展开状态/选中项变化后才写注册表（不是每帧写）。
 			PersistNavIfChanged();
+			// R48：Popup lane 的控件由宿主直接 Render（不走渲染引擎的脏标记清账），
+			// 一旦被 MarkDirty（构造/改 bounds/主题切换）就永远 NeedsRedraw，导致静止时
+			// 每帧都被判定"脏"而重绘。完全关闭（含淡出结束）后在这里清一次账；
+			// 打开/淡出中 HasOpenPopup() 为真，不动它，动画照常。
+			AcknowledgeClosedPopups();
 		}
 
 		// R44：自动模式自己驱动（内部合成点击/按键，不碰物理鼠标键盘）。
@@ -820,6 +825,61 @@ namespace gallery {
 		// R45：聚焦左栏时是否还会画出控件外圈焦点环（必须 false；焦点只用选中行 accent）。
 		bool NavFocusRingDrawn() const {
 			return navTree_ != nullptr && navTree_->focusRing && navTree_->Focused();
+		}
+		// R48 定位用：列出当前仍要求下一帧（WantsFrameTick）的控件 id。
+		// 探测代码只在 FUSION_GALLERY_IDLE_PROBE / --auto 的静置阶段调用。
+		std::wstring IdleFrameCulprits() const {
+			std::wstring out;
+			auto add = [&out](const char* name, const UIComponent* component) {
+				if (component == nullptr || !component->Visible() || !component->WantsFrameTick()) {
+					return;
+				}
+				if (!out.empty()) {
+					out += L",";
+				}
+				std::wstring label;
+				for (const char* p = name; p != nullptr && *p != '\0'; ++p) {
+					label.push_back(static_cast<wchar_t>(*p));
+				}
+				out += label;
+			};
+			add("nav.card", leftCard_);
+			add("page.card", rightCard_);
+			add("nav.tree", navTree_);
+			add("nav.search", navSearchComponent_);
+			add("theme.button", themeButton_);
+			add("theme.menu", themeMenu_);
+			for (const auto& [id, component] : pageComponentById_) {
+				add(id.c_str(), component);
+			}
+			return out.empty() ? std::wstring(L"none") : out;
+		}
+		// R48 定位：列出"脏了"（NeedsRedraw）的控件 id。
+		std::wstring IdleDirtyCulprits() const {
+			std::wstring out;
+			auto add = [&out](const char* name, const UIComponent* component) {
+				if (component == nullptr || !component->Visible() || !component->NeedsRedraw()) {
+					return;
+				}
+				if (!out.empty()) {
+					out += L",";
+				}
+				std::wstring label;
+				for (const char* p = name; p != nullptr && *p != '\0'; ++p) {
+					label.push_back(static_cast<wchar_t>(*p));
+				}
+				out += label;
+			};
+			add("nav.card", leftCard_);
+			add("page.card", rightCard_);
+			add("nav.tree", navTree_);
+			add("nav.search", navSearchComponent_);
+			add("theme.button", themeButton_);
+			add("theme.menu", themeMenu_);
+			for (const auto& [id, component] : pageComponentById_) {
+				add(id.c_str(), component);
+			}
+			return out.empty() ? std::wstring(L"none") : out;
 		}
 		// 内部合成点击（R44：不碰物理指针）：点按钮开菜单，再点第 index 项。
 		bool NavThemeOpenMenu() {
@@ -1505,6 +1565,23 @@ namespace gallery {
 		static bool SameRect(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) {
 			return std::fabs(lhs.left - rhs.left) <= 0.01f && std::fabs(lhs.top - rhs.top) <= 0.01f
 				&& std::fabs(lhs.right - rhs.right) <= 0.01f && std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
+		}
+
+	private:
+		// R48：Popup lane 的控件由宿主直接 Render，脏标记不会经由渲染引擎清账。
+		// 完全关闭（含淡出结束）后清一次；打开/淡出中 HasOpenPopup() 为真，保持原样。
+		void AcknowledgeClosedPopups() {
+			const auto clear = [](UIComponent* component) {
+				if (component != nullptr && component->IsPopupLayer() && !component->HasOpenPopup()) {
+					component->AcknowledgeStaticRecording();
+				}
+			};
+			clear(themeMenu_);
+			clear(themeTooltip_);
+			for (const auto& [id, component] : pageComponentById_) {
+				(void)id;
+				clear(component);
+			}
 		}
 
 		// 每帧按"当前页标题行的真实 bounds"重算按钮位置（标题 40 高，按钮 32 高，垂直居中），

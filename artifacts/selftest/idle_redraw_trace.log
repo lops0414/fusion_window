@@ -1,0 +1,113 @@
+gallery: nav persist loaded=true expanded=5 selected=button auto=false
+gallery: window ready selftest=false client=2296x1390 dpi=192 focus=true
+gallery: idle probe armed (settle 2000ms + observe 3000ms)
+gallery: scene ready pages=53 startPage=-1
+gallery: nav restore page=0 id=button expanded=5 categories=9 leaves=53
+idle-render: renders=0 rebuilds=0 needsRedraw=1 dirty=nav.card,page.card,nav.tree,nav.search,theme.button,0.b2,0.title,0.sw,0.summary,0.b1,0.cb,0.sl,0.ti,0.ib,0.code culprits=page.card
+gallery: warmup done page=0 id=button
+idle: settle start settleMs=2000 rendered=3 hitRebuilds=55
+idle-render: renders=8 rebuilds=3 needsRedraw=1 dirty=nav.card,page.card culprits=nav.card,page.card,nav.tree
+idle-render: renders=20 rebuilds=3 needsRedraw=1 dirty=nav.card,page.card culprits=nav.card,page.card,nav.tree
+idle-render: renders=32 rebuilds=3 needsRedraw=1 dirty=nav.card,page.card culprits=nav.card,page.card,nav.tree
+idle-render: renders=44 rebuilds=3 needsRedraw=1 dirty=nav.card,page.card culprits=nav.card,page.card,nav.tree
+idle-render: renders=51 rebuilds=0 needsRedraw=0 dirty=none culprits=none
+idle: observe start observeMs=3000 rendered=51 hitRebuilds=55
+idle: ms=219 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=297 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=407 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=516 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=625 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=735 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=844 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=954 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1063 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1172 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1282 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1391 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1500 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1610 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1719 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1829 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=1938 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2047 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2157 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2266 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2375 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2485 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2594 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2704 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2813 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=2922 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+idle: ms=3032 rendered=51 drawDelta=0 totalDraws=0 hitRebuilds=55 dirtyTicks=0
+gallery: idle probe done samples=27 drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1
+idle: scroll test start (F10 -> 50%%) rendered=51
+clip: scroll ratio=0.50 card=348.0,24.0,1124.0,671.0 viewport=350.0,26.0,1122.0,669.0 max=0.0
+idle-render: renders=51 rebuilds=0 needsRedraw=0 dirty=none culprits=none
+idle: ms=3141 rendered=52 drawDelta=1 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3250 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3360 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3469 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3579 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3688 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3797 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=3907 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4016 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4125 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4235 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4344 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4454 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4563 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+gallery: idle scroll active drawDelta=1 span=1500ms pass=1
+idle: ms=4672 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4782 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=4891 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5000 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5110 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5219 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5329 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5438 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5547 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5657 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5766 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle-render: renders=52 rebuilds=0 needsRedraw=0 dirty=none culprits=none
+idle: ms=5875 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=5985 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6094 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6204 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6313 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6422 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6532 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6641 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: after-scroll settle start rendered=52
+idle: ms=6750 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6860 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=6969 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7079 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7188 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7297 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7407 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7516 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7625 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7735 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7844 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=7954 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8063 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8172 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8282 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8391 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8500 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8610 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8735 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8844 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=8954 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9063 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9172 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9282 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9391 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9500 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9610 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+idle: ms=9719 rendered=52 drawDelta=0 totalDraws=1 hitRebuilds=55 dirtyTicks=1
+gallery: idle after scroll drawDelta=0 span=3000ms pass=1
+idle-render: renders=52 rebuilds=0 needsRedraw=0 dirty=none culprits=none
+gallery: loop exit code=0
+gallery: main returning

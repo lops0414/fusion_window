@@ -587,61 +587,25 @@
   f) 记录 `artifacts/selftest/split_drag_precision.txt`：
      `split_drag samples=20 maxErr=.. minClamp=.. reverse=1 noSnap=1 pass=1`，并附拖动过程截图。
 
-## R35 — 内容绘制必须**给滚动条预留区域**（横版/竖版/全版），禁止内容画到滚动条底下
+## R35 — 内容绘制必须给滚动条预留区域（横/竖/全版）
 
-- **事故**：控件把行/文本画到滚动条覆盖区，滚动条压住内容；或者条出现后内容不缩，最后一列/最后一行看不见。
-- **要求**：
-  1. 每个可滚动控件必须显式定义 `ContentRect()`：
-     `ContentRect = Bounds − 滚动条预留区`，**所有绘制、clip、命中、布局、EnsureVisible 都用 ContentRect**；
-  2. 预留规则按方向：
-     - **竖版（只有垂直滚动条）**：`ContentRect.right -= scrollbarThickness`（10DIP，hover 也不超过 12DIP，
-       预留固定 10DIP，不许因 hover 抖动布局）；
-     - **横版（只有水平滚动条）**：`ContentRect.bottom -= scrollbarThickness`；
-     - **全版（两个都有）**：`right -= t` **且** `bottom -= t`，右下角只扣一次（不许重复扣 20DIP）；
-     - **无滚动条**：不预留；
-  3. 预留宽度由 `ui::ScrollBar` 的 `ReserveExtent()` 提供（10DIP），禁止各控件写死数字；
-  4. **overlay 只是显式例外**：`overlay=true` 时才允许条浮在内容上，且必须同时满足：
-     内容额外留 ≥2DIP 安全边、命中区不遮行点击、可随时关闭 overlay 回预留模式；
-     默认必须**预留**，不许默认 overlay；
-  5. 条出现/消失时布局变化 = 恰好 10DIP（一个方向），不许内容跳动超过 1px；
-  6. 嵌套滚动（横+竖）时角部落 10×10 空白，不被任一条占用。
-- **验收（每个可滚动控件）**：
-  a) 内容右/下边缘 ≤ `ContentRect.right/bottom`（像素扫边，越过即 FAIL）；
-  b) 竖条出现后最后一列文本仍完整可见（截图 + 文本 bbox 在 ContentRect 内）；
-  c) 横条出现后最后一行仍完整可见；
-  d) 双条：右下角 10×10 为空，不重复扣宽；
-  e) `bounds.width − ContentRect.width` 等于 0 或 10（或 20 双条），误差 ≤1px；
-  f) hover 滚动条（10→12）**不改变** ContentRect（不抖动）；
-  g) 记录 `artifacts/selftest/scrollbar_reserve_<control>.txt`：
-     `reserve=<control> mode=vertical band=10 contentRight=.. lastColVisible=1 hoverStable=1 pass=1`。
+- 每个可滚动控件定义 `ContentRect() = Bounds − 预留带`；**绘制、clip、命中、布局、EnsureVisible 全用它**。
+- 竖版 `right -= t`；横版 `bottom -= t`；双条 `right/bottom 各 -= t`（右下只扣一次，留 8×8 空白）；无条不预留。
+- `t = ScrollBar::ReserveExtent()`（**8DIP，R43**），控件禁止写死；条出现/消失布局只变 8DIP。
+- 默认**预留**；`overlay=true` 仅显式例外（内容额外 ≥2DIP、命中穿透、可随时关）。
+- hover 只改透明度，不改宽、不改 ContentRect（不抖动）。
+- 验收：内容右/下 ≤ ContentRect（像素扫边）；最后一列/行完整可见；`bounds−ContentRect` ∈ {0,8,16}；
+  `scrollbar_reserve_<control>.txt`：`reserve=<c> band=8 lastColVisible=1 hoverStable=1 pass=1`。
 
-## R36 — 滚动条尺寸固定，并**提升到独立 Layer**（不参与内容裁剪/重录）
+## R36 — 滚动条提升到独立 ScrollBar Lane（不参与内容裁剪/重录）
 
-- **背景**：ScrollBar 尺寸是固定的（R24：10DIP，hover 视觉 12DIP 不改变布局）。若和内容画在同一层，
-  条的 hover 动画、thumb 拖动会污染内容的静态段/命令列表缓重录（R1/R27），还要为它反复算裁剪。
-- **要求**：
-  1. **独立 Layer**：每个窗口（或每个滚动宿主）有一个 **ScrollBar Lane**——独立的 `Layer`（R9：
-     swapchain/DComp visual，`z` 在内容之上、Popup 之下）；所有滚动条控件属于该 Lane，**不画在内容层**；
-  2. **尺寸固定**：`ScrollBar` 预留带恒为 10DIP（`ReserveExtent()`），hover 视觉 12DIP 只在自己的 Lane 内
-     向外扩，**绝不触发内容层布局/重折行**（R35 的 `ContentRect` 仍是 `-10DIP`）；
-  3. **互不重录**：条的 hover/press/thumb 动画只重绘 ScrollBar Lane；内容层的 `rebuilds`/命令列表缓存
-     必须为 **0**（滚动本身引起的内容变化除外）；
-  4. **命中优先**：指针落在预留带内 → 先命中 ScrollBar Lane（`SizeWE/SizeNS` 光标按 R33），
-     不落到内容；不在带内 → 内容层命中（R15 同步）；
-  5. **生命周期**：宿主销毁 → 先摘 bar 的 visual → 释放 Lane → 再销毁内容控件（日志
-     `scrollbar lane detach` → `layer release`）；宿主不可见时 bar Lane 也不 Present；
-  6. **层级顺序**：内容层 < ScrollBar Lane < Popup Lane < 诊断浮层（与 R7 弹层顺序一致）；
-  7. **无条不建 Lane**：内容不溢出、无任何滚动条时不创建空 Lane（不浪费 visual/swapchain）。
-- **验收（每个可滚动控件 / 每窗口）**：
-  a) 同一窗口存在滚动条时 Layer 列表出现 `scrollbar` Lane，`z=内容+1`，日志有 `scrollbar lane`；
-  b) 条 hover 5s：`contentRebuilds=0`、`contentStaticSegments` 数量不变、`over=0`；
-  c) 拖动 thumb 5s：内容层只按滚动位置重绘（`rebuilds` 仅由 scrollY 变化产生），bar Lane 独立计时；
-  d) 预留带点击命中 bar（`cursor=SizeWE/NS`），带外 1px 命中内容行（row id 正确）；
-  e) 双条（横+竖）同 Lane，右下 10×10 空白；hover 时 12DIP 外扩只在 Lane 内，不遮内容文字；
-  f) 窗口关闭顺序日志完整、exit=0、关窗 <2s；
-  g) 记录 `artifacts/selftest/scrollbar_layer.txt`：
-     `scrollbar_layer lane=1 z=content+1 hoverRebuilds=0 thumbDragRebuilds=.. over=0 pass=1`。
-- 设计与实现要点见 `docs/SCROLLBAR_LAYER.md`。
+- 每窗口一条 **ScrollBar Lane**（`Layer`，`z=内容+1`，Popup 之下）；条只属于该 Lane，内容层不画条。
+- 尺寸固定 8DIP（R43）：hover 只改透明度（0.62→0.74），**不改宽**、不触发内容布局/重折行。
+- 条 hover/press/thumb 动画只重绘 Lane；内容层 `rebuilds`/静态段为 0（滚动本身除外）。
+- 命中：预留带内先命中 Lane（`SizeWE/NS`），带外 1px 命中内容行。
+- 生命周期：`scrollbar lane detach → layer release` → 再销毁内容；不可见不 Present；无条不建 Lane。
+- 验收：`scrollbar_layer.txt`：`lane=1 z=content+1 hoverRebuilds=0 thumbDragRebuilds=.. over=0 pass=1`
+  + Layer 日志、带内/带外命中 row id。设计见 `docs/SCROLLBAR_LAYER.md`。
 
 ## R37 — 测试程序默认必须**可手动操作**；自动跑测试必须显式开关（`--auto` / `FUSION_TEST_AUTO=1`）
 
@@ -724,28 +688,15 @@
 - **迁移顺序**：把 `scrollbar_unified.hpp` 内容整体搬进 `scroll_bar.hpp`（保留现有 `ui::ScrollBar` 语义），
   改所有 include，删旧文件，跑 audit + 双配置编译 + gallery 像素对拍（R39）。
 
-## R41 — 滚动条外观必须**从源码复原原实现**，1:1 对齐 gallery（禁止自创深色粗条）
+## R41 — 滚动条外观必须从源码复原（禁止自创深色粗条）
 
-- **事故**：统一后的条被"重新设计"成深色、粗、几乎占满预留带；gallery 原条是**细、浅灰、
-  track 弱可见、full 圆角**。不是"调色"问题，是**没有复用原始绘制代码**。
-- **唯一基准（源码）**：`include/ui/components/text_layout_cache.hpp` 的
-  **`RenderStandardScrollbar` / `DrawRadixScrollbar`**（v1 与 HEAD 都在）就是 gallery 的原绘制：
-  1. 几何：`thumb` 在 track 内沿轴向缩进 **0.5DIP**；圆角半径 = `min(width,height)*0.5`（full）；
-  2. **track 不是不可见**：`trackOpacity = dragging?0.22 : hovered?0.18 : 0.14`，再 × visibility；
-  3. **thumb**：`thumbOpacity = dragging?0.84 : hovered?0.74 : 0.62`，再 × visibility；
-  4. 颜色：thumb 用 `accentColor`（即 `scrollThumbColor`），track 用 `outlineColor`（即 `scrollTrackColor`），
-     经 `PrepareSharedBrush` 走主题解析；宽 = 10DIP（原 SurfaceStyle 的 10）。
-- **要求**：
-  1. `ScrollBar` 的绘制**必须调用 `RenderStandardScrollbar`**（或逐行复制这两个函数的几何/透明度），
-     **禁止**另写一套 FillRoundedRectangle + 自定 alpha；
-  2. 禁止深色（`#3F3F46`/`#27272A`）作常态 thumb；thumb 宽不得 ≥ 预留带 80%；
-  3. hover 只按 0.62→0.74、drag 0.84 变化，不改宽；track 0.14/0.18/0.22；
-  4. light/dark 由 tokens 决定，数值逻辑同一套；
-  5. 如 gallery 当前也被新实现污染，先从 `git show v1:include/ui/components/scroll_bar.hpp` 恢复，
-     再让所有控件调用同一函数。
-- **验收**：`scrollbar_visual.txt`：
-  `thumbWidth=10 trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 radius=full source=DrawRadixScrollbar galleryDiff=0 pass=1`
-  + 控件条 vs gallery 条裁剪对比图（light/dark、静止/hover），`diff_px=0`（抗锯齿掩码除外）。
+- **唯一基准**：`text_layout_cache.hpp` 的 `ScrollbarState` + `RenderStandardScrollbar`/`DrawRadixScrollbar`。
+- 几何：`baseThickness=hoverThickness=8`、`inset=10`、`edgePadding=2`、`minThumb=24`、thumb 轴向缩进 0.5、
+  圆角 `min(w,h)*0.5`；颜色：thumb=`primary`、track=`background`（facades ScrollArea 传参）。
+- 透明度：track `0.14/0.18/0.22`，thumb `0.62/0.74/0.84`，均 ×visibility。
+- 要求：必须调用 `RenderStandardScrollbar`；禁止 muted/mutedForeground 映射；禁止 10/12DIP 宽。
+- 验收：`scrollbar_visual.txt`：`thumbWidth=8 hoverWidth=8 inset=10 edge=2 thumb=primary track=background galleryDiff=0 pass=1`
+  + light/dark 裁剪对比。
 
 ## R42 — 滚动条外观只认源码函数，禁止照截图重画
 
@@ -754,28 +705,11 @@
 - 检查：`git grep -n "DrawRadixScrollbar"` 至少 1 处调用；`git grep -n "FillRoundedRectangle" scroll_bar.hpp`
   只允许出现在调用该函数之外为零。
 
-## R43 — 滚动条必须照抄 `ScrollbarState` 的**固定几何与颜色**：宽 8DIP、hover 不变宽、inset 10/edgePadding 2
+## R43 — 滚动条必须照抄 `ScrollbarState`：宽 8、hover 8、inset 10、edgePadding 2、颜色 primary/background
 
-- **事故**：绘制函数换对了，但几何是自定的：宽 10DIP、hover 12DIP → 比原版**宽**，肉眼直接不合格；
-  颜色也被映射成 `muted-foreground`/`muted`，与原调用点不同。
-- **源码基准（唯一）**：`include/ui/components/text_layout_cache.hpp` 的 `struct ScrollbarState`：
-  - `baseThickness = 8.0f`、`hoverThickness = 8.0f`（**hover 不改宽**，只改透明度）；
-  - `inset = 10.0f`（track 沿轴向两端内缩 10DIP）；
-  - `edgePadding = 2.0f`（track 距视口边缘 2DIP）；
-  - `minThumbExtent = 24.0f`；`Thickness()` 取 8；
-  - `TrackBounds`：竖条 `right = viewport.right - 2`，`left = right - 8`，`top = viewport.top + 10`，
-    `bottom = viewport.bottom - 10`；横条同理（底部 2、两端 10）；
-  - `ThumbBounds`：thumb 长 = `max(24, trackExtent * viewport/content)`，再按 offset 归一化。
-- **颜色基准**：`include/ui/facades.hpp` 的 `ScrollArea` 传 `thumb=primary`、`track=background`；
-  `RenderStandardScrollbar(state, accentColor, outlineColor)`；透明度由 `DrawRadixScrollbar` 给
-  （track 0.14/0.18/0.22，thumb 0.62/0.74/0.84，×visibility）。**禁止**改成 muted/mutedForeground。
-- **要求**：
-  1. `ScrollBar` 直接使用 `ScrollbarState`（或逐字段复制其常量）：宽 **8**、hover **8**、inset **10**、
-     edgePadding **2**、minThumb **24**；**禁止 10/12DIP**；
-  2. 预留 / 命中 / ContentRect 也必须按 8DIP（R35 的预留带 = 8），不是 10；
-  3. 颜色：thumb=`primary`、track=`background`，light/dark 同一映射；
-  4. hover 只改透明度（0.62→0.74），**宽度不变**；drag 0.84；
-  5. 像素对拍：控件条 vs gallery 条 `thumbWidth` 差 ≤1px、颜色差 ≤2/255、`diff_px=0`。
-- **验收**：`artifacts/selftest/scrollbar_color.txt`：
-  `scrollbar_color thumbWidth=8 hoverWidth=8 inset=10 edgePadding=2 minThumb=24 thumb=primary track=background galleryDiff=0 pass=1`
-  + light/dark 裁剪对比图；同一坐标取色与 gallery 一致（±2）。
+- `baseThickness=hoverThickness=8`（hover 不改宽）、`inset=10`、`edgePadding=2`、`minThumbExtent=24`；
+  TrackBounds：竖条 `right=viewport.right-2, left=right-8, top+10, bottom-10`；横条同理。
+- 颜色：`thumb=primary`、`track=background`（原 ScrollArea 调用点）；**禁止** muted/mutedForeground。
+- 预留带/命中/ContentRect 都按 **8DIP**（R35），不是 10/12。
+- 验收：`scrollbar_color.txt`：`thumbWidth=8 hoverWidth=8 inset=10 edgePadding=2 thumb=primary track=background galleryDiff=0 pass=1`
+  + light/dark 同点取色 ±2。

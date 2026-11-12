@@ -2114,10 +2114,14 @@ namespace fusion::ui {
 				const VisualState& visual,
 				float hOpacity,
 				float vOpacity) {
+				// R43：颜色 thumb=primary、track=background（与统一 ScrollBar 同映射）。
+				const auto& active = ::ui::detail::ActiveThemeTokens();
+				const D2D1_COLOR_F thumb = ::ui::detail::ThemeRoleColor(active, ::ui::detail::ThemeColorRole::Primary);
+				const D2D1_COLOR_F track = ::ui::detail::ThemeRoleColor(active, ::ui::detail::ThemeColorRole::Background);
 				if (visual.renderHorizontalScroll) {
 					const auto& hs = visual.horizontalScroll;
-					// R39：画法与统一 ScrollBar 共用同一套 Radix 条（track muted / thumb accent）。
-					RenderStandardScrollbar(context, hs, selectionColor_, outlineColor_, hOpacity);
+					// R39：画法与统一 ScrollBar 共用同一套 Radix 条（宽 8/inset 10/primary-background）。
+					RenderStandardScrollbar(context, hs, thumb, track, hOpacity);
 				}
 				if (multiline_) {
 					const bool forceVerticalCue = VerticalOverflowHintActive();
@@ -2127,7 +2131,7 @@ namespace fusion::ui {
 						if (forceVerticalCue && effectiveVerticalOpacity < 0.01f) {
 							effectiveVerticalOpacity = 1.0f;
 						}
-						RenderStandardScrollbar(context, vScroll, selectionColor_, outlineColor_, effectiveVerticalOpacity);
+						RenderStandardScrollbar(context, vScroll, thumb, track, effectiveVerticalOpacity);
 					}
 				}
 			}
@@ -2579,7 +2583,7 @@ namespace fusion::ui {
 				state.viewport = box;
 				state.contentExtent = (box.right - box.left) + (std::max)(0.0f, maxScrollX);
 				state.offset = scrollX_;
-				state.inset = 12.0f;
+				state.inset = 10.0f;
 				state.edgePadding = 2.0f;
 				state.hovered = horizontalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Horizontal;
 				state.dragging = scrollDragMode_ == ScrollDragMode::Horizontal;
@@ -2629,7 +2633,7 @@ namespace fusion::ui {
 				state.viewport = box;
 				state.contentExtent = (box.bottom - box.top) + (std::max)(0.0f, maxScrollY);
 				state.offset = offsetPx;
-				state.inset = 12.0f;
+				state.inset = 10.0f;
 				state.edgePadding = 2.0f;
 				state.hovered = verticalScrollHovered_ || scrollDragMode_ == ScrollDragMode::Vertical;
 				state.dragging = scrollDragMode_ == ScrollDragMode::Vertical;

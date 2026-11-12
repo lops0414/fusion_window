@@ -547,7 +547,7 @@ namespace fusion::ui {
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), kCornerRadius,
 				EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
 			// R24/R38：弹层候选列表唯一滚动条实现（自动隐藏；预留 10 DIP 独立带）。
-			UnifiedScrollBar popupBar_{ UnifiedScrollBar::Options{ .vertical = true, .overlay = false, .thickness = 10.0f, .minThumb = 24.0f } };
+			UnifiedScrollBar popupBar_{ UnifiedScrollBar::Options{ .vertical = true, .overlay = false } };
 			static constexpr size_t kPopupMaxVisibleRows = 5;
 
 		public:

@@ -269,7 +269,7 @@ namespace fusion::ui {
 				MarkContentChanged();
 			}
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
-				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top + 1.0f, bounds_.right, bounds_.bottom - 1.0f);
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top, bounds_.right, bounds_.bottom);
 			}
 			[[nodiscard]] D2D1_RECT_F RowArea() const {
 				D2D1_RECT_F area = ContentViewport();

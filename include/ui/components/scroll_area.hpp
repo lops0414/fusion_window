@@ -205,8 +205,8 @@ namespace fusion::ui {
 				MarkContentChanged();
 			}
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
-				const D2D1_RECT_F clip = BaseContentClipBounds();
-				return D2D1::RectF(clip.right - 13.0f, clip.top, clip.right, clip.bottom);
+				// R43：条带放在宿主右边缘（track 右缩进 edgePadding=2、宽 8）。
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top, bounds_.right, bounds_.bottom);
 			}
 			[[nodiscard]] float ContentWidthForTest() const {
 				const D2D1_RECT_F clip = ContentClipBounds();

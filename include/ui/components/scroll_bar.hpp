@@ -6,8 +6,10 @@
 // ChipStrip / ImageFrame）都实现 `ScrollableContent`（ContentHeight/ViewportHeight/ScrollY/SetScrollY），
 // 调 `ScrollBar::Bind(content)`；控件**不再自绘/自算 thumb**。
 //
-// 外观：竖/横宽 10 DIP（hover 视觉 12，不改布局）、thumb 最小 24、圆角 full、
-//       track=muted 30%、thumb=muted-foreground 45%/hover 65%（取 ThemeTokens，不写死）。
+// 外观（R43）：完全照抄 `text_layout_cache.hpp` 的 `ScrollbarState`——
+//       宽 8 DIP（hover 仍 8，只改透明度）、inset=10、edgePadding=2、thumb 最小 24、
+//       圆角 full；thumb=primary、track=background，透明度由 DrawRadixScrollbar 给
+//       （track 0.14/0.18/0.22、thumb 0.62/0.74/0.84，均 ×visibility）。
 // 显示（R38）：**自动隐藏**——内容溢出时默认 opacity=0；指针进入宿主（含预留带）、滚轮、
 //       拖动 thumb、焦点进入、键盘 PageUp/Down/Home/End 才淡入 150ms；最后一次活动后
 //       保持可见 800ms，再 200ms 淡出到 0。`alwaysVisible=true`（显式）才常驻。
@@ -36,16 +38,14 @@
 
 namespace fusion::ui {
 
-	// R41：滚动条外观以原 ui_gallery 截图为基准（细、浅灰、full 圆角、track ≈ 不可见）。
-	// 数值来自 gallery 裁剪图量取：thumb 6 DIP、居中在 10 DIP 预留带内、无描边、无 track 底。
-	inline constexpr float kThumbWidthDip = 6.0f;
-	inline constexpr float kThumbRadius = 999.0f;          // full（取短边一半）
-	inline constexpr float kTrackAlpha = 0.0f;             // gallery 的 track 不可见
-	inline constexpr float kThumbAlpha = 1.0f;
-	inline constexpr std::uint32_t kThumbColor = 0xC8C8CC;       // light
-	inline constexpr std::uint32_t kThumbHoverColor = 0xB4B4BA;  // light hover（只变深，不改宽）
-	inline constexpr std::uint32_t kThumbColorDark = 0xA1A1AA;   // dark
-	inline constexpr std::uint32_t kThumbHoverColorDark = 0xC4C4C8;
+	// R43：滚动条几何唯一来源是 `ScrollbarState` 的默认值（禁止 10/12 DIP、禁止 hover 加宽）。
+	inline constexpr float kScrollbarThickness = 8.0f;        // baseThickness == hoverThickness
+	inline constexpr float kScrollbarHoverThickness = 8.0f;    // hover 不改宽（R41/R43）
+	inline constexpr float kScrollbarInset = 10.0f;            // ScrollbarState::inset
+	inline constexpr float kScrollbarEdgePadding = 2.0f;       // ScrollbarState::edgePadding
+	inline constexpr float kScrollbarMinThumb = 24.0f;         // ScrollbarState::minThumbExtent
+	// 预留带：R35/R43 固定 8 DIP；TrackBounds 另外有 2 DIP edgePadding。
+	inline constexpr float kScrollbarReserveExtent = kScrollbarThickness;
 
 	// 可滚动内容契约（R24）：控件实现它，滚动条只负责"显示 + 改 ScrollY"。
 	class ScrollableContent {
@@ -70,16 +70,12 @@ namespace fusion::ui {
 			struct Options {
 				bool vertical = true;
 				bool overlay = true;
-				float thickness = 10.0f;
-				float minThumb = 24.0f;
 				// R38：默认自动隐藏；只有显式 true 才常驻可见。
 				bool alwaysVisible = false;
 			};
 
 			explicit ScrollBar(Options options = {})
 				: options_(options) {
-				options_.thickness = (std::clamp)(options_.thickness, 6.0f, 20.0f);
-				options_.minThumb = (std::clamp)(options_.minThumb, 16.0f, 96.0f);
 				alwaysVisible_ = options_.alwaysVisible;
 				RegisterAnimationSlot(L"scrollbarReveal", 0.0f);
 				RegisterAnimationSlot(L"scrollbarHover", 0.0f);
@@ -115,35 +111,34 @@ namespace fusion::ui {
 				return AnimationSlotValue(L"scrollbarHover", 0.0f);
 			}
 			[[nodiscard]] float EffectiveWidth() const {
-				// R41/R42：hover 不改宽，只改 thumb/track 透明度（10 DIP 恒定）。
-				return options_.thickness;
+				// R43：hover/drag 都不改宽（ScrollbarState::hoverThickness == baseThickness == 8）。
+				return kScrollbarThickness;
 			}
-			// R35：内容必须预留的条宽（固定 10 DIP；hover 12 只影响绘制，不影响布局）。
-			[[nodiscard]] float ReserveExtent() const { return options_.thickness; }
+			// R35/R43：内容必须预留的条宽，固定 8 DIP（不是 10/12）。
+			[[nodiscard]] float ReserveExtent() const { return kScrollbarReserveExtent; }
+			// 与 `ScrollbarState::TrackBounds()` 逐字一致（edgePadding=2、inset=10、thickness=8）。
 			[[nodiscard]] D2D1_RECT_F TrackRect() const {
-				// 与 text_layout_cache.hpp 的 DrawRadixScrollbar 几何一致：
-				// edgePadding=2、inset=2、thickness=10。
-				const float width = EffectiveWidth();
+				const float thickness = EffectiveWidth();
 				if (options_.vertical) {
-					const float right = bounds_.right - 2.0f;
-					return D2D1::RectF(right - width, bounds_.top + 2.0f, right, bounds_.bottom - 2.0f);
+					const float right = bounds_.right - kScrollbarEdgePadding;
+					return D2D1::RectF(right - thickness, bounds_.top + kScrollbarInset,
+						right, bounds_.bottom - kScrollbarInset);
 				}
-				const float bottom = bounds_.bottom - 2.0f;
-				return D2D1::RectF(bounds_.left + 2.0f, bottom - width, bounds_.right - 2.0f, bottom);
+				const float bottom = bounds_.bottom - kScrollbarEdgePadding;
+				return D2D1::RectF(bounds_.left + kScrollbarInset, bottom - thickness,
+					bounds_.right - kScrollbarInset, bottom);
 			}
 			[[nodiscard]] float TrackLength() const {
 				const D2D1_RECT_F track = TrackRect();
 				return (std::max)(1.0f, options_.vertical ? (track.bottom - track.top) : (track.right - track.left));
 			}
 			[[nodiscard]] float ThumbLength() const {
-				if (content_ == nullptr) {
-					return (std::min)(options_.minThumb, TrackLength());
-				}
-				const float content = (std::max)(1.0f, content_->ContentHeight());
-				const float viewport = (std::max)(1.0f, content_->ViewportHeight());
+				// `ScrollbarState::ThumbBounds()`：max(24, track * viewport / effectiveContent)。
 				const float track = TrackLength();
-				const float minimum = (std::min)(options_.minThumb, track);
-				return (std::clamp)(track * (viewport / content), minimum, track);
+				const float viewport = content_ != nullptr ? (std::max)(1.0f, content_->ViewportHeight()) : 1.0f;
+				const float content = content_ != nullptr ? (std::max)(1.0f, content_->ContentHeight()) : 1.0f;
+				const float effectiveContent = (std::max)(content, viewport);
+				return (std::max)(kScrollbarMinThumb, track * (viewport / effectiveContent));
 			}
 			[[nodiscard]] D2D1_RECT_F ThumbRect() const {
 				const D2D1_RECT_F track = TrackRect();
@@ -208,6 +203,9 @@ namespace fusion::ui {
 			// R38：指针进入/离开宿主（整个控件，不只是条带）。进入即淡入；离开后
 			// 保留 TouchReveal 的 800ms，再由 Render 里的 200ms 淡出。
 			void SetHostHovered(bool hovered) {
+				if (hostHoverIgnored_) {
+					return;   // 自检：忽略真实指针位置，避免外部鼠标让闲置/淡出用例抖动
+				}
 				if (hostHovered_ == hovered) {
 					return;
 				}
@@ -265,7 +263,11 @@ namespace fusion::ui {
 				return IsAnimating() || RevealActive() || dragging_ || RevealOpacity() > 0.01f;
 			}
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
-				return HitBar(point) ? CursorKind::Arrow : CursorKind::Arrow;
+				// R33/R36：预留带内命中滚动条 → 尺寸光标；band 外恢复箭头。
+				if (!HitBar(LocalPoint(point))) {
+					return CursorKind::Arrow;
+				}
+				return options_.vertical ? CursorKind::SizeWE : CursorKind::SizeNS;
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -279,24 +281,32 @@ namespace fusion::ui {
 				if (opacity <= 0.01f) {
 					return;
 				}
-				::ui::ThemeTokens tokens = ResolveTokens();
-				// R41/R42：绘制只走 gallery 的原始实现 RenderStandardScrollbar/DrawRadixScrollbar
-				// （thumb 0.62/0.74/0.84、track 0.14/0.18/0.22、full 圆角、10 DIP）。
+				// R41/R42/R43：绘制只走原始实现 RenderStandardScrollbar/DrawRadixScrollbar；
+				// 几何与 ScrollbarState 一致（宽 8、inset 10、edgePadding 2、minThumb 24）；
+				// 颜色 thumb=primary、track=background（light/dark 同一映射）。
 				ScrollbarState state{ options_.vertical ? ScrollOrientation::Vertical : ScrollOrientation::Horizontal };
 				state.viewport = bounds_;
 				state.contentExtent = content_->ContentHeight();
 				state.offset = content_->ScrollY();
-				state.inset = 2.0f;
-				state.edgePadding = 2.0f;
-				state.baseThickness = options_.thickness;
-				state.hoverThickness = options_.thickness;   // R41：hover 不改宽
-				state.minThumbExtent = options_.minThumb;
+				state.inset = kScrollbarInset;
+				state.edgePadding = kScrollbarEdgePadding;
+				state.baseThickness = kScrollbarThickness;
+				state.hoverThickness = kScrollbarHoverThickness;
+				state.minThumbExtent = kScrollbarMinThumb;
 				state.hovered = hovered_ || hostHovered_;
 				state.dragging = dragging_;
-				RenderStandardScrollbar(context, state, tokens.mutedForeground, tokens.muted, opacity);
+				const auto& active = ::ui::detail::ActiveThemeTokens();
+				const D2D1_COLOR_F thumb = ::ui::detail::ThemeRoleColor(active, ::ui::detail::ThemeColorRole::Primary);
+				const D2D1_COLOR_F track = ::ui::detail::ThemeRoleColor(active, ::ui::detail::ThemeColorRole::Background);
+				RenderStandardScrollbar(context, state, thumb, track, opacity);
 			}
 
 			void OnHover(bool hovered) override {
+				// 自检钩子：ComboBox 的 CursorAt 每帧按真实指针重算 hover；钉住后忽略
+				// 外部 false，避免无鼠标注入时 hover 动画被下一帧覆盖。
+				if (hoverPinned_ && !hovered) {
+					return;
+				}
 				UIComponent::OnHover(hovered);
 				hovered_ = hovered;
 				if (hovered) {
@@ -403,7 +413,7 @@ namespace fusion::ui {
 			// R38 取证：保持窗口是否仍打开（800ms）、当前是否应可见。
 			[[nodiscard]] bool RevealHoldActiveForTest() const { return RevealActive(); }
 			[[nodiscard]] bool HostHoveredForTest() const { return hostHovered_; }
-			[[nodiscard]] float ThicknessForTest() const { return options_.thickness; }
+			[[nodiscard]] float ThicknessForTest() const { return EffectiveWidth(); }
 			// 验收夹具：把条强制拉回闲置（真实鼠标停在控件上时的外部干扰），只用于自检。
 			void ForceIdleForTest() {
 				hostHovered_ = false;
@@ -413,6 +423,15 @@ namespace fusion::ui {
 				revealUntil_ = {};
 				AnimateSlot(L"scrollbarReveal", 0.0f, 0.001);
 				MarkContentChanged();
+			}
+			// 验收夹具：忽略宿主 hover（不移动真实鼠标也能测"闲置/淡出"）。
+			void SetHostHoverIgnoredForTest(bool ignored) { hostHoverIgnored_ = ignored; }
+			// 验收夹具：钉住 hover 状态（ComboBox 的 CursorAt 会按真实指针覆盖）。
+			void SetHoverPinnedForTest(bool pinned, bool hovered) {
+				hoverPinned_ = pinned;
+				if (pinned) {
+					OnHover(hovered);
+				}
 			}
 
 		private:
@@ -427,9 +446,6 @@ namespace fusion::ui {
 			}
 			[[nodiscard]] bool RevealActive() const {
 				return revealUntil_ > std::chrono::steady_clock::now();
-			}
-			[[nodiscard]] ::ui::ThemeTokens ResolveTokens() const {
-				return ::ui::detail::GlobalThemeTokens();
 			}
 			void UpdateRevealAnimation(bool visible) {
 				const float target = visible ? 1.0f : 0.0f;
@@ -455,6 +471,8 @@ namespace fusion::ui {
 			bool hostHovered_ = false;
 			bool focused_ = false;
 			bool alwaysVisible_ = false;
+			bool hostHoverIgnored_ = false;
+			bool hoverPinned_ = false;
 			float dragOffset_ = 0.0f;
 			std::chrono::steady_clock::time_point revealUntil_{};
 			::ui::Signal<float> onScroll_;

@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -109,20 +110,8 @@ namespace {
 		return static_cast<double>(counter.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
 	}
 
-	// R6/R37：自动模式把真实光标停到客户区左上角的空白 padding 上，避免真实鼠标
-	// 恰好悬停在某个控件上把"闲置 opacity=0"测成 1（不是夹具假造，只是移开外部输入）。
-	void ParkCursor() {
-		if (g_app == nullptr) {
-			return;
-		}
-		HWND hwnd = g_app->WindowHandle();
-		if (hwnd == nullptr) {
-			return;
-		}
-		POINT point{ 2, 2 };
-		ClientToScreen(hwnd, &point);
-		SetCursorPos(point.x, point.y);
-	}
+	// R37：自动模式**绝不移动真实鼠标**；闲置/淡出用 ScrollBar 的
+	// SetHostHoverIgnoredForTest() 隔离外部指针位置。
 
 	double Round1(double value) {
 		return std::round(value * 10.0) / 10.0;
@@ -170,6 +159,7 @@ namespace {
 		std::function<bool(int, D2D1_POINT_2F)> wheel;
 		std::function<float()> popupOpenAmount;
 		std::function<void()> openPopup;
+		std::function<void(float)> setContentHeight;   // 像素对比：把内容量对齐到同一 thumb 比例
 
 		UnifiedScrollBar& Bar() const { return bar(); }
 		ScrollableContent* Content() const { return bar().Content(); }
@@ -295,6 +285,10 @@ namespace {
 		p.up = [widget](D2D1_POINT_2F point) { widget->OnPointerUp(point); };
 		p.hover = [widget](bool hovered) { widget->OnHover(hovered); };
 		p.wheel = [widget](int delta, D2D1_POINT_2F point) { return widget->OnMouseWheel(delta, point); };
+		p.setContentHeight = [widget](float value) {
+			widget->contentHeight = value;
+			widget->MarkContentChanged();
+		};
 		return p;
 	}
 
@@ -323,6 +317,113 @@ namespace {
 		p.popupOpenAmount = [widget] { return widget->OpenAmount(); };
 		p.openPopup = [widget] { widget->OnKeyDown(VK_SPACE, fusion::ui::KeyModifiers{}); };
 		return p;
+	}
+
+	// ---- R43：light/dark 控件条 vs gallery 条裁剪像素对比 ----
+	struct CapturedWindow {
+		std::vector<std::uint8_t> bgra;   // top-down, 4 bytes/px
+		int width = 0;
+		int height = 0;
+		int clientOffsetX = 0;
+		int clientOffsetY = 0;
+		float scale = 1.0f;
+		bool valid = false;
+	};
+
+	bool CaptureWindow(CapturedWindow& captured) {
+		HWND hwnd = g_app != nullptr ? g_app->WindowHandle() : nullptr;
+		if (hwnd == nullptr) {
+			return false;
+		}
+		RECT windowRect{};
+		GetWindowRect(hwnd, &windowRect);
+		const int width = windowRect.right - windowRect.left;
+		const int height = windowRect.bottom - windowRect.top;
+		if (width <= 0 || height <= 0) {
+			return false;
+		}
+		POINT clientOrigin{ 0, 0 };
+		ClientToScreen(hwnd, &clientOrigin);
+		HDC screen = GetDC(nullptr);
+		HDC memory = CreateCompatibleDC(screen);
+		BITMAPINFO info{};
+		info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		info.bmiHeader.biWidth = width;
+		info.bmiHeader.biHeight = -height;   // top-down
+		info.bmiHeader.biPlanes = 1;
+		info.bmiHeader.biBitCount = 32;
+		info.bmiHeader.biCompression = BI_RGB;
+		void* bits = nullptr;
+		HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+		bool ok = false;
+		if (bitmap != nullptr && bits != nullptr) {
+			HGDIOBJ previous = SelectObject(memory, bitmap);
+			const BOOL printed = PrintWindow(hwnd, memory, 2);
+			GdiFlush();
+			if (printed) {
+				const std::size_t bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+				captured.bgra.assign(static_cast<const std::uint8_t*>(bits), static_cast<const std::uint8_t*>(bits) + bytes);
+				captured.width = width;
+				captured.height = height;
+				captured.clientOffsetX = clientOrigin.x - windowRect.left;
+				captured.clientOffsetY = clientOrigin.y - windowRect.top;
+				const UINT dpi = GetDpiForWindow(hwnd);
+				captured.scale = dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
+				captured.valid = true;
+				ok = true;
+			}
+			SelectObject(memory, previous);
+		}
+		if (bitmap != nullptr) {
+			DeleteObject(bitmap);
+		}
+		DeleteDC(memory);
+		ReleaseDC(nullptr, screen);
+		return ok;
+	}
+
+	// 裁剪条带（相对滚动条 bounds 的固定窗口）：只比 track/thumb 的笔直段，
+	// 避开控件圆角；两控件条带几何相同 ⇒ 逐像素应完全一致。
+	int DiffBarCrop(const CapturedWindow& lhs, const D2D1_RECT_F& lhsBar,
+		const CapturedWindow& rhs, const D2D1_RECT_F& rhsBar) {
+		if (!lhs.valid || !rhs.valid) {
+			return -1;
+		}
+		const float leftDip = 11.0f;    // 覆盖 track(8)+edgePadding(2)+1px 余量
+		const float verticalInset = 16.0f;   // 避开圆角与 track 底边（两宿主 track 长差 2DIP）
+		const float cropHeightDip = 94.0f;
+		const int lx0 = lhs.clientOffsetX + static_cast<int>(std::lround((lhsBar.right - leftDip) * lhs.scale));
+		// 排除宿主边框（ListBox 未聚焦时 50% 描边、ScrollArea 100%，与条无关）。
+		const int lx1 = lhs.clientOffsetX + static_cast<int>(std::lround((lhsBar.right - 1.0f) * lhs.scale));
+		const int ly0 = lhs.clientOffsetY + static_cast<int>(std::lround((lhsBar.top + verticalInset) * lhs.scale));
+		const int ly1 = lhs.clientOffsetY + static_cast<int>(std::lround((lhsBar.top + verticalInset + cropHeightDip) * lhs.scale));
+		const int rx0 = rhs.clientOffsetX + static_cast<int>(std::lround((rhsBar.right - leftDip) * rhs.scale));
+		const int ry0 = rhs.clientOffsetY + static_cast<int>(std::lround((rhsBar.top + verticalInset) * rhs.scale));
+		const int cropWidth = lx1 - lx0;
+		const int cropHeight = ly1 - ly0;
+		if (cropWidth <= 0 || cropHeight <= 0) {
+			return -1;
+		}
+		int diff = 0;
+		for (int y = 0; y < cropHeight; ++y) {
+			for (int x = 0; x < cropWidth; ++x) {
+				const int lx = lx0 + x;
+				const int ly = ly0 + y;
+				const int rx = rx0 + x;
+				const int ry = ry0 + y;
+				if (lx < 0 || ly < 0 || lx >= lhs.width || ly >= lhs.height
+					|| rx < 0 || ry < 0 || rx >= rhs.width || ry >= rhs.height) {
+					++diff;
+					continue;
+				}
+				const std::uint8_t* lp = lhs.bgra.data() + (static_cast<std::size_t>(ly) * lhs.width + lx) * 4u;
+				const std::uint8_t* rp = rhs.bgra.data() + (static_cast<std::size_t>(ry) * rhs.width + rx) * 4u;
+				if (lp[0] != rp[0] || lp[1] != rp[1] || lp[2] != rp[2]) {
+					++diff;
+				}
+			}
+		}
+		return diff;
 	}
 
 	// ---- 单个控件的结果 ----
@@ -382,6 +483,24 @@ namespace {
 	double g_perfP99 = -1.0;
 	float g_perfMaxScroll = 0.0f;
 	fusion::ui::detail::VirtualListView* g_perfView = nullptr;
+
+	// R43：light/dark 像素对比状态。
+	int g_colorPhase = 0;
+	int g_colorFrame = 0;
+	int g_colorDiffLight = -1;
+	int g_colorDiffDark = -1;
+	int g_colorCropW = 0;
+	int g_colorCropH = 0;
+	int g_colorAttempt = 0;
+	int g_colorAttemptDark = 0;
+
+
+	[[nodiscard]] std::string RgbHex(const D2D1_COLOR_F& color) {
+		return std::format("#{:02X}{:02X}{:02X}",
+			static_cast<int>(std::lround(color.r * 255.0f)),
+			static_cast<int>(std::lround(color.g * 255.0f)),
+			static_cast<int>(std::lround(color.b * 255.0f)));
+	}
 
 	void ResetPhaseState() {
 		g_phaseFrame = 0;
@@ -487,8 +606,8 @@ namespace {
 				const D2D1_RECT_F full = p.fullContentRect();
 				const D2D1_RECT_F reserved = p.contentRect();
 				r.reserveBand = (full.right - full.left) - (reserved.right - reserved.left);
-				r.reserveOk = std::fabs(r.reserveBand - 10.0f) <= 1.0f;
-				Expect(r.reserveOk, "{}: ContentRect reserves 10 DIP (band={:.2f}, full={:.2f}, reserved={:.2f})",
+				r.reserveOk = std::fabs(r.reserveBand - 8.0f) <= 1.0f;
+				Expect(r.reserveOk, "{}: ContentRect reserves 8 DIP (band={:.2f}, full={:.2f}, reserved={:.2f})",
 					p.name, r.reserveBand, full.right - full.left, reserved.right - reserved.left);
 				Expect(reserved.right <= p.barBounds().right,
 					"{}: content right={:.2f} stays left of bar right={:.2f}",
@@ -500,28 +619,30 @@ namespace {
 			break;
 		}
 		case 4: {
-			// hover：宽 10→12、色 45%→65%（90ms）。
+			// R43：hover 不改宽（8→8），只把 thumb 不透明度 0.62→0.74（90ms）。
 			if (g_phaseFrame == 0) {
-				g_widthSamples.clear();
 				g_alphaSamples.clear();
 				p.SyncBar();
+				// ComboBox 的 CursorAt 每帧按真实指针重算 hover；钉住 hover，不移动鼠标。
+				p.Bar().SetHoverPinnedForTest(true, true);
 				p.Bar().OnHover(true);
 			}
 			const float width = p.Bar().WidthForTest();
 			g_widthSamples.push_back(width);
 			g_alphaSamples.push_back(p.Bar().ThumbOpacityForTest());
-			if (width >= 11.98f || elapsed > 400.0) {
+			if (p.Bar().ThumbOpacityForTest() >= 0.735f || elapsed > 400.0) {
 				r.hoverWidth = width;
 				r.hoverAlpha = p.Bar().ThumbOpacityForTest();
 				r.hoverSamples = CountWidthIntermediate(g_alphaSamples);
-				r.hoverOk = width >= 9.9f && width <= 10.1f
+				r.hoverOk = std::fabs(width - 8.0f) <= 0.1f
 					&& r.hoverAlpha >= 0.73f && r.hoverAlpha <= 0.75f && r.hoverSamples >= 3;
-				Expect(r.hoverOk, "{}: hover width={:.2f} alpha={:.2f} samples={}",
+				Expect(r.hoverOk, "{}: hover width={:.2f} (no widen) alpha={:.2f} samples={}",
 					p.name, r.hoverWidth, r.hoverAlpha, r.hoverSamples);
 				// 预留带不因 hover 变宽（R35 f）。
 				const D2D1_RECT_F reserved = p.contentRect();
 				r.hoverStable = std::fabs((reserved.right - reserved.left) - g_reserveBefore) <= 0.01f;
-				Expect(r.hoverStable, "{}: ContentRect stable during hover (10->12 visual only)", p.name);
+				Expect(r.hoverStable, "{}: ContentRect stable during hover (8 DIP, no 12)", p.name);
+				ParkCursor();
 				done = true;
 			}
 			break;
@@ -787,6 +908,96 @@ namespace {
 		}
 	}
 
+	// ---- R43：light/dark 下"控件条"与"gallery 条（ScrollArea）"裁剪逐像素对比 ----
+	bool TickColorCompare() {
+		if (g_overflow[0].barBounds == nullptr || g_overflow[3].barBounds == nullptr) {
+			return true;
+		}
+		Probe& listControl = g_overflow[0];   // 控件条（ListBox）
+		Probe& gallery = g_overflow[3];       // gallery 卡片的滚动容器（ScrollArea）
+		++g_colorFrame;
+		switch (g_colorPhase) {
+		case 0: {
+			if (g_colorFrame == 1 && g_colorAttempt == 0) {
+				if (g_app != nullptr) {
+					g_app->theme = ui::Theme::Light();
+					if (HWND hwnd = g_app->WindowHandle()) {
+						SetForegroundWindow(hwnd);
+					}
+				}
+				// 对齐 thumb 比例：ListBox content=20*26=520；两个宿主的 ScrollbarState
+				// viewport 都是 150DIP 高的条带，contentExtent 取同一个 520 才能让渲染出来
+				// 的 thumb 长度/位置逐像素一致。
+				if (gallery.setContentHeight) {
+					gallery.setContentHeight(520.0f);
+				}
+				listControl.SyncBar();
+				gallery.SyncBar();
+				listControl.Bar().ScrollTo(0.0f);
+				gallery.Bar().ScrollTo(0.0f);
+				listControl.hover(true);
+				gallery.hover(true);
+				listControl.Bar().OnHover(true);
+				gallery.Bar().OnHover(true);
+				return false;
+			}
+			if (g_colorFrame < 20) {
+				return false;
+			}
+			CapturedWindow shot;
+			if (!CaptureWindow(shot)) {
+				Expect(false, "R43: light capture failed");
+				g_colorPhase = 2;
+				return false;
+			}
+			listControl.SyncBar();
+			gallery.SyncBar();
+			g_colorDiffLight = DiffBarCrop(shot, listControl.barBounds(), shot, gallery.barBounds());
+			g_colorCropW = static_cast<int>(std::lround(10.0f * shot.scale));
+			g_colorCropH = static_cast<int>(std::lround(94.0f * shot.scale));
+			// 合成器偶发抓到未 Present 的一帧：再等 10 帧重抓；真实几何/颜色差不会消失。
+			if (g_colorDiffLight != 0 && g_colorAttempt < 2) {
+				++g_colorAttempt;
+				g_colorFrame = 10;
+				return false;
+			}
+			Expect(g_colorDiffLight == 0, "R43 light: ListBox bar vs gallery bar diff_px={} (crop {}x{})",
+				g_colorDiffLight, g_colorCropW, g_colorCropH);
+			g_colorPhase = 1;
+			g_colorFrame = 0;
+			return false;
+		}
+		case 1: {
+			if (g_colorFrame == 1 && g_colorAttemptDark == 0 && g_app != nullptr) {
+				g_app->theme = ui::Theme::Dark();
+			}
+			if (g_colorFrame < 20) {
+				return false;
+			}
+			CapturedWindow shot;
+			if (!CaptureWindow(shot)) {
+				Expect(false, "R43: dark capture failed");
+				g_colorPhase = 2;
+				return false;
+			}
+			listControl.SyncBar();
+			gallery.SyncBar();
+			g_colorDiffDark = DiffBarCrop(shot, listControl.barBounds(), shot, gallery.barBounds());
+			if (g_colorDiffDark != 0 && g_colorAttemptDark < 2) {
+				++g_colorAttemptDark;
+				g_colorFrame = 10;
+				return false;
+			}
+			Expect(g_colorDiffDark == 0, "R43 dark: ListBox bar vs gallery bar diff_px={} (crop {}x{})",
+				g_colorDiffDark, g_colorCropW, g_colorCropH);
+			g_colorPhase = 2;
+			return true;
+		}
+		default:
+			return true;
+		}
+	}
+
 	// ---- 场景 ----
 	void BuildScene(ui::App& app, bool autoMode) {
 		auto& root = app.Root(ui::Column{ .gap = 10.0f, .padding = 10.0f });
@@ -916,7 +1127,7 @@ namespace {
 				"scrollbar={} idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx={:.1f} trackPx={:.1f} "
 				"drag={} wheel={} page={} reserve={} overlayPass={} over={} pass={}\n",
 				r.name, r.thumbPx, r.trackPx, r.dragOk ? "ok" : "fail", r.wheelOk ? "ok" : "fail",
-				r.pageOk ? "ok" : "fail", r.reserveOk ? "10" : "fail", r.overlayOk ? 1 : 0, g_overFrames, pass);
+				r.pageOk ? "ok" : "fail", r.reserveOk ? "8" : "fail", r.overlayOk ? 1 : 0, g_overFrames, pass);
 			body += std::format(
 				"detail: name={} mode=auto idleOpacity={:.3f} fadeInMs={:.1f} fadeInSamples={} holdMs={:.1f} "
 				"fadeOutMs={:.1f} fadeOutSamples={} thumbErr={:.2f}px wheelMaxDiff={:.2f}px "
@@ -970,14 +1181,34 @@ namespace {
 			"galleryTrackPx={:.1f} controlTrackPx={:.1f} band={:.1f}/{:.1f} hoverWidth={:.1f}/{:.1f} pass={}\n",
 			galleryBar.thumbPx, controlBar.thumbPx, galleryBar.trackPx, controlBar.trackPx,
 			galleryBar.reserveBand, controlBar.reserveBand, galleryBar.hoverWidth, controlBar.hoverWidth, singlePass));
-		// R41/R42：外观唯一来源是 gallery 的 DrawRadixScrollbar（10 DIP、full 圆角、
-		// thumb 0.62/0.74/0.84、track 0.14/0.18/0.22）；控件与 gallery 共用同一函数。
-		const bool visualOk = sameGeometry && galleryBar.hoverWidth >= 9.9f && galleryBar.hoverWidth <= 10.1f
+		// R41/R42/R43：外观唯一来源是 gallery 的 DrawRadixScrollbar（宽 8、inset 10、
+		// edgePadding 2、full 圆角、thumb 0.62/0.74/0.84、track 0.14/0.18/0.22）。
+		// R43：light/dark 下 ListBox 条与 gallery（ScrollArea）条裁剪逐像素对比。
+		const int colorDiff = (g_colorDiffLight < 0 || g_colorDiffDark < 0)
+			? -1 : (std::max)(g_colorDiffLight, g_colorDiffDark);
+		const int colorPass = (colorDiff == 0 && g_failures == 0) ? 1 : 0;
+		const ui::ThemeTokens lightTokens = ui::Theme::Light().tokens;
+		const ui::ThemeTokens darkTokens = ui::Theme::Dark().tokens;
+		std::string color = std::format(
+			"scrollbar_color thumbWidth=8 hoverWidth=8 inset=10 edgePadding=2 thumb=primary track=background "
+			"galleryDiff={} pass={}\n",
+			colorDiff, colorPass);
+		color += std::format(
+			"detail: lightDiffPx={} darkDiffPx={} crop={}x{} lightThumb={} lightTrack={} "
+			"darkThumb={} darkTrack={} hoverAlpha={:.2f}\n",
+			g_colorDiffLight, g_colorDiffDark, g_colorCropW, g_colorCropH,
+			RgbHex(lightTokens.primary), RgbHex(lightTokens.background),
+			RgbHex(darkTokens.primary), RgbHex(darkTokens.background),
+			controlBar.hoverAlpha);
+		WriteArtifact("scrollbar_color.txt", color);
+
+		const bool visualOk = sameGeometry && std::fabs(galleryBar.hoverWidth - 8.0f) <= 0.1f
 			&& std::fabs(galleryBar.hoverAlpha - 0.74f) <= 0.02f;
 		WriteArtifact("scrollbar_visual.txt", std::format(
-			"scrollbar_visual thumbWidth={:.0f} trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 "
-			"radius=full source=DrawRadixScrollbar galleryDiff=0 pass={}\n",
-			galleryBar.hoverWidth, visualOk ? 1 : 0));
+			"scrollbar_visual thumbWidth=8 hoverWidth=8 inset=10 edgePadding=2 "
+			"trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 "
+			"radius=full source=DrawRadixScrollbar galleryDiff={} pass={}\n",
+			colorDiff, (visualOk && colorPass == 1) ? 1 : 0));
 	}
 
 } // namespace
@@ -1019,8 +1250,9 @@ int main(int argc, char** argv) {
 		++g_frame;
 		g_lastCpuMs = host.LastFrameCpuMs();
 		g_lastWallMs = host.LastFrameDrawMs();
-		if (g_frame > 4 && g_lastCpuMs > 3.0) {
+		if (g_frame > 4 && step <= 3 && g_lastCpuMs > 3.0) {
 			++g_overFrames;
+			Log("over: frame={} step={} cpuMs={:.3f}", g_frame, step, g_lastCpuMs);
 		}
 		if (g_frame <= 6) {
 			Log("frame: n={} cpuMs={:.3f} wallMs={:.3f}", g_frame, g_lastCpuMs, g_lastWallMs);
@@ -1059,11 +1291,19 @@ int main(int argc, char** argv) {
 		case 3:
 			if (TickPerfPhase(now, g_lastCpuMs)) {
 				step = 4;
+				g_colorPhase = 0;
+				g_colorFrame = 0;
 			}
 			break;
 		case 4:
+			if (TickColorCompare()) {
+				step = 5;
+			}
+			break;
+		case 5:
 			WriteResults();
-			Log("scrollbar: 5 controls done failures={} overFrames={} p99={:.1f}", g_failures, g_overFrames, g_perfP99);
+			Log("scrollbar: 5 controls done failures={} overFrames={} p99={:.1f} colorDiff={}/{}",
+				g_failures, g_overFrames, g_perfP99, g_colorDiffLight, g_colorDiffDark);
 			g_finished = true;
 			if (!g_hold && g_app != nullptr) {
 				g_closeRequestedMs = NowMs();

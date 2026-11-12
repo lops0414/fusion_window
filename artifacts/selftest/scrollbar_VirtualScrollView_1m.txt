@@ -1,1 +1,1 @@
-scrollbar=VirtualScrollView rows=1000000 drag=5000ms p99=18.1 over=0 maxScroll=27999852.0 pass=1
+scrollbar=VirtualScrollView rows=1000000 drag=5000ms p99=18.3 over=0 maxScroll=27999852.0 pass=1

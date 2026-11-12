@@ -320,7 +320,8 @@ namespace fusion::ui {
 				MarkContentChanged();
 			}
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
-				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top + 1.0f, bounds_.right, bounds_.bottom - 1.0f);
+				// R43：视口交给 ScrollbarState；条带只负责 track(8)+edgePadding(2)。
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top, bounds_.right, bounds_.bottom);
 			}
 			[[nodiscard]] float RowAreaWidthForTest() const { return RowArea().right - RowArea().left; }
 			[[nodiscard]] UnifiedScrollBar& scrollbarForTest() { return scrollbar_; }

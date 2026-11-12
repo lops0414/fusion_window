@@ -1,1 +1,1 @@
-reserve=ListBox mode=vertical band=10.0 contentRight=10.0 lastColVisible=1 hoverStable=1 pass=1
+reserve=ListBox mode=vertical band=8.0 contentRight=8.0 lastColVisible=1 hoverStable=1 pass=1

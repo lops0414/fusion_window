@@ -599,7 +599,7 @@ namespace fusion::ui {
 			}
 
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
-				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top + 1.0f, bounds_.right, bounds_.bottom - 1.0f);
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top, bounds_.right, bounds_.bottom);
 			}
 
 			// ScrollableContent 适配器：契约里的 ContentHeight = 内容总高，而本控件既有的

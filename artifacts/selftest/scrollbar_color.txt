@@ -1,0 +1,2 @@
+scrollbar_color thumbWidth=8 hoverWidth=8 inset=10 edgePadding=2 thumb=primary track=background galleryDiff=0 pass=1
+detail: lightDiffPx=0 darkDiffPx=0 crop=20x188 lightThumb=#18181B lightTrack=#FFFFFF darkThumb=#FAFAFA darkTrack=#09090B hoverAlpha=0.74

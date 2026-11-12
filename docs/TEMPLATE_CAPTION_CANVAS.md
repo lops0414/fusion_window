@@ -32,7 +32,7 @@ config.frame.extendIntoClientArea = true;
 config.frame.customCaption = false;
 config.frame.captionHeightLogical = platform::dwm::StandardCaptionHeight(nullptr);
 config.captionHeight = config.frame.captionHeightLogical;
-config.noRedirectionBitmap = false;
+config.noRedirectionBitmap = true;
 ```
 
 建窗后再调用一次：
@@ -99,7 +99,8 @@ hooks.windowProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam, LRESULT& resul
 
 ## 三、常见坑
 
-1. **两行 band**：必须显式触发一次 `SWP_FRAMECHANGED`（坑位 1）。
+1. **两行 band**：正式路径里 App 建窗后会自动 `SWP_FRAMECHANGED`；自己接平台
+   `BeginUiWindow` 的代码仍需显式触发一次（坑位 1）。
 2. **root 内容偏 2px**：App 拥有场景时 root 矩形是 `(-2,-2,w+2,h+2)`；用
    `Root(ui::Column{ .padding = 2 })` 校准到 `(0,0)`。
 3. **NC 消息被吞 → 三键 hover 卡住**（R51）：不要 `return true` 吞
@@ -125,7 +126,9 @@ hooks.windowProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam, LRESULT& resul
    默认 `true` 保持 demo/gallery 的“指针进带内才激活”旧语义。
 8. **DPI**：几何全用 DIP；只有 `CaptionButtonBounds/GetClientRect/SM_CXSIZE`
    是物理像素，除以 `dpi/96`。
-9. **clearColor**：保持不透明主题背景；透明会让扩展帧露出 DWM 框架。
+9. **clearColor**：正式路径会把交换链 clear 覆盖成透明（caption 带要透出 DWM），
+   内容区由框架在 caption 以下铺主题背景；app 不需要自己设透明，也不要在 band 上
+   覆盖不透明像素。
 
 ## 六、Framework 的 System 三键正式路径（R52）
 
@@ -139,7 +142,7 @@ App 内部自动完成：
 
 | 动作 | 值 |
 | --- | --- |
-| `config.noRedirectionBitmap` | `false`（DWM caption 需要重定向表面） |
+| `config.noRedirectionBitmap` | `true`（正式路径不依赖重定向位图；只有 demo 的原生子控件场景才用 `false`） |
 | `captionHeightLogical <= 0` | 默认 `StandardCaptionHeight(nullptr)`（96DPI 物理像素 == DIP） |
 | 窗口背景（swapchain clear） | 透明（caption 带必须能透出 DWM） |
 | 内容层 | `Surface::SwapChain` + `Role::App`：只在 `y ≥ captionHeight` 铺主题背景 |
@@ -147,12 +150,23 @@ App 内部自动完成：
 | 三键保护 | `protectDwmCaptionButtons = true`：每层画完后把 DWM 三键矩形擦成透明 |
 | NC 重算 | 建窗后自动 `SWP_FRAMECHANGED`（客户区真的从窗口顶端开始，不需要 app 再调） |
 
-因此 app 侧只需要：`config.frame.extendIntoClientArea = true`，内容/Canvas 从
-`captionHeight` 开始画，band 上**不要**铺不透明背景（band 视觉右端止于三键左边界）。
+`true` 下没有重定向位图，也就不需要 R7 的黑色 hack：DWM 直接合成窗口内容，
+caption/三键在 DComp 内容之下；上面的层拆分让 caption 带保持透明，
+`protectDwmCaptionButtons` 再把三键矩形逐层擦透明，因此三键像素与
+`noRedirectionBitmap=false` 时同样可见（实测 `noRedirect=1 visible=1`）。
+正式路径会强制把 `noRedirectionBitmap` 置 `true`（调用方给 `false` 也会被覆盖），
+demo 是唯一例外（它走外部宿主，不经过这条路径）。
+
+因此 app 侧只需要：`config.frame.extendIntoClientArea = true` 且
+`config.noRedirectionBitmap = true`，内容/Canvas 从 `captionHeight` 开始画，
+band 上**不要**铺不透明背景（band 视觉右端止于三键左边界）。
 `config.layers` 非空时 App 尊重调用方的完整层配置，不套用上面的拆分。
 
+> 反例：只有 demo（`ui_demo` / `fusion_window`）因为有原生 Win32 子控件必须
+> `noRedirectionBitmap=false`；那是特例，不是本正式路径的前提。
+
 证据：`artifacts/selftest/system_caption_visible.txt`（最小 App + 一个 Canvas，
-`visible=1 hit=1 noOffset=1 maxRestore=1 close=0 pass=1`，整窗截图
+`visible=1 hit=1 noOffset=1 maxRestore=1 close=0 noRedirect=1 pass=1`，整窗截图
 `artifacts/template/system_caption_visible.png`）。
 
 ## 四、与规则的对应

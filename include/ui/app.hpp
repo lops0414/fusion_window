@@ -781,8 +781,9 @@ namespace ui {
 				frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
 			}
 			config_.frame = detail::ToFrameSpec(frame_);
-			// DWM 的 caption 画在重定向表面上：这条路径必须保留重定向位图。
-			config_.noRedirectionBitmap = false;
+			// 正式路径不需要 DWM 重定向位图（黑色 hack 也只在 demo 的原生子控件场景才要）：
+			// 只有 demo 用 false；所有用例/模板/新程序一律 true（用户 2026-11-12 纠正）。
+			config_.noRedirectionBitmap = true;
 			// 交换链在 caption 带必须透明；内容区由内容层自己铺不透明背景。
 			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
 			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };

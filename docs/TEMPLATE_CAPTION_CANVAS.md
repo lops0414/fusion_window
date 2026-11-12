@@ -1,13 +1,16 @@
-# 复制即用模板：标题 + 菜单 band + Canvas（R52）
+# 复制即用模板：标题 + 菜单 band + Canvas（R52 / R47）
 
 `examples/caption_canvas_window.cpp` 是一个**单文件、可复制**的窗口模板：
 
-- `WindowFrame::System` + `extendIntoClientArea`，客户区从窗口顶端开始；
-- **一行 band**：应用图标(16DIP) → 标题 → `MenuBar`（File / Edit / View），整体贴左；
-- 三键仍由 DWM 画、系统处理点击（模板不画三键）；band 右端止于 `CaptionButtonBounds().left`；
-- band 整条由平台返回 `HTCAPTION`（可拖）；图标命中由 `windowProc` 回 `HTSYSMENU`；
-- 内容区一个 Canvas：band 背景/图标/标题 + 网格 + 渐变 + 两个形状 + `globalAlpha`；
-- 默认**静态**：只在客户区尺寸/DPI/带高变化时重画。
+- `WindowFrame::System` + `extendIntoClientArea`，客户区从窗口顶端 `y=0` 开始；
+- **一条 band**（高 = `StandardCaptionHeight`）同时承载两种外观：
+  - **标题态**：应用图标 16DIP + 标题（x=26 起），`MenuBar.bandActive=false`（不画、不命中、不要帧）；
+  - **菜单态**：`File / Edit / View` 从 band 左端 `x=0` 贴左，图标+标题整体淡出；
+- 指针进入 band（`y∈[0,captionH]`，`x∈[0,三键左界]`）→ 150ms 交叉淡入淡出；
+  指针离开 band → 回标题态；**关弹层但指针仍在 band 内 → 保持菜单态**；
+- 三键仍由 DWM 画、系统处理点击（模板不画三键）；band 视觉/命中右端止于 `CaptionButtonBounds().left`；
+- 内容区只有一个 Canvas，从 `captionH` 开始、默认**静态**（R48）；
+- 默认窗口 960×600 DIP（1280×800 的 0.75 倍），建窗后居中，不最大化。
 
 ## 一、三步复制法
 
@@ -24,7 +27,7 @@ target_compile_options(my_window PRIVATE "/bigobj")
 
 ## 二、关键代码
 
-### 1) 窗口外观（System + 扩展帧）
+### 1) 窗口外观（System + 扩展帧 + 不要重定向位图）
 
 ```cpp
 config.frame.frameless = false;
@@ -32,170 +35,212 @@ config.frame.extendIntoClientArea = true;
 config.frame.customCaption = false;
 config.frame.captionHeightLogical = platform::dwm::StandardCaptionHeight(nullptr);
 config.captionHeight = config.frame.captionHeightLogical;
-config.noRedirectionBitmap = true;
+config.noRedirectionBitmap = true;             // 正式路径：DWM 直接合成
 ```
 
-建窗后再调用一次：
+`ui::App` 的 System 正式路径会再强制 `noRedirectionBitmap = true`、把交换链
+clear 成透明、按 caption 以下铺内容层背景、并用 `protectDwmCaptionButtons`
+逐层擦掉 DWM 三键矩形。app **不要**自己碰 DWM，也不要在 band 上铺不透明底。
 
-```cpp
-SetWindowPos(hwnd, nullptr, 0,0,0,0,
-    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-```
-
-这一步是**坑位 1**：`extendIntoClientArea` 是创建后才落地的，不显式重算 NC 区，
-客户区仍从系统标题栏下方开始，会出现"系统 caption + 自绘 band"两行。
-
-### 2) band 布局
+### 2) band 布局：Overlay + 标题行 + MenuBar（同一行、同一 lane）
 
 ```cpp
 auto& root = app.Root(ui::Column{ .gap = 0, .padding = 2 });   // 坑位 2
-auto& band = root.Add(ui::Row{ .gap = 4, .padding = 0 });
+auto& band = root.Add(ui::Overlay{});
 band.preferredHeight = captionDip;
-band.Add<ui::TextBlock>(icon...);          // 16DIP 字体图标，enabled=false
-band.Add<ui::TextBlock>(title...);         // caption 字体、垂直居中、enabled=false
+
+auto& titleRow = band.Add(ui::Row{ .gap = 8, .padding = 2 });  // 2 + 16 + 8 = 26
+auto& icon  = titleRow.Add<ui::TextBlock>(icon...);            // 16DIP，enabled=false
+auto& title = titleRow.Add<ui::TextBlock>(title...);           // caption 字体，enabled=false
+
 auto& menu = band.Add<ui::MenuBar>({ .items = MenuItems() });
-menu.preferredWidth = 300.0f;              // MenuBar 没有"按项自然宽"，必须给宽度
-menu.floatingLane = true;                  // 不参与卡片裁剪
-menu.popupLane = true;                     // flyout 走 Popup lane，压在内容之上
+menu.floatingLane = true;    // 不参与卡片裁剪（band/弹层都安全，坑位 7）
+menu.popupLane = false;      // 避免 R48 每帧空转（坑位 6）
 ```
 
-`enabled=false` 只关闭控件命中（标题/图标不能挡住 band 拖动与 MenuBar），不影响绘制。
-band 的图标/标题实际由 Canvas 在 band 区域画（同一行、同一基线），Row 只负责给
-MenuBar 预留"图标 + 标题"的宽度；这样菜单起点紧跟标题，不会甩到中间。
-
-### 3) 菜单命中带（R7/R14）
+MenuBar **不要**放进标题 `Row` 里（否则菜单标签永远跟在标题后面，菜单态不贴左）；
+用 `Overlay` 让两者叠在同一行，各占各的坐标。MenuBar 用显式 `bounds`：
 
 ```cpp
-frame.captionContentRect = D2D1::RectF(0, 0,
-    std::min(kMenuHitRight, ButtonsLeftDip(hwnd, width)), caption);
+menu.bounds = D2D1::RectF(0, 0, std::min(kMenuHitRight, buttonsLeft), captionDip);
 ```
 
-右端必须夹到三键左边界；整条 band 的可拖区由平台按 `HTCAPTION` 给
-（x ∈ [0, 三键左边界)），`captionContentRect` 只标记菜单标签的命中区。
+`captionContentRect` 使用同一矩形；右端必须夹到三键左界（R7/R14）。
+`enabled=false` 只关闭标题/图标命中，不影响绘制与透明度。
 
-### 4) 一个 Canvas
+### 3) 双态驱动（R47）
 
-Canvas 覆盖整个客户区，绘制顺序：背景 → band 底/1px 分隔线 → 图标/标题 →
-（y ≥ caption 的）渐变、网格、两个形状、状态行。这样 band 与内容在**同一个
-Canvas** 上，保证 band 顶在客户区 y=0、标题与菜单同一行。
-
-Canvas 没有渐变对象，竖直渐变用 64 条细横条拼；整圆用
-`roundRect(半径=半边长)`（`arc(0..2π)` 的 start==end 由 D2D 补圆心，实测偏移）。
-
-`onFrame` 里只在尺寸/DPI/带高变化时 `ctx.reset()` + 重画。
-
-### 5) 图标 `HTSYSMENU`
+band 在 System 扩展帧下是**非客户区**：真实指针移动只来 `WM_NCMOUSEMOVE` /
+`WM_NCMOUSELEAVE`（客户区才是 `WM_MOUSEMOVE`）。用 `hooks.windowProc` 观察这三条消息：
 
 ```cpp
-hooks.windowProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam, LRESULT& result) {
-    if (msg != WM_NCHITTEST) return false;      // NC 鼠标消息一律不碰（R51）
-    POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-    ScreenToClient(hwnd, &pt);
-    if (!PointInAppIcon(state, hwnd, pt)) return false;
-    result = HTSYSMENU;                          // 单击系统菜单、双击关闭
-    return true;
-};
+if (msg == WM_NCMOUSEMOVE || msg == WM_NCMOUSELEAVE || msg == WM_MOUSEMOVE) {
+    ObservePointer(state, hwnd);   // GetCursorPos + 几何判定 → 原子
+    return false;                  // 绝不吞 NC 消息（R51）
+}
 ```
+
+注意**不要用 lParam 判带内**：平台会用合成 NC move 去驱动 DWM 三键
+（`DriveDwmCaptionLeave`），只有 `GetCursorPos` 的当前位置是真的。
+指针位置存原子，帧首 `onFrame` 落成 MenuBar 状态：
+
+```cpp
+bool wanted = inBand || (inPopupZone && menu.active);
+if (forceTitle) wanted = false;
+
+menu.bandActive = wanted;                  // false→true 150ms 淡入；true→false 淡出
+float titleAlpha = 1.0f - menu.menuAlpha;  // 图标与标题用同一个 alpha
+icon.opacity = titleAlpha;
+title.opacity = titleAlpha;
+```
+
+- `menu.bandActive=false`：不画菜单标签、不参与命中、`WantsFrameTick=false`；
+- `menu.bandActive=true`：菜单标签 150ms 淡入（动画中途反向从当前进度）；
+- 图标与标题是**一个整体**：写同一个 `titleAlpha`，不允许一个先没、一个还在；
+- 指针进入弹层（band 下方）时 `menu.active` 仍为 true，band 保持菜单态，否则
+  用户没法把指针移进弹层点条目；
+- 指针离开 band：app 直接写 `bandActive=false`，不依赖宿主一定补 `OnHover(false)`
+  （从 band 直接进三键时平台走 NC 三键分支，宿主可能收不到 hover 离开）。
+
+### 4) Esc 只关弹层；失焦才回标题
+
+MenuBar 自己的键盘 `Esc` 路径会 `Close(); DeactivateBand();`，即使指针还在 band
+内也会把标题淡回来。模板在 `windowProc` 里消费 Esc，改成“点一下当前指针下的顶层菜单项”：
+
+```cpp
+if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && wParam == VK_ESCAPE
+    && state.menuOpen && state.pointerInBand) {
+    // 弹层已打开 + 指针在 band：用一次真实点击语义关闭（MenuBar 对已展开项是 Close()）
+    PostMessageW(hwnd, WM_MOUSEMOVE, 0, xy);
+    PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, xy);
+    PostMessageW(hwnd, WM_LBUTTONUP, 0, xy);
+    return true;    // 吞掉 Esc，宿主的 DeactivateBand 不会跑
+}
+```
+
+`state.menuOpen` 由 `menu.OnMenuOpened/OnMenuClosed` 维护。
+指针不在 band 内时 Esc 原样交回宿主（关弹层并回标题，符合 R47 的离开带语义）。
+窗口失焦（`WM_ACTIVATE` 的 `WA_INACTIVE`）会置 `forceTitle`，回标题态；重新激活后
+按指针位置重新判定。
+
+### 5) 一个 Canvas（只占 caption 以下）
+
+Canvas 的**内容坐标从 0 开始**，但组件的 `bounds.top` 必须是 `captionH`，这样渲染
+原点落在 band 下面。模板里两件事必须一起做：
+
+```cpp
+// （a）真正的 CanvasComponent 指针在 ctx.canvas 上，不在 facade->Component() 上
+if (auto* c = static_cast<UIComponent*>(state.canvas->ctx.canvas)) {
+    c->bounds = D2D1::RectF(0, caption, width, height);   // 每帧确认（BuildHost 会先写成 (0,0,1,h)）
+}
+// （b）命令列表用内容区本地坐标（0,0 = 客户区 (0,caption)）
+DrawCanvasScene(canvas, width, height - caption, tokens, face);
+```
+
+`Canvas` 的 facade 自己声明了一个 `component_` 成员，遮蔽了 `WidgetFacade` 的基类
+成员，所以 `facade->Component()` 对它返回空；`ctx.canvas` 才是底层对象指针。
+父 Overlay 的 `OverlayArrange` 会因此跳过 Canvas，初始 bounds 停在 `(0,0,1,h)`；
+不每帧写回的话，画布会从客户区 `y=0` 开始，把 band 和标题一起盖住（坑位 8）。
+
+Canvas 绘制顺序：背景 → `y=0` 的 1px 分隔线 → 渐变/网格/形状 → 状态行。
+band 背景不归 Canvas 画（由 DWM caption 透出），所以不需要 `clearRect` band。
 
 ## 三、常见坑
 
-1. **两行 band**：正式路径里 App 建窗后会自动 `SWP_FRAMECHANGED`；自己接平台
-   `BeginUiWindow` 的代码仍需显式触发一次（坑位 1）。
+1. **两行 band**：`extendIntoClientArea` 是创建后才落地；不显式
+   `SWP_FRAMECHANGED`，客户区仍从系统 caption 下方开始。App 正式路径会自动做，
+   自己接平台 `BeginUiWindow` 的代码要手动做一次。
 2. **root 内容偏 2px**：App 拥有场景时 root 矩形是 `(-2,-2,w+2,h+2)`；用
    `Root(ui::Column{ .padding = 2 })` 校准到 `(0,0)`。
-3. **NC 消息被吞 → 三键 hover 卡住**（R51）：不要 `return true` 吞
-   `WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`，不要 `SetCapture`，不要用控件盖住三键。
-4. **三键不出现**：System + 扩展帧下三键由 DWM 画在交换链/DComp 内容**之下**，
-   caption 带里任何不透明像素都会盖住它们。`ui::App` 现在提供正式路径（见第六节）：
-   客户区从窗口顶端开始时自动拆层——内容层 `SwapChain` 只画 caption 以下的主题背景，
-   caption 带保持透明；场景层 `Composition` 清屏透明。平台还会把 DWM 三键矩形
-   **逐层擦成透明**（`UiWindowConfig::protectDwmCaptionButtons`），所以即使 app 在
-   band 上画了不透明像素，三键像素也不会被盖住。band 的视觉右端仍应止于三键左边界
-   （R7），不要故意把内容画进按钮区。
-5. **菜单宽度**：MenuBar 没有 SizeHint，Row 里必须给 `preferredWidth`。
-6. **菜单 hover 空转（已修）**：`MenuBar` 的 `flyoutAlpha` 初值已改为 0，
-   `WantsFrameTick()` 只在真有动画/真在等 120ms 收起时为 true；只放一个 MenuBar 的
-   空场景静止 3s 的 CPU 增量实测 0ms（`artifacts/selftest/menubar_idle.txt`）。
-7. **band 双态（R47）**：`MenuBar` 现在有 `Property<bool> bandActive`（推荐用法）：
-   ```cpp
-   // 每帧按“指针是否在 band 内”写；关弹层但指针仍在 band 内时保持 true。
-   menu.bandActive = PointerInBand(hwnd);
-   ```
-   `false` = 不画菜单标签、不参与命中、`WantsFrameTick=false`；
-   `true` = 菜单标签 150ms 淡入（动画中途反向从当前进度）。
-   默认 `true` 保持 demo/gallery 的“指针进带内才激活”旧语义。
-8. **DPI**：几何全用 DIP；只有 `CaptionButtonBounds/GetClientRect/SM_CXSIZE`
-   是物理像素，除以 `dpi/96`。
-9. **clearColor**：正式路径会把交换链 clear 覆盖成透明（caption 带要透出 DWM），
-   内容区由框架在 caption 以下铺主题背景；app 不需要自己设透明，也不要在 band 上
-   覆盖不透明像素。
+3. **NC 消息被吞 → 三键 hover 卡住 / DWM 淡出停在中值**（R51）：不要
+   `return true` 吞 `WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`，不要 `SetCapture`，
+   不要用控件盖住三键。模板只观察，不拦截。
+4. **三键看不见**：`noRedirectionBitmap=true` 时必须让 caption 带透明、
+   内容从 `captionH` 开始；正式路径已经做了层拆分与 `protectDwmCaptionButtons`。
+   不要把不透明内容画进三键矩形（band 右端仍夹到三键左界，R7）。
+5. **菜单宽度**：MenuBar 没有 SizeHint，必须给显式 bounds（或 preferredWidth）；
+   右端夹到三键左界。
+6. **`popupLane=true` 会破坏 R48 静止零重绘**：Popup lane 的控件在弹层关闭后
+   不会被 `AcknowledgeDraw` 清 dirty，宿主每帧都看到“有脏控件”，于是 60fps 空转
+   （实测 3s CPU 172–344ms）。模板把 MenuBar 放普通内容 lane：弹层仍由 MenuBar
+   自己在 `Render` 里画在正文之上；本模板没有诊断浮层，所以不需要 Popup lane。
+   如果宿主开启诊断浮层且要求菜单压过它，需要自行评估这个取舍（R50/R48 优先）。
+7. **MenuBar 用 Floating lane，但不要开 popupLane**：Floating 只影响命中所属 lane /
+   卡片裁剪，标题行与菜单标签仍共用同一行几何；`popupLane` 才是 R48 空转的来源
+   （见坑位 6）。Floating lane 让弹层不被卡片裁剪，band 视觉不变。
+8. **Canvas 盖住 band / 原点错**：见 2.5。两条都必须遵守：
+   `ctx.canvas->bounds.top = captionH`（每帧确认）+ 命令用内容本地坐标。
+9. **Esc 回标题**：MenuBar 的键盘 Esc 会 `DeactivateBand`；模板消费 Esc 并走
+   “点击同一项关闭”，指针仍在 band 内时保持菜单态（R47）。
+10. **静止空转**：`MenuBar` 只有在 band 激活时才可能有帧；标题态下
+    `bandActive=false` 会同时关闭 `WantsFrameTick`。不要每帧无条件写
+    `bandActive`/`opacity`（只在值变化时写，避免制造脏帧）。
 
-## 六、Framework 的 System 三键正式路径（R52）
-
-`ui::App` 在下面三个条件同时成立时自动采用受支持的层结构，app **不需要自己拼三层**：
-
-1. `App(config, hooks)` 且不设 `hooks.buildHost`（App 拥有场景）；
-2. `config.layers` 为空（没有手工层）；
-3. `config.frame.window == WindowFrame::System && config.frame.extendIntoClientArea`。
-
-App 内部自动完成：
-
-| 动作 | 值 |
-| --- | --- |
-| `config.noRedirectionBitmap` | `true`（正式路径不依赖重定向位图；只有 demo 的原生子控件场景才用 `false`） |
-| `captionHeightLogical <= 0` | 默认 `StandardCaptionHeight(nullptr)`（96DPI 物理像素 == DIP） |
-| 窗口背景（swapchain clear） | 透明（caption 带必须能透出 DWM） |
-| 内容层 | `Surface::SwapChain` + `Role::App`：只在 `y ≥ captionHeight` 铺主题背景 |
-| 场景层 | `Surface::Composition` + `Role::Host`：清屏透明，band 标题/菜单/正文画在这里 |
-| 三键保护 | `protectDwmCaptionButtons = true`：每层画完后把 DWM 三键矩形擦成透明 |
-| NC 重算 | 建窗后自动 `SWP_FRAMECHANGED`（客户区真的从窗口顶端开始，不需要 app 再调） |
-
-`true` 下没有重定向位图，也就不需要 R7 的黑色 hack：DWM 直接合成窗口内容，
-caption/三键在 DComp 内容之下；上面的层拆分让 caption 带保持透明，
-`protectDwmCaptionButtons` 再把三键矩形逐层擦透明，因此三键像素与
-`noRedirectionBitmap=false` 时同样可见（实测 `noRedirect=1 visible=1`）。
-正式路径会强制把 `noRedirectionBitmap` 置 `true`（调用方给 `false` 也会被覆盖），
-demo 是唯一例外（它走外部宿主，不经过这条路径）。
-
-因此 app 侧只需要：`config.frame.extendIntoClientArea = true` 且
-`config.noRedirectionBitmap = true`，内容/Canvas 从 `captionHeight` 开始画，
-band 上**不要**铺不透明背景（band 视觉右端止于三键左边界）。
-`config.layers` 非空时 App 尊重调用方的完整层配置，不套用上面的拆分。
-
-> 反例：只有 demo（`ui_demo` / `fusion_window`）因为有原生 Win32 子控件必须
-> `noRedirectionBitmap=false`；那是特例，不是本正式路径的前提。
-
-证据：`artifacts/selftest/system_caption_visible.txt`（最小 App + 一个 Canvas，
-`visible=1 hit=1 noOffset=1 maxRestore=1 close=0 noRedirect=1 pass=1`，整窗截图
-`artifacts/template/system_caption_visible.png`）。
-
-## 四、与规则的对应
-
-| 规则 | 落点 |
-| --- | --- |
-| R7 二合一 / 整条带可拖 / 菜单命中带 | System + extend；band Row 同一行；`captionContentRect` 只标菜单 |
-| R14 三键优先 | `ButtonsLeftDip()` 用 `DWMWA_CAPTION_BUTTON_BOUNDS`；菜单带夹到三键左边界 |
-| R51 NC 消息转发 | `windowProc` 只处理 `HTCAPTION` 图标命中，其余 NC 消息原样 |
-| R48 静止零重绘 | 无动画、无 wantsFrame；Canvas 只在尺寸变化时重画 |
-| R52 带高/图标/默认尺寸 | `StandardCaptionHeight(hwnd)`；16DIP 图标；960×600 内容、居中 |
-
-## 五、验收
+## 四、验收（2026-11-12，200% DPI，HEAD 构建）
 
 ```powershell
 cmake --build build --config Release --target ui_caption_canvas
 cmake --build build --config Debug   --target ui_caption_canvas
-build\Release\ui_caption_canvas.exe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/template_band_probe.ps1
 ```
 
-- 整窗截图：`artifacts/template/caption_canvas.png`；标题态/菜单态分别是
-  `caption_title_state.png` / `caption_menu_state.png`。
-- 证据：`artifacts/selftest/template_caption.txt`。
-- 实测（2026-11-12，200% DPI）：`WM_NCHITTEST` 命中 `HTMIN/HTMAX/HTCLOSE`，
-  最大化 `False→True→False`、最小化 `IsIconic=True`、关闭 exit=0 / 309ms；
-  静止 3s CPU 增量 219ms（见坑位 6，未达 ≤30ms）。
+真实鼠标（探针用 `SetCursorPos` + 真实 `mouse_event` 点击 + 真实 Esc）：
 
-## 重定向位图（用户 2026-11-12 明确纠正）
-- **只有 demo（`fusion_window`）**因为有原生 Win32 子控件，才需要 `config.noRedirectionBitmap = false`。
-- **其它所有用例 / 模板 / 新程序一律 `config.noRedirectionBitmap = true`（即"不要重定向位图"）**，
-  这样不需要黑色 hack，DWM 直接合成，三键与客户区关系更干净。
-- 模板 `examples/caption_canvas_window.cpp` 必须用 `true`；文档里不要把 demo 的 `false` 当通用做法抄。
+| 项 | 值 |
+| --- | --- |
+| 标题态 / 菜单态 band 像素差 | `5.10`（判据 >2） |
+| 菜单态 vs Esc 后（指针仍在 band） | `0.00` → 仍菜单态 |
+| 标题态 vs 三键→客户区之后 | `0.00` → 回标题态 |
+| 菜单态 vs 弹层打开 | `3.28`（弹层可见） |
+| band_state 采样 | 17 行，中间值 10 个（0<a<1），终值 `titleAlpha=1.0000 / menuAlpha=0.0000` |
+| DWM 三键 | 可见 glyph 74px；命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE = 8/9/20` |
+| rows | 分隔线在 `captionH`（delta=1px） |
+| noRedirect | `1`（App 正式路径强制 true） |
+| 窗口 | 内容 `960×600` DIP |
+| 静止 3s CPU 增量 | `0ms`（Release；外部 `TotalProcessorTime` 采样） |
+| 关闭 | `exit=0`，`85ms`（<2s） |
+| 双配置 | Release / Debug 均构建绿，探针均 `pass=1`（Debug 采样 20 行、关窗 74ms） |
+
+`artifacts/selftest/template_caption.txt`：
+
+```text
+template caption=1 dualState=1 titleAlphaEnd=0/1 menuEnd=0/1 dwmButtons=1 rows=1 noRedirect=1 win=960x600 close=0 pass=1
+```
+
+截图（`artifacts/template/`，本地证据目录，不提交）：
+
+- `band_1_title.png`：标题态（图标 + 标题，右上三键可见）；
+- `band_2_menu.png`：指针进 band 的菜单态（图标/标题消失，File/Edit/View 贴左）；
+- `band_3_popup.png`：点开 File 的弹层；
+- `band_4_esc_band.png`：Esc 关闭后指针仍在 band（仍菜单态，与 2 几乎逐像素一致）；
+- `band_5_buttons_to_client.png`：指针移到三键再下移进客户区后的标题态（过渡播完）。
+
+复现：本机探针 `artifacts/selftest/template_band_probe.ps1`（R12：证据脚本放本地
+`artifacts/selftest`；可用 `-Exe`/`-OutDir`/`-OutTxt` 指向 Debug 构建，输出
+`template_caption_debug.txt`）。数值 trace 由 `FUSION_TEMPLATE_BAND_TRACE=<path>`
+开关驱动，行格式：
+
+```text
+band_state t=<ms> inBand=0/1 bandActive=0/1 menuAlpha=0.0000 titleAlpha=1.0000
+```
+
+## 五、与规则的对应
+
+| 规则 | 落点 |
+| --- | --- |
+| R7 二合一 / 整条带可拖 / 菜单命中带 | System + extend；band 一行；`captionContentRect` 只标菜单；平台整条带 `HTCAPTION` |
+| R14 三键优先 | `ButtonsLeftDip()` 用 `DWMWA_CAPTION_BUTTON_BOUNDS`；菜单右端夹到三键左界 |
+| R46 图标+标题整体同 alpha | 两者都写 `1 - menuAlpha`，同一个 slot |
+| R47 双态 / 关弹层保持菜单态 | `bandActive` + 指针几何；Esc 走“点同一项关闭” |
+| R48 静止零重绘 | 标题态 `bandActive=false`；不设 popupLane；只写变化值 |
+| R51 NC 消息转发 | `windowProc` 只观察，不吞 NC 消息 |
+| R52 带高/图标/默认尺寸 | `StandardCaptionHeight(hwnd)`；16DIP 图标；960×600、居中；`noRedirect=true` |
+
+## 六、重定向位图（2026-11-12 用户明确纠正）
+
+- **只有 demo（`fusion_window`）**因为有原生 Win32 子控件，才需要
+  `config.noRedirectionBitmap = false`。
+- **其它所有用例 / 模板 / 新程序一律 `config.noRedirectionBitmap = true`**，
+  不需要黑色 hack，DWM 直接合成，三键与客户区关系更干净。
+- 模板 `examples/caption_canvas_window.cpp` 必须用 `true`；文档里不要把 demo 的
+  `false` 当通用做法抄。

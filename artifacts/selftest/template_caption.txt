@@ -1,1 +1,26 @@
-﻿template caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=0 close=0 pass=0 rows=1 filedAtX=245 titleX=26 captionH=28 contentTop=28 win=960x600 closeMs=309 cpu3sMs=219
+﻿template caption=1 dualState=1 titleAlphaEnd=0/1 menuEnd=0/1 dwmButtons=1 rows=1 noRedirect=1 win=960x600 close=0 pass=1
+# shots: title=D:\contribute\fusion_window\artifacts\template\band_1_title.png menu=D:\contribute\fusion_window\artifacts\template\band_2_menu.png popup=D:\contribute\fusion_window\artifacts\template\band_3_popup.png escBand=D:\contribute\fusion_window\artifacts\template\band_4_esc_band.png buttonsToClient=D:\contribute\fusion_window\artifacts\template\band_5_buttons_to_client.png
+# dpi=192 capPx=56 bandRegion=(8,2)-(1638,54) buttonsLeftPx=1642 hit=min:8/max:9/close:20 glyphPx=10/36/28
+# pixelDiff titleVsMenu=5.10 menuVsEsc=0.00 titleVsFinal=0.00 menuVsPopup=3.28 (menu==esc => after Esc pointer still in band, still menu)
+# dwmButtons visibleGlyphPx=74 separatorRowDelta=1 clientDips=960x600 idleCpu3sMs=0 closeMs=85 exit=0
+# band_state samples=17 intermediate(0<a<1)=10 lastTitleAlpha=1.0000 lastMenuAlpha=0.0000 lastBandActive=0
+# lastLine=band_state t=277095984 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
+# trace=D:\contribute\fusion_window\artifacts\record\template_band_trace.txt
+# --- band_state samples ---
+band_state t=277090281 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=277093250 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=277093265 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=277093328 inBand=1 bandActive=1 menuAlpha=0.0294 titleAlpha=0.9706
+band_state t=277093328 inBand=1 bandActive=1 menuAlpha=0.5172 titleAlpha=0.4828
+band_state t=277093343 inBand=1 bandActive=1 menuAlpha=0.5680 titleAlpha=0.4320
+band_state t=277093406 inBand=1 bandActive=1 menuAlpha=0.7303 titleAlpha=0.2697
+band_state t=277093406 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=277095828 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=277095843 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=277095890 inBand=0 bandActive=0 menuAlpha=0.9696 titleAlpha=0.0304
+band_state t=277095890 inBand=0 bandActive=0 menuAlpha=0.6704 titleAlpha=0.3296
+band_state t=277095906 inBand=0 bandActive=0 menuAlpha=0.6270 titleAlpha=0.3730
+band_state t=277095937 inBand=0 bandActive=0 menuAlpha=0.4647 titleAlpha=0.5353
+band_state t=277095937 inBand=0 bandActive=0 menuAlpha=0.2232 titleAlpha=0.7768
+band_state t=277095984 inBand=0 bandActive=0 menuAlpha=0.1575 titleAlpha=0.8425
+band_state t=277095984 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000

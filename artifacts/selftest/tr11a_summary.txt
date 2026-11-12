@@ -1,0 +1,25 @@
+﻿11a ui_hello transition 验收
+11a ui_hello transition [Release]
+layout=layout transBtn=18.0,365.1,742.0,409.1 animBtn=18.0,421.1,742.0,465.1
+trans settle t=837.8 ms=152.1 opacity=0.350 x=24.00
+anim settle t=1477.0 ms=153.9 opacity=0.350 x=24.00
+transition_intermediate_samples=13
+animate_intermediate_samples=12
+transition_Active_frames=18
+animate_transition_Active_frames=0
+closeMs=50 exit=0
+screenshots: 11a_before.png / 11a_mid.png / 11a_after.png
+transition_span_ms=118.7 (first_change->reaches 0.35)
+explicit_animate_span_ms=120.4 (first_change->reaches 0.35; 130ms)
+11a ui_hello transition [Debug]
+layout=layout transBtn=18.0,365.1,742.0,409.1 animBtn=18.0,421.1,742.0,465.1
+trans settle t=809.8 ms=152.3 opacity=0.350 x=24.00
+anim settle t=1467.5 ms=155.0 opacity=0.350 x=24.00
+transition_intermediate_samples=13
+animate_intermediate_samples=12
+transition_Active_frames=17
+animate_transition_Active_frames=0
+closeMs=61 exit=0
+screenshots: 11a_before.png / 11a_mid.png / 11a_after.png
+transition_span_ms=119 (first_change->reaches 0.35)
+explicit_animate_span_ms=120 (first_change->reaches 0.35; 130ms)

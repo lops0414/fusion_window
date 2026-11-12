@@ -238,21 +238,14 @@
 
 ## R17 — 必须补齐 shadcn 类热门控件：TreeView / SpinButton / DatePicker / ColorPicker
 
-- 四个都必须：facade（`ui::TreeView/SpinButton/DatePicker/ColorPicker`）+ `Property` + 真实窗口验收 + 参与命中；
-  禁止只做 detail 内部件。
-- 通用：状态 `Property`，动作带括号（`expand()/stepUp()`）；键盘方向键/Enter/Space/Esc/Tab 全定义；
-  焦点环可见；禁用不可交互；动画 90–180ms（R23，TreeView 展开按 R45）；命中 `HitTest/LocalPoint`（R15）；
-  弹层走 Popup lane；尺寸按 DPI、颜色取 tokens（R18/R19）。
-- TreeView：`TreeNode{text,id,hasChildren}`、`AddNode/RemoveNode/Clear`、单选/多选/复选三态、
-  `selectedId`、`OnSelectionChanged`；Row 可组合（R25）、每节点动画（R26）、复选命中 ≥20DIP、
-  统一 ScrollBar（R24/R36）、1 万节点虚拟化（R21）。
-- SpinButton：`min/max/step/value/wrap/decimals`、`Property<double> value`、长按 500ms 后 3× 加速、
-  键盘 Up/Down/PageUp/Down/Home/End、内嵌输入（Enter/失焦提交、非法回退）、边界禁用。
-- DatePicker：`Property<ui::Date> date`、日历弹层（月/年/今天/清除）、min/max 置灰、
-  键盘方向键/PageUp/Down/Enter/Esc、弹层 140–180ms、非法输入回退。
-- ColorPicker：`Property<ColorF> color`、SV 面板 + 色相 + alpha + hex（`#RRGGBB`/`#AARRGGBB`）、
-  最近色 8、Tab 分区（R32）、方向键 ±1/Shift ±10、hex 往返与 HSV↔RGB ΔE≤1。
-- 证据落 `artifacts/selftest/motion_<control>.txt` 与各控件 accept；细节见 `docs/SHADCN_COVERAGE.md`。
+- 四个都要：facade + `Property` + 真实窗口验收 + 参与命中，不许只做 detail 内部件。
+- 通用：状态 `Property`，动作带括号；方向键/Enter/Space/Esc/Tab 全定义；焦点环可见；禁用不可交互；
+  动画 90–180ms（TreeView 展开按 R45）；命中 `HitTest/LocalPoint`（R15）；弹层走 Popup lane；tokens-only。
+- TreeView：`TreeNode{text,id,hasChildren}`、Add/Remove/Clear、单选/多选/复选三态、`selectedId`；
+  Row 可组合（R25）、每节点动画（R26）、复选命中 ≥20DIP、统一 ScrollBar、1 万节点虚拟化（R21）。
+- SpinButton：min/max/step/value/wrap/decimals、长按 500ms 后 3×、键盘全路径、内嵌输入校验回退、边界禁用。
+- DatePicker：`Property<ui::Date>`、日历弹层、min/max 置灰、键盘全路径、140–180ms、非法输入回退。
+- ColorPicker：`Property<ColorF>`、SV+色相+alpha+hex、最近色 8、Tab 分区（R32）、方向键 ±1/Shift ±10。
 
 ## R18 — 主体必须**严格 1:1 对齐 shadcn/ui 设计稿**（token / 几何 / 像素）
 
@@ -324,21 +317,17 @@
 - 动态内容（如 Progress 60%）按固定值渲染后再比；每完成一页更新 `SHADCN_PARITY_PAGES.md` 状态列。
 - 工具 `tools/shadcn_parity.py`；参考图/截图/diff 放 `artifacts/shadcn_ref`、`artifacts/parity`。
 
-## R21 — 一切大列表必须虚拟滚动（O(可见)），禁止为全部行创建控件
+## R21 — 一切大列表必须虚拟滚动（O(可见)）
 
-- **范围**：TreeView/ListBox/Table/Select/Combobox/MessageScroller/日志/命令结果/颜色字体列表等所有可能很大的列表；
-  新列表控件一律先接虚拟化。基类 `include/ui/components/virtual_list.hpp`；`ScrollView::Virtualize(model)`。
-- **模型**：行控件复用池（可见 + overscan 4）只 re-bind；固定高 O(1)；变高用测高缓存 + Fenwick 前缀和；
-  区间 `first=floor(scrollY/h)−overscan`、`count=ceil(viewport/h)+2×overscan` 后 clamp；
+- 范围：TreeView/ListBox/Table/Select/Combobox/日志/命令结果/颜色字体列表等所有可能很大的列表；
+  新列表一律先接虚拟化。基类 `virtual_list.hpp`；`ScrollView::Virtualize(model)`。
+- 行控件复用池 = 可见 + overscan 4，只 re-bind；固定高 O(1)；变高用测高缓存 + Fenwick 前缀和；
   行控件实现 `RowView{bind/unbind}`，复用时不得重建动画 owner。
-- **交互**：↑↓/PageUp/Down/Home/End/Ctrl+End + `EnsureVisible`；命中只对已实现行；选择跟 row id；
-  TreeView 展开/折叠重算区间、隐藏焦点回落父节点；`ScrollToIndex` 150–250ms；空态/增量加载不跳 scrollY。
-- **禁止**：全量建控件/全量 Arrange/"渲染全部再裁剪"冒充虚拟化/变高全量重测/给 Table 开例外。
-- **验收（真实窗口）**：10 万行滚动 10s `p50≤17.5/p99≤20/drop<1%/over=0`，行控件 ≤ 可见+8；
-  100 万行同指标、内存增量 ≤ 可见行×行控件+常数；1 万变高 `p99≤25ms`、测高命中 >95%；
-  TreeView 1 万节点 10 层；滚动 500px 后同 row id 命中；Ctrl/Shift 选择滚回不变；Home/End/Ctrl+End 焦点可见。
-- **记录**：`virt=<control> rows=... visible=... overscan=4 p50=... p99=... drop=... over=0 rebuilds=... pass=1`。
-  完整设计见 `docs/VIRTUAL_SCROLL.md`。
+- 交互：↑↓/PageUp/Down/Home/End/Ctrl+End + `EnsureVisible`；命中只对已实现行；选择跟 row id；
+  `ScrollToIndex` 150–250ms；空态/增量加载不跳 scrollY。
+- 禁止：全量建控件/全量 Arrange/"渲染全部再裁剪"/变高全量重测/给 Table 开例外。
+- 验收：10 万行 10s `p50≤17.5/p99≤20/drop<1%/over=0`、行控件 ≤ 可见+8；100 万行同指标；
+  1 万变高 `p99≤25ms`、测高命中 >95%；记录 `virt=... p50 p99 drop over=0 pass=1`。
 
 ## R22 — 视图分割与可拖拽间隔（SplitView）
 
@@ -756,3 +745,14 @@
 - 例外仅：正在播放的动画、TextInput 光标闪烁（仅该控件）、显式 alwaysVisible HUD。
 - 定位顺序：先量 drawDelta，再二分 `WantsHostFrameTick`/`IsAnimating` 的返回者；禁止关动画/砍功能过验收。
 - 验收 `idle_redraw.txt`：`window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1` + 3s 日志。
+
+## R49 — demo 三件套红线：左栏 Win32 经典面板、DWM 三键、静止零重绘，任何改动后必须复验
+
+- **事故**：一次改动后 `ui_demo` 左栏原生面板消失、System 三键不见、静止仍持续重绘。
+- **不可逾越**：
+  1. 左栏 Win32 经典控件面板必须可见可交互（不是 planned/占位/空卡）；
+  2. `WindowFrame::System` 的 DWM 三键（最小化/最大化/关闭）必须存在、可点（R14），不许被我们的控件盖住；
+  3. 静止 3s 零重绘（R48）。
+- **规则**：任何触碰 `platform/`、`host`、`app`、`canvas_layer`、`dwm` 的提交，必须同时给
+  `artifacts/selftest/demo_regress.txt`：`demo leftPanel=1 dwmButtons=1 idleDrawDelta=0 close=0 pass=1`
+  + 截图（整窗）；缺一项视为该提交未完成。

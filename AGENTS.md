@@ -583,3 +583,49 @@ app 层不许手绘三键）：
   6. 固定行高全为 28±0.5；命中：文本/复选框（≥20DIP）/箭头/行空白各自正确；
   7. 记录 `overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1`。
 - 设计与排查清单见 `docs/ROW_LAYOUT.md`。
+
+## R29 — 终极验收：`ui_regedit` 必须**功能 1:1 对标 regedit + 读取真实注册表**
+
+- **真实性（硬要求）**：必须用 Win32 Registry API（`RegOpenKeyEx/RegEnumKeyEx/RegEnumValue/RegQueryValueEx/
+  RegSetValueEx/RegCreateKeyEx/RegDeleteKeyEx/RegDeleteValue`）读取**真实注册表**；
+  支持 `KEY_WOW64_64KEY/KEY_WOW64_32KEY` 视图切换；**禁止 mock 数据/内置假树/只读 JSON 快照**。
+  大键按 R21 虚拟化 + `RegEnumKeyEx` 游标增量枚举。
+- **功能对拍**（与系统 regedit 一致，缺一不可）：五根键懒加载树、右列表 名称/类型/数据 三列、
+  类型字符串与数据格式化（DWORD/QWORD/BINARY/EXPAND_SZ/MULTI_SZ/NONE）、地址栏跳转、新建项/值、
+  F2 重命名、Delete 删除（含子项确认）、双击修改（字符串/十进制+十六进制 DWORD/hex 二进制/多行 MULTI_SZ）、
+  F5 刷新保留选中、Ctrl+F/F3 搜索（项名/值名/数据，范围=分支/全表，结果双击跳转）、收藏夹（持久化到
+  `HKCU\Software\FusionWindow\Regedit\Favorites`）、`.reg` 导入导出（UTF-16LE，roundtrip）、
+  拒绝访问错误提示、状态栏（路径/子项数/值数/32-64 位）、菜单与快捷键（F2/F5/Delete/Ctrl+C/V）、值列表多选删除。
+- **UI 必须是我们自己的风格**：R21 虚拟化树/表 + R24 统一 ScrollBar + R25 可组合 Row +
+  R22 SplitView 分栏（比例持久化）+ R19 主题 + R23 动效 + R16 字体；视觉遵循 R18 token，不照抄 regedit 皮肤，
+  但行高 28、列宽可拖、信息密度接近。
+- **安全**：默认只读，写入需显式开关（状态栏红色标识）；写前自动导出
+  `%TEMP%\fusion_regedit_backup_<ts>.reg`；`HKLM` 写入二次确认；测试写操作**只允许**在
+  `HKCU\Software\FusionWindow\Regedit\Sandbox`；进程 `asInvoker` 不自动提权。
+- **验收（真实窗口 + 真实注册表）**：
+  1. 对 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` 与 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer`
+     用 `reg.exe query /s` 导出比对：子键名集合、值名/类型/数据 **0 差异**（给 N/M 数量）；
+  2. DWORD/QWORD/BINARY/MULTI_SZ 显示与 regedit 截图一致（≥5 值）；
+  3. `HKLM\SOFTWARE` 搜 "Windows" 前 20 条与 regedit 集合一致，F3 循环；
+  4. 展开 `HKLM\SOFTWARE\Classes`（万级子键）`p50≤17.5/p99≤20/drop<1%/over=0`；
+  5. 沙箱闭环：新建项/值→改名→改数据→删除，每步 `reg.exe query` 验证真实落盘；
+  6. 导出→删除→导入 roundtrip 0 差异；
+  7. 只读键写入：明确错误、不崩、无 UAF；
+  8. 并发 F5/展开/切换根键/边枚举边关窗：无崩溃、关窗 <2s；
+  9. 双配置 exit=0、无泄漏；`artifacts/selftest/regedit_parity.txt` + 截图 + 10s 录屏。
+- **控件实战验收映射（这个项目的真正目的：用 regedit 场景验收控件实际效果）**：
+  | 控件 | regedit 中必须验证的实际行为 |
+  | --- | --- |
+  | TreeView（R17.2/R25/R28） | 五根键懒加载、展开/收起动画**每个节点都有**、10 层缩进、可组合行（图标+键名+值数 Badge）、复选/多选不适用但行选中与键盘 ↑↓←→ 必须正确、命中随滚动 |
+  | Table（R21/R28） | 名称/类型/数据三列、列宽可拖、行高 28、类型与数据格式化、多选删除、行命中与列命中 |
+  | SplitView（R22） | 左树/右表分栏拖拽、最小 160DIP、双击复位、比例持久化 |
+  | ScrollBar（R24） | 树与表各自滚动条：thumb 公式、拖动/滚轮双向同步、150/200ms 淡入出、overlay 不挡行点击 |
+  | Dialog / 输入框（R17/R18） | 编辑值对话框（字符串/DWORD 十进制+十六进制/二进制 hex/MULTI_SZ）、新建项/值、确认删除 |
+  | Popover / Menu / ContextMenu | 右键菜单（新建/重命名/删除/导出）、菜单快捷键列、禁用项（只读时） |
+  | Input / Button / Badge | 地址栏跳转、工具栏按钮、值类型 Badge、只读标识 |
+  | Toast / 状态栏 | 保存/导入/权限错误提示、状态栏实时计数 |
+  | Tab/主题（R19） | 多标签页（可选）与 Light/Dark 切换后全控件颜色/裁剪正确（R27） |
+  | 虚拟化（R21） | `HKLM\SOFTWARE\Classes` 万级子键展开/滚动不卡、内存 O(可见) |
+- 验收时**每一条控件行为都要有数值/截图证据**（不是"窗口能开就行"）；这就是终极验收的意义：
+  **用真实注册表数据把 TreeView/Table/SplitView/ScrollBar/Dialog 等控件逼到极限**。
+- 完整矩阵与落地顺序见 `docs/REGEDIT_ACCEPTANCE.md`。

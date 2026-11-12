@@ -1,0 +1,1 @@
+﻿demo leftPanel=1 dwmButtons=1 maxRestore=1 minimize=1 close=0 pass=1

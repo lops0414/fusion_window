@@ -824,7 +824,12 @@ namespace ui {
 
 		ownerThread_ = std::this_thread::get_id();
 		// R19：外部 hooks 模式也要有主题切换（根背景 + 帧边界生效）。
-		hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		// R49：应用显式给了**透明**根背景时（demo 用原生 Win32 子面板 + DWM 三键），
+		// 不能再用不透明主题色清屏——不透明内容会盖住 GDI 子窗口与 DWM 非客户区，
+		// 表现为左栏面板消失、三键不见。此时保留下面的 config.clearColor（alpha=0）。
+		if (config_.clearColor.a > 0.0f) {
+			hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		}
 		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
 		EnsureCompositionLayers();
 		InstallPropertyDispatch();

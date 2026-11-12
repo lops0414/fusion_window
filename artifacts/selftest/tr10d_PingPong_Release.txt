@@ -1,0 +1,1 @@
+﻿PingPong: p50=17.093 p99=18.011 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=1.08 closeMs=52 exit=0

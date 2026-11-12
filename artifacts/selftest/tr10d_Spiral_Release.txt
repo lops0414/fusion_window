@@ -1,0 +1,1 @@
+﻿Spiral: p50=17.137 p99=18.074 dropRate=0.0000 over=0 violations=0 points=25920 worstDelta=1.36 closeMs=65 exit=0

@@ -1,0 +1,14 @@
+10d 组合验收：6 轨迹 × 64 目标 × 5s（Release）
+
+每段一条记录（tr10d_<轨迹>_Release.txt）：
+Lissajous: p50=17.154 p99=18.002 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=1.39
+Bounce:    p50=17.123 p99=18.029 dropRate=0.0000 over=0 violations=0 points=25920 worstDelta=1.80
+Figure8:   p50=17.219 p99=18.029 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=1.30
+Spiral:    p50=17.137 p99=18.074 dropRate=0.0000 over=0 violations=0 points=25920 worstDelta=1.36
+PingPong:  p50=17.093 p99=18.011 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=1.08
+Steps:     p50=17.117 p99=17.989 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=18.66（阶跃本身）
+
+录屏（不进 git）：artifacts/target_range/10d_<轨迹>_Release.mp4 + _sheet.png（5x1 contact sheet）。
+工具：artifacts/selftest/tools/target_range_10d.ps1
+说明：取证模式 FUSION_TARGET_NO_DESPAWN=1（只测轨迹，不触发 4s 的逃逸淡出），
+      finite + 帧循环每帧 2 个目标重启（避免 64 目标同帧打满 animate 请求队列）。

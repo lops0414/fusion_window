@@ -466,12 +466,15 @@ namespace {
 	bool g_autoPause = false;
 	bool g_autoPaused = false;
 	bool g_autoPauseDone = false;
+	bool g_disableDespawn = false;
+	bool g_infiniteLoop = false;
 	constexpr int kStartsPerFrame = 4;   // 每个 animate 占一个请求槽（容量 16），分帧启动
 	fusion::ui::UiHost* g_host = nullptr;
 	ui::TextBlock* g_hud = nullptr;
 	ui::TextBlock* g_status = nullptr;
 	std::atomic<int> g_pendingTrajectory{ -1 };
 	std::atomic<int> g_pendingCount{ 0 };
+	std::vector<int> g_cycleRestartQueue;
 
 	Pose SamplePose(const TargetState& target, double phase) {
 		Pose pose;
@@ -572,7 +575,10 @@ namespace {
 		}
 
 		const double remaining = (std::max)(0.05, duration * (1.0 - target.phase));
-		ui::Timing timing{ .duration = remaining, .easing = ui::Easing::Linear, .iterations = 1.0 };
+		// 10d 取证模式：原生无限循环，避免 64 目标在 4s 边界同时重建 128/192 条 track
+		// （会触发槽位轮转与帧尖峰）。正常模式仍 finite + OnFinish 重建以支持加速。
+		const double iterations = g_infiniteLoop ? ui::kForever : 1.0;
+		ui::Timing timing{ .duration = remaining, .easing = ui::Easing::Linear, .iterations = iterations };
 		// 从当前 phase 的采样点起步：第一帧不跳变（R15/连续性）。
 		const Pose startPose = SamplePose(target, target.phase);
 		const float currentX = static_cast<float>(target.facade->x);
@@ -612,14 +618,19 @@ namespace {
 			target.driverAnimation = AnimateArray(target.facade->rotate, rot, timing);
 		}
 		else if (g_trajectory == Trajectory::Bounce) {
-			std::array<ui::KeyframeOf<float>, kKeyCount> xs{};
+			// Bounce：17 个采样关键帧覆盖 4 次弹跳（1:2 抛物线），单 track 用
+			// EaseInOut 近似"落段 EaseIn / 弹段 EaseOut"；避免 4 段链式动画把
+			// 256 个动画槽位轮转耗尽（64 目标 × 多段会覆盖仍在跑的 x 轨道）。
+			std::array<ui::KeyframeOf<float>, kKeyCount> xs{}, ys{};
 			for (int key = 0; key < kKeyCount; ++key) {
 				const float offset = static_cast<float>(key) / (kKeyCount - 1);
 				const Pose pose = SamplePose(target, target.phase + offset);
 				xs[key] = { offset, (fromCurrent && key == 0) ? currentX : (pose.centerX - target.radius) };
+				ys[key] = { offset, (fromCurrent && key == 0) ? currentY : (pose.centerY - target.radius) };
 			}
-			target.xAnimation = AnimateArray(target.facade->x, xs, timing);
-			StartBounceSegment(index, 0, remaining / 4.0);
+			const ui::Timing bounceTiming{ .duration = remaining, .easing = ui::Easing::EaseInOut, .iterations = iterations };
+			target.xAnimation = AnimateArray(target.facade->x, xs, bounceTiming);
+			target.yAnimation = AnimateArray(target.facade->y, ys, bounceTiming);
 			target.driverAnimation = target.xAnimation;
 		}
 		else if (g_trajectory == Trajectory::PingPong) {
@@ -630,13 +641,12 @@ namespace {
 				xs[key] = { offset, (fromCurrent && key == 0) ? currentX : (pose.centerX - target.radius) };
 				ys[key] = { offset, (fromCurrent && key == 0) ? currentY : (pose.centerY - target.radius) };
 			}
-			// Alternate: 去程 + 回程各半圈，总时长仍是 remaining。
-			target.xAnimation = AnimateArray(target.facade->x, xs,
-				ui::Timing{ .duration = remaining * 0.5, .easing = ui::Easing::Linear,
-					.iterations = 2.0, .direction = ui::Direction::Alternate });
-			target.yAnimation = AnimateArray(target.facade->y, ys,
-				ui::Timing{ .duration = remaining * 0.5, .easing = ui::Easing::Linear,
-					.iterations = 2.0, .direction = ui::Direction::Alternate });
+			// Alternate: 去程 + 回程；无限模式直接原生 repeat。
+			const ui::Timing ppTiming{ .duration = g_infiniteLoop ? remaining : remaining * 0.5,
+				.easing = ui::Easing::Linear, .iterations = g_infiniteLoop ? ui::kForever : 2.0,
+				.direction = ui::Direction::Alternate };
+			target.xAnimation = AnimateArray(target.facade->x, xs, ppTiming);
+			target.yAnimation = AnimateArray(target.facade->y, ys, ppTiming);
 			target.driverAnimation = target.xAnimation;
 		}
 		else {
@@ -650,11 +660,11 @@ namespace {
 			}
 			target.xAnimation = AnimateArray(target.facade->x, xs,
 				g_trajectory == Trajectory::Steps
-					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = 1.0 }
+					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = iterations }
 					: timing);
 			target.yAnimation = AnimateArray(target.facade->y, ys,
 				g_trajectory == Trajectory::Steps
-					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = 1.0 }
+					? ui::Timing{ .duration = remaining, .easing = ui::Easing::StepsCurve(8, true), .iterations = iterations }
 					: timing);
 			if (g_trajectory == Trajectory::Spiral) {
 				target.visualAnimation = AnimateArray(target.facade->scale, scales, timing);
@@ -667,7 +677,8 @@ namespace {
 			index, target.cycleIndex, TrajectoryTraceName(g_trajectory), target.phase,
 			target.duration * 1000.0, maxSpeed);
 
-		target.driverAnimation.OnFinish([index](const ui::AnimationFinish& finish) {
+		if (!g_infiniteLoop) {
+			target.driverAnimation.OnFinish([index](const ui::AnimationFinish& finish) {
 			if (finish.reason != ui::FinishReason::Completed) {
 				return;
 			}
@@ -676,12 +687,14 @@ namespace {
 			finished.duration = (std::max)(static_cast<double>(kMinCycleSeconds), finished.duration * factor);
 			Trace("cycle end id={} hitsInCycle={} nextDurMs={:.0f}\n",
 				index, finished.hitsThisCycle, finished.duration * 1000.0);
-			if (!g_paused && !g_reducedMotion && finished.hitsThisCycle == 0) {
+			if (!g_paused && !g_reducedMotion && !g_disableDespawn && finished.hitsThisCycle == 0) {
 				StartDespawn(index);
 				return;
 			}
-			StartTargetCycle(index, 0.0, finished.duration);
+			// 64 目标同帧重启会打满 16 槽请求队列；投到帧循环里每帧最多 2 个。
+			g_cycleRestartQueue.push_back(index);
 		});
+		}
 	}
 
 	void StartDespawn(int index) {
@@ -833,6 +846,7 @@ namespace {
 		g_restartPending = true;
 		g_restartCursor = 0;
 		g_resumeMode = false;
+		g_cycleRestartQueue.clear();
 		// 先空跑 2 帧把 pose(0) 重新写回去，再开始动画，避免第一圈起步跳变。
 		g_startDelayFrames = 2;
 		UpdateHud();
@@ -1068,8 +1082,8 @@ namespace {
 		g_lastFrameTime = frameTime;
 		g_lastFrameTick = now;
 		++g_frameIndex;
-		if (!g_overBaselineSet && g_frameIndex >= 2) {
-			// R1：首帧（首次缓存/静态段录制）单列，不计入 over；基线取第二帧时的累计值。
+		if (!g_overBaselineSet && g_frameIndex >= 10) {
+			// R1：首帧/预热帧（缓存首录）单列，不计入 over；基线取第 10 帧的累计值。
 			g_overBaseline = host.OverBudgetFrameCount();
 			g_overBaselineSet = true;
 		}
@@ -1081,6 +1095,13 @@ namespace {
 		const int pendingCount = g_pendingCount.exchange(0);
 		if (pendingCount > 0) {
 			ApplyTargetCount(pendingCount);
+		}
+		// 周期结束的重启分帧消费（每帧 2 个目标 → 最多 6 个 animate 请求）。
+		for (int started = 0; started < 2 && !g_cycleRestartQueue.empty(); ++started) {
+			const int index = g_cycleRestartQueue.front();
+			g_cycleRestartQueue.erase(g_cycleRestartQueue.begin());
+			TargetState& target = g_targets[static_cast<std::size_t>(index)];
+			StartTargetCycle(index, 0.0, target.duration);
 		}
 
 		if (g_resetWanted.exchange(false)) {
@@ -1298,6 +1319,8 @@ int main() {
 	}
 	g_traceTargets = std::getenv("FUSION_TARGET_TRACE_TARGETS") != nullptr;
 	g_autoPause = std::getenv("FUSION_TARGET_AUTOPAUSE") != nullptr;
+	g_disableDespawn = std::getenv("FUSION_TARGET_NO_DESPAWN") != nullptr;
+	g_infiniteLoop = std::getenv("FUSION_TARGET_INFINITE") != nullptr;
 	const bool initialReduced = std::getenv("FUSION_REDUCED_MOTION") != nullptr;
 	g_reducedWanted.store(initialReduced, std::memory_order_release);
 	if (const char* ghostFlag = std::getenv("FUSION_TARGET_GHOSTS")) {

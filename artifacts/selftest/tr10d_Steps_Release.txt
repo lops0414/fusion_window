@@ -1,0 +1,1 @@
+﻿Steps: p50=17.117 p99=17.989 dropRate=0.0000 over=0 violations=0 points=25856 worstDelta=18.66 closeMs=58 exit=0

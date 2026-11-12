@@ -397,38 +397,20 @@
 - **顺序**：先 `ui::MotionTokens` + `App.reducedMotion`；新控件实现时同步接入；原 22 个控件逐项补齐并出 trace；
   `ui_gallery` 增 "Motion" 页。
 
-## R24 — **所有可滚动控件统一使用 `ui::ScrollBar`**（禁止自绘/自算滚动条）
+## R24 — 所有可滚动控件统一使用 `ui::ScrollBar`（禁止自绘/自算）
 
-- **强制**：ScrollView、VirtualScrollView、TreeView、ListBox、Table、日志视图、命令面板结果等
-  一切可滚动控件，**必须**用 `ui::ScrollBar` 管理滚动条；发现自绘方块/细线或自己算 thumb 的，返工。
-- **绑定**：控件实现 `ScrollableContent{ContentHeight/ViewportHeight/ScrollY/SetScrollY}`，调 `ScrollBar::Bind(content)`；
-  滚动条只画 thumb/track 并处理指针键盘，把归一化值写回内容；**双向同步**（滚轮/拖动/thum 三者一致）。
-- **外观**：竖宽 10DIP（hover 12）、横向 10DIP；thumb 最小 24DIP；track=`muted` 30% 透明、
-  thumb=`muted-foreground` 45%/hover 65%（token）；圆角 full；右下角 10×10 留空。
-- **显示**：内容超出才显示；**淡入 150ms / 淡出 200ms**（R23）；滚动中保持可见 800ms。
-- **交互**：拖动捕获跟手、点轨道翻页（pageStep）、Shift+点击跳转、键盘 PageUp/Down/Home/End 同步；
-  命中区 ≥8DIP（`LocalPoint`，R15）；**默认必须预留条宽（R35）**，只有显式 `overlay=true` 才允许浮层覆盖。
-- **验收（每个可滚动控件，写 `artifacts/selftest/scrollbar_<control>.txt`）**：
-  1. 溢出可见/不溢出隐藏（淡出 200ms）；
-  2. `thumb = viewport/content × track` 误差 ≤1px；拖到底=内容底；
-  3. 滚轮与拖动双向同步、无抖动；点击轨道=PageDown；
-  4. hover 宽 10→12、色 45%→65%（90ms）；移出恢复；
-  5. TreeView/虚拟列表 100 万行拖动 `p99≤20ms`、`over=0`；
-  6. 主题切换后 track/thumb 取色来自 tokens；
-  7. `overlay` 下滚动条不挡行点击（命中穿透）。
-- **禁止自绘（硬红线）**：任何"有滚动区域/裁剪溢出"的控件——ScrollView、VirtualScrollView、ListBox、
-  Table、TreeView、MessageScroller、日志/命令结果、下拉候选、颜色/字体列表、代码编辑器预览等——
-  **一律禁止自己画滚动条**：禁止自绘 thumb/track、禁止自算 `viewport/content` 比例、
-  禁止自己处理 thumb 拖动与轨道点击。**必须**实现 `ScrollableContent` 并 `ScrollBar::Bind(content)`，
-  由标准 `ui::ScrollBar` 统一负责外观、命中、拖动、翻页、淡入淡出、主题取色。
-- **新增控件门槛**：新控件若内容会溢出，**先接 `ScrollBar` 再谈提交**；PR/提交说明必须写
-  `scrollbar=<control>` 与证据文件名，否则视为未完成。
-- **代码级检查（必须过）**：
-  1. `git grep -n "thumb" -- include/ui/components` 只允许出现在 `scrollbar_unified.hpp`/`scroll_bar.hpp`；
-  2. 控件文件里不得出现 `DrawRoundedRectangle(...thumb...)`、`SetScrollY` 自算比例、
-     `IDC_SIZEWE` 自建滚动条等；
-  3. 每个可滚动控件必须有 `scrollbar_<control>.txt`，且 `pass=1`。
-- 设计与 API 见 `docs/SCROLLBAR.md`。
+- 一切可滚动控件（ScrollView/VirtualScrollView/TreeView/ListBox/Table/ComboBox/ScrollArea/日志/命令结果/
+  下拉候选/颜色字体列表等）必须实现 `ScrollableContent{ContentHeight/ViewportHeight/ScrollY/SetScrollY}`
+  并 `ScrollBar::Bind(content)`；外观、命中、拖动、翻页、淡入淡出、主题取色全由标准 ScrollBar 负责。
+- 尺寸：竖/横宽 10DIP（hover 视觉 12，不改布局）；thumb 最小 24DIP；track `muted` 30%、
+  thumb `muted-foreground` 45%/hover 65%；圆角 full；右下角双条留 10×10。
+- 交互：拖动捕获跟手（R34）、点轨道翻页、Shift+点击跳转、键盘 PageUp/Down/Home/End；命中区 ≥8DIP。
+- 显示/预留/隐藏：R35（默认预留 10DIP）、R36（独立 Layer）、R38（闲置隐藏、150/800/200ms 淡入出）。
+- **禁止**：自绘 thumb/track、自算 `viewport/content`、自管拖动；`TrackBounds/ThumbBounds/DrawThumb/scrollThumb`
+  只允许出现在 `scroll_bar.hpp`（R39/R40 唯一实现）。
+- 新增控件门槛：会溢出就先接 ScrollBar 再提交；提交说明写 `scrollbar=<control>` + 证据。
+- 验收：每控件 `scrollbar_<control>.txt`（七项 + R35/R38 字段）`pass=1`；`tools/scrollbar_audit.py`
+  `unbound=0`；`git grep thumb` 只命中 scrollbar 文件。设计与 API 见 `docs/SCROLLBAR.md`。
 
 ## R25 — TreeView 节点必须是**可组合 Row**，全部节点动画一致，复选可点
 
@@ -712,32 +694,16 @@
   f) 记录 `artifacts/selftest/test_mode.txt`：`test_mode default=interactive autoFlag=--auto autoExit=0 pass=1`。
 - 说明见 `docs/TEST_MODE.md`。
 
-## R38 — 滚动条必须**自动隐藏 + 淡入淡出**（不是常驻可见）；自绘一律返工
+## R38 — 滚动条必须自动隐藏 + 淡入淡出（不是常驻可见）；自绘一律返工
 
-- **事故**：所谓"统一 ScrollBar"实际上是**常驻可见**的条，没有闲置隐藏/淡入淡出；并且
-  `combo_box` / `chip_strip` / `image_frame` 仍在自算 `TrackBounds/ThumbBounds` 并自己拖动——
-  这不算统一。
-- **要求**：
-  1. **自动隐藏**：内容溢出时默认 **opacity=0**（不可见）；只有下列任一发生才淡入：
-     指针进入宿主（含预留带）、滚轮滚动、拖动 thumb、键盘 PageUp/Down/Home/End、焦点进入；
-  2. **时序**：淡入 **150ms**（R23 `EaseOut`）；最后一次活动后保持可见 **800ms**，
-     再 **200ms** 淡出到 0。禁止常驻、禁止瞬现瞬隐；
-  3. **例外**：`alwaysVisible=true` 必须显式设置（并写入文档/控件选项），默认 false；
-  4. **opacity 影响全部**：track、thumb、hover 加粗同一 alpha（R7 同 alpha 规则），不得只淡 thumb；
-  5. **不可见时零命中**：opacity≈0 时 bar 不参与命中（滚轮仍归内容）；
-  6. **自绘清零**：`TrackBounds/ThumbBounds/scrollThumb/DrawThumb` 等只允许出现在
-     `scrollbar_unified.hpp`/`scroll_bar.hpp`；`combo_box`、`chip_strip`、`image_frame`
-     以及其它可滚动控件必须改为 `ScrollBar::Bind`；滑块（Slider/ColorPicker 色相）不属于滚动条，
-     但必须用 `ui::Slider`，不许自绘轨道。
-- **验收（真实窗口，数值 trace）**：
-  a) 溢出但闲置：`opacity=0`、截图无条像素；指针进入 → 150ms 到 1（给 ≥3 中间值）；
-  b) 移出 800ms 后 → 200ms 回到 0（给 ≥3 中间值）；期间鼠标滚轮重新拉起；
-  c) `alwaysVisible=false` 默认；设 true 才常驻；
-  d) 淡出完成后点击原 bar 区域 → 命中内容行（不是 bar）；
-  e) `git grep -n -E "TrackBounds|ThumbBounds|DrawThumb|scrollThumb" -- include/ui/components`
-     只命中 scrollbar 两文件（Slider 用 Slider 自己的轨道，命名不同）；
-  f) 记录 `artifacts/selftest/scrollbar_fade_<control>.txt`：
-     `scrollbar_fade <control> idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=.. pass=1`。
+- 内容溢出时默认 `opacity=0`；只有 hover 宿主（含预留带）、滚轮、拖 thumb、键盘翻页、焦点进入才淡入。
+- 时序：淡入 150ms（EaseOut）→ 保持 800ms → 淡出 200ms 到 0；track/thumb/hover 同一 alpha；
+  `alwaysVisible` 默认 false；opacity≈0 时 bar 不参与命中（滚轮归内容）。
+- 自绘清零：`combo_box`、`chip_strip`、`image_frame` 及其它可滚动控件必须改 `ScrollBar::Bind`；
+  Slider/ColorPicker 色相不算滚动条但必须用 `ui::Slider`，不许自绘轨道。
+- 验收：闲置 `opacity=0` 且截图无条像素；hover 150ms 淡入（≥3 中间值）；移出 800+200ms 回 0；
+  淡出后点原条区域命中内容行；`scrollbar_fade_<control>.txt`
+  `idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=.. pass=1`。
 
 ## R39 — 全库**只能有一套 ScrollBar**，且必须与 `ui_gallery` 里的滚动条像素一致
 
@@ -745,8 +711,8 @@
   `scrollbar_unified.hpp`（新迁移控件用的实现），两个类都叫 `ScrollBar`、外观/时序/命中各不相同——
   所以控件里的滚动条和 gallery 里的**不是同一条**。
 - **要求**：
-  1. **唯一实现**：全库只允许一个 `ui::ScrollBar`（`scrollbar_unified.hpp` 为实现，
-     `scroll_bar.hpp` 只能做转发 include 或删除）；禁止第二份同名类、禁止复制粘贴变体；
+  1. **唯一实现 + 唯一文件**：全库只允许一个 `ui::ScrollBar`，**只放在 `include/ui/components/scroll_bar.hpp`**；
+     `scrollbar_unified.hpp` 必须删除（内容合并进 `scroll_bar.hpp`），不得保留第二个滚动条头文件；
   2. **gallery 是外观基准**：新实现必须与 `ui_gallery` 中滚动条的**视觉逐像素一致**——
      宽度 10DIP（hover 12）、圆角、track `muted` 30%、thumb `muted-foreground` 45%/hover 65%、
      thumb 最小 24DIP、淡入 150ms/淡出 200ms/保持 800ms（R38）、预留 10DIP（R35）；
@@ -763,4 +729,22 @@
   c) 两边 `thumbPx/trackPx/band` 数字相同（误差 ≤1px）；
   d) 两边淡入淡出时序相同（150/800/200，trace 各 ≥3 中间值）；
   e) `artifacts/selftest/scrollbar_single_source.txt`：
-     `scrollbar_single_source impl=scrollbar_unified.hpp gallery=same diff_px=0 classCount=1 pass=1`。
+     `scrollbar_single_source impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 pass=1`。
+
+## R40 — 全库**只有一个滚动条文件：`include/ui/components/scroll_bar.hpp`**
+
+- **要求**：
+  1. `ui::ScrollBar` 的实现、`ScrollableContent`、`ReserveExtent()`、淡入淡出、命中、拖动、翻页全部在
+     **`include/ui/components/scroll_bar.hpp`** 一个文件里；
+  2. **`scrollbar_unified.hpp` 必须删除**（内容合并/改名进 `scroll_bar.hpp`），全仓不得再有该文件名；
+     其它任何 `scrollbar*.hpp`/`scroll_bar_*.hpp` 也不允许存在；
+  3. 所有控件/gallery/测试只 `#include "ui/components/scroll_bar.hpp"`，禁止 include 其它滚动条头；
+  4. 验收：
+     a) `git ls-files include/ui/components | grep -i scrollbar` 只能出现 `scroll_bar.hpp`；
+     b) `git grep -n "scrollbar_unified"` 返回空；
+     c) `git grep -n "class ScrollBar" -- include/ui/components` 只有 1 处；
+     d) `git grep -n "scroll_bar.hpp"` 覆盖所有可滚动控件 + gallery + 测试；
+     e) `artifacts/selftest/scrollbar_single_file.txt`：
+        `scrollbar_single_file file=scroll_bar.hpp others=0 classCount=1 includes=all pass=1`。
+- **迁移顺序**：把 `scrollbar_unified.hpp` 内容整体搬进 `scroll_bar.hpp`（保留现有 `ui::ScrollBar` 语义），
+  改所有 include，删旧文件，跑 audit + 双配置编译 + gallery 像素对拍（R39）。

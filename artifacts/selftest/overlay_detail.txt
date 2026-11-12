@@ -1,0 +1,1 @@
+overlay_detail model=240 visible=10 controls=10 tabs=3 opened=6 alert=1 disabled=1 flip=1 failures=none

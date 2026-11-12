@@ -1,0 +1,1 @@
+overlay count=6 popupLane=1 esc=1 outside=1 tabs=3 virt=1 pass=1

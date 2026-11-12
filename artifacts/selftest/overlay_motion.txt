@@ -1,0 +1,13 @@
+motion=submenu property=opacity from=0 to=1 samples=12 intermediates=9 span=150.0ms final=1.000 pass=1
+trace ms=13.6 alpha=0.000
+trace ms=29.6 alpha=0.022
+trace ms=47.1 alpha=0.092
+trace ms=63.6 alpha=0.222
+trace ms=79.4 alpha=0.370
+trace ms=96.4 alpha=0.510
+trace ms=114.4 alpha=0.663
+trace ms=130.5 alpha=0.822
+trace ms=147.4 alpha=0.929
+trace ms=163.5 alpha=0.989
+trace ms=179.6 alpha=1.000
+trace ms=195.9 alpha=1.000

@@ -11,3 +11,9 @@
 
 ## TODO
 - 有空再查 D2D1Shadow 空输出的原因（驱动/D2D 版本/效果链）；若修复则切回 D2D1Shadow 并保留同一组采样。
+
+## 统一（2026-11-12 追加）
+- 唯一弹层表面入口：`detail::DrawPopupSurface`（内部调用本文件的阴影参数）。Select/Combobox 已是该路径。
+- Popover / DropdownMenu / ContextMenu / Command / Tooltip / DatePicker / ColorPicker 必须改用同一入口，
+  禁止各自再画多层实心/粗描边冒充阴影。
+- 层级：弹层同属 Popup lane，按**打开序号**置顶（后开的在最上）；主题菜单与页面弹层不得互相压错。

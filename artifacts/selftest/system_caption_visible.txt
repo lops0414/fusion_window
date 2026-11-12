@@ -1,0 +1,1 @@
+﻿system_caption visible=1 hit=1 noOffset=1 maxRestore=1 close=0 pass=1 dwmButtons=1322,0,1614,57 capPx=56 contentTopPx=56 glyphPx=73 hoverRedPx=1094 hits=8/9/20 zoom=0/1/0 closeMs=70 exit=0 shot=D:\contribute\fusion_window\artifacts\template\system_caption_visible.png

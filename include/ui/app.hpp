@@ -538,6 +538,10 @@ namespace ui {
 		AppOptions options_{};
 		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
 		bool ownsScene_ = true;
+		// R52：System + extendIntoClientArea 的受支持层结构（内容层 SwapChain +
+		// 场景层 Composition + caption 带透明）。构造期决定，见 EnsureCompositionLayers
+		// 与 docs/TEMPLATE_CAPTION_CANVAS.md。
+		bool systemCaptionLayers_ = false;
 		// 右上角诊断浮层（R15）：ShadowHost 建好后据此 SetCacheDiagnostics。
 		bool showDiagnostics_ = false;
 		// 窗口标题的当前值（title 属性的存储）；UiWindowConfig 里只放它的 c_str()。
@@ -765,6 +769,27 @@ namespace ui {
 		// 5d：App(config, hooks) 也走"App 拥有场景"。hooks.buildHost 是弃用入口：
 		// 只有它还留着时才退回外部宿主（gallery/demo 迁移期），M1 后删除。
 		ownsScene_ = !hooks_.buildHost;
+		// R52：System + extendIntoClientArea 的受支持路径（docs/TEMPLATE_CAPTION_CANVAS.md）。
+		// 客户区从窗口顶端开始后，DWM 的 caption/三键画在交换链与 DComp 内容**之下**：
+		// caption 带必须保持透明，内容区由框架铺底，场景层走 Composition。
+		// 这样 app 不需要自己拼 demo 的三层，也不需要自己碰 DWM。
+		if (ownsScene_ && config_.layers.empty()
+			&& frame_.window == WindowFrame::System && frame_.extendIntoClientArea) {
+			systemCaptionLayers_ = true;
+			if (frame_.captionHeightLogical <= 0.0f) {
+				// 96DPI 下物理像素 == DIP：StandardCaptionHeight(nullptr) 即带高 DIP。
+				frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
+			}
+			config_.frame = detail::ToFrameSpec(frame_);
+			// DWM 的 caption 画在重定向表面上：这条路径必须保留重定向位图。
+			config_.noRedirectionBitmap = false;
+			// 交换链在 caption 带必须透明；内容区由内容层自己铺不透明背景。
+			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
+			// 平台逐层把 DWM 三键矩形擦成透明：即使 app 在 band 上画了不透明像素，
+			// 三键像素也不会被盖住（band 的视觉右端仍应止于三键左边界，R7）。
+			config_.protectDwmCaptionButtons = true;
+		}
 		if (ownsScene_) {
 			// hooks 只做平台胶水：d2dFactory（用户注入优先，否则 App 建并注入窗口）、
 			// TSF（config.manageTextService）、额外 Layer/原生子面板、onFrame 回调。
@@ -946,6 +971,13 @@ namespace ui {
 			fusion::platform::dwm::RequestApply(hwnd, config_.frame);
 		}
 		hwnd_.store(hwnd, std::memory_order_release);
+		if (systemCaptionLayers_) {
+			// R52：扩展帧是"创建后才落地"的：第一条 WM_NCCALCSIZE 还按标准标题栏算，
+			// 客户区会从系统标题栏下方开始（出现两行 band）。这里强制重算一次 NC 区，
+			// 让客户区真的从窗口顶端开始——app 不需要自己调 SetWindowPos。
+			SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+				SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
 		if (quitRequested_.load(std::memory_order_acquire)) {
 			PostMessageW(hwnd, WM_CLOSE, 0, 0);
 		}
@@ -988,6 +1020,33 @@ namespace ui {
 	// 存在，Swapchain Canvas 的 visual 才有地方挂。
 	inline void App::EnsureCompositionLayers() {
 		if (!ownsScene_ || !config_.layers.empty()) {
+			return;
+		}
+		if (systemCaptionLayers_) {
+			// R52：System + 扩展帧的受支持层结构。
+			//   [内容层 SwapChain/App]：只在 caption 带**以下**铺主题背景（不透明），
+			//                           caption 带本身保持透明；
+			//   [场景层 Composition/Host]：场景控件（band 标题/菜单/正文）画在这里，
+			//                           Composition 层清屏是透明的。
+			// 两层都不覆盖 caption 带 → DWM 的标题与三键像素可见（R14/R51/R52）。
+			fusion::platform::UiWindowLayer content{};
+			content.surface = fusion::platform::UiWindowLayer::Surface::SwapChain;
+			content.role = fusion::platform::UiWindowLayer::Role::App;
+			content.draw = [this](ID2D1DeviceContext* context, const D2D1_RECT_F& bounds) {
+				D2D1_COLOR_F background = theme_.tokens.background;
+				background.a = 1.0f;
+				Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+				if (SUCCEEDED(context->CreateSolidColorBrush(background, &brush))) {
+					const float caption = (std::max)(0.0f, frame_.captionHeightLogical);
+					context->FillRectangle(
+						D2D1::RectF(0.0f, caption, bounds.right, bounds.bottom), brush.Get());
+				}
+			};
+			config_.layers.push_back(content);
+			fusion::platform::UiWindowLayer scene{};
+			scene.surface = fusion::platform::UiWindowLayer::Surface::Composition;
+			scene.role = fusion::platform::UiWindowLayer::Role::Host;
+			config_.layers.push_back(scene);
 			return;
 		}
 		fusion::platform::UiWindowLayer host{};

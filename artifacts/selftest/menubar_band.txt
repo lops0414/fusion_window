@@ -1,0 +1,1 @@
+﻿bandActiveFade samples=9 menuHiddenWhenInactive=1 idleWhenInactive=0 pass=1 fadeInSamples=9 fadeOutSamples=9 fadeMs=166 finalAlpha=0.0009 menuDarkPx=0 idleCpuMs=0 defaultCpuMs=0 idleTicks=1 exit=0/0 trace=D:\contribute\fusion_window\artifacts\selftest\menubar_band_trace.txt

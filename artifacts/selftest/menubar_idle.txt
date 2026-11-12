@@ -1,0 +1,1 @@
+﻿menubar_idle scene=1 menuBarOnly=1 cpu3sMs=0 defaultCpu3sMs=0 idleTicks=1 pass=1

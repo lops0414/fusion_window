@@ -72,9 +72,20 @@ namespace fusion::ui {
 
 			bool IsDynamic() const override { return true; }
 
+			// R47：band 激活/抑制的公开入口（Property，不是 SetXxx）。
+			//   menu.bandActive = pointerInsideBand;
+			// false = 不画菜单标签、不参与命中、WantsFrameTick=false；
+			// true  = 菜单标签淡入（150ms，动画中途反向从当前进度）。
+			// 默认 true 保持 demo/gallery 的“指针进带内才激活”旧语义：
+			// 初值 true 只表示“允许激活”，还没有激活时 menuAlpha 仍是 0。
+			Property<bool> bandActive{ true, [this]() { SyncBandActive(); } };
+			[[nodiscard]] bool BandActive() const { return bandActiveValue_; }
+
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"menuAlpha", 0.0f);
-				RegisterAnimationSlot(L"flyoutAlpha", 1.0f);
+				// R48/R47：flyout 初值必须是 0（关闭态）。初值 1.0 会让
+				// WantsFrameTick 恒真，MenuBar 一存在就每帧空转（实测 219ms/3s）。
+				RegisterAnimationSlot(L"flyoutAlpha", 0.0f);
 				RegisterAnimationSlot(L"hoverAlpha", 0.0f);
 				RegisterAnimationSlot(L"popupAlpha", 0.0f);
 			}
@@ -82,7 +93,13 @@ namespace fusion::ui {
 			// R42⑤：离开“父行 ∪ flyout”后延时收起；只在这段时间里要帧 tick。
 			// R46/R47：menuAlpha 的淡出也要帧驱动，否则动画最后停在 0.01 上，
 			// 收起后顶部标签会留下一层 2/255 的残影（diff 不为 0）。
+			// R48：只有真有动画（或真的还在等 120ms 收起）时才返回 true；
+			// 停稳后必须为 false，否则窗口静止时空转。
 			bool WantsFrameTick() const override {
+				if (!bandActiveValue_) {
+					// band 抑制：弹层已关闭，只剩 menuAlpha 淡出还在跑；停稳立即 false。
+					return IsAnimating() || flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0;
+				}
 				return flyoutCloseAtMs_.load(std::memory_order_relaxed) != 0
 					|| IsAnimating()
 					|| AnimationSlotValue(L"menuAlpha", 0.0f) > 0.001f
@@ -178,7 +195,7 @@ namespace fusion::ui {
 			}
 
 			bool PopupHitTest(D2D1_POINT_2F point) const override {
-				if (open_ < 0) {
+				if (open_ < 0 || !bandActiveValue_) {
 					return false;
 				}
 				if (TopItemIndexAt(point) >= 0) {
@@ -188,7 +205,7 @@ namespace fusion::ui {
 			}
 
 			bool HitTest(ID2D1Factory1*, D2D1_POINT_2F point) const override {
-				if (!Visible()) {
+				if (!Visible() || !bandActiveValue_) {
 					return false;
 				}
 				// 鏁存潯鑿滃崟甯﹂兘鍙懡涓細闈欐鏃舵爣绛句笉鍙锛屼絾榧犳爣杩涘叆浠绘剰浣嶇疆閮芥縺娲昏彍鍗?
@@ -198,6 +215,9 @@ namespace fusion::ui {
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
+				if (!bandActiveValue_) {
+					return;
+				}
 				const int top = TopItemIndexAt(point);
 				if (top >= 0) {
 					if (open_ == top) {
@@ -229,6 +249,9 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
+				if (!bandActiveValue_) {
+					return;
+				}
 				if (open_ >= 0 && pressedFlyoutRow_ >= 0) {
 					const int flyRow = FlyoutIndexAt(point);
 					if (flyRow == pressedFlyoutRow_ && openChild_ >= 0) {
@@ -258,6 +281,9 @@ namespace fusion::ui {
 			}
 
 			void OnPointerHover(D2D1_POINT_2F point) override {
+				if (!bandActiveValue_) {
+					return;
+				}
 				if (!ContainsPoint(point) && RowIndexAt(point) < 0 && FlyoutIndexAt(point) < 0) {
 					// R42⑤：指针在“父行 ∪ flyout”之外 → 120ms 后依次收起。
 					if (open_ >= 0) {
@@ -393,6 +419,9 @@ namespace fusion::ui {
 			}
 
 			void OpenMenuAt(D2D1_POINT_2F point) override {
+				if (!bandActiveValue_) {
+					return;
+				}
 				EnsureMetrics();
 				const int index = TopItemIndexAt(point);
 				if (index < 0) {
@@ -414,7 +443,7 @@ namespace fusion::ui {
 			}
 
 			bool HandleKey(WPARAM key, const KeyModifiers&) {
-				if (open_ < 0) {
+				if (!bandActiveValue_ || open_ < 0) {
 					return false;
 				}
 				if (key == VK_RIGHT) {
@@ -505,6 +534,9 @@ namespace fusion::ui {
 			}
 
 			bool HandleAccelerator(WPARAM key, const KeyModifiers& modifiers) {
+				if (!bandActiveValue_) {
+					return false;
+				}
 				if (!modifiers.alt || key < L'A' || key > L'Z') {
 					return false;
 				}
@@ -890,6 +922,37 @@ namespace fusion::ui {
 				MarkDirty();
 			}
 
+			// R47：bandActive 的唯一落点。true → 标签 150ms 淡入（反向从当前进度）；
+			// false → 先收弹层，再淡出标签；之后不命中、不参与键盘、不要帧。
+			void SyncBandActive() {
+				const bool wanted = bandActive.Get();
+				if (wanted == bandActiveValue_) {
+					return;
+				}
+				bandActiveValue_ = wanted;
+				if (wanted) {
+					active_ = true;
+					AnimateSlot(L"menuAlpha", 1.0f, 0.15);
+					MarkDirty();
+					return;
+				}
+				flyoutCloseAtMs_.store(0, std::memory_order_relaxed);
+				if (open_ >= 0) {
+					Close();
+				}
+				active_ = false;
+				hoverTop_ = -1;
+				hoverRow_ = -1;
+				openChild_ = -1;
+				keyboardRow_ = -1;
+				keyboardFlyoutRow_ = -1;
+				pressedRow_ = -1;
+				pressedFlyoutRow_ = -1;
+				flyoutHover_ = -1;
+				AnimateSlot(L"menuAlpha", 0.0f, 0.15);
+				MarkDirty();
+			}
+
 			void SwitchTop(int direction) {
 				if (items_.empty()) {
 					return;
@@ -996,6 +1059,9 @@ namespace fusion::ui {
 			float popupWidth_ = 160.0f;
 
 			bool active_ = false;
+			// R47：app 写的 band 激活门；false 时标签不画、不命中、不要帧。
+			// 初值 true 只表示“允许激活”，激活仍由指针/Alt 或 bandActive=true 触发。
+			bool bandActiveValue_ = true;
 			int open_ = -1;
 			int hoverTop_ = -1;
 			int hoverRow_ = -1;

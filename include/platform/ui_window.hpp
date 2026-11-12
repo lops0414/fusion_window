@@ -99,6 +99,10 @@ namespace fusion::platform {
 		// 涓嶅垎閰?DWM 閲嶅畾鍚戜綅鍥撅紙WS_EX_NOREDIRECTIONBITMAP锛夈€傞粯璁よ窡闅忕紪璇戞湡瀹忥紱
 		// 绐楀彛閲岃鏀惧師鐢?Win32 瀛愭帶浠舵椂蹇呴』鏄惧紡璁?false锛屽惁鍒欓偅浜涙帶浠朵笉鍙銆?
 		bool noRedirectionBitmap = FUSION_UI_WINDOW_NOREDIRECTION_BITMAP != 0;
+		// R52：System + extendIntoClientArea 下保护 DWM 三键像素。ui::App 的正式路径
+		// 会置 true：每层画完后把 DWM caption 三键矩形擦成透明，DWM 的按钮像素就不会
+		// 被应用画的内容盖住（band 只允许画到三键左边界，R7）。
+		bool protectDwmCaptionButtons = false;
 		// WS_CLIPCHILDREN锛氬瓙绐楀彛鍗犵殑鐭╁舰鐖剁獥鍙ｄ笉鍐嶇敾涓€閬嶃€傜獥鍙ｉ噷鏀惧師鐢熸帶浠堕潰鏉?
 		// 鏃跺繀椤诲紑鐫€ 鈥斺€?鍏虫帀鏃剁埗绐楀彛姣忓抚鎶婇潰鏉块偅鍧楅噸鐢讳竴娆★紝闈㈡澘浼氶棯銆佷細闇插簳
 		// 锛堝疄娴嬶細鍘绘帀杩欎竴浣嶏紝宸︿晶闈㈡澘鐩存帴琚埗绐楀彛鍐呭鐩栨帀锛夈€?
@@ -273,6 +277,9 @@ namespace fusion::platform {
 			ComPtr<ID2D1DeviceContext> d2dContext;
 			ComPtr<IDWriteFactory> dwriteFactory;
 			ComPtr<ID2D1Bitmap1> swapChainTarget;
+			// R52：DWM 三键保护（客户区逻辑坐标）与 1×1 擦除源位图。
+			D2D1_RECT_F protectedCaptionRect{};
+			ComPtr<ID2D1Bitmap1> captionEraseBitmap;
 			std::vector<LayerState> layers;
 			// 鏈抚鑺卞湪 EndDraw锛圖2D 鎵ц鎵规 + 琛ㄩ潰鎻愪氦锛変笂鐨勭嚎绋?CPU 鏃堕棿銆?
 			// 涔嬪墠 ReportFrameDrawTime 鍙紶浜嗕袱涓弬鏁帮紝phases.endDraw 鎭掍负 0鈥斺€?
@@ -392,6 +399,19 @@ namespace fusion::platform {
 
 		[[nodiscard]] inline bool IsCaptionButtonHit(LRESULT hit) {
 			return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
+		}
+
+		// R51：caption 带的真实高度 = 扩展帧实际下发的高度（frame.captionHeightLogical），
+		// 不能用 config.captionHeight 的默认 36 DIP。demo 的带是 28 DIP（56px），若按 36 DIP
+		// 判命中，DWM 三键下方会多出一条 16px 的"假 caption"：指针从关闭键竖直下移会先经过
+		// 它并收到 NC move，把 ncButtonHovered 清掉；真正进入客户区时补发 leave 的条件已不成立，
+		// 三键 hot 就停在红色（用户录屏 600ms 不淡出）。命中必须与扩展帧同高。
+		[[nodiscard]] inline int CaptionBandHeightPx(const WindowState& state, float dpiScale) {
+			const float logical = state.frame.captionHeightLogical > 0.0f
+				? state.frame.captionHeightLogical
+				: state.config.captionHeight;
+			const float scale = dpiScale > 0.0f ? dpiScale : 1.0f;
+			return (std::max)(1, static_cast<int>(logical * scale));
 		}
 
 		// 鏇剧敤 WM_APP + 0x51锛屼笌 demo 鐨?妯℃嫙 TSF 鍚堟垚"娴嬭瘯娑堟伅锛?x8051锛夋挒杞︼細
@@ -716,6 +736,42 @@ namespace fusion::platform {
 		}
 
 		// 鐢讳竴灞傘€傝繑鍥?false 琛ㄧず瑕佷涪寮冪洰鏍囷紙璁惧涓㈠け锛夈€?
+		// R52：把 DWM 三键矩形在本层目标上擦成透明（DESTINATION_OUT）。
+		// DWM 的 caption 画在交换链/DComp 内容之下；应用在 band 上画的不透明像素会
+		// 盖住三键。App 的 System + 扩展帧正式路径把 config.protectDwmCaptionButtons
+		// 置 true，这里逐层擦掉三键区，保证三键像素永远可见（band 内容止于三键左边界）。
+		inline void EraseProtectedCaptionButtons(ID2D1DeviceContext* context, WindowState& state) {
+			if (!context || !state.config.protectDwmCaptionButtons) {
+				return;
+			}
+			const D2D1_RECT_F rect = state.protectedCaptionRect;
+			if (rect.right <= rect.left || rect.bottom <= rect.top) {
+				return;
+			}
+			if (!state.captionEraseBitmap) {
+				const UINT32 opaqueWhite = 0xFFFFFFFFu;
+				const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
+					D2D1_BITMAP_OPTIONS_NONE,
+					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+				if (FAILED(context->CreateBitmap(D2D1::SizeU(1, 1), &opaqueWhite, 4, &properties,
+					&state.captionEraseBitmap))) {
+					return;
+				}
+			}
+			D2D1_MATRIX_3X2_F previous{};
+			context->GetTransform(&previous);
+			const float width = rect.right - rect.left;
+			const float height = rect.bottom - rect.top;
+			context->SetTransform(D2D1::Matrix3x2F::Scale(width, height)
+				* D2D1::Matrix3x2F::Translation(rect.left, rect.top)
+				* previous);
+			context->DrawImage(state.captionEraseBitmap.Get(), D2D1::Point2F(0.0f, 0.0f),
+				D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f),
+				D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+				D2D1_COMPOSITE_MODE_DESTINATION_OUT);
+			context->SetTransform(previous);
+		}
+
 		inline bool DrawLayer(WindowState& state, LayerState& layer) {
 			ID2D1DeviceContext* context = state.d2dContext.Get();
 			if (!context) {
@@ -787,6 +843,8 @@ namespace fusion::platform {
 			else if (layer.spec.draw) {
 				layer.spec.draw(context, layer.bounds);
 			}
+			// R52：三键区域永远由 DWM 画；本层在 band 里画的不透明像素不许盖住它。
+			EraseProtectedCaptionButtons(context, state);
 			const double endDrawStartedMs = ThreadCpuMs();
 			const HRESULT hr = context->EndDraw();
 			context->SetTarget(nullptr);
@@ -832,6 +890,28 @@ namespace fusion::platform {
 			GetClientRect(state.hwnd, &client);
 			const float logicalWidth = static_cast<float>((std::max)(client.right - client.left, 1L)) / state.dpiScale;
 			const float logicalHeight = static_cast<float>((std::max)(client.bottom - client.top, 1L)) / state.dpiScale;
+
+			// R52：本帧 DWM 三键矩形（客户区逻辑坐标）。protectDwmCaptionButtons 由
+			// ui::App 的 System+扩展帧正式路径置位；每层画完后擦掉这块，三键永不被盖。
+			state.protectedCaptionRect = D2D1::RectF();
+			if (state.config.protectDwmCaptionButtons && state.frame.extendIntoClientArea
+				&& !state.frame.customCaption) {
+				const RECT buttons = dwm::CaptionButtonBounds(state.hwnd);
+				RECT windowRect{};
+				POINT clientOrigin{ 0, 0 };
+				if (buttons.right > buttons.left && buttons.bottom > buttons.top
+					&& GetWindowRect(state.hwnd, &windowRect)
+					&& ClientToScreen(state.hwnd, &clientOrigin) && state.dpiScale > 0.0f) {
+					const float leftPx = static_cast<float>(windowRect.left + buttons.left - clientOrigin.x);
+					const float topPx = static_cast<float>(windowRect.top + buttons.top - clientOrigin.y);
+					const float rightPx = static_cast<float>(windowRect.left + buttons.right - clientOrigin.x);
+					const float bottomPx = static_cast<float>(windowRect.top + buttons.bottom - clientOrigin.y);
+					if (rightPx > leftPx && bottomPx > topPx) {
+						state.protectedCaptionRect = D2D1::RectF(leftPx / state.dpiScale,
+							topPx / state.dpiScale, rightPx / state.dpiScale, bottomPx / state.dpiScale);
+					}
+				}
+			}
 
 			state.d2dContext->SetDpi(96.0f * state.dpiScale, 96.0f * state.dpiScale);
 			D2D1_RECT_F viewport = D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight);
@@ -1369,18 +1449,28 @@ namespace fusion::platform {
 			}
 
 			// R51：扩展帧把 caption 并进客户区后，指针从 DWM 三键**直接进入客户区**时
-			// user32 不会产生任何 band 的 WM_NCMOUSEMOVE，DWM 的 hot 状态失去驱动，
-			// 淡出会卡在高亮（实测 800ms 仍是 #C42B1C）。这里在应用 hook 之前拦住
-			// 客户区 WM_MOUSEMOVE，补一条落在 caption band 的默认 NC move 让 DWM
-			// 把淡出播完，并通知宿主收掉 band hover；只此一处，不碰三键像素。
+			// user32 不会产生 band 的 WM_NCMOUSEMOVE，DWM 的 hot 状态失去驱动，
+			// 淡出会卡在高亮。这里在应用 hook 之前拦住客户区 WM_MOUSEMOVE：
+			// 补一条真正的 WM_NCMOUSELEAVE + 强制重画 NC 框架（合成 NC move 已被
+			// 用户录屏证明 DWM 不认），并通知宿主收掉 band hover；只此一处，
+			// 不碰三键像素。
 			if (msg == WM_MOUSEMOVE && state.ncButtonHovered && !state.frame.customCaption) {
 				state.ncButtonHovered = false;
 				QueueHostInput(state, hwnd, WM_MOUSELEAVE, 0, 0);
+				// R51：合成 WM_NCMOUSEMOVE 骗不过 DWM（用户逐帧录屏：离开按钮后 600ms
+				// 仍是整块红）。这里补一条**真正的** WM_NCMOUSELEAVE 交给 DefWindowProc
+				// （DWM 只认这条离开事件），再强制重画非客户区框架，让三键立刻以常态绘制。
+				SendMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
+				// 合成一条落在 caption band 的默认 NC move：DWM 的三键 hot 只有经过
+				// DefWindowProc 的 NC tracking 才会清（实测 NCLEAVE/SWP_FRAMECHANGED/RDW 单独都不行）。
+				// band 修正后这条路径在"连续下移"时才会真正执行（此前被假 caption 条清掉 hover）。
+				DriveDwmCaptionLeave(hwnd);
+				RedrawWindow(hwnd, nullptr, nullptr,
+					RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
 				if (std::ostream* stream = NcTrace()) {
-					utils::console(*stream, "t={} client enter while ncHovered -> drive DWM leave\n",
+					utils::console(*stream, "t={} client enter while ncHovered -> NCLEAVE+DRIVE+RDW\n",
 						GetTickCount64());
 				}
-				DriveDwmCaptionLeave(hwnd);
 			}
 
 			// 0) 搴旂敤浼樺厛锛氭暣濂楄嚜瀹剁獥鍙ｈ繃绋嬫寕鍦ㄨ繖閲屻€傝繑鍥?true 琛ㄧず瀹冨凡缁忕粰鍑虹瓟妗堬紝
@@ -1479,14 +1569,14 @@ namespace fusion::platform {
 					const LONG buttonW = GetSystemMetricsForDpi(SM_CXSIZE, sysDpiPx);
 					const LONG buttonsLeftPx = client.right - 3 * buttonW;
 					const bool overDwmButtons = buttonW > 0
-						&& pt.y < static_cast<LONG>(state.config.captionHeight * sysDpi)
+						&& pt.y < static_cast<LONG>(CaptionBandHeightPx(state, sysDpi))
 						&& pt.x >= buttonsLeftPx;
 					if (std::ostream* stream = NcTrace()) {
 						utils::console(*stream, "t={} hit16 pt=({},{}) cfgCapDip={} scale={} btnW={} buttonsLeft={} inMenu={} overBtns={}\n",
 							GetTickCount64(), pt.x, pt.y, state.config.captionHeight, sysDpi, buttonW, buttonsLeftPx, inMenuBand, overDwmButtons);
 					}					if (!inMenuBand || overDwmButtons) {
 						const LRESULT sysHit = dwm::HitTest(hwnd, state.frame, pt, client, sysDpi,
-							static_cast<int>(state.config.captionHeight * sysDpi),
+							CaptionBandHeightPx(state, sysDpi),
 							static_cast<int>(state.config.captionButtonsWidth * sysDpi),
 							msg, wParam, lParam);
 						if (sysHit != -1) {
@@ -1504,7 +1594,7 @@ namespace fusion::platform {
 				// R13.5锛氬垎鍖哄彧鍐欏湪 platform/dwm.hpp锛坕con/涓夐敭/鏍囬/鍥涜竟鍥涜锛夈€?
 				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 				const LRESULT hit = dwm::HitTest(hwnd, state.frame, pt, client, dpi,
-					static_cast<int>(state.config.captionHeight * dpi),
+					CaptionBandHeightPx(state, dpi),
 					static_cast<int>(state.config.captionButtonsWidth * dpi),
 					msg, wParam, lParam);
 				if (hit != -1) {
@@ -1595,7 +1685,7 @@ namespace fusion::platform {
 					state.captionMenuOpenQueued = false;
 					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 					state.captionPressInBand = pt.y >= 0
-						&& static_cast<float>(pt.y) < state.config.captionHeight * dpi;
+						&& static_cast<float>(pt.y) < static_cast<float>(CaptionBandHeightPx(state, dpi));
 					if (state.captionPressInBand) {
 						state.captionPressCaptured = true;
 						SetCapture(hwnd);
@@ -1671,7 +1761,7 @@ namespace fusion::platform {
 				GetClientRect(hwnd, &client);
 				const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 				const LRESULT hit = dwm::HitTest(hwnd, state.frame, pt, client, dpi,
-					static_cast<int>(state.config.captionHeight * dpi),
+					CaptionBandHeightPx(state, dpi),
 					static_cast<int>(state.config.captionButtonsWidth * dpi),
 					WM_NCHITTEST, 0, lParam);
 				if (std::ostream* stream = NcTrace()) {
@@ -1717,7 +1807,7 @@ namespace fusion::platform {
 					break;
 				}
 				if (hit == HTCAPTION) {
-					if (pt.y >= 0 && static_cast<float>(pt.y) < state.config.captionHeight * dpi) {
+					if (pt.y >= 0 && static_cast<float>(pt.y) < static_cast<float>(CaptionBandHeightPx(state, dpi))) {
 						QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
 						if (state.frame.customCaption) {
 							return 0;
@@ -1898,7 +1988,7 @@ namespace fusion::platform {
 					GetClientRect(hwnd, &client);
 					const float dpi = state.dpiScale > 0.0f ? state.dpiScale : 1.0f;
 					const LRESULT hit = dwm::HitTest(hwnd, state.frame, cursorClient, client, dpi,
-						static_cast<int>(state.config.captionHeight * dpi),
+						CaptionBandHeightPx(state, dpi),
 						static_cast<int>(state.config.captionButtonsWidth * dpi),
 						0, 0, 0);
 					if (IsCaptionButtonHit(hit)) {

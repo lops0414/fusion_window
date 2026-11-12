@@ -104,19 +104,56 @@ hooks.windowProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam, LRESULT& resul
    `Root(ui::Column{ .padding = 2 })` 校准到 `(0,0)`。
 3. **NC 消息被吞 → 三键 hover 卡住**（R51）：不要 `return true` 吞
    `WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`，不要 `SetCapture`，不要用控件盖住三键。
-4. **三键不出现**：System + 扩展帧下三键由 DWM 画。本模板实测 DWM 的
-   `DWMWA_CAPTION_BUTTON_BOUNDS` 有值、`WM_NCHITTEST` 也返回
-   `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`（点击可用），但像素未出现在 swapchain
-   上（UiHost 与 DWM frame 的层级问题，demo 用另一套 Composition 层结构）。
-   这是平台/宿主的层结构问题，模板没有绕过（见 `template_caption.txt` 的
-   `dwmButtons=1` 只代表命中/动作可用）。
+4. **三键不出现**：System + 扩展帧下三键由 DWM 画在交换链/DComp 内容**之下**，
+   caption 带里任何不透明像素都会盖住它们。`ui::App` 现在提供正式路径（见第六节）：
+   客户区从窗口顶端开始时自动拆层——内容层 `SwapChain` 只画 caption 以下的主题背景，
+   caption 带保持透明；场景层 `Composition` 清屏透明。平台还会把 DWM 三键矩形
+   **逐层擦成透明**（`UiWindowConfig::protectDwmCaptionButtons`），所以即使 app 在
+   band 上画了不透明像素，三键像素也不会被盖住。band 的视觉右端仍应止于三键左边界
+   （R7），不要故意把内容画进按钮区。
 5. **菜单宽度**：MenuBar 没有 SizeHint，Row 里必须给 `preferredWidth`。
-6. **鼠标 hover 常驻 tick**：`MenuBar` 的 `flyoutAlpha` 初值为 1.0，
-   `WantsFrameTick()` 因此恒真 → 静止 CPU 不为 0（实测 ~200ms/3s）。
-   需要修 `include/ui/components/menu_bar.hpp`（本模板不动组件）。
-7. **DPI**：几何全用 DIP；只有 `CaptionButtonBounds/GetClientRect/SM_CXSIZE`
+6. **菜单 hover 空转（已修）**：`MenuBar` 的 `flyoutAlpha` 初值已改为 0，
+   `WantsFrameTick()` 只在真有动画/真在等 120ms 收起时为 true；只放一个 MenuBar 的
+   空场景静止 3s 的 CPU 增量实测 0ms（`artifacts/selftest/menubar_idle.txt`）。
+7. **band 双态（R47）**：`MenuBar` 现在有 `Property<bool> bandActive`（推荐用法）：
+   ```cpp
+   // 每帧按“指针是否在 band 内”写；关弹层但指针仍在 band 内时保持 true。
+   menu.bandActive = PointerInBand(hwnd);
+   ```
+   `false` = 不画菜单标签、不参与命中、`WantsFrameTick=false`；
+   `true` = 菜单标签 150ms 淡入（动画中途反向从当前进度）。
+   默认 `true` 保持 demo/gallery 的“指针进带内才激活”旧语义。
+8. **DPI**：几何全用 DIP；只有 `CaptionButtonBounds/GetClientRect/SM_CXSIZE`
    是物理像素，除以 `dpi/96`。
-8. **clearColor**：保持不透明主题背景；透明会让扩展帧露出 DWM 框架。
+9. **clearColor**：保持不透明主题背景；透明会让扩展帧露出 DWM 框架。
+
+## 六、Framework 的 System 三键正式路径（R52）
+
+`ui::App` 在下面三个条件同时成立时自动采用受支持的层结构，app **不需要自己拼三层**：
+
+1. `App(config, hooks)` 且不设 `hooks.buildHost`（App 拥有场景）；
+2. `config.layers` 为空（没有手工层）；
+3. `config.frame.window == WindowFrame::System && config.frame.extendIntoClientArea`。
+
+App 内部自动完成：
+
+| 动作 | 值 |
+| --- | --- |
+| `config.noRedirectionBitmap` | `false`（DWM caption 需要重定向表面） |
+| `captionHeightLogical <= 0` | 默认 `StandardCaptionHeight(nullptr)`（96DPI 物理像素 == DIP） |
+| 窗口背景（swapchain clear） | 透明（caption 带必须能透出 DWM） |
+| 内容层 | `Surface::SwapChain` + `Role::App`：只在 `y ≥ captionHeight` 铺主题背景 |
+| 场景层 | `Surface::Composition` + `Role::Host`：清屏透明，band 标题/菜单/正文画在这里 |
+| 三键保护 | `protectDwmCaptionButtons = true`：每层画完后把 DWM 三键矩形擦成透明 |
+| NC 重算 | 建窗后自动 `SWP_FRAMECHANGED`（客户区真的从窗口顶端开始，不需要 app 再调） |
+
+因此 app 侧只需要：`config.frame.extendIntoClientArea = true`，内容/Canvas 从
+`captionHeight` 开始画，band 上**不要**铺不透明背景（band 视觉右端止于三键左边界）。
+`config.layers` 非空时 App 尊重调用方的完整层配置，不套用上面的拆分。
+
+证据：`artifacts/selftest/system_caption_visible.txt`（最小 App + 一个 Canvas，
+`visible=1 hit=1 noOffset=1 maxRestore=1 close=0 pass=1`，整窗截图
+`artifacts/template/system_caption_visible.png`）。
 
 ## 四、与规则的对应
 

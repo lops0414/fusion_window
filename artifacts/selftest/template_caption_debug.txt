@@ -4,49 +4,49 @@ bandRegion=menuOnly
 # bandRegion menuRight=480 buttonsLeft=1642 blankHoverState=title menuHoverState=menu blankBandActive=0
 # dpi=192 capPx=56 bandRegion=(8,2)-(1638,54) buttonsLeftPx=1642 hit=min:8/max:9/close:20 glyphPx=10/36/28
 # pixelDiff titleVsMenu=4.64 menuVsEsc=0.00 titleVsFinal=0.00 menuVsPopup=3.28 (menu==esc => after Esc pointer still in menu region, still menu)
-# dwmButtons visibleGlyphPx=74 separatorRowDelta=1 clientDips=960x600 idleCpu3sMs=0 closeMs=96 exit=0
-# band_state samples=47 intermediate(0<a<1)=34 lastTitleAlpha=1.0000 lastMenuAlpha=0.0000 lastBandActive=0
-# lastLine=band_state t=280652250 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
+# dwmButtons visibleGlyphPx=74 separatorRowDelta=1 clientDips=960x600 idleCpu3sMs=0 closeMs=77 exit=0
+# band_state samples=46 intermediate(0<a<1)=32 lastTitleAlpha=1.0000 lastMenuAlpha=0.0000 lastBandActive=0
+# lastLine=band_state t=284363296 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
 # trace=D:\contribute\fusion_window\artifacts\record\template_band_trace_debug.txt
 # icon: template_icon ref=ui_menu_test dpi=192 iconLeft=15 refIconLeft=15 deltaPx=0 iconSize=32x26 refIconSize=32x26 titleLeft=54 refTitleLeft=54 deltaPx=0 hicon=1 pass=1
 # --- band_state samples ---
-band_state t=280639734 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280642531 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280642546 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280642562 inBand=1 bandActive=1 menuAlpha=0.0311 titleAlpha=0.9689
-band_state t=280642578 inBand=1 bandActive=1 menuAlpha=0.1286 titleAlpha=0.8714
-band_state t=280642593 inBand=1 bandActive=1 menuAlpha=0.2797 titleAlpha=0.7203
-band_state t=280642609 inBand=1 bandActive=1 menuAlpha=0.4457 titleAlpha=0.5543
-band_state t=280642640 inBand=1 bandActive=1 menuAlpha=0.6093 titleAlpha=0.3907
-band_state t=280642656 inBand=1 bandActive=1 menuAlpha=0.7792 titleAlpha=0.2208
-band_state t=280642671 inBand=1 bandActive=1 menuAlpha=0.9111 titleAlpha=0.0889
-band_state t=280642687 inBand=1 bandActive=1 menuAlpha=0.9868 titleAlpha=0.0132
-band_state t=280642703 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280644937 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280644968 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280644984 inBand=0 bandActive=0 menuAlpha=0.9669 titleAlpha=0.0331
-band_state t=280645000 inBand=0 bandActive=0 menuAlpha=0.8750 titleAlpha=0.1250
-band_state t=280645015 inBand=0 bandActive=0 menuAlpha=0.7275 titleAlpha=0.2725
-band_state t=280645031 inBand=0 bandActive=0 menuAlpha=0.5594 titleAlpha=0.4406
-band_state t=280645046 inBand=0 bandActive=0 menuAlpha=0.4018 titleAlpha=0.5982
-band_state t=280645062 inBand=0 bandActive=0 menuAlpha=0.2407 titleAlpha=0.7593
-band_state t=280645078 inBand=0 bandActive=0 menuAlpha=0.0995 titleAlpha=0.9005
-band_state t=280645093 inBand=0 bandActive=0 menuAlpha=0.0205 titleAlpha=0.9795
-band_state t=280645109 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280650265 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280650281 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
-band_state t=280650296 inBand=1 bandActive=1 menuAlpha=0.0295 titleAlpha=0.9705
-band_state t=280650312 inBand=1 bandActive=1 menuAlpha=0.1167 titleAlpha=0.8833
-band_state t=280650328 inBand=1 bandActive=1 menuAlpha=0.2711 titleAlpha=0.7289
-band_state t=280650343 inBand=1 bandActive=1 menuAlpha=0.4313 titleAlpha=0.5687
-band_state t=280650359 inBand=1 bandActive=1 menuAlpha=0.5883 titleAlpha=0.4117
-band_state t=280650390 inBand=1 bandActive=1 menuAlpha=0.7411 titleAlpha=0.2589
-band_state t=280650406 inBand=1 bandActive=1 menuAlpha=0.8851 titleAlpha=0.1149
-band_state t=280650421 inBand=1 bandActive=1 menuAlpha=0.9734 titleAlpha=0.0266
-band_state t=280650437 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280652046 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280652062 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
-band_state t=280652078 inBand=0 bandActive=0 menuAlpha=0.9749 titleAlpha=0.0251
-band_state t=280652093 inBand=0 bandActive=0 menuAlpha=0.9087 titleAlpha=0.0913
-band_state t=280652109 inBand=0 bandActive=0 menuAlpha=0.8061 titleAlpha=0.1939
-band_state t=280652140 inBand=0 bandActive=0 menuAlpha=0.6737 titleAlpha=0.3263
+band_state t=284351234 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284354078 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284354109 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284354125 inBand=1 bandActive=1 menuAlpha=0.0323 titleAlpha=0.9677
+band_state t=284354140 inBand=1 bandActive=1 menuAlpha=0.1227 titleAlpha=0.8773
+band_state t=284354156 inBand=1 bandActive=1 menuAlpha=0.2716 titleAlpha=0.7284
+band_state t=284354171 inBand=1 bandActive=1 menuAlpha=0.4238 titleAlpha=0.5762
+band_state t=284354187 inBand=1 bandActive=1 menuAlpha=0.5857 titleAlpha=0.4143
+band_state t=284354203 inBand=1 bandActive=1 menuAlpha=0.7385 titleAlpha=0.2615
+band_state t=284354218 inBand=1 bandActive=1 menuAlpha=0.8868 titleAlpha=0.1132
+band_state t=284354234 inBand=1 bandActive=1 menuAlpha=0.9742 titleAlpha=0.0258
+band_state t=284354250 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284356609 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284356625 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284356640 inBand=0 bandActive=0 menuAlpha=0.9706 titleAlpha=0.0294
+band_state t=284356656 inBand=0 bandActive=0 menuAlpha=0.8800 titleAlpha=0.1200
+band_state t=284356671 inBand=0 bandActive=0 menuAlpha=0.7360 titleAlpha=0.2640
+band_state t=284356687 inBand=0 bandActive=0 menuAlpha=0.5747 titleAlpha=0.4253
+band_state t=284356703 inBand=0 bandActive=0 menuAlpha=0.4068 titleAlpha=0.5932
+band_state t=284356718 inBand=0 bandActive=0 menuAlpha=0.2428 titleAlpha=0.7572
+band_state t=284356734 inBand=0 bandActive=0 menuAlpha=0.1020 titleAlpha=0.8980
+band_state t=284356765 inBand=0 bandActive=0 menuAlpha=0.0198 titleAlpha=0.9802
+band_state t=284356781 inBand=0 bandActive=0 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284361843 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284361859 inBand=1 bandActive=1 menuAlpha=0.0000 titleAlpha=1.0000
+band_state t=284361875 inBand=1 bandActive=1 menuAlpha=0.0315 titleAlpha=0.9685
+band_state t=284361890 inBand=1 bandActive=1 menuAlpha=0.1202 titleAlpha=0.8798
+band_state t=284361906 inBand=1 bandActive=1 menuAlpha=0.2705 titleAlpha=0.7295
+band_state t=284361921 inBand=1 bandActive=1 menuAlpha=0.4245 titleAlpha=0.5755
+band_state t=284361953 inBand=1 bandActive=1 menuAlpha=0.5946 titleAlpha=0.4054
+band_state t=284361968 inBand=1 bandActive=1 menuAlpha=0.7507 titleAlpha=0.2493
+band_state t=284361984 inBand=1 bandActive=1 menuAlpha=0.8889 titleAlpha=0.1111
+band_state t=284362000 inBand=1 bandActive=1 menuAlpha=0.9714 titleAlpha=0.0286
+band_state t=284362015 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284362031 inBand=1 bandActive=1 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284363140 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284363156 inBand=0 bandActive=0 menuAlpha=1.0000 titleAlpha=0.0000
+band_state t=284363171 inBand=0 bandActive=0 menuAlpha=0.9712 titleAlpha=0.0288
+band_state t=284363187 inBand=0 bandActive=0 menuAlpha=0.8833 titleAlpha=0.1167
+band_state t=284363203 inBand=0 bandActive=0 menuAlpha=0.7346 titleAlpha=0.2654

@@ -400,3 +400,24 @@ target_link_libraries(ui_caption_canvas PRIVATE fusion_ui)
 target_link_options(ui_caption_canvas PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_caption_canvas PRIVATE "/bigobj")
 set_property(TARGET ui_caption_canvas PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== R53：App pipe 装饰器 facade 示例 ====================
+# ChromeWindow：System + 扩展帧 + DWM 三键；FramelessWindow：自绘三键。
+add_executable(ui_chrome_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/chrome_window_demo.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_chrome_demo PRIVATE fusion_ui)
+target_link_options(ui_chrome_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_chrome_demo PRIVATE "/bigobj")
+set_property(TARGET ui_chrome_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_executable(ui_frameless_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/frameless_window_demo.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_frameless_demo PRIVATE fusion_ui)
+target_link_options(ui_frameless_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_frameless_demo PRIVATE "/bigobj")
+set_property(TARGET ui_frameless_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# 默认路径回归（无装饰器）：普通 App 窗口，原生 caption、客户区从 caption 下方开始。
+add_executable(ui_plain_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/plain_app_demo.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_plain_demo PRIVATE fusion_ui)
+target_link_options(ui_plain_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_plain_demo PRIVATE "/bigobj")
+set_property(TARGET ui_plain_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

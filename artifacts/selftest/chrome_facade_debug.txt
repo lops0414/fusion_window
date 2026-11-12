@@ -1,0 +1,7 @@
+﻿chrome_facade chrome=1 frameless=1 pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1 contentCustom=1 dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1 rootSpec=1 seamlessAppRoot=1 minimalConfig=1 defaultsCover=1 decoratorOverrides=1 lazyBuild=1 singleRow=1 nativeCaptionGone=1 createdAfterDecorator=1 windowAtDecorator=1 runNoCreate=1 decoratorOptional=1 defaultAppUnchanged=1
+# shots: chrome=D:\contribute\fusion_window\artifacts\template\debug\chrome_demo.png frameless=D:\contribute\fusion_window\artifacts\template\debug\frameless_demo.png
+# chrome: dpi=192 dualDiff=7.24 glyphs=10/36/28 idleMs=0 closeMs=69 exit=0
+# frameless: dpi=192 dualDiff=6.74 glyphs=10/35/28 closeRedPx=2528 idleMs=0 closeMs=56 exit=0
+# source: pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1 contentCustom=1 rootSpec=1 seamlessAppRoot=1 minimalConfig=1 defaultsCover=1 decoratorOverrides=1 configLines=2
+# full shots: chromeTitle=D:\contribute\fusion_window\artifacts\template\debug\chrome_title_full.png chromeMenu=D:\contribute\fusion_window\artifacts\template\debug\chrome_menu_full.png framelessTitle=D:\contribute\fusion_window\artifacts\template\debug\frameless_title_full.png framelessMenu=D:\contribute\fusion_window\artifacts\template\debug\frameless_menu_full.png plain=D:\contribute\fusion_window\artifacts\template\debug\plain_demo.png
+# lazy: chromeOffsetY=0 framelessOffsetY=0 plainOffsetY=58 windowAtDecorator=1/1 runNoCreate=1/1 plainIdleMs=0 plainCloseMs=57 plainExit=0

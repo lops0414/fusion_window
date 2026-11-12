@@ -93,6 +93,17 @@ namespace ui {
 		Container& Add(ScrollView options);
 		Container& Add(Overlay options);
 
+		// R53：把「刚由 App::Root(spec) 返回、children 为空」的 root 重挂成
+		//   Column{ bandSpec, content(原 column_ spec) }
+		// 返回 band / content 两个容器；用户 spec（padding/gap）原样落到 content，
+		// band 不继承用户 padding。只允许紧跟 Root 且 children 为空——
+		// 有子控件时 aver::verify 失败，**不静默搬 children**。
+		struct WrapResult {
+			Container& band;
+			Container& content;
+		};
+		WrapResult WrapWith(Column bandSpec);
+
 		// ---- 动态删除（R4：结构变更投递到帧边界合并）----
 		// 语义（docs/LIFECYCLE.md）：
 		//   · 调用即生效的**可见性/可命中性**：子项立刻 visible=false、脱离布局序列、

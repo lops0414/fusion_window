@@ -83,6 +83,10 @@ namespace ui {
 	// Frameless = 无边框，必须同时 customCaption=true，才允许 TitleBar 自绘三键。
 	enum class WindowFrame { System, Frameless };
 
+	// R53：`| ui::ChromeWindow` / `| ui::FramelessWindow` 在 App 构造后、Run 之前
+	// 调用 `App::ApplyChrome` 要求并覆盖的 chrome 模式。
+	enum class ChromeMode { System, Frameless };
+
 	// 窗口外观（R30）：通过属性写，运行期生效。
 	//   app.frame = ui::FrameStyle{
 	//       .window = ui::WindowFrame::Frameless,
@@ -416,6 +420,29 @@ namespace ui {
 		//   app.frame = ui::FrameStyle{ .extendIntoClientArea = true, ... };
 		Property<FrameStyle> frame;
 
+		// R53：装饰器要求并覆盖的窗口 chrome。attach-before-Run；同步下发
+		// dwm::ApplyFrameStyle + SWP_FRAMECHANGED，保证扩展帧/三键立即生效。
+		// System：frameless=false / extendIntoClientArea=true / customCaption=false；
+		// Frameless：frameless=true / customCaption=true / extendIntoClientArea=true。
+		void ApplyChrome(ChromeMode mode);
+
+		// R53：band 菜单的唯一来源。赋值在帧边界重建 MenuBar；默认空 = 只显示图标+标题。
+		//   app.menus = { { .text = L"文件(F)", .children = { ... } }, ... };
+		// 线程契约：任意线程可写（值拷贝 + 一次 RequestLayout）；读 = 一次 vector 拷贝。
+		Property<std::vector<MenuBar::Item>> menus;
+		// 菜单版本号：facade 的帧回调据此决定是否 MenuBar::SetItems（同一帧只重建一次）。
+		[[nodiscard]] std::uint64_t MenusRevision() const {
+			return menusRevision_.load(std::memory_order_acquire);
+		}
+
+		// R53：facade 在 App 构造后、Run 之前挂窗口过程/帧回调。
+		// 线程契约：attach-before-Run（构造线程）；窗口过程按注册顺序、帧回调按注册顺序。
+		// 平台已复制 hooks_.windowProc/onFrame，但 dispatcher 捕获 this，后续 attach 仍生效。
+		using WindowProcHook = std::function<bool(HWND, UINT, WPARAM, LPARAM, LRESULT&)>;
+		using FrameCallback = std::function<void()>;
+		void AddWindowProcHook(WindowProcHook hook);
+		void AddFrameCallback(FrameCallback callback);
+
 		// 任意线程：正常关闭（投 WM_CLOSE，走平台的 DestroyWindow → join 渲染线程）。
 		void Quit();
 		// 5f-3 窗口动作（R29：动作保留括号）：任意线程可调用；最小化/最大化走
@@ -442,6 +469,9 @@ namespace ui {
 		// 只读窗口句柄（平台胶水/诊断用，例如 TitleBar 取系统图标与 DPI 度量）。
 		// 窗口在 App 构造返回后就已创建；Run() 之前也可用。
 		[[nodiscard]] HWND WindowHandle() const {
+			// R53：惰性建窗。装饰器必须在首次 WindowHandle()/Run() 之前用 `|`；
+			// 提前调这里会把窗口建出来，之后 ApplyChrome 会 aver::verify 失败。
+			const_cast<App*>(this)->EnsureWindow();
 			return hwnd_.load(std::memory_order_acquire);
 		}
 
@@ -522,6 +552,12 @@ namespace ui {
 		// 包住 hooks_.onFrame（帧首：此期间的订阅/写进本宿主队列）与 hooks_.onAfterPresent
 		// （帧尾：EndDraw/Present 之后 Drain，回调不持锁）。多窗口各一份，互不串。
 		void InstallPropertyDispatch();
+		// R53：惰性建窗。无装饰器时在 Root/WindowHandle/Run 首次需要时调用；
+		// 有 `|` 装饰器时由装饰器写完 frame 后调用。幂等。
+		void EnsureWindow();
+		[[nodiscard]] bool WindowCreated() const {
+			return hwnd_.load(std::memory_order_acquire) != nullptr;
+		}
 
 		// R31：Layer 基础设施（必须在 Canvas 构造前就绪）。
 		void InitLayerInfra();
@@ -580,6 +616,11 @@ namespace ui {
 
 		fusion::platform::UiWindowConfig config_{};
 		fusion::platform::UiWindowHooks hooks_{};
+		// R53：band 菜单来源 + facade 在构造后 attach 的 hook（attach-before-Run）。
+		std::vector<MenuBar::Item> menus_{};
+		std::atomic<std::uint64_t> menusRevision_{ 0 };
+		std::vector<WindowProcHook> windowProcHooks_{};
+		std::vector<FrameCallback> frameCallbacks_{};
 
 		std::mutex sceneMutex_;
 		std::condition_variable sceneCv_;
@@ -742,6 +783,12 @@ namespace ui {
 					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
 				}
 			}),
+		  menus([this] { return menus_; },
+			[this](const std::vector<MenuBar::Item>& value) {
+				menus_ = value;
+				menusRevision_.fetch_add(1, std::memory_order_acq_rel);
+				RequestLayout();
+			}),
 		  ownsScene_(false) {
 		aver::verify(config.title != nullptr && config.title[0] != L'\0',
 			"App(config, hooks) 失败：窗口标题为空，任务栏与 Alt-Tab 都无法识别这个窗口");
@@ -760,37 +807,56 @@ namespace ui {
 		// std::wstring 时窗口过程也不会读到悬垂内存。
 		titleText_ = config.title;
 		config_.title = titleText_.c_str();
-		ownedClassName_ = (config.className != nullptr && config.className[0] != L'\0')
-			? config.className
-			: L"FusionUiWindowClass";
+		if (config.className != nullptr && config.className[0] != L'\0') {
+			ownedClassName_ = config.className;
+		}
+		else {
+			// R53：不填 className 时自动生成唯一类名（同进程多 App 也不撞类）。
+			static std::atomic<std::uint64_t> classCounter{ 0 };
+			ownedClassName_ = L"FusionUiWindowClass_"
+				+ std::to_wstring(classCounter.fetch_add(1, std::memory_order_acq_rel) + 1);
+		}
 		config_.className = ownedClassName_.c_str();
 
 		hooks_ = std::move(hooks);
+		// R53：把用户的 windowProc/onFrame 包成 dispatcher，平台复制的是 dispatcher
+		// （captures this），所以构造后 attach 的 facade hook 仍能在运行时生效。
+		// 空 vector 走快路径；用户 hook 先执行，facade hook 只在其未消费时追加观察。
+		{
+			auto userWindowProc = std::move(hooks_.windowProc);
+			hooks_.windowProc = [this, userWindowProc = std::move(userWindowProc)](
+				HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) -> bool {
+				if (userWindowProc && userWindowProc(hwnd, msg, wParam, lParam, result)) {
+					return true;
+				}
+				if (!windowProcHooks_.empty()) {
+					for (auto& hook : windowProcHooks_) {
+						if (hook && hook(hwnd, msg, wParam, lParam, result)) {
+							return true;
+						}
+					}
+				}
+				return false;
+			};
+			auto userOnFrame = std::move(hooks_.onFrame);
+			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+				if (userOnFrame) {
+					userOnFrame(host);
+				}
+				if (!frameCallbacks_.empty()) {
+					for (auto& callback : frameCallbacks_) {
+						if (callback) {
+							callback();
+						}
+					}
+				}
+			};
+		}
 		// 5d：App(config, hooks) 也走"App 拥有场景"。hooks.buildHost 是弃用入口：
 		// 只有它还留着时才退回外部宿主（gallery/demo 迁移期），M1 后删除。
 		ownsScene_ = !hooks_.buildHost;
-		// R52：System + extendIntoClientArea 的受支持路径（docs/TEMPLATE_CAPTION_CANVAS.md）。
-		// 客户区从窗口顶端开始后，DWM 的 caption/三键画在交换链与 DComp 内容**之下**：
-		// caption 带必须保持透明，内容区由框架铺底，场景层走 Composition。
-		// 这样 app 不需要自己拼 demo 的三层，也不需要自己碰 DWM。
-		if (ownsScene_ && config_.layers.empty()
-			&& frame_.window == WindowFrame::System && frame_.extendIntoClientArea) {
-			systemCaptionLayers_ = true;
-			if (frame_.captionHeightLogical <= 0.0f) {
-				// 96DPI 下物理像素 == DIP：StandardCaptionHeight(nullptr) 即带高 DIP。
-				frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
-			}
-			config_.frame = detail::ToFrameSpec(frame_);
-			// 正式路径不需要 DWM 重定向位图（黑色 hack 也只在 demo 的原生子控件场景才要）：
-			// 只有 demo 用 false；所有用例/模板/新程序一律 true（用户 2026-11-12 纠正）。
-			config_.noRedirectionBitmap = true;
-			// 交换链在 caption 带必须透明；内容区由内容层自己铺不透明背景。
-			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
-			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
-			// 平台逐层把 DWM 三键矩形擦成透明：即使 app 在 band 上画了不透明像素，
-			// 三键像素也不会被盖住（band 的视觉右端仍应止于三键左边界，R7）。
-			config_.protectDwmCaptionButtons = true;
-		}
+		// R53：窗口在 EnsureWindow() 才创建；systemCaptionLayers_/layers 也等
+		// `|` 装饰器写完 frame 之后再做，避免"先建窗再改扩展帧"留下原生 caption（双行）。
 		if (ownsScene_) {
 			// hooks 只做平台胶水：d2dFactory（用户注入优先，否则 App 建并注入窗口）、
 			// TSF（config.manageTextService）、额外 Layer/原生子面板、onFrame 回调。
@@ -857,11 +923,38 @@ namespace ui {
 			hooks_.clearColor = [this]() { return theme_.tokens.background; };
 		}
 		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
-		EnsureCompositionLayers();
 		InstallPropertyDispatch();
+		// R53：惰性建窗——不在这里 CreateWindow；等 Root()/WindowHandle()/Run()
+		// 或 `|` 装饰器先写 frame 后调用 EnsureWindow()。
+	}
+
+	// R53：惰性建窗的唯一入口。默认路径（无装饰器）与现有 App 完全一致；
+// 有 `|` 时 ApplyChrome 已经先写好 frame，这里再创建窗口。
+	inline void App::EnsureWindow() {
+		if (hwnd_.load(std::memory_order_acquire) != nullptr) {
+			return;
+		}
+		// R52：System + extendIntoClientArea 的受支持层结构必须在 CreateWindow 前定。
+		if (ownsScene_ && config_.layers.empty()
+			&& frame_.window == WindowFrame::System && frame_.extendIntoClientArea) {
+			systemCaptionLayers_ = true;
+			if (frame_.captionHeightLogical <= 0.0f) {
+				frame_.captionHeightLogical =
+					static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
+			}
+			config_.frame = detail::ToFrameSpec(frame_);
+			config_.noRedirectionBitmap = true;
+			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
+			config_.protectDwmCaptionButtons = true;
+		}
+		fusion::platform::detail::Trace("ensure window: frameless={} extend={} custom={} noRedir={} capDip={} layers={}\n",
+			config_.frame.frameless, config_.frame.extendIntoClientArea, config_.frame.customCaption,
+			config_.noRedirectionBitmap, config_.frame.captionHeightLogical, config_.layers.size());
+		EnsureCompositionLayers();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
 		aver::verify(created != nullptr,
-			"App(config, hooks) 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
+			"App 窗口创建失败：RegisterClassExW 或 CreateWindowEx 失败");
 	}
 
 	inline App::~App() {
@@ -903,6 +996,66 @@ namespace ui {
 		}
 	}
 
+	// R53：facade 的窗口过程 hook。attach-before-Run；空 vector 时 dispatcher 直接走用户 hook。
+	// R53：装饰器要求并覆盖 frame/caption 度量；同步下发 DWM frame + FRAMECHANGED。
+	inline void App::ApplyChrome(ChromeMode mode) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::ApplyChrome 只允许 attach-before-Run");
+		aver::verify(!WindowCreated(),
+			"ChromeWindow/FramelessWindow 必须在窗口创建前使用：`|` 之前不要调用 WindowHandle()/Run()，"
+			"否则原生 caption 已经出来，装饰器无法再改成单行 band");
+		FrameStyle frame = frame_;
+		if (mode == ChromeMode::System) {
+			frame.window = WindowFrame::System;
+			frame.extendIntoClientArea = true;
+			frame.customCaption = false;
+		}
+		else {
+			frame.window = WindowFrame::Frameless;
+			frame.customCaption = true;
+			frame.extendIntoClientArea = true;
+			frame.uiCaptionButtons = true;
+		}
+		// 96dpi 基准 DIP；真正窗口 DPI 在 BeginUiWindow/OnWindowCreated 里换算。
+		frame.captionHeightLogical =
+			static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
+		config_.captionHeight = frame.captionHeightLogical;
+		const UINT systemDpi = GetDpiForSystem();
+		const float systemScale = systemDpi > 0 ? static_cast<float>(systemDpi) / 96.0f : 1.0f;
+		config_.captionButtonsWidth = mode == ChromeMode::System
+			? 3.0f * static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZE, systemDpi)) / systemScale
+			: 0.0f;
+		aver::verify(config_.noRedirectionBitmap,
+			"Chrome 装饰器要求 noRedirectionBitmap=true（默认 true）：装饰器在 CreateWindow 前覆盖，"
+			"若用户显式设 false 无法补救");
+		frame_ = frame;
+		config_.frame = detail::ToFrameSpec(frame);
+		fusion::platform::detail::Trace("apply chrome: mode={} frameless={} extend={} custom={} capDip={}\n",
+			mode == ChromeMode::System ? 1 : 2, frame.window == WindowFrame::Frameless,
+			frame.extendIntoClientArea, frame.customCaption, frame.captionHeightLogical);
+		// 先写 frame，再建窗：这样 WM_NCCALCSIZE/CreateWindow 时扩展帧已经生效，不会双行。
+		EnsureWindow();
+	}
+
+	inline void App::AddWindowProcHook(WindowProcHook hook) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::AddWindowProcHook 只允许 attach-before-Run：Run() 之后窗口过程不再接受新 hook");
+		if (hook) {
+			windowProcHooks_.push_back(std::move(hook));
+		}
+	}
+
+	// R53：facade 的帧回调。用户 onFrame 先跑，再按注册顺序跑这里的回调，最后才是
+	// ApplyStructureChanges/CommitFrame（R9 顺序不变）。
+	inline void App::AddFrameCallback(FrameCallback callback) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::AddFrameCallback 只允许 attach-before-Run：Run() 之后不再接受新帧回调");
+		if (callback) {
+			frameCallbacks_.push_back(std::move(callback));
+			RequestLayout();
+		}
+	}
+
 	inline void App::minimize() {
 		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
 			ShowWindow(hwnd, SW_MINIMIZE);
@@ -930,6 +1083,7 @@ namespace ui {
 	}
 
 	inline int App::Run() {
+		EnsureWindow();
 		bool alreadyRan = ran_.exchange(true, std::memory_order_acq_rel);
 		aver::verify(!alreadyRan, "App::Run 只能调用一次：第二次调用没有可运行的消息循环");
 		aver::verify(ownerThread_ == std::this_thread::get_id(),
@@ -962,12 +1116,14 @@ namespace ui {
 			SendMessageW(hwnd, WM_SETICON, ICON_BIG,
 				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
 		}
-		// R13：Frameless 的标题栏高度 = 系统标准 caption 高度（物理像素 / DPI）。
-		// 窗口创建后立刻写进 App 的 frame 属性，TitleBar(height<=0) 与平台读同一份值。
-		if (frame_.window == WindowFrame::Frameless) {
+		// R13：窗口创建后按**真实 hwnd** 的 DPI 重算标题栏高度（装饰器在 CreateWindow
+	// 之前只能用 96dpi 种子）。Frameless 供 TitleBar；System+extend 供 NC 命中/band。
+		if (frame_.window == WindowFrame::Frameless
+			|| (frame_.window == WindowFrame::System && frame_.extendIntoClientArea)) {
 			const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
 			frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
 				/ (scale > 0.0f ? scale : 1.0f);
+			config_.captionHeight = frame_.captionHeightLogical;
 			config_.frame = detail::ToFrameSpec(frame_);
 			fusion::platform::dwm::RequestApply(hwnd, config_.frame);
 		}
@@ -1905,6 +2061,20 @@ namespace ui {
 		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
 		(void)options;
 		return owner_->CreateContainer(*this, ContainerKind::Overlay, column_, row_, scroll_);
+	}
+
+	// R53：只允许紧跟 App::Root(spec)、children 为空时调用。用户 spec 原样落到
+	// content；root 归零成 [band, content] 两行，band 不继承用户 padding/gap。
+	inline Container::WrapResult Container::WrapWith(Column bandSpec) {
+		aver::verify(owner_ != nullptr, "Container::WrapWith 失败：容器没有绑定 App（只能用于 App::Root 的 root）");
+		aver::verify(children_.empty(),
+			"Container::WrapWith 只能紧跟 App::Root(spec) 调用：root 已经有子控件，拒绝静默重挂；请先 pipe 再 Add");
+		const Column contentSpec = column_;
+		column_ = Column{ .gap = 0.0f, .padding = 0.0f };
+		Container& band = Add(std::move(bandSpec));
+		Container& content = Add(contentSpec);
+		RequestRedraw();
+		return WrapResult{ band, content };
 	}
 
 	inline Container& App::CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll) {

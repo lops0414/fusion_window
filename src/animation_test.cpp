@@ -9,9 +9,9 @@
 //   · over=0（逐帧 CPU 预算判据，取自 host.LastFramePhases 的上一帧分阶段耗时）
 // trace 文件：FUSION_ANIM_TRACE 指定；未指定时写当前目录 anim_trace.txt。
 
-#include "ui/animation.hpp"
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/core/animation.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include "utils/console.hpp"
 

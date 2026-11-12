@@ -20,8 +20,8 @@
 //   · iterations 只在单个关键帧对内退化为 1 轮；direction/fill 的有限轮次同样走 M2。
 
 #include "ui/core/ui_component.hpp"
-#include "ui/events.hpp"
-#include "ui/property.hpp"
+#include "ui/core/events.hpp"
+#include "ui/core/property.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
 

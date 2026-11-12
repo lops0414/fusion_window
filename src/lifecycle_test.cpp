@@ -17,7 +17,7 @@
 //   FUSION_LIFECYCLE_ACCEPT        验收摘要路径（默认 artifacts/selftest/lifecycle_accept.txt）
 //   FUSION_ANIM_LOOP_MODE=rebuild  强制"周期重建"fallback（原生 repeat 的对照路径）
 
-#include "ui/app.hpp"
+#include "ui/api/app.hpp"
 
 #include <crtdbg.h>
 #include <windows.h>

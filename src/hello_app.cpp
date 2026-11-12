@@ -1,5 +1,5 @@
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <atomic>
 #include <chrono>

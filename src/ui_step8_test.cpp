@@ -11,9 +11,9 @@
 //
 // 窗口坐标 = 客户端 DIP；Overlay 子项写显式 bounds 时就是客户端绝对坐标。
 
-#include "ui/animation.hpp"
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/core/animation.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include "utils/console.hpp"
 

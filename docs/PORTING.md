@@ -20,7 +20,7 @@
 ## 2. 文件结构
 
 ```
-ui/native_ui.hpp          聚合头（一行一个 include，按依赖排序）
+ui/api/native_ui.hpp          聚合头（一行一个 include，按依赖排序）
 ui/core/                  ui_component.hpp  组件基类 / Property / 动画槽 / 虚接口
                           layout.hpp        垂直/水平/对齐布局
                           scene_graph.hpp   场景图（lane）+ 四叉树命中索引
@@ -29,19 +29,19 @@ ui/core/                  ui_component.hpp  组件基类 / Property / 动画槽 
 ui/components/            common.hpp + 一个控件一个文件
 ```
 
-`ui/native_ui.hpp` 只聚合同库本体（组件 + 宿主），**不包含
+`ui/api/native_ui.hpp` 只聚合同库本体（组件 + 宿主），**不包含
 `default_host.hpp`**。那约 300 行是 demo 的具体控件组合，放进聚合头会让每个
 消费者都被迫编译它（`ui_gallery` 一度就是这样）。想去掉自己的场景、只留空壳时
 不必删代码，只要不 include 它。
 
 需要那套演示场景就显式 `#include "ui/core/default_host.hpp"`（`src/demo.cpp` 就是这么做的）。
 
-新控件放 `ui/components/`，然后在 `ui/native_ui.hpp` 按依赖顺序追加一行。
+新控件放 `ui/components/`，然后在 `ui/api/native_ui.hpp` 按依赖顺序追加一行。
 
 ## 3. 最小集成（照着做就能跑起来）
 
 ```cpp
-#include "ui/native_ui.hpp"
+#include "ui/api/native_ui.hpp"
 
 // 1) 自己派生一个宿主；构造里必须 InitializeScene() 之后再搭场景。
 class MyHost final : public fusion::ui::UiHost {
@@ -126,7 +126,7 @@ for (const auto& check : host->RunFocusContractCheck()) {
 
 ## 7. 已知限制
 
-- `ui/core/default_host.hpp` 里的 `DefaultUiHost` 是**演示场景**，正式项目不要继承它，继承 `UiHost` 即可。它不在 `ui/native_ui.hpp` 里，不 include 就不会被编译。
+- `ui/core/default_host.hpp` 里的 `DefaultUiHost` 是**演示场景**，正式项目不要继承它，继承 `UiHost` 即可。它不在 `ui/api/native_ui.hpp` 里，不 include 就不会被编译。
 - `UiHost` 本身是**通用宿主**（名字里没有 Demo；带 Demo 的是 `DefaultUiHost`）（场景装配 + 布局 + 事件 + 渲染循环）；场景内容靠重写 `BuildScene()` 提供，库里不含任何默认场景。
 - 静态渲染缓存按组件粒度；`SupportsCachedRendering()` 返回 `true` 的控件在内容变化时必须 `MarkCacheDirty()`。
 - 弹层（ComboBox 下拉）靠 `HasOpenPopup()` 浮到最上层，自定义弹层控件必须重写它并正确实现 `PopupHitTest`。

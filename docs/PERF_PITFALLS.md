@@ -426,7 +426,7 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
 
 拆开看是三个事实叠在一起：
 
-1. `ui/components/progress_bar.hpp` 里 `SupportsCachedRendering()` 返回 `false`
+1. `ui/components/primitives/progress_bar.hpp` 里 `SupportsCachedRendering()` 返回 `false`
    —— 作者本意就是"别缓存我，我每帧都要重画"；
 2. 但静态段切分（`UpdateStaticSegments`）与绘制任务生成（`GenerateDrawTasks`）
    做结构性分组时**只看 `IsDynamic()`**，没看 `SupportsCachedRendering()`；

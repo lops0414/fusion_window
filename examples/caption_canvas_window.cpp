@@ -23,11 +23,11 @@
 // 1 - menuAlpha（两者永远同一个 alpha）。NC 消息一律不吞（R51）。
 // 坑位与逐条对应见 docs/TEMPLATE_CAPTION_CANVAS.md。
 // ============================================================================
-#include "ui/app.hpp"
-#include "ui/canvas.hpp"
-#include "ui/components/caption_button.hpp"
-#include "ui/menu_bar.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/gfx/canvas.hpp"
+#include "ui/components/primitives/caption_button.hpp"
+#include "ui/api/menu_bar.hpp"
+#include "ui/api/widgets.hpp"
 #include "utils/console.hpp"
 
 #include <algorithm>

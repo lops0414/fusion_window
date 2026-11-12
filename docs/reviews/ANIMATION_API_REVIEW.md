@@ -167,7 +167,7 @@ a.reverse();  a.cancel();
 | D5 | 回调在 `Tick` 内 | 否决 | 渲染线程同步跑用户回调 → 阻塞顶穿 3ms；回调里 `Animate()` 改正在遍历的 vector；改固定队列、**帧尾**派发。 |
 | D6 | 分量写回/合成 | 必须改 | `ui::Property` 无 `Set()`；两次 setter = 两次 dirty；必须先采完复合属性再一次 `ApplyAnimated`，并写死"后启动覆盖先启动"。 |
 | D7 | 漏 fill/cancel/reduced-motion/上限/slot 冲突 | 必须补 | 全是契约项，不补就会在实现阶段各自发挥；见 §5/§1.6。 |
-| D8 | API 形状 | 否决 | `Property<float> opacity{1.0f}` 当前不编译；`ui/color.hpp`/`ColorF` 不存在；`Widget` 基类不存在；`App::Animate(ScalarTarget, 8-optional keyframes)` 目标歧义。 |
+| D8 | API 形状 | 否决 | `Property<float> opacity{1.0f}` 当前不编译；`ui/gfx/color.hpp`/`ColorF` 不存在；`Widget` 基类不存在；`App::Animate(ScalarTarget, 8-optional keyframes)` 目标歧义。 |
 
 ## 4. 与 JS Web Animations 的映射差异
 

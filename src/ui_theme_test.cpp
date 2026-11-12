@@ -13,8 +13,8 @@
 //
 // 输出：控制台 + artifacts/selftest/ui_theme_accept.txt（文本，R12 允许进 git）。
 
-#include "ui/theme.hpp"
-#include "ui/theme_service.hpp"
+#include "ui/theme/theme.hpp"
+#include "ui/theme/theme_service.hpp"
 
 #include "utils/console.hpp"
 

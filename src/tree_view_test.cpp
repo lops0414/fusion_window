@@ -19,9 +19,9 @@
 // 线段落：T0 构造（1000 节点 / 10 层 + 10116 节点 / 10 层）→ T1 展开 3 层 → T2 键盘 →
 // T3 折叠父 → T4 动画 trace → T5 命中/滚动 → T6 删除回落 → T7 多选 → T8 Home/End →
 // T9 1 万节点滚动 10 层 → T10 10 万行 → T11 100 万行（内存增量）→ T12 1 万变高 → 关窗。
-#include "ui/app.hpp"
-#include "ui/components/tree_view_facade.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/components/data/tree_view_facade.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <psapi.h>

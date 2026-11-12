@@ -34,7 +34,7 @@
 #include "platform/ui_window.hpp"
 // v2 第 3 步：入口经 ui::App 门面建窗；配置与 hooks 仍由本文件给，
 // App 只接管窗口创建/消息循环/生命周期。
-#include "ui/app.hpp"
+#include "ui/api/app.hpp"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -85,7 +85,7 @@ namespace uiwin = fusion::platform;
 
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
-#include "ui/native_ui.hpp"
+#include "ui/api/native_ui.hpp"
 // 默认演示场景不在库聚合头里（库本体不依赖它），demo 自己拿。
 #include "demo/demo_scene.hpp"
 

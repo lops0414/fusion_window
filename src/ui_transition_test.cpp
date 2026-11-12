@@ -12,8 +12,8 @@
 //
 // 结果写 ui_transition_trace.txt（窗口关闭后不再用 utils::console），退出用 std::_Exit。
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <chrono>

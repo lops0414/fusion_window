@@ -16,9 +16,9 @@
 // 真实窗口：ui::App(config, hooks) + 真实消息派发（host.HandleWin32Message/HandleKeyDown），
 // 只通过 facade 动作与真实输入驱动，不改内部状态。
 
-#include "ui/app.hpp"
-#include "ui/components/color_picker_facade.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/components/inputs/color_picker_facade.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <chrono>

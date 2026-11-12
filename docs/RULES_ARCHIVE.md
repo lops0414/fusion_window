@@ -341,7 +341,7 @@ src/          所有实现：src/demo.cpp、src/gallery.cpp
   这一整套只允许出现在 `platform/dwm.hpp::ApplyFrameStyle()`，`ui::App` 调用，app 层不许各写一份。
 - 运行期改 `app.frame` 必须生效：属性写是原子的，DWM 调用在窗口线程执行（帧边界提交，R27）。
 - 验收：`grep -r "DwmExtendFrameIntoClientArea|DwmSetWindowAttribute" src/ include/`
-  只允许命中 `include/platform/dwm.hpp`（以及 `ui/app.hpp` 里对它的调用）；
+  只允许命中 `include/platform/dwm.hpp`（以及 `ui/api/app.hpp` 里对它的调用）；
   `demo` 与 `gallery` 都必须经 `ui::App` 建窗；两配置构建 + 画廊自检 + demo 关窗全绿。
 
 ## R31 — Layer 模型：有 swapchain 才叫 Layer，控件可放到任意 Layer

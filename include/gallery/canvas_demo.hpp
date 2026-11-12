@@ -19,7 +19,7 @@
 #include <memory>
 #include <string>
 
-#include "ui/canvas.hpp"
+#include "ui/gfx/canvas.hpp"
 #include "ui/core/ui_component.hpp"
 #include "ui/detail/theme_color_map.hpp"
 

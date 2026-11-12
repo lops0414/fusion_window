@@ -13,9 +13,9 @@
 //
 // 输出：FUSION_THEME_WINDOW_TRACE 指定文件；默认 artifacts/selftest/ui_theme_window.txt。
 
-#include "ui/app.hpp"
-#include "ui/facades.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/facades.hpp"
+#include "ui/api/widgets.hpp"
 
 #include "utils/console.hpp"
 

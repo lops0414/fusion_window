@@ -9,8 +9,8 @@
 //       - config.manageTextService = true：TSF/IME 由平台托管。
 // 场景里放一个 TextInput，聚焦后用 WM_CHAR 写入中文，验证文本/caret/关窗。
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include "utils/console.hpp"
 

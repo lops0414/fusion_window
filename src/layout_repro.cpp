@@ -4,8 +4,8 @@
 //   · 主体 = Row{...}：stretch=1 吃掉剩余高度，左 ScrollView(stretch 1) + 右 ScrollView(stretch 2)；
 //   · 两个 ScrollView 的内容都超过视口 → 滚轮可滚，内容被裁到各自视口里。
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <chrono>
 #include <cstdlib>

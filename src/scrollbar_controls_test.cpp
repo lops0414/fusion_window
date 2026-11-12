@@ -9,16 +9,16 @@
 // 结果行（R24/R38 合并口径）：
 //   scrollbar=ListBox idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=.. drag=ok
 //   wheel=ok page=ok reserve=10 overlayPass=1 over=0 pass=1
-#include "ui/app.hpp"
-#include "ui/facades.hpp"
-#include "ui/components/combo_box.hpp"
-#include "ui/components/list_box.hpp"
-#include "ui/components/scroll_area.hpp"
-#include "ui/components/scroll_bar.hpp"
-#include "ui/components/scroll_lane.hpp"
-#include "ui/components/table.hpp"
-#include "ui/components/virtual_list_view.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/facades.hpp"
+#include "ui/components/inputs/combobox.hpp"
+#include "ui/components/data/list_box.hpp"
+#include "ui/components/data/scroll_area.hpp"
+#include "ui/components/data/scroll_bar.hpp"
+#include "ui/components/data/scroll_lane.hpp"
+#include "ui/components/data/table.hpp"
+#include "ui/components/data/virtual_list_view.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <windows.h>

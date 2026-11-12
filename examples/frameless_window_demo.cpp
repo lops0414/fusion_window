@@ -8,9 +8,9 @@
 // 自绘 HICON/标题/E921/E922/E923 三键。hostViewport 是 Frameless 的 root 校准
 // （同 examples/ui_frameless.cpp），仍属于用户 hooks 自由度。
 
-#include "ui/frameless_window.hpp"
-#include "ui/facades.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/frameless_window.hpp"
+#include "ui/api/facades.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <atomic>
 #include <string>

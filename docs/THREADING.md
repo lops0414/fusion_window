@@ -12,7 +12,7 @@
 
 | 位置 | 事实 |
 | --- | --- |
-| `include/ui/components/text_input.hpp` | 渲染线程读、TSF 线程写同一份 `text_`，零拷贝（R23）；`ApplyPendingHostEditsNow()` 在 TSF 线程落地外部编辑 |
+| `include/ui/components/inputs/text_input.hpp` | 渲染线程读、TSF 线程写同一份 `text_`，零拷贝（R23）；`ApplyPendingHostEditsNow()` 在 TSF 线程落地外部编辑 |
 | `include/platform/text_service.hpp` | `callMutex_` 只序列化 **store 调用**；`RequestLock` 用锁队列在 TSF 线程授予会话 |
 | `include/platform/ui_window.hpp` | `UiWindowLoop::wake`：UI 线程与渲染线程分离，任一方可唤醒另一方 |
 | `include/ui/core/ui_component.hpp` | `Property<T>` / `ColorProperty` 已经带 `onDirty` 回调与 `MarkContentChanged()` —— 跨线程改值的"标脏"通路是现成的 |

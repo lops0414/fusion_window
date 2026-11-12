@@ -13,14 +13,14 @@
 //   9) Debug `_CrtCheckMemory == 1`、`_CrtDumpMemoryLeaks == 0`（第一次 console 之前）。
 //
 // 真实窗口的帧尾/关窗证据在 ui_api_surface_window_test（--window 模式的独立 exe：
-// 它必须 include ui/app.hpp，而 app.hpp 的静态初始化会占 CRT 块，会污染本文件的
+// 它必须 include ui/api/app.hpp，而 app.hpp 的静态初始化会占 CRT 块，会污染本文件的
 // 进程级泄漏判据；拆开后本文件保持和 api/1a 一样的"0 泄漏"结论）。
 //
 // FUSION_PROPERTY_IMMEDIATE=1 可切回 api/1a 的"写线程立即派发"（A/B 对照，两种都 PASS）。
 
-#include "ui/color.hpp"
+#include "ui/gfx/color.hpp"
 #include "ui/core/ui_component.hpp"
-#include "ui/events.hpp"
+#include "ui/core/events.hpp"
 
 #include "utils/console.hpp"
 

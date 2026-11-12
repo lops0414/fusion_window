@@ -8,9 +8,9 @@
 // 内容故意不使用 Canvas：Label + TextInput + Button + ProgressBar，证明 Content/Root
 // 可以接任意自定义控件。
 
-#include "ui/chrome_window.hpp"
-#include "ui/facades.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/chrome_window.hpp"
+#include "ui/api/facades.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <string>
 #include <vector>

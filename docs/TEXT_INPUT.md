@@ -1,6 +1,6 @@
 # TextInput 格式契约与垂直对齐
 
-`ui/components/text_input.hpp` 是 demo 和 `ui_gallery` 共用的控件。它的
+`ui/components/inputs/text_input.hpp` 是 demo 和 `ui_gallery` 共用的控件。它的
 caret、选区、placeholder、正文四者必须落在**同一个行框**上，否则视觉上
 就是「光标和选区没垂直对齐文字」。
 
@@ -346,7 +346,7 @@ gallery: caret blink schedule focused=1 afterBlur=0 ok=true
 上沿，甚至叠在第一行文字的字头上（看起来像一根"贴着行首走"的假光标）。用户录像
 `artifacts/records/WinUI 3 Gallery Dev · Fusion UI 2026-11-05 23-45-39.mp4` 拍到的就是它。
 demo 的输入框有一模一样的现象——不是两处 bug，demo 和画廊用的是同一个
-`ui/components/text_input.hpp`。
+`ui/components/inputs/text_input.hpp`。
 
 **根因**：`OnMouseWheel` 的多行分支在**没有选区**时，会按滚动锚点的位移把 caret
 "平移"同样的字符数：
@@ -440,7 +440,7 @@ state.maxScrollY = needsScroll ? 1.0f : 0.0f;   // 只是个标志位，不是�
 所以只把 `needsScroll` 改对，滑块会变准吗？不会——滑块会把 127 字的文档算成"一屏多一点点"，
 拇指几乎占满整条轨道，拖到底还差一大截。必须四处一起换量纲。
 
-**改法**（`include/ui/components/text_input.hpp`）：
+**改法**（`include/ui/components/inputs/text_input.hpp`）：
 
 1. `ComputeVisualState` 多行分支改用**当前分片实测的像素密度**外推全文高度：
 

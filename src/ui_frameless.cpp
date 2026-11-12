@@ -16,7 +16,7 @@
 //   FUSION_CAPTION_TRACE=<path>       TitleBar 发布给平台的 icon/三键 bounds（DIP）
 //   FUSION_CAPTION_ANIM_TRACE=<path>  hover/press 的 UIAnimation 中间值（R6）
 
-#include "ui/title_bar.hpp"
+#include "ui/api/title_bar.hpp"
 
 #include <atomic>
 #include <chrono>

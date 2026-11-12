@@ -23,7 +23,7 @@
 #include "text_service.hpp"
 #include "ui/core/concurrency.hpp"
 #include "utils/console.hpp"
-#include "ui/native_ui.hpp"
+#include "ui/api/native_ui.hpp"
 
 #include <windows.h>
 #include <windowsx.h>

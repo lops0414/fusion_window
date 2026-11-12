@@ -7,8 +7,8 @@
 // 自动化只走内部路径：UiHost::HandleWin32Message / HandleKeyDown / 组件 OnPointer*，
 // 不使用 SetCursorPos / ClipCursor / SendInput / mouse_event。
 
-#include "ui/app.hpp"
-#include "ui/facades_overlay.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/facades_overlay.hpp"
 
 #include <windows.h>
 #include <wincodec.h>

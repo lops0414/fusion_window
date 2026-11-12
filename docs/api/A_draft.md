@@ -6,10 +6,10 @@
 > 正式铁律：**AGENTS.md R27**；配套文档：**[docs/THREADING.md](../THREADING.md)**。本文 §3 的主矩阵直接沿用 `THREADING.md` §4 的八行并追加 API 行；两边如有措辞差异，**以 `THREADING.md` / R27 为准**。
 >
 > 证据（已逐条核实，不是凭印象）：
-> - `ui/components/text_input.hpp:2848` `textMutex_` 是 `std::shared_mutex`；`LockRead()`（:45-48）给 TSF 线程零拷贝读；`RequestHostEditLocked`（:2913-2932）在渲染线程入队并投递会话；`ApplyPendingHostEdits`（:243-251）由 TSF 线程落地；`NotifyChanged`（:2821-2828）目前**在锁内**调 `onChanged_`，这是必须改掉的既有实现细节。
+> - `ui/components/inputs/text_input.hpp:2848` `textMutex_` 是 `std::shared_mutex`；`LockRead()`（:45-48）给 TSF 线程零拷贝读；`RequestHostEditLocked`（:2913-2932）在渲染线程入队并投递会话；`ApplyPendingHostEdits`（:243-251）由 TSF 线程落地；`NotifyChanged`（:2821-2828）目前**在锁内**调 `onChanged_`，这是必须改掉的既有实现细节。
 > - `platform/text_service.hpp:320` `callMutex_`（`std::recursive_mutex`）串行化所有 `ITextStoreACP` 调用；`DetachInput`（:682-695）用它与控件析构互斥；`RequestLock`（:730-772）把锁请求排队、另发 `kHostReadyMessage`/`kWmAppImeGrantQueuedLock`；`ApplyPendingHostEditsNow`（:519-534）明确在 TSF 线程落地；`tsfThreadId_` 在 `:1078` 记下窗口线程。
 > - `platform/ui_window.hpp`：渲染线程循环 `Capture → HybridWait`（:914、:987），`UiWindowLoop::PostCommand/RequestRedraw/Quit` 只是 `commands.push + wake.Notify()`（:1368-1384）；唤醒原语是 `FutexEvent`（`ui/core/concurrency.hpp:125-155`）。现有 `commands` 是 **SPSC**（`concurrency.hpp:37` 明说"多生产者会静默损坏队列"），所以新 API 的结构变更**不能**直接复用它。
-> - `ui/core/ui_component.hpp:998-1002` `MarkContentChanged` 只写普通 bool（`dirty_/cacheDirty_/contentChanged_`），渲染线程读；`ui/components/text_input.hpp:1407` `OnChar` 持 `textMutex_`。现状的"属性 setter 无锁 + 渲染遍历"就是必须被 API 契约覆盖的既有事实。
+> - `ui/core/ui_component.hpp:998-1002` `MarkContentChanged` 只写普通 bool（`dirty_/cacheDirty_/contentChanged_`），渲染线程读；`ui/components/inputs/text_input.hpp:1407` `OnChar` 持 `textMutex_`。现状的"属性 setter 无锁 + 渲染遍历"就是必须被 API 契约覆盖的既有事实。
 
 ---
 
@@ -42,7 +42,7 @@ return app.Run();
 
 ```cpp
 #include <format>
-#include "ui/app.hpp"
+#include "ui/api/app.hpp"
 
 int main() {
     ui::App app({ .title = L"你好，Fusion", .size = { 720, 480 } });
@@ -107,11 +107,11 @@ return app.Run();
 
 | 头文件 | 内容 |
 |---|---|
-| `ui/app.hpp` | `App`、`AppOptions`、`Run/Quit/Batch/Valid/LastError`、`Root/Add/AddOverlay`、`OnClose/OnFrame`、`SceneExecutor/WindowExecutor`、`Diagnostics` |
-| `ui/theme.hpp` | `Theme`、`ColorToken`、`TextRole`、`Metrics` |
-| `ui/widgets.hpp` | `Container/Column/Row/ScrollView/Spacer` + 24 个控件 facade + 各自 `Options` |
-| `ui/events.hpp` | `Click/TextChanged/Toggled/ValueChanged/SelectionChanged/Submit/Focus/Key/Close`、`Connection/ScopedConnection`、`On<E>`、`DeliverTo`、`Post<E>`、`Executor` |
-| `ui/native_ui.hpp` | 只聚合以上四个（不再含 `ui/core/default_host.hpp`） |
+| `ui/api/app.hpp` | `App`、`AppOptions`、`Run/Quit/Batch/Valid/LastError`、`Root/Add/AddOverlay`、`OnClose/OnFrame`、`SceneExecutor/WindowExecutor`、`Diagnostics` |
+| `ui/theme/theme.hpp` | `Theme`、`ColorToken`、`TextRole`、`Metrics` |
+| `ui/api/widgets.hpp` | `Container/Column/Row/ScrollView/Spacer` + 24 个控件 facade + 各自 `Options` |
+| `ui/core/events.hpp` | `Click/TextChanged/Toggled/ValueChanged/SelectionChanged/Submit/Focus/Key/Close`、`Connection/ScopedConnection`、`On<E>`、`DeliverTo`、`Post<E>`、`Executor` |
+| `ui/api/native_ui.hpp` | 只聚合以上四个（不再含 `ui/core/default_host.hpp`） |
 
 ### 2.2 公开类型表
 
@@ -715,12 +715,12 @@ aver::verify(enqueued == applied + pending + dropped,
 
 | 步 | 改什么 | 能独立编译？ | 自检/验收 | 回滚边界 |
 |---|---|---|---|---|
-| **1. 影子层** | 新增 `ui/app.hpp/theme.hpp/widgets.hpp/events.hpp` + `src/hello_app.cpp`（target `ui_hello`）。`App` 内部先包现有 `RunUiWindow` + 最小 `SceneHost`；`WidgetHandle` 的 `Pending/Live/Dead` 与 `WidgetCore` 骨架先落地 | ✅ 只加文件 | `ui_hello` 手动跑；旧二进制不变；Native 自检照旧 | 删新增文件/target |
+| **1. 影子层** | 新增 `ui/api/app.hpp/theme.hpp/widgets.hpp/events.hpp` + `src/hello_app.cpp`（target `ui_hello`）。`App` 内部先包现有 `RunUiWindow` + 最小 `SceneHost`；`WidgetHandle` 的 `Pending/Live/Dead` 与 `WidgetCore` 骨架先落地 | ✅ 只加文件 | `ui_hello` 手动跑；旧二进制不变；Native 自检照旧 | 删新增文件/target |
 | **2. 抽 Catalog** | `gallery_scene.hpp` 的 17 页数据抽成 `gallery/catalog.hpp`；`GalleryHost` 改为调用 Catalog | ✅ 只改 gallery 内部 | 17 页、`failures=0`、`over=0`；滚动/切页/IME 照旧 | 保留旧实现一个 commit |
 | **3. 核心线程化 + 3 控件试点** | `WidgetCore` 原子槽/脏位/`SceneInbox` MPSC；给 `UIComponent` 加 `SizeHint/Measure` 默认实现；Button/TextBlock/TextInput 三个 facade 走新路径；**旧页面继续走旧路径** | ✅ 新旧混排 | 旧 `GalleryHost` 的 Home + Basic input 两页用新 core 重写；17 页自检全绿；并发写测试初版 | 两页切回旧 builder |
 | **4. App 接平台层 + 事件线程** | `App` 持 `platform::detail::PlatformWindow`；`UiWindowLoop`/`FutexEvent` 接 `SceneInbox`；`On/Post` + `SceneExecutor/WindowExecutor`；把 `TextInput::NotifyChanged` 改成锁外派发 | ✅ | `ui_hello` 走新 App；`ui_gallery` 仍旧；demo Native/Visual 全绿；文本回调锁外断言通过 | `RunUiWindow` 旧包装 |
 | **5. 全量画廊 + 文本并发** | 17 页全迁 `App + Catalog`；删除 `GalleryHost`；`DefaultUiHost` 移出库；TSF 线程/场景线程并发文本测试 | ✅ | 17 页 + 自检 + 三场景预算（静止/滚动/切页），Release/Debug `over=0`；`torture_input.ps1` 全绿 | 保留 `GalleryHost` deprecated 分支 |
-| **6. 删旧入口 + 收口** | 删除/隐藏 `UiHost` 公共构造、`AddSceneComponent`、`SetCardLayout/SetContentLayout/SetCardSurfaces`、`RunUiWindow` 公开形态；`ui/native_ui.hpp` 只聚合新头 | ✅ | 两套自检 + `-Mode Native/-Visual/-GalleryIme/-Stats/-Refactor`；`FUSION_THREAD_STRESS=1` 压测 | 最后 release tag |
+| **6. 删旧入口 + 收口** | 删除/隐藏 `UiHost` 公共构造、`AddSceneComponent`、`SetCardLayout/SetContentLayout/SetCardSurfaces`、`RunUiWindow` 公开形态；`ui/api/native_ui.hpp` 只聚合新头 | ✅ | 两套自检 + `-Mode Native/-Visual/-GalleryIme/-Stats/-Refactor`；`FUSION_THREAD_STRESS=1` 压测 | 最后 release tag |
 
 ### 8.1 结构变更投递到帧边界会不会影响 17 页 gallery 自检？
 

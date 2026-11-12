@@ -14,11 +14,11 @@
 // 自动模式只做内部注入（HandleWin32Message/HandleKeyDown/FocusComponentForTest），
 // 不移动/锁定真实指针（R44）。
 
-#include "ui/app.hpp"
-#include "ui/color.hpp"
+#include "ui/api/app.hpp"
+#include "ui/gfx/color.hpp"
 #include "ui/detail/test_mode.hpp"
-#include "ui/facades_input.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/facades_input.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <chrono>

@@ -15,12 +15,12 @@
 // 真实窗口：App(config, hooks) + 真实消息派发（host.HandleWin32Message/HandleKeyDown），
 // 抓图用 PrintWindow(PW_RENDERFULLCONTENT)，不整屏抓图（R6）。
 
-#include "ui/app.hpp"
-#include "ui/color.hpp"
-#include "ui/components/split_view_facade.hpp"
+#include "ui/api/app.hpp"
+#include "ui/gfx/color.hpp"
+#include "ui/components/data/split_view_facade.hpp"
 #include "ui/core/ui_component.hpp"
 #include "ui/detail/test_mode.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <array>

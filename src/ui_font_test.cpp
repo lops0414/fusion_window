@@ -9,8 +9,8 @@
 //   layout:  controls=200 specs=20 totalMs=...
 //   perf:    peakCpuMs=... wallPeakMs=... over=0
 //   shot:    <path>.png
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <wincodec.h>

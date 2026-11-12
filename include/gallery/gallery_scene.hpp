@@ -6,7 +6,7 @@
 //   gallery/main.cpp          入口 + 自检驱动
 //   gallery/gallery_scene.hpp 场景（本文件）
 //   platform/ui_window.hpp    可复用的窗口层
-//   ui/native_ui.hpp          组件库聚合头
+//   ui/api/native_ui.hpp          组件库聚合头
 //
 // M2-a：场景不再自己当宿主。窗口由 ui::App 创建、UiHost 由 App 拥有，
 // 本类只是"往宿主里摆场景"的普通对象：GalleryScene(UiHost&)。
@@ -27,13 +27,13 @@
 #include <vector>
 
 #include "gallery/catalog.hpp"
-#include "ui/components/input_field.hpp"
-#include "ui/components/popover.hpp"
-#include "ui/components/label.hpp"
-#include "ui/components/select.hpp"
+#include "ui/components/inputs/input_field.hpp"
+#include "ui/components/overlays/popover.hpp"
+#include "ui/components/primitives/label.hpp"
+#include "ui/components/inputs/select.hpp"
 #include "ui/detail/theme_color_map.hpp"
-#include "ui/facades_overlay.hpp"
-#include "ui/native_ui.hpp"
+#include "ui/api/facades_overlay.hpp"
+#include "ui/api/native_ui.hpp"
 #include "utils/aver.hpp"
 
 namespace gallery {

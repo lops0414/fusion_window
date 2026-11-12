@@ -9,8 +9,8 @@
 // canvas 的绘制回调在 demo.cpp（ui::Canvas 缺失，第 7 步替换），场景只通过
 // SceneCallbacks 通知它"网格/准星/半径/重置"这些状态变化。
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <functional>
 #include <string>

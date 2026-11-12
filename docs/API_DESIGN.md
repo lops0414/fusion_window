@@ -7,8 +7,8 @@
 ## 1. 用户看到的样子
 
 ```cpp
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 int main() {
     ui::App app({ .title = L"Hello", .size = { 520, 360 } });
@@ -217,7 +217,7 @@ w.text = L"x"  ──►  WidgetCell<T>  ──commit──►  Property<T>  ─
 
 ## 6. 迁移 6 步（每步独立编译 + 自检）
 
-1. 影子层：`ui/app.hpp`、`theme.hpp`、`widgets.hpp`、`events.hpp` + `src/hello_app.cpp`（target `ui_hello`），
+1. 影子层：`ui/api/app.hpp`、`theme.hpp`、`widgets.hpp`、`events.hpp` + `src/hello_app.cpp`（target `ui_hello`），
    复用 `RunUiWindow`，最小 `SceneHost`；
 2. 抽 `gallery:catalog`（17 页数据 + 控件工厂），gallery 行为不变；
 3. 接 `App`：gallery 与 demo 各改一处入口，全部 17 页 + demo 自检绿；
@@ -274,7 +274,7 @@ demo 现在的标题栏（`g_CaptionHeight`、`GetCaptionButtonBounds`、`HTCLOS
 
 验收：
 1. `src/demo.cpp` 里不再出现 `g_MenuItems`/`g_MenuStartX`/`GetCaptionButtonBounds`/
-   `HTCLOSE`/`HTMAXBUTTON`/`WM_NCHITTEST`（全部收进 `platform/dwm.hpp` 与 `ui/title_bar.hpp`）；
+   `HTCLOSE`/`HTMAXBUTTON`/`WM_NCHITTEST`（全部收进 `platform/dwm.hpp` 与 `ui/api/title_bar.hpp`）；
 2. 功能逐条对拍：拖拽、双击最大化、三键、边缘 resize、四个菜单、加速键、Alt+Space、
    深色/DPI 缩放；每一项都要有截图或消息探针取证（例如发 `WM_NCHITTEST` 断言命中 `HTCLOSE`）；
 3. `TitleBar`/`MenuBar` 只能用公开 API 组合现有控件（`ImageButton`/`TextBlock`/`Popup`），
@@ -295,7 +295,7 @@ demo 现在的标题栏（`g_CaptionHeight`、`GetCaptionButtonBounds`、`HTCLOS
 
 **共同验收（M1/M2 都要）**：
 - `grep -rn "RunUiWindow\|UiWindowHooks\|GalleryHost" src/ include/gallery/`
-  只允许命中 `detail::` 内部（`ui/app.hpp`、`platform/ui_window.hpp`）；
+  只允许命中 `detail::` 内部（`ui/api/app.hpp`、`platform/ui_window.hpp`）；
 - `hello_app.cpp` 与新 demo 的写法同构（同一套 `App`/`Add`/属性/事件），
   不允许 demo 有"只有它自己能用的后门 API"。
 
@@ -362,8 +362,8 @@ R35 要求 `WindowFrame::System` 的 caption 带里用 `TextBlock` 画标题；�
 4. **`Theme.fontFamily`（6a'-0a，M2 前置）**：`Theme` 增加 `fontFamily`（默认
    `Segoe UI`），所有 facade 的文本格式统一走
    `detail::CreateWidgetTextFormat(const WidgetContext&, ...)`，字体族取
-   `Theme.fontFamily`（空串回退 `Segoe UI`）。`ui/widgets.hpp`、`ui/facades.hpp`、
-   `ui/menu_bar.hpp` 里不再有 `L"Segoe UI"` 的控件级字面量；
+   `Theme.fontFamily`（空串回退 `Segoe UI`）。`ui/api/widgets.hpp`、`ui/api/facades.hpp`、
+   `ui/api/menu_bar.hpp` 里不再有 `L"Segoe UI"` 的控件级字面量；
    `TextBlock::Options.fontFamily` 只作为显式覆盖（空 = 跟随主题）。
    为什么先做：gallery 第 0 页用 `Microsoft YaHei UI`，facade 硬编码 `Segoe UI`
    会让字宽/行高整体不同，R33 的像素 diff 永远清不到 0；先把字体来源对齐，

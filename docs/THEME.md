@@ -1,7 +1,7 @@
 # 主题 facade（R18 / R19）
 
-> 代码：`include/ui/theme.hpp`（token / 值类型 / 注册表）、
-> `include/ui/theme_service.hpp`（运行期切换管线）。
+> 代码：`include/ui/theme/theme.hpp`（token / 值类型 / 注册表）、
+> `include/ui/theme/theme_service.hpp`（运行期切换管线）。
 > 规范：`docs/SHADCN_DESIGN.md`（token 与几何的唯一设计源）。
 > 验收：`ui_theme_test`（headless）→ `artifacts/selftest/ui_theme_accept.txt`。
 
@@ -54,7 +54,7 @@
 ### 3.1 内置主题 + 定制（R19.6）
 
 ```cpp
-#include "ui/theme_service.hpp"
+#include "ui/theme/theme_service.hpp"
 
 ui::Theme theme = ui::Theme::Dark();
 
@@ -246,7 +246,7 @@ token 同步：
 | 子树作用域 | 侧栏在 Light/Dark/brand 三次切换中都保持 `#09090B`，子树外 root 随全局变化 |
 | 对比度 | Light 19.90 / 16.97；Dark 19.06 / 16.97（正文/背景、按钮文字/按钮底） |
 | 关窗 | gallery 109ms、demo 115ms、window test 105–116ms，均 exit=0 |
-| 去硬编码 | `grep -E '#[0-9A-Fa-f]{6}|Segoe UI' include/ui/components include/ui/facades.hpp include/ui/widgets.hpp` → 0 命中 |
+| 去硬编码 | `grep -E '#[0-9A-Fa-f]{6}|Segoe UI' include/ui/components include/ui/api/facades.hpp include/ui/api/widgets.hpp` → 0 命中 |
 
 证据：`artifacts/selftest/ui_theme_window_accept.txt`、`ui_theme_apps.txt`、
 `ui_theme_window.txt`；截图 `artifacts/theme/{theme, gallery, demo}-{light,dark,brand}.png`（gitignore）。
@@ -307,8 +307,8 @@ token 同步：
 
 | 文件 | 作用 |
 | --- | --- |
-| `include/ui/theme.hpp` | `ThemeTokens` / `ThemeColor` / `ThemeOverrides` / `Theme` / `ThemeColors` / `ThemeRegistry` / `ThemeMode` |
-| `include/ui/theme_service.hpp` | `ThemeService`（Property<Theme>/Property<ThemeMode>、帧边界、帧尾派发、System reader） |
+| `include/ui/theme/theme.hpp` | `ThemeTokens` / `ThemeColor` / `ThemeOverrides` / `Theme` / `ThemeColors` / `ThemeRegistry` / `ThemeMode` |
+| `include/ui/theme/theme_service.hpp` | `ThemeService`（Property<Theme>/Property<ThemeMode>、帧边界、帧尾派发、System reader） |
 | `src/ui_theme_test.cpp` | headless 验收（CMake target `ui_theme_test`） |
 | `artifacts/selftest/ui_theme_accept.txt` | 验收输出（文本） |
 

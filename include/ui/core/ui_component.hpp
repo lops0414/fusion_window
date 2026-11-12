@@ -43,13 +43,13 @@
 #include <wrl.h>
 
 // 8a：拖拽事件与 DragTarget 契约（facade 实现，组件只转发）。
-#include "ui/drag_event.hpp"
+#include "ui/core/drag_event.hpp"
 // api/1a：Property::OnChanged 返回 ui::Connection / 绑定 ui::LifetimeToken。
-#include "ui/events.hpp"
+#include "ui/core/events.hpp"
 // R16：字体值类型。TextStyle 只描述字体 spec，format 由 FontRegistry 缓存。
-#include "ui/font.hpp"
+#include "ui/gfx/font.hpp"
 // R19：主题值类型（子树作用域 / 绘制期颜色角色）。
-#include "ui/theme.hpp"
+#include "ui/theme/theme.hpp"
 
 namespace fusion::ui {
 namespace detail {
@@ -94,7 +94,7 @@ namespace detail {
 			stream.flush();
 		}
 
-		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/animation.hpp）：
+		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/core/animation.hpp）：
 		// UIComponent 析构时调它 → 该组件名下的动画冻结/Detached，不再写回属性。
 		inline std::function<void(void*)> g_animationDetachHook{};
 	} // namespace detail
@@ -796,7 +796,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	// PropertyBase = ui::detail::PropertyDispatchItem 的别名：{context, dispatch, alive}。
 	// 它是 Property<T> 在派发链路上的**类型擦除视图**（栈上临时对象，不是基类：
 	// 不给成百上千个 Property 成员加 vtable）。真正的排期/合并/路由在
-	// ui::detail::PropertyChangeQueue（每宿主一个，见 ui/events.hpp）。
+	// ui::detail::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
 	using PropertyBase = ::ui::detail::PropertyDispatchItem;
 
 	// 对外兼容入口：安装"全局默认 sink"（进程级默认队列 + 该 sink），

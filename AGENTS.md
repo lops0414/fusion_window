@@ -556,7 +556,7 @@
 
 ## R39 — 全库只能有一套 ScrollBar，且必须与 `ui_gallery` 里的滚动条像素一致
 
-- 唯一实现：`ui::ScrollBar` 只在 `include/ui/components/scroll_bar.hpp`（R40）；禁止第二份同名类/复制变体。
+- 唯一实现：`ui::ScrollBar` 只在 `include/ui/components/data/scroll_bar.hpp`（R40）；禁止第二份同名类/复制变体。
 - gallery 是外观基准（R41/R43）：宽 8DIP（hover 不改宽）、full 圆角、track 0.14/0.18/0.22、thumb 0.62/0.74/0.84、
   thumb 最小 24DIP、淡入 150/保持 800/淡出 200（R38）、预留 8DIP（R35）；`ScrollArea`/gallery 也必须用这套。
 - 像素对拍：控件条 vs gallery 条 light/dark × 静止/hover/淡入中 `diff_px=0`（抗锯齿掩码除外），
@@ -564,16 +564,16 @@
 - 验收：`git grep -n "class ScrollBar"` 只 1 处；`scrollbar_single_source.txt`：
   `impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 pass=1`。
 
-## R40 — 全库**只有一个滚动条文件：`include/ui/components/scroll_bar.hpp`**
+## R40 — 全库**只有一个滚动条文件：`include/ui/components/data/scroll_bar.hpp`**
 
 - **要求**：
   1. `ui::ScrollBar` 的实现、`ScrollableContent`、`ReserveExtent()`、淡入淡出、命中、拖动、翻页全部在
-     **`include/ui/components/scroll_bar.hpp`** 一个文件里；
+     **`include/ui/components/data/scroll_bar.hpp`** 一个文件里；
   2. **`scrollbar_unified.hpp` 必须删除**（内容合并/改名进 `scroll_bar.hpp`），全仓不得再有该文件名；
      其它任何 `scrollbar*.hpp`/`scroll_bar_*.hpp` 也不允许存在；
   3. 所有控件/gallery/测试只 `#include "ui/components/scroll_bar.hpp"`，禁止 include 其它滚动条头；
   4. 验收：
-     a) `git ls-files include/ui/components | grep -i scrollbar` 只能出现 `scroll_bar.hpp`；
+     a) `git ls-files include/ui/components` 里滚动条文件只能出现 `data/scroll_bar.hpp`；
      b) `git grep -n "scrollbar_unified" -- include src` 返回空（文档/规则里的历史说明可保留）；
      c) `git grep -n "class ScrollBar" -- include/ui/components` 只有 1 处；
      d) `git grep -n "scroll_bar.hpp"` 覆盖所有可滚动控件 + gallery + 测试；

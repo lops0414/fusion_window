@@ -26,7 +26,7 @@
 // 每窗口一条渲染线程 → thread_local 天然隔离多窗口；没有跨线程共享，不加锁、不分配
 // （源表固定容量，溢出时静默丢弃并可用 OverflowCount() 观察）。
 
-#include "ui/theme.hpp"
+#include "ui/theme/theme.hpp"
 
 #include <cstddef>
 #include <cstdint>

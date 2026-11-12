@@ -5,7 +5,7 @@
 //   gallery/winui_gallery_view.hpp 自绘侧栏（WinUI Gallery 风格）
 //   gallery/winui_icons.hpp   线条图标（全部用 Direct2D 几何绘制）
 //   platform/ui_window.hpp    可复用的窗口层（窗口 / 设备 / 消息 / 帧）
-//   ui/native_ui.hpp          组件库
+//   ui/api/native_ui.hpp          组件库
 //
 // 自检（设 FUSION_GALLERY_SELFTEST=1）会在窗口起来后逐页切换，用
 // utils::console 异步打印每页的控件数与结果，最后关窗退出。
@@ -30,7 +30,7 @@
 
 #include "gallery/gallery_scene.hpp"
 #include "platform/ui_window.hpp"
-#include "ui/app.hpp"
+#include "ui/api/app.hpp"
 #include "utils/console.hpp"
 #include "utils/aver.hpp"
 

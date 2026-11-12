@@ -7,8 +7,8 @@
 //
 // 线程：帧回调在渲染线程；它只改 ctx（无锁命令环 + 原子属性）并标脏。
 
-#include "ui/app.hpp"
-#include "ui/canvas.hpp"
+#include "ui/api/app.hpp"
+#include "ui/gfx/canvas.hpp"
 
 #include <atomic>
 #include <chrono>

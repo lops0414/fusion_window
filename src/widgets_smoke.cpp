@@ -4,8 +4,8 @@
 // Spinner 故意放在列表中间：它之后的控件必须仍然可见（5c 的 D2D 工厂回归点）。
 // 事件仍只验证 OnClick / OnInput / OnFocus / OnBlur。
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <format>
 

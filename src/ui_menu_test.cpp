@@ -14,8 +14,8 @@
 // ("menu-test triggers=N") so the probe script can assert that clicking a
 // disabled row does not increase the count.
 
-#include "ui/app.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <atomic>
 #include <format>

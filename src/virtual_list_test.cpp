@@ -8,9 +8,9 @@
 //   ensure: selectedRow=.. visible=1 shrinkRows=.. selectionClamped=1
 //   memory: rows=1000000 deltaBytes=..
 //   close: ms=.. under2s=1 exit=0
-#include "ui/app.hpp"
-#include "ui/components/virtual_list_view.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/components/data/virtual_list_view.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <psapi.h>

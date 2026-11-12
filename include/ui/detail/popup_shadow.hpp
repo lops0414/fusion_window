@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "ui/detail/popup_placement.hpp"
-#include "ui/theme.hpp"
+#include "ui/theme/theme.hpp"
 
 namespace fusion::ui::detail {
 

@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "ui/core/ui_component.hpp"
-#include "ui/components/text_input.hpp"
+#include "ui/components/inputs/text_input.hpp"
 #include "ui/core/host.hpp"
 #include "utils/console.hpp"
 

@@ -92,7 +92,7 @@ Layer 把"渲染"和"present 到屏幕"解耦，所以可以**不建窗口**：�
 **症状**：Swapchain 层上的 `Button` 点击命中、`pressed_=1`、`OnPointerUp` 也调用，
 但屏幕上的文字永远不变（`Dirty redraws` 主层保持 0，层的 `drawMs` 也只有控件那点开销）。
 
-**根因**（`include/ui/app.hpp` 的帧回调顺序）：
+**根因**（`include/ui/api/app.hpp` 的帧回调顺序）：
 
 ```cpp
 // 错误顺序：先画层，再提交 WidgetCell

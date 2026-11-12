@@ -1,9 +1,9 @@
 # 字体与文本排版（多字体 / FontRegistry）
 
-> 对应规则 **R16**。实现落点：`include/ui/font.hpp`（`FontSpec`/`FontHandle`/`FontStats`/
+> 对应规则 **R16**。实现落点：`include/ui/gfx/font.hpp`（`FontSpec`/`FontHandle`/`FontStats`/
 > `TextRun`）、`include/ui/detail/font_registry.hpp`（`FontRegistry`）、
-> `include/ui/core/ui_component.hpp`（`TextStyle.font`）、`include/ui/components/text_block.hpp`
-> / `text_input.hpp`、`include/ui/widgets.hpp`（facade `font`/`fontSize`/`SetRuns`）、
+> `include/ui/core/ui_component.hpp`（`TextStyle.font`）、`include/ui/components/text/text_block.hpp`
+> / `text_input.hpp`、`include/ui/api/widgets.hpp`（facade `font`/`fontSize`/`SetRuns`）、
 > host 的 5 个固定格式（`ui/core/host.hpp`）。
 > 状态：已实现；验收 target `ui_font_test`（真实窗口）。
 >

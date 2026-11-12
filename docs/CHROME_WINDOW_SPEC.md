@@ -6,8 +6,8 @@
 ## 1. 唯一正确写法
 
 ```cpp
-#include "ui/app.hpp"
-#include "ui/chrome_window.hpp"      // 或 "ui/frameless_window.hpp"
+#include "ui/api/app.hpp"
+#include "ui/api/chrome_window.hpp"      // 或 "ui/api/frameless_window.hpp"
 
 ui::App app(config, hooks);          // config.title 即窗口标题；hooks 完全自由
 app.menus = {                        // App 上的 Property（R4）

@@ -14,10 +14,10 @@
 // primitives_components.txt + primitives_auto.txt (text only, R12).
 
 #include "platform/ui_window.hpp"
-#include "ui/app.hpp"
-#include "ui/components/alert.hpp"
+#include "ui/api/app.hpp"
+#include "ui/components/data/alert.hpp"
 #include "ui/detail/test_mode.hpp"
-#include "ui/facades_primitives.hpp"
+#include "ui/api/facades_primitives.hpp"
 
 #include <algorithm>
 #include <array>

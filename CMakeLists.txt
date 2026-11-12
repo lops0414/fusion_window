@@ -185,13 +185,13 @@ set_property(TARGET ui_lifecycle_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${C
 # ==================== api/1a：Property::OnChanged + Connection 生命周期 + rgb/rgba 重载 ====================
 # 控制台工具、无窗口：OnChanged 语义/Connection 移动/析构/LifetimeToken 生命周期/
 # 8 线程 Connect-Disconnect-写-派发计数守恒/颜色四重载 + WIC 目标真实渲染色块取色 #C42B1C。
-# 只 include ui/core/ui_component.hpp + ui/events.hpp + ui/color.hpp（不碰迁移期的 app.hpp/host.hpp）。
+# 只 include ui/core/ui_component.hpp + ui/core/events.hpp + ui/gfx/color.hpp（不碰迁移期的 app.hpp/host.hpp）。
 add_executable(ui_api_surface_test "${FUSION_SRC_DIR}/api_surface_test.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_api_surface_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_test PRIVATE "/bigobj")
 
 # api/1b：真实窗口的帧尾派发 / 1000x3 去重 / 先销毁 / 关窗 <2s / over=0。
-# 独立 exe：include ui/app.hpp 的静态初始化会占 CRT 块，会污染 headless 的 0 泄漏判据。
+# 独立 exe：include ui/api/app.hpp 的静态初始化会占 CRT 块，会污染 headless 的 0 泄漏判据。
 add_executable(ui_api_surface_window_test "${FUSION_SRC_DIR}/api_surface_window_test.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")

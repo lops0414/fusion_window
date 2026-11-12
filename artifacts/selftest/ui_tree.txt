@@ -1,0 +1,32 @@
+ui_tree topLevelFiles=0 componentRootFiles=0 moved=89 dupRemoved=1 build=1 regress=1 pass=1
+
+# —— R54 验收证据（HEAD 二进制，Release+Debug 全量构建后实测） ——
+topDirs=api,components,core,detail,gfx,theme
+componentSubDirs=data,inputs,overlays,primitives,text
+trackedHeaders=101 (+api/ui.hpp aggregator)
+include/ui 顶层文件数 = 0
+include/ui/components 根下文件数 = 0
+moved = 89（顶层 25 + components 64；其中 combo_box.hpp 移动后合并删除）
+dupRemoved = 1（combo_box.hpp 并入 components/inputs/combobox.hpp）
+oldIncludeLeftovers = 0（git grep -n '#include "ui/[a-z_]*\.hpp"' -- include src examples）
+componentFlatLeftovers = 0（git grep -n '#include "ui/components/[a-z_]*\.hpp"' -- include src examples）
+docTreeConsistency = 1（docs/UI_TREE.md 双向一致：无缺项、无指向不存在文件的行）
+
+# build
+build Release = 1（cmake --build build --config Release → exit 0）
+build Debug   = 1（cmake --build build --config Debug   → exit 0）
+
+# regress
+demo_regress Release           = 1：demo leftPanel=1 dwmButtons=1 maxRestore=1 minimize=1 close=0 pass=1
+demo_regress Debug             = 1：demo leftPanel=1 dwmButtons=1 maxRestore=1 minimize=1 close=0 pass=1
+ui_gallery --auto Release      = 1：exit=0 gallery_nav/gallery_pages/gallery_scroll/gallery_theme_pos/gallery_split 全 pass=1
+ui_gallery --auto Debug        = 1：exit=0 同上五项 pass=1
+ui_menu_test WM_CLOSE          = 1：window=1 exit=0（该程序无 --auto，交互模式手测关窗）
+ui_chrome_demo                 = 1：window=1 exit=0（WM_CLOSE）
+ui_frameless_demo              = 1：window=1 exit=0（WM_CLOSE）
+ui_caption_canvas              = 1：window=1 exit=0（WM_CLOSE）
+
+# 结构
+topLevelFiles=0
+componentRootFiles=0
+pass=1

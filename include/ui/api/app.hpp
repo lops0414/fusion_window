@@ -1,0 +1,2418 @@
+#pragma once
+
+// ui::App —— v2 的唯一边界门面（docs/API_DESIGN.md §1/§2）。
+//
+// 这一版是「影子层」：不重写渲染，内部仍然是 fusion::platform::detail::RunUiWindow +
+// 现有的 fusion::ui::UiHost / Component / Layout 体系；对外只暴露 App/Container/Widgets/Events。
+//
+// 两种构造方式：
+//   1) App(AppOptions)：内置影子场景。App 自己建 DirectWrite 工厂、在 Run() 时
+//      组装 detail::ShadowHost，Root()/Add<T>() 可用（hello_app 走这条路）；
+//   2) App(const platform::UiWindowConfig&, platform::UiWindowHooks)：完整入口（5d）。
+//      不设 hooks.buildHost 时 App 拥有场景（Root() 可用）；设了则退回弃用的外部宿主。
+//      配置与 hooks 原样交给 platform 层，host 构建仍走用户给的 hooks.buildHost；
+//      App 只负责「建窗 + 消息循环 + 生命周期」，并把自己的 hwnd 记录链在用户
+//      onCreated 之后执行（用户 hook 先跑，行为与直接调用 RunUiWindow 时一致）。
+//      这种模式没有内置场景，Root() 会 aver::verify 断言（gallery/demo 走这条路）。
+//
+// 生命周期：
+//   · 构造：在**调用线程**上建窗（platform::detail::BeginUiWindow）并等到窗口
+//     真正创建（onCreated 跑完）后返回；此时 HWND 与渲染线程都已就绪；
+//   · 构建场景：构造返回后、Run() 之前调用 Root()/Add<T>()（仅内置场景模式）。
+//     Add 只把 facade 与底层 detail::Xxx 建出来，真正的 fusion::ui::UiHost
+//     在 Run() 时由渲染线程组装；
+//   · Run()：在**构造线程**上跑消息循环（platform::detail::RunUiWindowLoop），
+//     阻塞到窗口关闭 / Quit()；返回后可以安全析构；
+//   · Quit()：任意线程可调用，向窗口投 WM_CLOSE（走平台的正常关闭序列）。
+//
+// 线程契约（R27）：
+//   | 操作                    | 允许线程 | 同步机制            | 最坏阻塞 |
+//   | title 属性 / Quit       | 任意     | SetWindowTextW / 投递 | 一次窗口消息 |
+//   | 属性写（widget.text…）  | 任意     | 第 1 步直写底层 Property | 一次赋值 |
+//   | Root()/Add<T>()         | 构造线程（Run 之前） | 第 4 步改为帧边界投递 | 本步同步建对象 |
+//   | Run() / 析构            | 构造线程 | 同一线程泵消息（Win32 线程亲和） | 到窗口关闭 |
+//   | 订阅/退订               | 任意     | 原子取消标志        | 一次原子操作 |
+//   | 回调                    | 触发线程 | 不持 GUI 锁         | 0 |
+//   | WindowHandle()          | 任意     | 原子读 hwnd_        | 0 |
+//
+// 本步明确没做的：Add/Remove 的帧边界投递（第 4 步）、属性无锁 cell（第 4 步）、
+// 订阅表无锁化（第 5 步）、全部 24 控件与 Row/ScrollView（第 5/6 步）。
+
+#include "platform/dwm.hpp"
+#include "platform/ui_window.hpp"
+
+#include "ui/core/canvas_layer.hpp"
+#include "ui/gfx/color.hpp"
+#include "ui/core/events.hpp"
+#include "ui/core/layer.hpp"
+#include "ui/api/layout.hpp"
+#include "ui/api/menu_bar.hpp"
+#include "ui/core/property.hpp"
+#include "ui/theme/theme.hpp"
+#include "ui/theme/theme_service.hpp"
+#include "ui/api/widgets.hpp"
+
+#include "utils/aver.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <span>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace ui {
+
+	// 颜色（ui::rgb / ui::rgba）统一在 ui/gfx/color.hpp（api/1b 从本文件迁出，保留兼容：
+	// 只要 include 了 ui/api/app.hpp 就仍然能写 ui::rgb(0xRRGGBB)）。
+
+	// 窗口边框模式（R30）：System = 有边框，标题栏与三键交给 DWM；
+	// Frameless = 无边框，必须同时 customCaption=true，才允许 TitleBar 自绘三键。
+	enum class WindowFrame { System, Frameless };
+
+	// R53：`| ui::ChromeWindow` / `| ui::FramelessWindow` 在 App 构造后、Run 之前
+	// 调用 `App::ApplyChrome` 要求并覆盖的 chrome 模式。
+	enum class ChromeMode { System, Frameless };
+
+	// 窗口外观（R30）：通过属性写，运行期生效。
+	//   app.frame = ui::FrameStyle{
+	//       .window = ui::WindowFrame::Frameless,
+	//       .extendIntoClientArea = true, .customCaption = true, .darkMode = true,
+	//       .captionColor = ui::rgb(0x202020), .borderColor = ui::rgb(0x2A2A2A) };
+	// 默认 System = 系统标题栏 + DWM 三键。颜色 alpha == 0 表示"不设置"。
+	struct FrameStyle {
+		WindowFrame window = WindowFrame::System;
+		bool extendIntoClientArea = false;
+		// 自绘标题栏：平台据此接管 NCCALCSIZE/NCHITTEST（HTCLOSE/HTMAXBUTTON/…）。
+		bool customCaption = false;
+		// 5f-3：Frameless 下三键是 ui::TitleBar 里的 ImageButton（UI 命中），
+		// 平台把 caption 右侧 captionButtonsWidth 区域返回 HTCLIENT。
+		bool uiCaptionButtons = false;
+		// R35：caption 带内的控件区域（客户区逻辑坐标）；命中返回 HTCLIENT，
+		// 其余 caption 带 HTCAPTION。空矩形 = 不启用。
+		D2D1_RECT_F captionContentRect{};
+		// Frameless 的标题栏高度（DIP）。窗口创建时由平台按系统公式
+		// （platform::dwm::StandardCaptionHeight）写入；TitleBar 的 height<=0 时读它。
+		// System + extendIntoClientArea（demo）仍可显式给值，作为扩展帧边距。
+		float captionHeightLogical = 0.0f;
+		bool darkMode = false;
+		D2D1_COLOR_F captionColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+		D2D1_COLOR_F borderColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+	};
+
+	// 内置影子场景的参数（App(AppOptions) 构造）。要用自己的 UiWindowConfig /
+	// UiWindowHooks（原生子控件、自绘层、TSF 托管开关……）时用下面的
+	// App(config, hooks) 构造：这时 AppOptions 不参与，配置与 hooks 原样下传。
+	struct AppOptions {
+		std::wstring title = L"Fusion App";
+		struct {
+			float w, h;
+		} size{ 1148, 695 };
+		bool resizable = true;
+		// 由 App 托管 TSF/IME（默认 true）：平台负责 InitTextService /
+		// AttachTextServiceHost / 焦点绑定 / 系统插入符。只有"自己已经有一套 TSF"
+		// 的迁移期应用（demo）才显式设 false，M1 后必须删掉手工接线。
+		bool manageTextService = true;
+		// 右上角 "Dirty redraws" 诊断浮层（R15 取证）。默认关；demo 设 true。
+		bool showDiagnostics = false;
+		// 8 步自检：每帧帧首（CommitFrame/Arrange 之前）回调，能拿到 UiHost 的
+		// 只读统计（HitIndexRebuilds / LastFrameCpuMs / OverBudgetFrameCount…）。
+		std::function<void(fusion::ui::UiHost&)> onFrame;
+		// 帧尾（EndDraw/Present 之后）：读数才是本帧最终值。
+		std::function<void()> onAfterPresent;
+	};
+
+	namespace detail {
+
+		inline fusion::platform::dwm::FrameSpec ToFrameSpec(const FrameStyle& style) {
+			fusion::platform::dwm::FrameSpec spec;
+			spec.frameless = style.window == WindowFrame::Frameless;
+			spec.extendIntoClientArea = style.extendIntoClientArea;
+			spec.customCaption = style.customCaption;
+			spec.uiCaptionButtons = style.uiCaptionButtons;
+			spec.captionContentRect = style.captionContentRect;
+			spec.captionHeightLogical = style.captionHeightLogical;
+			spec.darkMode = style.darkMode;
+			spec.captionColor = style.captionColor;
+			spec.borderColor = style.borderColor;
+			return spec;
+		}
+
+		inline FrameStyle ToFrameStyle(const fusion::platform::dwm::FrameSpec& spec) {
+			FrameStyle style;
+			style.window = spec.frameless ? WindowFrame::Frameless : WindowFrame::System;
+			style.extendIntoClientArea = spec.extendIntoClientArea;
+			style.customCaption = spec.customCaption;
+			style.uiCaptionButtons = spec.uiCaptionButtons;
+			style.captionContentRect = spec.captionContentRect;
+			style.captionHeightLogical = spec.captionHeightLogical;
+			style.darkMode = spec.darkMode;
+			style.captionColor = spec.captionColor;
+			style.borderColor = spec.borderColor;
+			return style;
+		}
+
+		// 场景里的一项：facade 由 App 持有，底层 fusion::ui::UIComponent 由 Host 持有。
+		// Run() 时渲染线程把 component 从 facade/容器手里接管（ReleaseComponent）。
+		struct SceneEntry {
+			std::string id;
+			WidgetFacade* facade = nullptr;
+			// ScrollView 这类"容器自己也带一个组件"的项：facade 为空、container 非空。
+			ui::Container* container = nullptr;
+			float height = 0.0f;
+			bool focusable = false;
+			// R31：控件所属 Layer（0 = 窗口主层）。
+			int layer = 0;
+		};
+
+		// 把递归布局交给 facade 树：host 只认这一层。
+		// Column/Row/ScrollView/Overlay 的差别全在 ui::Container 里，host 不知道
+		// （docs/ARCHITECTURE_V2.md §13.1 的验收口径：以后加 Grid 不改 host）。
+		class ContainerLayout final : public fusion::ui::LayoutBase {
+		public:
+			explicit ContainerLayout(ui::Container* root)
+				: root_(root) {
+			}
+
+			float Arrange(std::span<fusion::ui::UIComponent*> items, const D2D1_RECT_F& bounds, float, float scrollOffset = 0.0f) override {
+				(void)items;
+				return root_ ? root_->Arrange(bounds, scrollOffset) : 0.0f;
+			}
+
+		private:
+			ui::Container* root_ = nullptr;
+		};
+
+		// 最小 SceneHost：复用 gallery 的卡片/滚动/命中索引通路；内容是一棵
+		// facade 容器树（Column/Row/ScrollView/Overlay），host 只持有根容器。
+		// 两张卡片都必须存在（fusion::ui::UiHost::Arrange 单栏分支仍会访问 leftCard_）；
+		// singleColumn 模式会隐藏左卡、只显示右卡。
+		class ShadowHost final : public fusion::ui::UiHost {
+		public:
+			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
+				std::vector<SceneEntry> entries, ui::Container* root,
+				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme,
+				bool showDiagnostics, ui::detail::LayerHost* layerHost)
+				: fusion::ui::UiHost(std::move(graphics), std::move(callbacks)),
+				  theme_(std::move(theme)),
+				  root_(root),
+				  facades_(std::move(facades)),
+				  layoutRequested_(layoutRequested),
+				  showDiagnostics_(showDiagnostics),
+				  layerHost_(layerHost) {
+				InitializeScene();
+				Build(std::move(entries));
+			}
+
+			~ShadowHost() override {
+				for (WidgetFacade* facade : facades_) {
+					if (facade) {
+						facade->OnHostDestroyed();
+					}
+				}
+			}
+
+			// 帧首提交（第 4 步）：把每个 facade 的 WidgetCell inbox 写进底层
+			// Property。只在渲染线程的帧首调用一次，之后布局/绘制读普通引用。
+			void CommitFrame() {
+				// 动画帧首（R9 顺序固定：userOnFrame → PumpAnimations → CommitFrame）。
+				// 动画值写回 Property，必须早于下面的 WidgetCell 提交，本帧才看到新值。
+				PumpAnimations();
+				for (WidgetFacade* facade : facades_) {
+					if (facade) {
+						facade->CommitFrame();
+					}
+				}
+				// R31：widget.layer 运行期迁移（帧边界生效）。
+				if (layerHost_) {
+					for (WidgetFacade* facade : facades_) {
+						if (!facade) {
+							continue;
+						}
+						auto* component = facade->Component();
+						if (!component) {
+							continue;
+						}
+						const int wanted = facade->LayerIndex();
+						if (layerHost_->ComponentLayer(component) != wanted) {
+							layerHost_->MoveComponent(component, wanted);
+						}
+					}
+					layerHost_->Sync();
+				}
+				// ScrollView 的滚轮改了 offset：下一帧必须重排，子项 bounds 才会跟着滚。
+				// 不在这里比较的话，滚动只改了 ScrollArea 自己，子控件原地不动。
+				if (root_ && root_->SyncScrollState()) {
+					RequestLayout();
+				}
+				// App 线程改了布局输入（容器属性 / Overlay z 序）：帧首合并成一次重排。
+				if (layoutRequested_ && layoutRequested_->exchange(false, std::memory_order_acq_rel)) {
+					RequestLayout();
+				}
+				// OnFocus/OnBlur（5b）：宿主在帧首比较焦点变化，只对发生变化的
+				// facade 派发一次；不冒泡、不阻塞帧。
+				fusion::ui::UIComponent* focused = FocusedComponent();
+				if (focused != lastFocused_) {
+					for (WidgetFacade* facade : facades_) {
+						if (facade && facade->Component() == lastFocused_) {
+							facade->NotifyFocus(false);
+						}
+					}
+					for (WidgetFacade* facade : facades_) {
+						if (facade && facade->Component() == focused) {
+							facade->NotifyFocus(true);
+						}
+					}
+					lastFocused_ = focused;
+				}
+			}
+
+			// 动态 Add：facade 在帧首被宿主接管后登记，之后和初始场景一样参与
+			// WidgetCell 提交 / 焦点通知 / layer 迁移。
+			void RegisterFacade(WidgetFacade* facade) {
+				if (facade) {
+					facades_.push_back(facade);
+				}
+			}
+
+			// 动态 Remove：帧首摘掉，CommitFrame 的 facade 循环不再碰已删项。
+			void UnregisterFacade(WidgetFacade* facade) {
+				std::erase(facades_, facade);
+			}
+
+		private:
+			void Build(std::vector<SceneEntry> entries) {
+				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
+				// 滚动/命中。这样窗口边缘不会出现卡片的圆角描边。
+				const D2D1_COLOR_F transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
+				D2D1_COLOR_F accentSoft = theme_.tokens.primary;
+				accentSoft.a = 0.14f;
+
+				auto leftCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
+				leftCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+				leftCard->zIndex = 0;
+				fusion::ui::detail::ScrollArea* leftRaw = leftCard.get();
+				AddSceneComponent("ui.app.card.left", std::move(leftCard), fusion::ui::SceneGraph::Lane::Floating, false);
+
+				auto rightCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
+				rightCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+				rightCard->zIndex = 0;
+				fusion::ui::detail::ScrollArea* rightRaw = rightCard.get();
+				AddSceneComponent("ui.app.card.right", std::move(rightCard), fusion::ui::SceneGraph::Lane::Floating, false);
+
+				SetCardSurfaces(leftRaw, rightRaw);
+				// App 场景自己画两张卡片，宿主卡只是布局壳；去掉 2px 内容内缩，
+				// 否则卡片左右边（含圆角）会被壳裁掉。
+				leftRaw->SetContentClipInset(0.0f);
+				rightRaw->SetContentClipInset(0.0f);
+				SetContentLayout(true, 0.0f);
+				SetCacheDiagnostics(showDiagnostics_);
+				// 递归布局的唯一入口：host 不知道 Column/Row 的区别。
+				SetRootLayout(std::make_unique<ContainerLayout>(root_));
+
+				for (SceneEntry& entry : entries) {
+					std::unique_ptr<fusion::ui::UIComponent> component;
+					if (entry.facade) {
+						component = entry.facade->ReleaseComponent();
+					}
+					else if (entry.container) {
+						component = entry.container->ReleaseComponent();
+					}
+					if (!component) {
+						continue;
+					}
+					// 宿主级 Alt 路由：把当前场景里的 MenuBar 交给宿主，WM_SYSKEYDOWN/
+					// WM_KEYDOWN 先过它、再由焦点控件消费（R30/R28 的宿主层职责）。
+					if (auto* menuBar = dynamic_cast<fusion::ui::MenuBarHost*>(component.get())) {
+						SetMenuBar(menuBar);
+					}
+					component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+					// 容器自带的表面（ScrollView 的 ScrollArea）必须画在子项**下面**，
+					// 且命中索引要求 z>0 才可命中：容器 1、控件 2，Overlay 子项从 3 起。
+					component->zIndex = entry.container ? 1 : 2;
+					// 5f-2c：菜单/标题栏控件不属于卡片，放 Floating lane，避免被卡片
+					// 裁剪掉 caption 带内的部分（R35 的单次渲染前提）。
+					const bool popup = entry.facade && entry.facade->popupLane;
+					const bool floating = (entry.facade && entry.facade->floatingLane)
+						|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
+					if (popup) {
+						component->zIndex = 2000;   // R36：在诊断浮层（1000）之上
+					}
+					auto* rawComponent = component.get();
+					AddSceneComponent(entry.id, std::move(component),
+						popup ? fusion::ui::SceneGraph::Lane::Popup
+							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard),
+						entry.focusable);
+					if (entry.layer > 0 && layerHost_ && rawComponent) {
+						rawComponent->SetHostLayer(entry.layer);
+						const D2D1_RECT_F local = (entry.facade && entry.facade->HasExplicitBounds())
+							? entry.facade->ExplicitBounds()
+							: D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+						layerHost_->AttachComponent(entry.layer, rawComponent, local);
+					}
+				}
+			}
+
+			Theme theme_{};
+			ui::Container* root_ = nullptr;
+			std::vector<WidgetFacade*> facades_;
+			std::atomic<bool>* layoutRequested_ = nullptr;
+			fusion::ui::UIComponent* lastFocused_ = nullptr;
+			bool showDiagnostics_ = false;
+			ui::detail::LayerHost* layerHost_ = nullptr;
+		};
+
+	} // namespace detail
+
+	class App : private LayerSceneSink {
+	public:
+		explicit App(AppOptions options = {});
+
+		// 完整入口（5d）：App 拥有场景，hooks 只做平台胶水。
+		//   · 不设 hooks.buildHost：App 用内置 ShadowHost + 根 Container，Root()/Add<T>()
+		//     可用；hooks 可传 d2dFactory（窗口/控件同源）、TSF（config.manageTextService）、
+		//     额外 Layer/原生子面板、onCreated/onFrame 等。
+		//   · 设了 hooks.buildHost：走**弃用**的外部宿主路径（gallery/demo 迁移期），
+		//     App 不拥有场景、Root() 断言；M1 完成后删除该入口。
+		// 本构造读 config（标题/尺寸/TSF 托管），不读 AppOptions。
+		explicit App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks = {});
+		~App();
+
+		App(const App&) = delete;
+		App& operator=(const App&) = delete;
+		App(App&&) = delete;
+		App& operator=(App&&) = delete;
+
+		// 根容器（App 拥有场景时可用：AppOptions 构造，或 App(config, hooks) 且不设
+		// buildHost）。Column 参数只在第一次 Add 之前生效；弃用的外部宿主模式调用即断言。
+		Container& Root(Column options = {});
+
+		// 窗口标题 / 主题：对外是属性（R29），不是 Set 前缀的括号存取器。写法：
+		//   app.title = std::format(L"你好，{}", name.text);
+		//   ui::Theme t = app.theme;  app.theme = t;
+		// 线程契约：任意线程可读写；写标题 = 一次 SetWindowTextW，写主题 = 一次值拷贝。
+		Property<std::wstring> title;
+		// 主题（R19）：赋值即请求切换，**帧首**统一生效（同一帧所有控件同一主题）；
+		// 已创建的控件不重建、不重排，绘制期按 token 角色换色。
+		Property<Theme> theme;
+		// 主题模式：Light / Dark / System（System 跟随 AppsUseLightTheme + WM_SETTINGCHANGE）。
+		Property<ThemeMode> themeMode;
+		// App 拥有的主题注册表（构造即注册 light/dark/high-contrast）。
+		//   app.themes.Register(L"brand", custom); app.theme = *app.themes.Find(L"brand");
+		ThemeRegistry themes;
+		// 主题帧尾回调（EndDraw/Present 之后派发；同一帧多次切换只派发末值）。
+		Connection OnThemeChanged(std::function<void(const Theme&)> callback);
+		Connection OnThemeChanged(LifetimeToken& lifetime, std::function<void(const Theme&)> callback);
+		// 窗口外观（R30）：任意线程可写；DWM 调用在窗口线程的消息里执行。
+		//   app.frame = ui::FrameStyle{ .extendIntoClientArea = true, ... };
+		Property<FrameStyle> frame;
+
+		// R53：装饰器要求并覆盖的窗口 chrome。attach-before-Run；同步下发
+		// dwm::ApplyFrameStyle + SWP_FRAMECHANGED，保证扩展帧/三键立即生效。
+		// System：frameless=false / extendIntoClientArea=true / customCaption=false；
+		// Frameless：frameless=true / customCaption=true / extendIntoClientArea=true。
+		void ApplyChrome(ChromeMode mode);
+
+		// R53：band 菜单的唯一来源。赋值在帧边界重建 MenuBar；默认空 = 只显示图标+标题。
+		//   app.menus = { { .text = L"文件(F)", .children = { ... } }, ... };
+		// 线程契约：任意线程可写（值拷贝 + 一次 RequestLayout）；读 = 一次 vector 拷贝。
+		Property<std::vector<MenuBar::Item>> menus;
+		// 菜单版本号：facade 的帧回调据此决定是否 MenuBar::SetItems（同一帧只重建一次）。
+		[[nodiscard]] std::uint64_t MenusRevision() const {
+			return menusRevision_.load(std::memory_order_acquire);
+		}
+
+		// R53：facade 在 App 构造后、Run 之前挂窗口过程/帧回调。
+		// 线程契约：attach-before-Run（构造线程）；窗口过程按注册顺序、帧回调按注册顺序。
+		// 平台已复制 hooks_.windowProc/onFrame，但 dispatcher 捕获 this，后续 attach 仍生效。
+		using WindowProcHook = std::function<bool(HWND, UINT, WPARAM, LPARAM, LRESULT&)>;
+		using FrameCallback = std::function<void()>;
+		void AddWindowProcHook(WindowProcHook hook);
+		void AddFrameCallback(FrameCallback callback);
+
+		// 任意线程：正常关闭（投 WM_CLOSE，走平台的 DestroyWindow → join 渲染线程）。
+		void Quit();
+		// 5f-3 窗口动作（R29：动作保留括号）：任意线程可调用；最小化/最大化走
+		// ShowWindow（跨线程允许），关闭复用 Quit() 的正常关闭序列。
+		void minimize();
+		void maximize();
+		void close();
+
+		// ---- 动态删除（R4：结构变更投递到帧边界合并）----
+		// 与 Container::Remove 同一语义：调用即不可见/不可命中，销毁落到帧边界。
+		// 返回 true = 本次真的移除了；重复删除/找不到返回 false。
+		bool Remove(WidgetFacade& widget);
+		bool Remove(fusion::ui::UIComponent& component);
+		// 删除根容器下的全部控件与子容器（根容器保留）。
+		void Clear();
+		// 仍在场景里的 facade 数（已投递删除的项在帧边界后从这里消失）。
+		[[nodiscard]] std::size_t SceneWidgetCount() const {
+			return facades_.size();
+		}
+
+		// 阻塞跑消息循环；返回即退出（窗口关闭或 Quit）。只能调用一次。
+		int Run();
+
+		// 只读窗口句柄（平台胶水/诊断用，例如 TitleBar 取系统图标与 DPI 度量）。
+		// 窗口在 App 构造返回后就已创建；Run() 之前也可用。
+		[[nodiscard]] HWND WindowHandle() const {
+			// R53：惰性建窗。装饰器必须在首次 WindowHandle()/Run() 之前用 `|`；
+			// 提前调这里会把窗口建出来，之后 ApplyChrome 会 aver::verify 失败。
+			const_cast<App*>(this)->EnsureWindow();
+			return hwnd_.load(std::memory_order_acquire);
+		}
+
+		// R31：Layer API（CreateLayer 是动作；layers 只读）。
+		LayerCollection layers;
+		Layer& CreateLayer(LayerOptions options = {});
+
+		// R16：App 拥有的字体注册表。构建控件之前调用
+		//   app.fonts.LoadFontFile(path) / app.fonts.DefaultFont = spec;
+		// 已存在控件保持自己的 spec（只影响之后新建的控件）。
+		ui::FontRegistry fonts;
+
+		// 诊断：所有可见层 draw/present 的实测总和（R15 分层记账）。
+		[[nodiscard]] double SumLayerDrawMs() const {
+			return layerHost_ ? layerHost_->SumDrawMs() : 0.0;
+		}
+
+		[[nodiscard]] std::vector<detail::LayerHost::LayerStats> LayerStats() const {
+			return layerHost_ ? layerHost_->Stats() : std::vector<detail::LayerHost::LayerStats>{};
+		}
+
+		// 诊断：控件当前所属层（0 = 主层），用于验证 widget.layer 运行期迁移。
+		[[nodiscard]] int ComponentLayer(const fusion::ui::UIComponent* component) const {
+			return layerHost_ ? layerHost_->ComponentLayer(component) : 0;
+		}
+
+		// R36：ScrollBar Lane 的入口。每窗口一条 Lane，与内容层共用同一 GPU 设备
+		// （LayerHost 的 swapchain/DComp visual 记账）。运行期可 Attach/Detach。
+		[[nodiscard]] detail::LayerHost* LayerHostForLane() const {
+			return layerHost_.get();
+		}
+
+	private:
+		template <typename T>
+		T& AddWidget(typename T::Options options, Container& parent);
+
+		// ---- 结构变更队列（R4：只在帧边界合并执行）----
+		// 投递项只存裸指针 + id：真正的组件销毁/接管在 ApplyStructureChanges 里做。
+		struct PendingRemoval {
+			std::string id;
+			WidgetFacade* facade = nullptr;
+			Container* container = nullptr;
+			fusion::ui::UIComponent* component = nullptr;
+		};
+		// Container::Remove/Clear 的落点：立刻停可见/动画，销毁按模式立即或入队。
+		void RetireWidget(WidgetFacade& widget, fusion::ui::UIComponent* component);
+		void RetireContainer(Container& container);
+		// 帧首（userOnFrame 之后、CommitFrame/Arrange 之前）合并执行增删。
+		void ApplyStructureChanges(fusion::ui::UiHost& host);
+		void AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry);
+		void VerifyStructureThread() const;
+		Container* FindContainerOwning(const WidgetFacade& widget);
+		bool RemoveFacadeNow(WidgetFacade& widget);      // Run() 之前的同步删除
+		void EraseFacade(WidgetFacade& widget);
+		void EraseContainer(Container& container);
+		void DetachComponentForRemoval(fusion::ui::UIComponent* component);
+
+		// 创建子容器（Column/Row/ScrollView/Overlay），由父 Container::Add 调用。
+		Container& CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll);
+
+		friend class Container;
+
+		void ApplyTitle(const std::wstring& value);
+		void OnWindowCreated(HWND hwnd);
+		void AbortPendingScene();
+		// 布局输入变了（容器属性、Overlay z 序、ScrollView 滚动…）：置位 + 叫醒渲染线程。
+		void RequestLayout();
+		// 建控件工厂（DirectWrite + D2D）。App 拥有场景时必须在 Run() 之前建好：
+		// facade 构造要用它们；窗口的设备上下文也必须用同一个 d2dFactory（5c 的坑）。
+		void CreateWidgetFactories();
+		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
+		// R19：帧首把 pending 主题落成一次切换（更新 widgetContext / 发布绘制期 token 表 /
+		// 作废一次渲染缓存）；帧尾由 InstallPropertyDispatch 派发 OnThemeChanged。
+		void ApplyThemeFrameBegin(fusion::ui::UiHost& host);
+		[[nodiscard]] D2D1_RECT_F RootViewport() const;
+
+		// api/1b：本窗口专属的 Property 帧尾派发队列接线。
+		// 包住 hooks_.onFrame（帧首：此期间的订阅/写进本宿主队列）与 hooks_.onAfterPresent
+		// （帧尾：EndDraw/Present 之后 Drain，回调不持锁）。多窗口各一份，互不串。
+		void InstallPropertyDispatch();
+		// R53：惰性建窗。无装饰器时在 Root/WindowHandle/Run 首次需要时调用；
+		// 有 `|` 装饰器时由装饰器写完 frame 后调用。幂等。
+		void EnsureWindow();
+		[[nodiscard]] bool WindowCreated() const {
+			return hwnd_.load(std::memory_order_acquire) != nullptr;
+		}
+
+		// R31：Layer 基础设施（必须在 Canvas 构造前就绪）。
+		void InitLayerInfra();
+		void EnsureCompositionLayers();
+		Layer* CreateCanvasLayer(detail::CanvasComponent* canvas, float width, float height, CanvasMode mode);
+		Layer* MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas);
+		void AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) override;
+
+		// 声明在最前：析构顺序保证它比场景/宿主（以及其中的 Property 订阅）活得久。
+		std::unique_ptr<ui::detail::PropertyChangeQueue> propertyQueue_;
+		// App 安装为全局默认前保存的旧值（析构时恢复，多 App 不互相污染）。
+		ui::detail::PropertyChangeQueue* previousDefaultPropertyQueue_ = nullptr;
+
+		AppOptions options_{};
+		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
+		bool ownsScene_ = true;
+		// R52：System + extendIntoClientArea 的受支持层结构（内容层 SwapChain +
+		// 场景层 Composition + caption 带透明）。构造期决定，见 EnsureCompositionLayers
+		// 与 docs/TEMPLATE_CAPTION_CANVAS.md。
+		bool systemCaptionLayers_ = false;
+		// 右上角诊断浮层（R15）：ShadowHost 建好后据此 SetCacheDiagnostics。
+		bool showDiagnostics_ = false;
+		// 窗口标题的当前值（title 属性的存储）；UiWindowConfig 里只放它的 c_str()。
+		std::wstring titleText_;
+		std::wstring ownedClassName_;
+		// 已生效主题（渲染线程帧首写；旧代码读它做自绘/标题栏颜色）。
+		Theme theme_ = Theme::Light();
+		// R19：主题切换管线（Property<Theme>/Property<ThemeMode>、帧边界、System 模式）。
+		ThemeService themeService_{ &themes };
+		bool themePublished_ = false;
+		FrameStyle frame_{};
+		detail::WidgetContext widgetContext_{};
+		std::unique_ptr<detail::LayerHost> layerHost_;
+		std::unique_ptr<Layer> hostLayer_;
+		std::vector<std::unique_ptr<Layer>> ownedLayers_;
+		std::unique_ptr<Container> root_;
+		// 所有子容器都由 App 持有（根容器单独在 root_）；Container 之间只存裸指针。
+		std::vector<std::unique_ptr<Container>> containers_;
+		std::vector<detail::SceneEntry> scene_;
+		std::vector<std::unique_ptr<WidgetFacade>> facades_;
+		// Run() 之后的结构变更（Add/Remove/Clear）在这里排队，帧首合并执行。
+		std::vector<detail::SceneEntry> pendingAdds_;
+		std::vector<PendingRemoval> pendingRemovals_;
+		std::size_t sceneCounter_ = 0;
+		Column column_{};
+
+		std::atomic<bool> sceneCommitted_{ false };
+		std::atomic<uint64_t> renderThreadHash_{ 0 };
+
+		std::atomic<bool> layoutRequested_{ false };
+		std::atomic<bool> quitRequested_{ false };
+		std::atomic<bool> ran_{ false };
+		std::atomic<HWND> hwnd_{ nullptr };
+		// 建窗线程：Run()/析构必须回到这条线程上跑消息循环（Win32 线程亲和）。
+		std::thread::id ownerThread_{};
+
+		fusion::platform::UiWindowConfig config_{};
+		fusion::platform::UiWindowHooks hooks_{};
+		// R53：band 菜单来源 + facade 在构造后 attach 的 hook（attach-before-Run）。
+		std::vector<MenuBar::Item> menus_{};
+		std::atomic<std::uint64_t> menusRevision_{ 0 };
+		std::vector<WindowProcHook> windowProcHooks_{};
+		std::vector<FrameCallback> frameCallbacks_{};
+
+		std::mutex sceneMutex_;
+		std::condition_variable sceneCv_;
+		bool sceneReady_ = false;
+		bool abortPending_ = false;
+		int exitCode_ = 0;
+	};
+
+	// ------------------------------------------------------------------
+	// App 实现
+	// ------------------------------------------------------------------
+
+	inline App::App(AppOptions options)
+		: title([this] { return titleText_; },
+			[this](const std::wstring& value) { ApplyTitle(value); }),
+		  theme([this] { return themeService_.Current(); },
+			[this](const Theme& value) {
+				// R19：赋值只进 pending；帧首 ApplyThemeFrameBegin 一次切换，
+				// 同一帧内所有控件看到同一主题（禁止半帧混色）。
+				themeService_.theme = value;
+			}),
+		  themeMode([this] { return static_cast<ThemeMode>(themeService_.mode); },
+			[this](const ThemeMode& value) { themeService_.mode = value; }),
+		  themes(),
+		  frame([this] { return frame_; },
+			[this](const FrameStyle& value) {
+				aver::verify(value.window == WindowFrame::System || value.customCaption,
+					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
+				FrameStyle resolved = value;
+				HWND hwnd = hwnd_.load(std::memory_order_acquire);
+				if (resolved.window == WindowFrame::Frameless && hwnd != nullptr) {
+					// Frameless 的标题栏高度不是常量：按系统公式算（物理像素）再转 DIP；
+					// 总是重算，不信任调用方从 FrameSpec 默认值带过来的 36。
+					const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+					resolved.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+						/ (scale > 0.0f ? scale : 1.0f);
+				}
+				frame_ = resolved;
+				if (hwnd != nullptr) {
+					// DWM 调用不能在属性线程做：发布 + 投递，窗口线程消费（R30/R27）。
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
+				}
+			}),
+		  options_(std::move(options)) {
+		aver::verify(!options_.title.empty(), "App 标题不能为空：窗口标题是用户唯一能看到的身份");
+		aver::verify(options_.size.w >= 1.0f && options_.size.h >= 1.0f,
+			"App 初始尺寸必须为正：逻辑宽高会直接乘 DPI 缩放去建窗口");
+
+		InitLayerInfra();
+		// api/1b：本窗口专属的 Property 帧尾派发队列。先装成全局默认（无宿主上下文
+		// 的订阅/写走它，单窗口即正确）；多窗口时各 App 有自己的队列，宿主帧内
+		// 用 PropertyDispatchScope 路由，互不串。
+		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
+		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
+		Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+		const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+			__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
+		aver::verify(SUCCEEDED(hr) && dwriteFactory,
+			"App 构造失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
+		widgetContext_.dwriteFactory = dwriteFactory;
+		// D2D 工厂 + 窗口注入 + 主题/唤醒回调，统一在 CreateWidgetFactories 里（5d：
+		// App(config, hooks) 的内置场景模式也走这一条）。
+		CreateWidgetFactories();
+
+		root_ = std::make_unique<Container>(this, ContainerKind::Column, column_);
+
+		titleText_ = options_.title;
+		config_.title = titleText_.c_str();
+		config_.logicalWidth = (std::max)(1, static_cast<int>(std::lround(options_.size.w)));
+		config_.logicalHeight = (std::max)(1, static_cast<int>(std::lround(options_.size.h)));
+		config_.resizable = options_.resizable;
+		showDiagnostics_ = options_.showDiagnostics;
+		config_.showDiagnostics = options_.showDiagnostics;
+		// TSF 由 App/平台托管（默认 true）。自己已经有一套 TSF 的迁移期应用显式设 false。
+		config_.manageTextService = options_.manageTextService;
+		config_.clearColor = theme_.tokens.background;
+		config_.frame = detail::ToFrameSpec(frame_);
+
+		hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
+			return BuildHost(std::move(graphics), std::move(callbacks));
+		};
+		hooks_.onCreated = [this](HWND hwnd) { OnWindowCreated(hwnd); };
+		// 卡片布局在 fusion::ui::UiHost 内部自带 24 的视口内缩 + 2 的内容内缩；这里把
+		// hostViewport 反向扩 26，让卡片内容坐标精确落在客户区 (0,0,w,h)，
+		// Column 的 bounds 才是真正的"窗口内容区"。
+		hooks_.hostViewport = [this]() { return RootViewport(); };
+		// R19：根背景随主题切换（swapchain clear color 每帧从已生效主题取）。
+		hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
+		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
+		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
+		std::function<void(fusion::ui::UiHost&)> frameCallback = std::move(options_.onFrame);
+		hooks_.onFrame = [this, frameCallback = std::move(frameCallback)](fusion::ui::UiHost& host) {
+			// 8 步自检：用户回调先跑（只读取统计，不改场景结构）。
+			if (frameCallback) {
+				frameCallback(host);
+			}
+			// 记下帧回调线程：结构变更（Add/Remove/Clear）只允许在这条线程上投递。
+			renderThreadHash_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
+				std::memory_order_release);
+			// R4：结构变更在 userOnFrame 之后、CommitFrame/Arrange 之前合并执行，
+			// 保证本帧的绘制与命中看到的是删除/添加之后的世界。
+			ApplyStructureChanges(host);
+			// 先提交 WidgetCell（按钮文字等），再画层——否则层画的是上一帧的
+			// 文本缓冲，点击后"文字变了但屏幕不变"。
+			static_cast<detail::ShadowHost&>(host).CommitFrame();
+			if (layerHost_) {
+				layerHost_->Sync();
+				layerHost_->Render();
+			}
+		};
+		hooks_.wantsFrame = [this] { return layerHost_ && layerHost_->WantsFrame(); };
+		if (options_.onAfterPresent) {
+			hooks_.onAfterPresent = [callback = std::move(options_.onAfterPresent)] {
+				if (callback) {
+					callback();
+				}
+			};
+		}
+		hooks_.onShutdown = [this] {
+			if (layerHost_) {
+				layerHost_->DestroyAll();
+			}
+		};
+		EnsureCompositionLayers();
+
+		ownerThread_ = std::this_thread::get_id();
+		InstallPropertyDispatch();
+		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
+		aver::verify(created != nullptr,
+			"App 构造失败：窗口没有创建出来（RegisterClassExW 或 CreateWindowEx 失败）");
+	}
+
+	// 完整入口（5d）：不设 hooks.buildHost -> App 拥有场景；设了 -> 弃用的外部宿主。
+	// 与直接调 RunUiWindow(config, hooks) 的区别：建窗在构造时完成、消息循环推迟到
+	// Run()（仍在构造线程），App 顺带记录 hwnd 供 Quit/title 属性/析构使用。
+	inline App::App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks)
+		: title([this] { return titleText_; },
+			[this](const std::wstring& value) { ApplyTitle(value); }),
+		  theme([this] { return themeService_.Current(); },
+			[this](const Theme& value) { themeService_.theme = value; }),
+		  themeMode([this] { return static_cast<ThemeMode>(themeService_.mode); },
+			[this](const ThemeMode& value) { themeService_.mode = value; }),
+		  themes(),
+		  frame([this] { return frame_; },
+			[this](const FrameStyle& value) {
+				aver::verify(value.window == WindowFrame::System || value.customCaption,
+					"FrameStyle 不合法：Frameless 窗口必须同时 customCaption=true（三键/缩放边命中归 platform）");
+				FrameStyle resolved = value;
+				HWND hwnd = hwnd_.load(std::memory_order_acquire);
+				if (resolved.window == WindowFrame::Frameless && hwnd != nullptr) {
+					// Frameless 的标题栏高度不是常量：按系统公式算（物理像素）再转 DIP。
+					const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+					resolved.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+						/ (scale > 0.0f ? scale : 1.0f);
+				}
+				frame_ = resolved;
+				if (hwnd != nullptr) {
+					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
+				}
+			}),
+		  menus([this] { return menus_; },
+			[this](const std::vector<MenuBar::Item>& value) {
+				menus_ = value;
+				menusRevision_.fetch_add(1, std::memory_order_acq_rel);
+				RequestLayout();
+			}),
+		  ownsScene_(false) {
+		aver::verify(config.title != nullptr && config.title[0] != L'\0',
+			"App(config, hooks) 失败：窗口标题为空，任务栏与 Alt-Tab 都无法识别这个窗口");
+		aver::verify(config.logicalWidth >= 1 && config.logicalHeight >= 1,
+			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
+
+		InitLayerInfra();
+		// api/1b：本窗口专属的 Property 帧尾派发队列（同 AppOptions 构造）。
+		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
+		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
+		config_ = config;
+		frame_ = detail::ToFrameStyle(config.frame);
+		showDiagnostics_ = config.showDiagnostics;
+		// title/className 是裸指针：复制进 App 自己的成员再指回去，调用方传临时
+		// std::wstring 时窗口过程也不会读到悬垂内存。
+		titleText_ = config.title;
+		config_.title = titleText_.c_str();
+		if (config.className != nullptr && config.className[0] != L'\0') {
+			ownedClassName_ = config.className;
+		}
+		else {
+			// R53：不填 className 时自动生成唯一类名（同进程多 App 也不撞类）。
+			static std::atomic<std::uint64_t> classCounter{ 0 };
+			ownedClassName_ = L"FusionUiWindowClass_"
+				+ std::to_wstring(classCounter.fetch_add(1, std::memory_order_acq_rel) + 1);
+		}
+		config_.className = ownedClassName_.c_str();
+
+		hooks_ = std::move(hooks);
+		// R53：把用户的 windowProc/onFrame 包成 dispatcher，平台复制的是 dispatcher
+		// （captures this），所以构造后 attach 的 facade hook 仍能在运行时生效。
+		// 空 vector 走快路径；用户 hook 先执行，facade hook 只在其未消费时追加观察。
+		{
+			auto userWindowProc = std::move(hooks_.windowProc);
+			hooks_.windowProc = [this, userWindowProc = std::move(userWindowProc)](
+				HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) -> bool {
+				if (userWindowProc && userWindowProc(hwnd, msg, wParam, lParam, result)) {
+					return true;
+				}
+				if (!windowProcHooks_.empty()) {
+					for (auto& hook : windowProcHooks_) {
+						if (hook && hook(hwnd, msg, wParam, lParam, result)) {
+							return true;
+						}
+					}
+				}
+				return false;
+			};
+			auto userOnFrame = std::move(hooks_.onFrame);
+			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+				if (userOnFrame) {
+					userOnFrame(host);
+				}
+				if (!frameCallbacks_.empty()) {
+					for (auto& callback : frameCallbacks_) {
+						if (callback) {
+							callback();
+						}
+					}
+				}
+			};
+		}
+		// 5d：App(config, hooks) 也走"App 拥有场景"。hooks.buildHost 是弃用入口：
+		// 只有它还留着时才退回外部宿主（gallery/demo 迁移期），M1 后删除。
+		ownsScene_ = !hooks_.buildHost;
+		// R53：窗口在 EnsureWindow() 才创建；systemCaptionLayers_/layers 也等
+		// `|` 装饰器写完 frame 之后再做，避免"先建窗再改扩展帧"留下原生 caption（双行）。
+		if (ownsScene_) {
+			// hooks 只做平台胶水：d2dFactory（用户注入优先，否则 App 建并注入窗口）、
+			// TSF（config.manageTextService）、额外 Layer/原生子面板、onFrame 回调。
+			root_ = std::make_unique<Container>(this, ContainerKind::Column, column_);
+			CreateWidgetFactories();
+			hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
+				return BuildHost(std::move(graphics), std::move(callbacks));
+			};
+			hooks_.appOwnsScene = true;
+			std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
+			std::function<bool()> userWantsFrame = std::move(hooks_.wantsFrame);
+			std::function<void()> userOnShutdown = std::move(hooks_.onShutdown);
+			hooks_.onFrame = [this, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+				// 帧回调线程 = 唯一允许投递结构变更的线程（R4 线程契约，见 docs/LIFECYCLE.md）。
+				renderThreadHash_.store(std::hash<std::thread::id>{}(std::this_thread::get_id()),
+					std::memory_order_release);
+				if (userOnFrame) {
+					userOnFrame(host);
+				}
+				// 用户 onFrame 里可能已经投递了 Add/Remove/Clear：此处合并执行。
+				ApplyStructureChanges(host);
+				static_cast<detail::ShadowHost&>(host).CommitFrame();
+				if (layerHost_) {
+					layerHost_->Sync();
+					layerHost_->Render();
+				}
+			};
+			hooks_.wantsFrame = [this, userWantsFrame = std::move(userWantsFrame)] {
+				return (userWantsFrame && userWantsFrame()) || (layerHost_ && layerHost_->WantsFrame());
+			};
+			hooks_.onShutdown = [this, userOnShutdown = std::move(userOnShutdown)] {
+				if (layerHost_) {
+					layerHost_->DestroyAll();
+				}
+				if (userOnShutdown) {
+					userOnShutdown();
+				}
+			};
+			if (!hooks_.hostViewport) {
+				hooks_.hostViewport = [this]() { return RootViewport(); };
+			}
+			fusion::platform::detail::Trace("app: internal scene host (root Container)\n");
+		}
+		else {
+			// 弃用路径：外部 hooks.buildHost 自带宿主。保留到 M1 完成后删除，
+			// 不许再有人新增这种用法（场景必须由 App 拥有）。
+			fusion::platform::detail::Trace("app: external hooks.buildHost (deprecated)\n");
+		}
+		std::function<void(HWND)> userOnCreated = std::move(hooks_.onCreated);
+		hooks_.onCreated = [this, userOnCreated = std::move(userOnCreated)](HWND hwnd) {
+			// 用户的 onCreated 保持原样先跑（建子窗口、挂 TSF、要焦点都在里面）。
+			if (userOnCreated) {
+				userOnCreated(hwnd);
+			}
+			OnWindowCreated(hwnd);
+		};
+
+		ownerThread_ = std::this_thread::get_id();
+		// R19：外部 hooks 模式也要有主题切换（根背景 + 帧边界生效）。
+		// R49：应用显式给了**透明**根背景时（demo 用原生 Win32 子面板 + DWM 三键），
+		// 不能再用不透明主题色清屏——不透明内容会盖住 GDI 子窗口与 DWM 非客户区，
+		// 表现为左栏面板消失、三键不见。此时保留下面的 config.clearColor（alpha=0）。
+		if (config_.clearColor.a > 0.0f) {
+			hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		}
+		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
+		InstallPropertyDispatch();
+		// R53：惰性建窗——不在这里 CreateWindow；等 Root()/WindowHandle()/Run()
+		// 或 `|` 装饰器先写 frame 后调用 EnsureWindow()。
+	}
+
+	// R53：惰性建窗的唯一入口。默认路径（无装饰器）与现有 App 完全一致；
+// 有 `|` 时 ApplyChrome 已经先写好 frame，这里再创建窗口。
+	inline void App::EnsureWindow() {
+		if (hwnd_.load(std::memory_order_acquire) != nullptr) {
+			return;
+		}
+		// R52：System + extendIntoClientArea 的受支持层结构必须在 CreateWindow 前定。
+		if (ownsScene_ && config_.layers.empty()
+			&& frame_.window == WindowFrame::System && frame_.extendIntoClientArea) {
+			systemCaptionLayers_ = true;
+			if (frame_.captionHeightLogical <= 0.0f) {
+				frame_.captionHeightLogical =
+					static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
+			}
+			config_.frame = detail::ToFrameSpec(frame_);
+			config_.noRedirectionBitmap = true;
+			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
+			config_.protectDwmCaptionButtons = true;
+		}
+		fusion::platform::detail::Trace("ensure window: frameless={} extend={} custom={} noRedir={} capDip={} layers={}\n",
+			config_.frame.frameless, config_.frame.extendIntoClientArea, config_.frame.customCaption,
+			config_.noRedirectionBitmap, config_.frame.captionHeightLogical, config_.layers.size());
+		EnsureCompositionLayers();
+		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
+		aver::verify(created != nullptr,
+			"App 窗口创建失败：RegisterClassExW 或 CreateWindowEx 失败");
+	}
+
+	inline App::~App() {
+		// api/1b：恢复全局默认队列（多 App 不互相污染），必须在场景/窗口收尾之前做。
+		if (ui::detail::DefaultPropertyDispatchQueue() == propertyQueue_.get()) {
+			ui::detail::SetDefaultPropertyDispatchQueue(previousDefaultPropertyQueue_);
+		}
+		// Run() 已经把消息循环跑完并 join 过渲染线程：这里没有收尾动作。
+		if (ran_.load(std::memory_order_acquire)) {
+			return;
+		}
+		// 没调用 Run() 就析构：窗口还开着、没人泵消息。先放行等场景的渲染线程，
+		// 再投 WM_CLOSE，并在**构造线程**上把销毁消息泵完（Win32 线程亲和）。
+		aver::verify(ownerThread_ == std::this_thread::get_id(),
+			"App 析构必须在构造线程上：窗口与消息循环属于建窗线程，换线程析构会让渲染线程等不到 join");
+		AbortPendingScene();
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			PostMessageW(hwnd, WM_CLOSE, 0, 0);
+			fusion::platform::detail::RunUiWindowLoop();
+		}
+	}
+
+	inline Container& App::Root(Column options) {
+		aver::verify(ownsScene_,
+			"App::Root 不可用：外部 hooks.buildHost 自带宿主（弃用路径），场景由它创建；"
+			"请改用 App(config, hooks) 且不设 buildHost，让 App 拥有场景");
+		// 单线程约束：结构/布局参数在 Run() 之前设置（第 4 步再谈帧边界投递）。
+		if (scene_.empty()) {
+			column_ = options;
+			root_->SetLayoutOptions(options);
+		}
+		return *root_;
+	}
+
+	inline void App::ApplyTitle(const std::wstring& value) {
+		titleText_ = value;
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			SetWindowTextW(hwnd, titleText_.c_str());
+		}
+	}
+
+	// R53：facade 的窗口过程 hook。attach-before-Run；空 vector 时 dispatcher 直接走用户 hook。
+	// R53：装饰器要求并覆盖 frame/caption 度量；同步下发 DWM frame + FRAMECHANGED。
+	inline void App::ApplyChrome(ChromeMode mode) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::ApplyChrome 只允许 attach-before-Run");
+		aver::verify(!WindowCreated(),
+			"ChromeWindow/FramelessWindow 必须在窗口创建前使用：`|` 之前不要调用 WindowHandle()/Run()，"
+			"否则原生 caption 已经出来，装饰器无法再改成单行 band");
+		FrameStyle frame = frame_;
+		if (mode == ChromeMode::System) {
+			frame.window = WindowFrame::System;
+			frame.extendIntoClientArea = true;
+			frame.customCaption = false;
+		}
+		else {
+			frame.window = WindowFrame::Frameless;
+			frame.customCaption = true;
+			frame.extendIntoClientArea = true;
+			frame.uiCaptionButtons = true;
+		}
+		// 96dpi 基准 DIP；真正窗口 DPI 在 BeginUiWindow/OnWindowCreated 里换算。
+		frame.captionHeightLogical =
+			static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
+		config_.captionHeight = frame.captionHeightLogical;
+		const UINT systemDpi = GetDpiForSystem();
+		const float systemScale = systemDpi > 0 ? static_cast<float>(systemDpi) / 96.0f : 1.0f;
+		config_.captionButtonsWidth = mode == ChromeMode::System
+			? 3.0f * static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZE, systemDpi)) / systemScale
+			: 0.0f;
+		aver::verify(config_.noRedirectionBitmap,
+			"Chrome 装饰器要求 noRedirectionBitmap=true（默认 true）：装饰器在 CreateWindow 前覆盖，"
+			"若用户显式设 false 无法补救");
+		frame_ = frame;
+		config_.frame = detail::ToFrameSpec(frame);
+		fusion::platform::detail::Trace("apply chrome: mode={} frameless={} extend={} custom={} capDip={}\n",
+			mode == ChromeMode::System ? 1 : 2, frame.window == WindowFrame::Frameless,
+			frame.extendIntoClientArea, frame.customCaption, frame.captionHeightLogical);
+		// 先写 frame，再建窗：这样 WM_NCCALCSIZE/CreateWindow 时扩展帧已经生效，不会双行。
+		EnsureWindow();
+	}
+
+	inline void App::AddWindowProcHook(WindowProcHook hook) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::AddWindowProcHook 只允许 attach-before-Run：Run() 之后窗口过程不再接受新 hook");
+		if (hook) {
+			windowProcHooks_.push_back(std::move(hook));
+		}
+	}
+
+	// R53：facade 的帧回调。用户 onFrame 先跑，再按注册顺序跑这里的回调，最后才是
+	// ApplyStructureChanges/CommitFrame（R9 顺序不变）。
+	inline void App::AddFrameCallback(FrameCallback callback) {
+		aver::verify(!ran_.load(std::memory_order_acquire),
+			"App::AddFrameCallback 只允许 attach-before-Run：Run() 之后不再接受新帧回调");
+		if (callback) {
+			frameCallbacks_.push_back(std::move(callback));
+			RequestLayout();
+		}
+	}
+
+	inline void App::minimize() {
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			ShowWindow(hwnd, SW_MINIMIZE);
+		}
+	}
+
+	inline void App::maximize() {
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+		}
+	}
+
+	inline void App::close() {
+		Quit();
+	}
+
+	inline void App::Quit() {
+		quitRequested_.store(true, std::memory_order_release);
+		// 如果宿主还没建（Run 之前就 Quit），把渲染线程从 buildHost 的等待里放出来，
+		// 否则 WM_DESTROY 里 join 渲染线程会死锁。
+		AbortPendingScene();
+		if (HWND hwnd = hwnd_.load(std::memory_order_acquire)) {
+			PostMessageW(hwnd, WM_CLOSE, 0, 0);
+		}
+	}
+
+	inline int App::Run() {
+		EnsureWindow();
+		bool alreadyRan = ran_.exchange(true, std::memory_order_acq_rel);
+		aver::verify(!alreadyRan, "App::Run 只能调用一次：第二次调用没有可运行的消息循环");
+		aver::verify(ownerThread_ == std::this_thread::get_id(),
+			"App::Run 必须在构造线程上调用：Win32 窗口的消息循环只能跑在建窗线程上");
+		sceneCommitted_.store(true, std::memory_order_release);
+		{
+			std::lock_guard<std::mutex> lock(sceneMutex_);
+			sceneReady_ = true;
+		}
+		sceneCv_.notify_all();
+		exitCode_ = fusion::platform::detail::RunUiWindowLoop();
+		return exitCode_;
+	}
+
+	inline void App::OnWindowCreated(HWND hwnd) {
+		// 窗口图标：用户传给 config 的优先；否则保留 onCreated 里已经设过的图标；
+		// 再否则用系统默认 IDI_APPLICATION（R33：迁移版标题栏/任务栏不能丢图标）。
+		// 注意 WM_GETICON 只有 ICON_SMALL/BIG 两个槽，不负责释放；系统图标不能 Destroy。
+		if (config_.iconSmall != nullptr) {
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(config_.iconSmall));
+		}
+		else if (SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) == 0) {
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
+		}
+		if (config_.iconBig != nullptr) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(config_.iconBig));
+		}
+		else if (SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) == 0) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+				reinterpret_cast<LPARAM>(LoadIconW(nullptr, IDI_APPLICATION)));
+		}
+		// R13：窗口创建后按**真实 hwnd** 的 DPI 重算标题栏高度（装饰器在 CreateWindow
+	// 之前只能用 96dpi 种子）。Frameless 供 TitleBar；System+extend 供 NC 命中/band。
+		if (frame_.window == WindowFrame::Frameless
+			|| (frame_.window == WindowFrame::System && frame_.extendIntoClientArea)) {
+			const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+			frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
+				/ (scale > 0.0f ? scale : 1.0f);
+			config_.captionHeight = frame_.captionHeightLogical;
+			config_.frame = detail::ToFrameSpec(frame_);
+			fusion::platform::dwm::RequestApply(hwnd, config_.frame);
+		}
+		hwnd_.store(hwnd, std::memory_order_release);
+		if (systemCaptionLayers_) {
+			// R52：扩展帧是"创建后才落地"的：第一条 WM_NCCALCSIZE 还按标准标题栏算，
+			// 客户区会从系统标题栏下方开始（出现两行 band）。这里强制重算一次 NC 区，
+			// 让客户区真的从窗口顶端开始——app 不需要自己调 SetWindowPos。
+			SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+				SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
+		if (quitRequested_.load(std::memory_order_acquire)) {
+			PostMessageW(hwnd, WM_CLOSE, 0, 0);
+		}
+	}
+
+	inline void App::AbortPendingScene() {
+		{
+			std::lock_guard<std::mutex> lock(sceneMutex_);
+			abortPending_ = true;
+			sceneReady_ = true;
+		}
+		sceneCv_.notify_all();
+	}
+
+	inline void App::RequestLayout() {
+		layoutRequested_.store(true, std::memory_order_release);
+		if (widgetContext_.requestRedraw) {
+			widgetContext_.requestRedraw();
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// R31：Layer 基础设施
+	// ------------------------------------------------------------------
+	inline void App::InitLayerInfra() {
+		layerHost_ = std::make_unique<detail::LayerHost>();
+		hostLayer_ = std::make_unique<Layer>(static_cast<LayerSceneSink*>(this), &widgetContext_, 0, false);
+		widgetContext_.layerHost = layerHost_.get();
+		widgetContext_.hostLayer = hostLayer_.get();
+		widgetContext_.createCanvasLayer = [this](detail::CanvasComponent* canvas, float width, float height, CanvasMode mode) -> Layer* {
+			if (mode == CanvasMode::Composited) {
+				return hostLayer_.get();
+			}
+			return MakeLayerRecord(LayerOptions{ .width = width, .height = height, .z = 10 }, canvas);
+		};
+	}
+
+	// DComp visual 只有"窗口交换链本身也走合成"时才挂得上：App 拥有场景时
+	// 默认给两个平台层（Host 主层 + 一个空的 Composition 层），这样 rootVisual
+	// 存在，Swapchain Canvas 的 visual 才有地方挂。
+	inline void App::EnsureCompositionLayers() {
+		if (!ownsScene_ || !config_.layers.empty()) {
+			return;
+		}
+		if (systemCaptionLayers_) {
+			// R52：System + 扩展帧的受支持层结构。
+			//   [内容层 SwapChain/App]：只在 caption 带**以下**铺主题背景（不透明），
+			//                           caption 带本身保持透明；
+			//   [场景层 Composition/Host]：场景控件（band 标题/菜单/正文）画在这里，
+			//                           Composition 层清屏是透明的。
+			// 两层都不覆盖 caption 带 → DWM 的标题与三键像素可见（R14/R51/R52）。
+			fusion::platform::UiWindowLayer content{};
+			content.surface = fusion::platform::UiWindowLayer::Surface::SwapChain;
+			content.role = fusion::platform::UiWindowLayer::Role::App;
+			content.draw = [this](ID2D1DeviceContext* context, const D2D1_RECT_F& bounds) {
+				D2D1_COLOR_F background = theme_.tokens.background;
+				background.a = 1.0f;
+				Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+				if (SUCCEEDED(context->CreateSolidColorBrush(background, &brush))) {
+					const float caption = (std::max)(0.0f, frame_.captionHeightLogical);
+					context->FillRectangle(
+						D2D1::RectF(0.0f, caption, bounds.right, bounds.bottom), brush.Get());
+				}
+			};
+			config_.layers.push_back(content);
+			fusion::platform::UiWindowLayer scene{};
+			scene.surface = fusion::platform::UiWindowLayer::Surface::Composition;
+			scene.role = fusion::platform::UiWindowLayer::Role::Host;
+			config_.layers.push_back(scene);
+			return;
+		}
+		fusion::platform::UiWindowLayer host{};
+		host.surface = fusion::platform::UiWindowLayer::Surface::SwapChain;
+		host.role = fusion::platform::UiWindowLayer::Role::Host;
+		fusion::platform::UiWindowLayer composition{};
+		composition.surface = fusion::platform::UiWindowLayer::Surface::Composition;
+		composition.role = fusion::platform::UiWindowLayer::Role::App;
+		config_.layers.push_back(host);
+		config_.layers.push_back(composition);
+	}
+
+	inline Layer* App::MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"App::CreateLayer 只能在 App::Run() 之前调用：层表是结构变更");
+		const int id = layerHost_->Allocate(options.width, options.height, options.z, canvas);
+		auto owned = std::make_unique<Layer>(static_cast<LayerSceneSink*>(this), &widgetContext_, id, canvas != nullptr);
+		Layer* layer = owned.get();
+		layer->BindHostCallbacks(
+			[this, id](int z) { layerHost_->SetZ(id, z); },
+			[this, id](bool visible) { layerHost_->SetVisible(id, visible); },
+			[this, id] { layerHost_->MarkDirty(id); });
+		layer->z = options.z;
+		ownedLayers_.push_back(std::move(owned));
+		layers.items_.push_back(layer);
+		return layer;
+	}
+
+	inline Layer& App::CreateLayer(LayerOptions options) {
+		return *MakeLayerRecord(options, nullptr);
+	}
+
+	inline void App::AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"Layer::Add/Canvas::Add 只能在 App::Run() 之前调用");
+		aver::verify(facade != nullptr, "Layer::Add 失败：控件 facade 为空");
+		WidgetFacade* rawFacade = facade.get();
+		rawFacade->SetLayerIndex(layerId);
+		fusion::ui::UIComponent* component = rawFacade->Component();
+		// 8a：Canvas/Layer 上直接 Add 的控件同样可拖（与 Container::Add 一致）。
+		if (component != nullptr) {
+			component->SetDragTarget(static_cast<DragTarget*>(rawFacade));
+		}
+
+		detail::SceneEntry entry;
+		entry.id = "ui.app.layer.widget." + std::to_string(sceneCounter_++);
+		entry.facade = rawFacade;
+		entry.height = rawFacade->PreferredHeight();
+		entry.focusable = component != nullptr && component->IsFocusable();
+		entry.layer = layerId;
+		scene_.push_back(std::move(entry));
+		facades_.push_back(std::move(facade));
+	}
+
+	inline void App::CreateWidgetFactories() {
+		if (!widgetContext_.dwriteFactory) {
+			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+			const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+				__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
+			aver::verify(SUCCEEDED(hr) && dwriteFactory,
+				"App 失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
+			widgetContext_.dwriteFactory = dwriteFactory;
+		}
+		if (!widgetContext_.d2dFactory) {
+			if (hooks_.d2dFactory) {
+				// 用户注入的工厂优先：窗口设备上下文也用它（一个窗口只允许一个工厂实例，
+				// 否则控件建的 PathGeometry 会触发 D2DERR_WRONG_FACTORY）。
+				widgetContext_.d2dFactory = hooks_.d2dFactory;
+			}
+			else {
+				Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
+				const HRESULT d2dHr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED,
+					__uuidof(ID2D1Factory1), reinterpret_cast<void**>(d2dFactory.GetAddressOf()));
+				aver::verify(SUCCEEDED(d2dHr) && d2dFactory,
+					"App 失败：D2D 工厂创建失败，Spinner 等需要几何的控件无法绘制");
+				widgetContext_.d2dFactory = d2dFactory;
+				hooks_.d2dFactory = d2dFactory;
+			}
+		}
+		widgetContext_.theme = theme_;
+		widgetContext_.tokens = theme_.tokens;
+		// R16：字体注册表由 App 拥有；DefaultFont 的 family 跟随当前主题。
+		if (widgetContext_.fonts == nullptr) {
+			FontSpec defaultFont = FontRegistry::BuiltinDefault();
+			if (!theme_.fontFamily.empty()) {
+				defaultFont.families = { theme_.fontFamily, L"Microsoft YaHei", L"Segoe UI Emoji" };
+			}
+			fonts.Initialize(widgetContext_.dwriteFactory, std::move(defaultFont));
+			widgetContext_.fonts = &fonts;
+		}
+		// 属性写后叫醒渲染线程：facade 的 setter 只做一次赋值 + 一次 notify。
+		widgetContext_.requestRedraw = [] {
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		};
+		// 布局输入（bounds / align / preferred*）变了下一次帧首必须重排，不能只重绘。
+		widgetContext_.requestLayout = [this] { RequestLayout(); };
+	}
+
+	inline std::unique_ptr<fusion::ui::UiHost> App::BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
+		// 只有 App 拥有场景时才会走到这里；外部 hooks.buildHost 走弃用路径、不经过本函数。
+		fusion::platform::detail::Trace("app: build internal scene host\n");
+		std::vector<detail::SceneEntry> entries;
+		std::vector<WidgetFacade*> facades;
+		Container* root = nullptr;
+		Theme theme;
+		{
+			std::unique_lock<std::mutex> lock(sceneMutex_);
+			sceneCv_.wait(lock, [this]() { return sceneReady_; });
+			if (abortPending_) {
+				return nullptr;  // Quit/析构发生在 Run() 之前：不建宿主，直接走关闭路径。
+			}
+			entries = std::move(scene_);
+			for (const auto& facade : facades_) {
+				if (facade) {
+					facades.push_back(facade.get());
+				}
+			}
+			root = root_.get();
+			theme = theme_;
+		}
+		// R16：宿主 5 个固定格式从 DefaultFont 派生（同一注册表，缓存命中）。
+		graphics.fonts = widgetContext_.fonts;
+		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
+			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme,
+			showDiagnostics_, layerHost_.get());
+		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		return host;
+	}
+
+	inline void App::InstallPropertyDispatch() {
+		ui::detail::PropertyChangeQueue* queue = propertyQueue_.get();
+		aver::verify(queue != nullptr,
+			"App::InstallPropertyDispatch 失败：Property 帧尾派发队列没有创建");
+		// 在用户 hooks 之外再包一层：多窗口时各窗口只动自己的队列。
+		std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
+		std::function<void()> userAfterPresent = std::move(hooks_.onAfterPresent);
+		hooks_.onFrame = [this, queue, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+			// 帧首：用户 onFrame / CommitFrame 期间创建的订阅与属性写都进本窗口队列。
+			ui::detail::PropertyDispatchScope scope(queue);
+			// R19：主题先在帧首一次生效（早于用户 onFrame / CommitFrame / Arrange / 绘制）。
+			ApplyThemeFrameBegin(host);
+			if (userOnFrame) {
+				userOnFrame(host);
+			}
+		};
+		hooks_.onAfterPresent = [this, queue, userAfterPresent = std::move(userAfterPresent)] {
+			// 帧尾：EndDraw/Present 之后统一派发（不持锁）；回调里再写落到下一帧。
+			ui::detail::PropertyDispatchScope scope(queue);
+			queue->Drain();
+			// R19.7：OnThemeChanged 帧尾派发（同一帧多次切换只派发一次末值）。
+			themeService_.DispatchThemeChanged();
+			if (userAfterPresent) {
+				userAfterPresent();
+			}
+		};
+	}
+
+	inline void App::ApplyThemeFrameBegin(fusion::ui::UiHost& host) {
+		const bool changed = themeService_.ApplyPendingTheme();
+		if (!changed && themePublished_) {
+			return;
+		}
+		const ::ui::ThemeTokens previousTokens = theme_.tokens;
+		theme_ = themeService_.Current();
+		// 新建控件从 tokens 取色；已存在控件由绘制期角色映射换色。
+		widgetContext_.theme = theme_;
+		widgetContext_.tokens = theme_.tokens;
+		// 渲染线程发布本窗口当前 tokens（线程局部；多窗口互不串）。
+		::ui::detail::PublishThemeTokens(theme_.tokens);
+		themePublished_ = true;
+		if (changed) {
+			// 只作废"颜色已烘焙"的渲染缓存/静态段；布局与命中索引不动（纯颜色切换不重排）。
+			host.InvalidateRenderCachesForTheme();
+			// R27：只有几何类 token（radius/controlHeight/spacing/字号/阴影）变了才允许重排。
+			// 重排后 ScrollArea 视口/滚动范围会变，clip 由下一帧按新 bounds 重算（host 负责）。
+			if (!::ui::ChangedTokensAreGeometryOnly(previousTokens, theme_.tokens)) {
+				host.RequestLayout();
+			}
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		}
+	}
+
+	inline Connection App::OnThemeChanged(std::function<void(const Theme&)> callback) {
+		return themeService_.OnThemeChanged(std::move(callback));
+	}
+
+	inline Connection App::OnThemeChanged(LifetimeToken& lifetime, std::function<void(const Theme&)> callback) {
+		return themeService_.OnThemeChanged(lifetime, std::move(callback));
+	}
+
+	inline D2D1_RECT_F App::RootViewport() const {
+		const HWND hwnd = hwnd_.load(std::memory_order_acquire);
+		if (!hwnd) {
+			return D2D1::RectF();
+		}
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		const float dpiScale = fusion::platform::detail::QueryDpiScale(hwnd);
+		const float width = static_cast<float>(client.right - client.left) / dpiScale;
+		const float height = static_cast<float>(client.bottom - client.top) / dpiScale;
+		// 24（fusion::ui::UiHost 视口内缩）+ 2（ScrollArea 内容内缩）= 26。
+		constexpr float kCardInset = 26.0f;
+		return D2D1::RectF(-kCardInset, -kCardInset, width + kCardInset, height + kCardInset);
+	}
+
+	// ------------------------------------------------------------------
+	// Container 树（布局在 facade 层递归，host 只认根容器）
+	// ------------------------------------------------------------------
+
+	inline Container::Container(App* owner, ContainerKind kind, Column options)
+		: owner_(owner), kind_(kind), column_(options) {
+		scrollOffset = Property<float>(
+			[this] { return ScrollOffset(); },
+			[this](float value) {
+				if (scrollRaw_) {
+					scrollRaw_->ApplyScrollOffset(value);
+				}
+				RequestRedraw();
+			});
+	}
+
+	inline Container::~Container() = default;
+
+	inline void Container::RequestRedraw() const {
+		if (owner_) {
+			owner_->RequestLayout();
+		}
+	}
+
+	inline std::optional<Theme> Container::EffectiveTheme() const {
+		return ownTheme_.has_value() ? ownTheme_ : inheritedTheme_;
+	}
+
+	inline void Container::SetInheritedTheme(std::optional<Theme> value) {
+		inheritedTheme_ = std::move(value);
+		themeScopeDirty_ = true;
+	}
+
+	inline void Container::ApplyThemeScope() {
+		themeScopeDirty_ = false;
+		const std::optional<Theme> effective = EffectiveTheme();
+		const auto applyToComponent = [&](fusion::ui::UIComponent* component) {
+			if (!component) {
+				return;
+			}
+			if (effective.has_value()) {
+				component->themeScope = effective->tokens;
+			}
+			else {
+				component->themeScope.reset();
+			}
+			// 颜色变了：作废该控件的命令缓存（几何/布局不变，命中索引不动）。
+			component->ClearRenderCache();
+		};
+		applyToComponent(scrollRaw_);
+		for (Child& child : children_) {
+			if (child.facade) {
+				applyToComponent(child.facade->Component());
+			}
+			else if (child.container) {
+				child.container->SetInheritedTheme(effective);
+				child.container->ApplyThemeScope();
+			}
+		}
+		RequestRedraw();
+	}
+
+	inline bool Container::ChildVisible(const Child& child) const {
+		if (child.facade) {
+			const auto* component = child.facade->Component();
+			return component == nullptr || component->Visible();
+		}
+		return child.container != nullptr;
+	}
+
+	inline float Container::ChildMeasureWidth(const Child& child) const {
+		if (child.facade) {
+			return child.facade->PreferredWidth();
+		}
+		return child.container ? child.container->PreferredWidth() : 0.0f;
+	}
+
+	inline float Container::ChildMeasureHeight(const Child& child, float availableWidth) const {
+		if (child.facade) {
+			return child.facade->PreferredHeight(availableWidth);
+		}
+		return child.container ? child.container->PreferredHeight(availableWidth) : 0.0f;
+	}
+
+	inline float Container::PreferredHeight(float availableWidth) const {
+		if (preferredHeightValue_ > 0.0f) {
+			return preferredHeightValue_;
+		}
+		const float padding = kind_ == ContainerKind::Row ? row_.padding
+			: kind_ == ContainerKind::ScrollView ? scroll_.padding
+			: kind_ == ContainerKind::Column ? column_.padding : 0.0f;
+		const float gap = kind_ == ContainerKind::Row ? row_.gap
+			: kind_ == ContainerKind::ScrollView ? scroll_.gap
+			: kind_ == ContainerKind::Column ? column_.gap : 0.0f;
+		// 子项可用宽度：父级没给就用本容器的 preferredWidth（仍未知则 0 = 按内容自身宽度）。
+		const float contentWidth = availableWidth > 0.0f
+			? (std::max)(1.0f, availableWidth - padding * 2.0f)
+			: 0.0f;
+		if (kind_ == ContainerKind::Row || kind_ == ContainerKind::Overlay) {
+			float best = 0.0f;
+			for (const Child& child : children_) {
+				if (ChildVisible(child)) {
+					best = (std::max)(best, ChildMeasureHeight(child, contentWidth));
+				}
+			}
+			return best + padding * 2.0f;
+		}
+		float sum = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (!first) {
+				sum += gap;
+			}
+			first = false;
+			sum += ChildMeasureHeight(child, contentWidth);
+		}
+		return sum + padding * 2.0f;
+	}
+
+	inline float Container::PreferredWidth() const {
+		if (preferredWidthValue_ > 0.0f) {
+			return preferredWidthValue_;
+		}
+		float best = 0.0f;
+		if (kind_ == ContainerKind::Column || kind_ == ContainerKind::Overlay
+			|| kind_ == ContainerKind::ScrollView) {
+			for (const Child& child : children_) {
+				if (ChildVisible(child)) {
+					best = (std::max)(best, ChildMeasureWidth(child));
+				}
+			}
+			const float padding = kind_ == ContainerKind::Column ? column_.padding
+				: kind_ == ContainerKind::ScrollView ? scroll_.padding : 0.0f;
+			return best + padding * 2.0f;
+		}
+		const float padding = row_.padding;
+		float sum = 0.0f;
+		float weightTotal = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (!first) {
+				sum += row_.gap;
+			}
+			first = false;
+			float width = ChildMeasureWidth(child);
+			if (child.facade && child.facade->Stretch() > 0.0f) {
+				width = (std::max)(width, child.facade->MinWidth());
+				weightTotal += child.facade->Stretch();
+			}
+			else if (child.container && child.container->Stretch() > 0.0f) {
+				width = (std::max)(width, child.container->MinWidth());
+				weightTotal += child.container->Stretch();
+			}
+			sum += width;
+		}
+		// 含 stretch 子项的 Row 没有"固有宽度"：它的宽度由父容器分配。
+		// 之前这里返回"仅 gap 之和"（例如 3 个零固有宽子项 = 16），ScrollView 会把它
+		// 当成 intrinsic width 把整行夹到 16，子项再按权重分到 0 宽——表现为
+		// "控件明明创建了却只剩一条细线"（3 个 Layout family 按钮就是这样消失的）。
+		if (weightTotal > 0.0f) {
+			return 0.0f;
+		}
+		return sum + padding * 2.0f;
+	}
+
+	inline float Container::Arrange(const D2D1_RECT_F& rect, float scrollOffset) {
+		return ArrangeInternal(rect, scrollOffset, nullptr);
+	}
+
+	inline float Container::ArrangeInternal(const D2D1_RECT_F& rect, float scrollOffset, fusion::ui::UIComponent* clipOwner) {
+		// R19.5：子树主题在布局帧首下发（此时组件已由宿主接管；只换颜色作用域）。
+		if (themeScopeDirty_) {
+			ApplyThemeScope();
+		}
+		const float width = (std::max)(1.0f, rect.right - rect.left);
+		const float height = (std::max)(1.0f, rect.bottom - rect.top);
+		const D2D1_RECT_F safe = D2D1::RectF(rect.left, rect.top, rect.left + width, rect.top + height);
+		switch (kind_) {
+		case ContainerKind::Column: {
+			const D2D1_RECT_F inner = D2D1::RectF(
+				safe.left + column_.padding, safe.top + column_.padding,
+				safe.right - column_.padding, safe.bottom - column_.padding);
+			return ColumnArrange(inner, scrollOffset, clipOwner) + column_.padding * 2.0f;
+		}
+		case ContainerKind::Row: {
+			const D2D1_RECT_F inner = D2D1::RectF(
+				safe.left + row_.padding, safe.top + row_.padding,
+				safe.right - row_.padding, safe.bottom - row_.padding);
+			return RowArrange(inner, clipOwner);
+		}
+		case ContainerKind::ScrollView:
+			return ScrollArrange(safe);
+		case ContainerKind::Overlay:
+			return OverlayArrange(safe, clipOwner);
+		}
+		return 0.0f;
+	}
+
+	inline float Container::ColumnArrange(const D2D1_RECT_F& inner, float scrollOffset, fusion::ui::UIComponent* clipOwner) {
+		struct Item {
+			const Child* child = nullptr;
+			float height = 0.0f;
+			// 0 = 撑满列宽；>0 = 用控件自己的 preferredWidth（基线 VerticalStackLayout
+			// 对 Left/Center 对齐的子项就是这么排的）。
+			float width = 0.0f;
+			float weight = 0.0f;
+			float minHeight = 0.0f;
+			float maxHeight = 0.0f;
+			Align align = Align::Stretch;
+		};
+		std::vector<Item> items;
+		items.reserve(children_.size());
+		float used = 0.0f;
+		float weightTotal = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			Item item;
+			item.child = &child;
+			if (child.facade) {
+				item.weight = child.facade->Stretch();
+				item.minHeight = child.facade->MinHeight();
+				item.maxHeight = child.facade->MaxHeight();
+				item.align = child.facade->align;
+				if (child.facade->Stretch() <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
+					item.width = (std::min)(child.facade->PreferredWidth(), inner.right - inner.left);
+				}
+			}
+			else if (child.container) {
+				item.weight = child.container->Stretch();
+				item.minHeight = child.container->MinHeight();
+				item.maxHeight = child.container->MaxHeight();
+				if (child.container->Stretch() <= 0.0f && child.container->ExplicitWidth() > 0.0f) {
+					item.width = (std::min)(child.container->ExplicitWidth(), inner.right - inner.left);
+				}
+			}
+			// stretch 子项的基准是 minHeight（不是内容自然高度）：它要的是
+			// "父容器剩下的空间"，内容超出就由子容器自己滚动/裁剪。
+			item.height = item.weight > 0.0f
+				? (std::max)(1.0f, item.minHeight)
+				: (std::max)(1.0f, ChildMeasureHeight(child, inner.right - inner.left));
+			if (!first) {
+				used += column_.gap;
+			}
+			first = false;
+			used += item.height;
+			weightTotal += item.weight;
+			items.push_back(item);
+		}
+		const float extra = (inner.bottom - inner.top) - used;
+		if (extra > 0.0f && weightTotal > 0.0f) {
+			for (Item& item : items) {
+				if (item.weight <= 0.0f) {
+					continue;
+				}
+				const float share = extra * item.weight / weightTotal;
+				const float minHeight = item.minHeight > 0.0f ? item.minHeight : item.height;
+				const float maxHeight = item.maxHeight > 0.0f ? item.maxHeight : (std::numeric_limits<float>::max)();
+				item.height = (std::clamp)(item.height + share, minHeight, maxHeight);
+			}
+		}
+		float y = inner.top - scrollOffset;
+		for (const Item& item : items) {
+			const float available = (std::max)(1.0f, inner.right - inner.left);
+			const float width = item.width > 0.0f
+				? (std::min)(item.width, available)
+				: available;
+			float x = inner.left;
+			if (item.align == Align::Center) {
+				x = inner.left + (available - width) * 0.5f;
+			}
+			else if (item.align == Align::Right) {
+				x = inner.right - width;
+			}
+			const D2D1_RECT_F childRect = D2D1::RectF(x, y, x + width, y + item.height);
+			if (item.child->facade) {
+				if (auto* component = item.child->facade->Component()) {
+					if (clipOwner != nullptr) {
+						component->parent = clipOwner;
+					}
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (item.child->container) {
+				item.child->container->ArrangeInternal(childRect, 0.0f, clipOwner);
+			}
+			y += item.height + column_.gap;
+		}
+		if (weightTotal > 0.0f) {
+			// 有 stretch 子项时，整列的高度由父容器分配（已经吃掉剩余空间）；
+			// 再把自然内容高度报给卡片，会让外层卡片多出一条不需要的滚动条。
+			return (inner.bottom - inner.top);
+		}
+		return used;
+	}
+
+	inline float Container::RowArrange(const D2D1_RECT_F& inner, fusion::ui::UIComponent* clipOwner) {
+		struct Item {
+			const Child* child = nullptr;
+			float width = 0.0f;
+			float weight = 0.0f;
+			float minWidth = 0.0f;
+			float maxWidth = 0.0f;
+		};
+		std::vector<Item> items;
+		items.reserve(children_.size());
+		float used = 0.0f;
+		float weightTotal = 0.0f;
+		bool first = true;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			Item item;
+			item.child = &child;
+			item.width = (std::max)(0.0f, ChildMeasureWidth(child));
+			if (child.facade) {
+				// 8b：preferredWidth 未显式设置、也不参与 stretch 时，用内容实际宽度
+				// （文本排版后的宽度）；显式 preferredWidth 永远优先。
+				if (item.width <= 0.0f && child.facade->Stretch() <= 0.0f) {
+					item.width = (std::max)(0.0f, child.facade->ContentWidth(inner.right - inner.left));
+				}
+				item.weight = child.facade->Stretch();
+				item.minWidth = child.facade->MinWidth();
+				item.maxWidth = child.facade->MaxWidth();
+			}
+			else if (child.container) {
+				item.weight = child.container->Stretch();
+				item.minWidth = child.container->MinWidth();
+				item.maxWidth = child.container->MaxWidth();
+			}
+			if (item.weight > 0.0f) {
+				item.width = (std::max)(item.width, item.minWidth);
+			}
+			if (!first) {
+				used += row_.gap;
+			}
+			first = false;
+			used += item.width;
+			weightTotal += item.weight;
+			items.push_back(item);
+		}
+		const float extra = (inner.right - inner.left) - used;
+		if (extra > 0.0f && weightTotal > 0.0f) {
+			for (Item& item : items) {
+				if (item.weight <= 0.0f) {
+					continue;
+				}
+				const float share = extra * item.weight / weightTotal;
+				const float minWidth = item.minWidth > 0.0f ? item.minWidth : item.width;
+				const float maxWidth = item.maxWidth > 0.0f ? item.maxWidth : (std::numeric_limits<float>::max)();
+				item.width = (std::clamp)(item.width + share, minWidth, maxWidth);
+			}
+		}
+		float x = inner.left;
+		for (const Item& item : items) {
+			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + item.width, inner.bottom);
+			if (item.child->facade) {
+				if (auto* component = item.child->facade->Component()) {
+					if (clipOwner != nullptr) {
+						component->parent = clipOwner;
+					}
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (item.child->container) {
+				item.child->container->ArrangeInternal(childRect, 0.0f, clipOwner);
+			}
+			x += item.width + row_.gap;
+		}
+		return inner.bottom - inner.top;
+	}
+
+	inline float Container::ScrollArrange(const D2D1_RECT_F& rect) {
+		if (!scrollRaw_) {
+			return 0.0f;
+		}
+		// 与 0cb699c 的 ScrollArea/VerticalStackLayout 同口径：内容区先按
+		// ScrollArea 的 2px 裁剪 + VerticalStackLayout padding 合计（调用方给 26），
+		// 内容溢出时右侧再让出 18px 滚动条槽。
+		constexpr float kScrollbarGutter = 18.0f;
+		const float padX = scroll_.paddingX >= 0.0f ? scroll_.paddingX : scroll_.padding;
+		const float padY = scroll_.paddingY >= 0.0f ? scroll_.paddingY : scroll_.padding;
+		scrollRaw_->SetLayoutManagedBounds(rect);
+		const float available = (std::max)(1.0f, (rect.right - rect.left) - padX * 2.0f);
+		const float viewportHeight = (std::max)(1.0f, (rect.bottom - rect.top) - padY * 2.0f);
+		std::vector<const Child*> visible;
+		visible.reserve(children_.size());
+		for (const Child& child : children_) {
+			if (ChildVisible(child)) {
+				visible.push_back(&child);
+			}
+		}
+		auto measure = [&](float width) {
+			float content = padY * 2.0f;
+			bool first = true;
+			for (const Child* child : visible) {
+				if (!first) {
+					content += scroll_.gap;
+				}
+				first = false;
+				content += (std::max)(1.0f, ChildMeasureHeight(*child, width));
+			}
+			return content;
+		};
+		bool reserveScrollbar = true;
+		float width = (std::max)(1.0f, available - kScrollbarGutter);
+		float contentHeight = measure(width);
+		if (contentHeight <= viewportHeight) {
+			reserveScrollbar = false;
+			width = available;
+			contentHeight = measure(width);
+		}
+		const float left = rect.left + padX;
+		const float right = left + width;
+		// 先发布内容高度（滚动条/上限都读它），再按当前 offset 夹一次。
+		scrollRaw_->contentHeight = contentHeight;
+		scrollRaw_->ApplyScrollOffset(scrollRaw_->ScrollOffset());
+		const float offset = scrollRaw_->ScrollOffset();
+		float y = rect.top + padY - offset;
+		for (const Child* child : visible) {
+			const float height = (std::max)(1.0f, ChildMeasureHeight(*child, width));
+			// 与 Column 一致：显式 preferredWidth 的项不拉满整行（基线 Reset 按钮等），
+			// 再按 ui::Align 决定左/中/右落点。
+			const float available = (std::max)(1.0f, right - left);
+			float childWidth = available;
+			Align childAlign = Align::Stretch;
+			if (child->facade) {
+				childAlign = child->facade->align;
+				if (child->facade->Stretch() <= 0.0f && child->facade->PreferredWidth() > 0.0f) {
+					childWidth = (std::min)(available, child->facade->PreferredWidth());
+				}
+			}
+			else if (child->container && child->container->Stretch() <= 0.0f && child->container->ExplicitWidth() > 0.0f) {
+				childWidth = (std::min)(available, child->container->ExplicitWidth());
+			}
+			float childLeft = left;
+			if (childAlign == Align::Center) {
+				childLeft = left + (available - childWidth) * 0.5f;
+			}
+			else if (childAlign == Align::Right) {
+				childLeft = right - childWidth;
+			}
+			const D2D1_RECT_F childRect = D2D1::RectF(childLeft, y, childLeft + childWidth, y + height);
+			if (child->facade) {
+				if (auto* component = child->facade->Component()) {
+					// 子项裁到 ScrollView 的视口里（host 的 componentClipOwners_ 依据 parent）。
+					component->parent = scrollRaw_;
+					component->SetLayoutManagedBounds(childRect);
+				}
+			}
+			else if (child->container) {
+				child->container->ArrangeInternal(childRect, 0.0f, scrollRaw_);
+			}
+			y += height + scroll_.gap;
+		}
+		(void)reserveScrollbar;
+		lastScrollOffset_ = offset;
+		return contentHeight;
+	}
+
+	inline float Container::OverlayArrange(const D2D1_RECT_F& rect, fusion::ui::UIComponent* clipOwner) {
+		// 普通控件是 z=2、ScrollView 容器是 z=1；Overlay 必须压在所有常规内容之上。
+		int z = 3;
+		float contentHeight = 0.0f;
+		for (const Child& child : children_) {
+			if (!ChildVisible(child)) {
+				continue;
+			}
+			if (child.facade) {
+				auto* component = child.facade->Component();
+				if (!component) {
+					continue;
+				}
+				if (clipOwner != nullptr) {
+					component->parent = clipOwner;
+				}
+				const D2D1_RECT_F childRect = child.facade->HasExplicitBounds() ? child.facade->ExplicitBounds() : rect;
+				component->SetLayoutManagedBounds(childRect);
+				if (child.facade->popupLane) {
+					if (component->ZIndex() != 2000) {
+						component->zIndex = 2000;   // R36：弹层最高
+					}
+				}
+				else {
+					if (component->ZIndex() != z) {
+						component->zIndex = z;
+					}
+					++z;
+				}
+				contentHeight = (std::max)(contentHeight, childRect.bottom - rect.top);
+			}
+			else if (child.container) {
+				contentHeight = (std::max)(contentHeight, child.container->ArrangeInternal(rect, 0.0f, clipOwner));
+			}
+		}
+		return contentHeight;
+	}
+
+	inline void Container::CreateScrollComponent(const detail::WidgetContext& context) {
+		if (kind_ != ContainerKind::ScrollView || scrollArea_) {
+			return;
+		}
+		D2D1_COLOR_F accentSoft = context.tokens.primary;
+		accentSoft.a = 0.14f;
+		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollArea>(
+			context.tokens.card, context.tokens.border,
+			context.tokens.primary, accentSoft);
+		scrollRaw_ = scrollArea_.get();
+		scrollArea_->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+	}
+
+	inline fusion::ui::UIComponent* Container::Component() const {
+		return scrollArea_ ? static_cast<fusion::ui::UIComponent*>(scrollArea_.get())
+			: static_cast<fusion::ui::UIComponent*>(scrollRaw_);
+	}
+
+	inline std::unique_ptr<fusion::ui::UIComponent> Container::ReleaseComponent() {
+		scrollRaw_ = scrollArea_.get();
+		return std::move(scrollArea_);
+	}
+
+	inline float Container::ScrollOffset() const {
+		return scrollRaw_ ? scrollRaw_->ScrollOffset() : 0.0f;
+	}
+
+	inline float Container::MaxScrollY() const {
+		return scrollRaw_ ? scrollRaw_->MaxScrollOffset() : 0.0f;
+	}
+
+	inline float Container::ContentHeight() const {
+		return scrollRaw_ ? scrollRaw_->contentHeight.Get() : 0.0f;
+	}
+
+	inline bool Container::SyncScrollState() {
+		bool changed = false;
+		if (scrollRaw_ && std::fabs(scrollRaw_->ScrollOffset() - lastScrollOffset_) > 0.01f) {
+			changed = true;
+		}
+		for (const Child& child : children_) {
+			if (child.container && child.container->SyncScrollState()) {
+				changed = true;
+			}
+		}
+		return changed;
+	}
+
+	inline void Container::AddFacade(WidgetFacade* facade) {
+		if (!facade) {
+			return;
+		}
+		Child child;
+		child.facade = facade;
+		children_.push_back(child);
+	}
+
+	inline void Container::AddChildContainer(Container* child) {
+		if (!child) {
+			return;
+		}
+		Child entry;
+		entry.container = child;
+		children_.push_back(entry);
+	}
+
+	inline void Container::BringToFront(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == &child) {
+				Child moved = *it;
+				children_.erase(it);
+				children_.push_back(moved);
+				RequestRedraw();
+				return;
+			}
+		}
+	}
+
+	inline void Container::SendToBack(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == &child) {
+				Child moved = *it;
+				children_.erase(it);
+				children_.insert(children_.begin(), moved);
+				RequestRedraw();
+				return;
+			}
+		}
+	}
+
+	inline WidgetFacade* Container::HitTest(D2D1_POINT_2F point) {
+		// 8d/R15：按**组件当前 z**（不是 vector 下标）从高到低命中。OverlayArrange
+		// 每次布局都会把 z 重新写成 3,4,5…；popupLane 子项固定 2000，所以无论
+		// BringToFront 怎么挪，弹层仍是最上层。命中用 VisualBounds + 逆变换后的
+		// 本地坐标判 bounds，动画中的 translate/scale 与渲染同帧。
+		WidgetFacade* best = nullptr;
+		int bestZ = (std::numeric_limits<int>::min)();
+		for (const Child& child : children_) {
+			WidgetFacade* candidate = nullptr;
+			int z = (std::numeric_limits<int>::min)();
+			if (child.facade) {
+				auto* component = child.facade->Component();
+				if (component != nullptr && component->Visible()
+					&& fusion::ui::UIComponent::PointInRect(component->VisualBounds(), point)
+					&& component->HitTest(nullptr, point)) {
+					candidate = child.facade;
+					z = component->ZIndex();
+				}
+			}
+			else if (child.container) {
+				if (WidgetFacade* nested = child.container->HitTest(point)) {
+					candidate = nested;
+					if (const auto* component = nested->Component()) {
+						z = component->ZIndex();
+					}
+				}
+			}
+			// 同 z 时后加入者在上（与绘制顺序一致）。
+			if (candidate != nullptr && z >= bestZ) {
+				best = candidate;
+				bestZ = z;
+			}
+		}
+		return best;
+	}
+
+	inline Container& Container::Add(Column options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::Column, options, row_, scroll_);
+	}
+
+	inline Container& Container::Add(Row options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::Row, column_, options, scroll_);
+	}
+
+	inline Container& Container::Add(ScrollView options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->CreateContainer(*this, ContainerKind::ScrollView, column_, row_, options);
+	}
+
+	inline Container& Container::Add(Overlay options) {
+		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		(void)options;
+		return owner_->CreateContainer(*this, ContainerKind::Overlay, column_, row_, scroll_);
+	}
+
+	// R53：只允许紧跟 App::Root(spec)、children 为空时调用。用户 spec 原样落到
+	// content；root 归零成 [band, content] 两行，band 不继承用户 padding/gap。
+	inline Container::WrapResult Container::WrapWith(Column bandSpec) {
+		aver::verify(owner_ != nullptr, "Container::WrapWith 失败：容器没有绑定 App（只能用于 App::Root 的 root）");
+		aver::verify(children_.empty(),
+			"Container::WrapWith 只能紧跟 App::Root(spec) 调用：root 已经有子控件，拒绝静默重挂；请先 pipe 再 Add");
+		const Column contentSpec = column_;
+		column_ = Column{ .gap = 0.0f, .padding = 0.0f };
+		Container& band = Add(std::move(bandSpec));
+		Container& content = Add(contentSpec);
+		RequestRedraw();
+		return WrapResult{ band, content };
+	}
+
+	inline Container& App::CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll) {
+		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
+			"容器只能在 App::Run() 之前添加：结构变更投递到帧边界要到第 4 步");
+		auto owned = std::make_unique<Container>(this, kind, column);
+		Container* raw = owned.get();
+		raw->parent_ = &parent;
+		raw->SetRowOptions(row);
+		raw->SetScrollOptions(scroll);
+		if (kind == ContainerKind::ScrollView) {
+			raw->CreateScrollComponent(widgetContext_);
+			detail::SceneEntry entry;
+			entry.id = "ui.app.scroll." + std::to_string(sceneCounter_++);
+			entry.container = raw;
+			entry.height = 200.0f;
+			scene_.push_back(std::move(entry));
+		}
+		containers_.push_back(std::move(owned));
+		parent.AddChildContainer(raw);
+		return *raw;
+	}
+
+	template <typename T>
+	T& App::AddWidget(typename T::Options options, Container& parent) {
+		static_assert(std::is_base_of_v<WidgetFacade, T>,
+			"Container::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类（ui::TextBlock/Button/...）");
+		aver::verify(ownsScene_,
+			"Container::Add 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		// R4：Run() 之前的 Add 直接进初始场景；之后的 Add 投递到帧边界合并执行。
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			VerifyStructureThread();
+		}
+
+		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
+		T& handle = *facade;
+		fusion::ui::UIComponent* component = handle.Component();
+		// 8a：facade 是组件的拖拽委托（按钮/卡片不需要额外代码就能拖）。
+		if (component != nullptr) {
+			component->SetDragTarget(static_cast<DragTarget*>(&handle));
+			// 动态 Add 可能复用刚被删控件释放的堆地址：清掉旧墓碑，否则新控件的动画
+			// 会被上一个 owner 的墓碑误判 Detached（删→再加同一地址是常见模式）。
+			ui::AnimationRuntime::Instance().ReviveOwner(component);
+		}
+
+		detail::SceneEntry entry;
+		entry.id = "ui.app.widget." + std::to_string(sceneCounter_++);
+		entry.facade = facade.get();
+		entry.height = handle.PreferredHeight();
+		entry.focusable = component != nullptr && component->IsFocusable();
+		parent.AddFacade(&handle);
+		facades_.push_back(std::move(facade));
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			// 组件仍由 facade 持有；帧首 ApplyStructureChanges 再 ReleaseComponent 交给宿主。
+			pendingAdds_.push_back(std::move(entry));
+			RequestLayout();
+		}
+		else {
+			scene_.push_back(std::move(entry));
+		}
+		return handle;
+	}
+
+	template <typename T>
+	T& Container::Add(typename T::Options options) {
+		aver::verify(owner_ != nullptr,
+			"Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->AddWidget<T>(std::move(options), *this);
+	}
+
+	// ------------------------------------------------------------------
+	// 动态删除（R4：结构变更投递到帧边界合并；docs/LIFECYCLE.md）
+	// ------------------------------------------------------------------
+
+	inline bool Container::Remove(WidgetFacade& child) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade != &child) {
+				continue;
+			}
+			auto* component = child.Component();
+			children_.erase(it);
+			if (owner_ != nullptr) {
+				owner_->RetireWidget(child, component);
+			}
+			RequestRedraw();
+			return true;
+		}
+		return false;
+	}
+
+	inline bool Container::Remove(fusion::ui::UIComponent& component) {
+		for (auto it = children_.begin(); it != children_.end(); ++it) {
+			if (it->facade == nullptr) {
+				continue;
+			}
+			if (it->facade->Component() != &component) {
+				continue;
+			}
+			WidgetFacade& facade = *it->facade;
+			children_.erase(it);
+			if (owner_ != nullptr) {
+				owner_->RetireWidget(facade, &component);
+			}
+			RequestRedraw();
+			return true;
+		}
+		return false;
+	}
+
+	inline void Container::Clear() {
+		// 先拷贝一份子项：Remove/RetireContainer 会改 children_。
+		const std::vector<Child> snapshot = children_;
+		for (const Child& child : snapshot) {
+			if (child.facade != nullptr) {
+				Remove(*child.facade);
+			}
+			else if (child.container != nullptr) {
+				child.container->Clear();
+				if (owner_ != nullptr) {
+					owner_->RetireContainer(*child.container);
+				}
+			}
+		}
+	}
+
+	inline void App::DetachComponentForRemoval(fusion::ui::UIComponent* component) {
+		if (component == nullptr) {
+			return;
+		}
+		// 动画 owner 立刻进墓碑（任意线程安全）：本轮 Pump 就会冻结 track/callbacks=0。
+		if (fusion::ui::detail::g_animationDetachHook) {
+			fusion::ui::detail::g_animationDetachHook(component);
+		}
+		// 可见性与可命中性立刻生效：HitTest 先看 visible_，不等帧边界。
+		component->visible = false;
+		component->SetPointerCaptured(false);
+	}
+
+	inline void App::RetireWidget(WidgetFacade& widget, fusion::ui::UIComponent* component) {
+		DetachComponentForRemoval(component);
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			PendingRemoval item;
+			item.facade = &widget;
+			item.component = component;
+			pendingRemovals_.push_back(item);
+			RequestLayout();   // 叫醒渲染线程，保证帧边界一定跑 ApplyStructureChanges
+			return;
+		}
+		// Run() 之前：组件还归 facade，直接销毁即可（没有宿主可释放）。
+		EraseFacade(widget);
+	}
+
+	inline void App::RetireContainer(Container& container) {
+		Container* parent = container.parent_;
+		if (parent != nullptr) {
+			auto& siblings = parent->children_;
+			std::erase_if(siblings, [&container](const Container::Child& child) {
+				return child.container == &container;
+			});
+		}
+		auto* component = container.Component();
+		DetachComponentForRemoval(component);
+		if (sceneCommitted_.load(std::memory_order_acquire)) {
+			PendingRemoval item;
+			item.container = &container;
+			item.component = component;
+			pendingRemovals_.push_back(item);
+			RequestLayout();
+			return;
+		}
+		EraseContainer(container);
+	}
+
+	inline void App::EraseFacade(WidgetFacade& widget) {
+		auto it = std::find_if(facades_.begin(), facades_.end(),
+			[&widget](const std::unique_ptr<WidgetFacade>& facade) {
+				return facade.get() == &widget;
+			});
+		if (it != facades_.end()) {
+			facades_.erase(it);
+		}
+	}
+
+	inline void App::EraseContainer(Container& container) {
+		auto it = std::find_if(containers_.begin(), containers_.end(),
+			[&container](const std::unique_ptr<Container>& candidate) {
+				return candidate.get() == &container;
+			});
+		if (it != containers_.end()) {
+			containers_.erase(it);
+		}
+	}
+
+	inline Container* App::FindContainerOwning(const WidgetFacade& widget) {
+		if (!root_) {
+			return nullptr;
+		}
+		auto find = [&](auto&& self, Container* scope) -> Container* {
+			for (const Container::Child& child : scope->children_) {
+				if (child.facade == &widget) {
+					return scope;
+				}
+				if (child.container != nullptr) {
+					if (Container* found = self(self, child.container)) {
+						return found;
+					}
+				}
+			}
+			return nullptr;
+		};
+		return find(find, root_.get());
+	}
+
+	inline void App::VerifyStructureThread() const {
+		if (!sceneCommitted_.load(std::memory_order_acquire)) {
+			return;
+		}
+		const uint64_t hash = std::hash<std::thread::id>{}(std::this_thread::get_id());
+		aver::verify(renderThreadHash_.load(std::memory_order_acquire) == hash,
+			"结构变更（Add/Remove/Clear）只能在 App 的帧回调线程（onFrame/输入回调）上投递；"
+			"其它线程请先 ui::Post 到该线程；属性写入不受此限制");
+	}
+
+	inline bool App::RemoveFacadeNow(WidgetFacade& widget) {
+		Container* parent = FindContainerOwning(widget);
+		return parent != nullptr && parent->Remove(widget);
+	}
+
+	inline bool App::Remove(WidgetFacade& widget) {
+		aver::verify(ownsScene_,
+			"App::Remove 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		return RemoveFacadeNow(widget);
+	}
+
+	inline bool App::Remove(fusion::ui::UIComponent& component) {
+		aver::verify(ownsScene_,
+			"App::Remove 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		for (const auto& facade : facades_) {
+			if (facade && facade->Component() == &component) {
+				RemoveFacadeNow(*facade);
+				return true;
+			}
+		}
+		for (const auto& container : containers_) {
+			if (container && container->Component() == &component) {
+				RetireContainer(*container);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	inline void App::Clear() {
+		aver::verify(ownsScene_,
+			"App::Clear 不可用：App 没有拥有场景（外部 hooks.buildHost 弃用路径）");
+		VerifyStructureThread();
+		if (root_) {
+			root_->Clear();
+		}
+		RequestLayout();
+	}
+
+	inline void App::AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry) {
+		std::unique_ptr<fusion::ui::UIComponent> component;
+		if (entry.facade != nullptr) {
+			component = entry.facade->ReleaseComponent();
+		}
+		else if (entry.container != nullptr) {
+			component = entry.container->ReleaseComponent();
+		}
+		if (!component) {
+			return;
+		}
+		auto* raw = component.get();
+		component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+		// 与初始场景同一套 z 契约：容器表面 1、控件 2、弹层 2000。
+		component->zIndex = entry.container ? 1 : 2;
+		const bool popup = entry.facade && entry.facade->popupLane;
+		const bool floating = (entry.facade && entry.facade->floatingLane)
+			|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
+		if (popup) {
+			component->zIndex = 2000;
+		}
+		const auto lane = popup ? fusion::ui::SceneGraph::Lane::Popup
+			: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard);
+		if (!host.AddSceneComponent(entry.id, std::move(component), lane, entry.focusable)) {
+			return;
+		}
+		if (auto* menuBar = dynamic_cast<fusion::ui::MenuBarHost*>(raw)) {
+			host.SetMenuBar(menuBar);
+		}
+		if (entry.layer > 0 && layerHost_) {
+			raw->SetHostLayer(entry.layer);
+			const D2D1_RECT_F local = (entry.facade && entry.facade->HasExplicitBounds())
+				? entry.facade->ExplicitBounds()
+				: D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
+			layerHost_->AttachComponent(entry.layer, raw, local);
+		}
+		if (entry.facade != nullptr) {
+			static_cast<detail::ShadowHost&>(host).RegisterFacade(entry.facade);
+		}
+	}
+
+	inline void App::ApplyStructureChanges(fusion::ui::UiHost& host) {
+		if (pendingRemovals_.empty() && pendingAdds_.empty()) {
+			return;
+		}
+		auto& shadow = static_cast<detail::ShadowHost&>(host);
+		// 先删后加：同一帧里"删掉 A、再加新控件"不会让新控件继承 A 的 bounds。
+		for (PendingRemoval& item : pendingRemovals_) {
+			// R9 顺序：visible=false（Remove 时已置）→ detach layer visual → 释放资源。
+			if (item.component != nullptr && layerHost_ != nullptr
+				&& layerHost_->ComponentLayer(item.component) != 0) {
+				layerHost_->MoveComponent(item.component, 0);
+			}
+			if (item.facade != nullptr) {
+				// 组件还活着时断开 facade 的 raw 指针 / 补一次 cancelled 拖拽事件。
+				item.facade->OnHostDestroyed();
+				shadow.UnregisterFacade(item.facade);
+			}
+			if (item.component != nullptr) {
+				// 宿主里释放组件：清 hover/focus/capture、摘调度、命中索引同帧重建。
+				host.RemoveSceneComponent(item.component);
+			}
+			if (item.facade != nullptr) {
+				EraseFacade(*item.facade);
+			}
+			if (item.container != nullptr) {
+				EraseContainer(*item.container);
+			}
+		}
+		pendingRemovals_.clear();
+		for (detail::SceneEntry& entry : pendingAdds_) {
+			AdoptPendingEntry(host, std::move(entry));
+		}
+		pendingAdds_.clear();
+	}
+
+} // namespace ui

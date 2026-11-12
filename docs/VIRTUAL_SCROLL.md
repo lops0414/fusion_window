@@ -60,7 +60,7 @@ public:
 
 ## 5. 实现落点
 
-- `include/ui/components/virtual_list.hpp`：`VirtualList`（区间计算 + 复用池 + 变高缓存 + EnsureVisible），
+- `include/ui/components/data/virtual_list.hpp`：`VirtualList`（区间计算 + 复用池 + 变高缓存 + EnsureVisible），
   作为 TreeView/ListBox/Table/Select/MessageScroller 的共同基类；
 - `ScrollView` 增加 `Virtualize(VirtualListModel&)` 入口，滚动条范围由 model 的 `TotalHeight` 提供；
 - 行控件实现 `RowView` 接口（bind/unbind），复用时不重建动画 owner（R9/R15 生命周期）。

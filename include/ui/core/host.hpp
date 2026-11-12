@@ -2,7 +2,7 @@
 
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
-#include "ui/components/expandable_note.hpp"
+#include "ui/components/data/expandable_note.hpp"
 
 #include "ui/core/scene_graph.hpp"
 #include "ui/detail/font_registry.hpp"

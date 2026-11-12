@@ -5,7 +5,7 @@
 //   3) 读者重试 p99/max（有界 3 次回落）。
 // 日志走 utils::console 异步队列；每条 .wait() 等写出，避免进程退出丢最后几行。
 
-#include "ui/widget_cell.hpp"
+#include "ui/core/widget_cell.hpp"
 
 #include "utils/console.hpp"
 

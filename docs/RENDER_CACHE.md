@@ -331,7 +331,7 @@ context->DrawImage(segment.commandList, offset, D2D1_INTERPOLATION_MODE_NEAREST_
   Matrix3x2F::Identity()，覆盖了宿主为整张卡片/滚动设置的环境变换；后续兄弟控件于是按错误变换绘制。
 - 改法：先 context->GetTransform(&previous) 保存，局部变换画完再 context->SetTransform(previous)；
   **Identity 不是“恢复”**。
-- 证据：include/ui/components/spinner.hpp、include/ui/components/text_input.hpp；smoke step5c_spinner_mid.png。
+- 证据：include/ui/components/primitives/spinner.hpp、include/ui/components/inputs/text_input.hpp；smoke step5c_spinner_mid.png。
 - 待办：即使修好变换泄漏，把 Spinner 放在列表中间时后续兄弟仍然不可见（step5c_spinner_mid.png），
   说明静态段在动态控件之后的拆分/裁剪还有第二处问题，需在 5c 继续定位（不是 Column 布局问题）。
 

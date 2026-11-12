@@ -1,6 +1,6 @@
 // ui_api_surface_window_test —— api/1b 的真实窗口验收（控制台工具，App + ShadowHost）。
 //
-// 为什么单独一个 exe：它必须 include ui/app.hpp（静态初始化会占 CRT 块），
+// 为什么单独一个 exe：它必须 include ui/api/app.hpp（静态初始化会占 CRT 块），
 // 会把同目录 ui_api_surface_test 的"进程级 0 泄漏"判据污染；拆开后 headless 负责
 // CRT 0 泄漏，本 exe 负责"真实帧尾 + 关窗 <2s + over=0"。
 //
@@ -17,10 +17,10 @@
 // 结果写 api_surface_window.txt（窗口关闭后不再用 utils::console：其后台写线程已收口），
 // 退出用 std::_Exit（与 src/lifecycle_test.cpp 同一取舍）。
 
-#include "ui/app.hpp"
-#include "ui/color.hpp"
+#include "ui/api/app.hpp"
+#include "ui/gfx/color.hpp"
 #include "ui/core/ui_component.hpp"
-#include "ui/events.hpp"
+#include "ui/core/events.hpp"
 
 #include <algorithm>
 #include <atomic>

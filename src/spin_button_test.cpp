@@ -13,9 +13,9 @@
 // 真实窗口：App(config, hooks) + 真实消息派发（host.HandleWin32Message/HandleKeyDown），
 // 不走"直接改内部状态"，只通过 facade 动作与真实输入驱动。
 
-#include "ui/app.hpp"
-#include "ui/components/spin_button_facade.hpp"
-#include "ui/widgets.hpp"
+#include "ui/api/app.hpp"
+#include "ui/components/inputs/spin_button_facade.hpp"
+#include "ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <chrono>

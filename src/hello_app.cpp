@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <stop_token>
 
 // ui_hello：后台线程每秒改「时分秒」的每一位，只有变化的那一位做翻页过渡。
 //
@@ -77,52 +78,59 @@ int main() {
 
 	ui::App app(config, hooks);
 
-	auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
+	auto& page = app.Root(ui::Column{ .gap = 0, .padding = 48 });
 
-	// 顶部行：时钟推到最右，落在系统三键下方；每位独立 TextBlock，等宽、不加粗。
-	auto& topRow = form.Add(ui::Row{ .gap = 8, .padding = 0 });
+	// 顶部：时钟靠右，落在系统三键下方；UI 字体 + tabular figures，等宽数字、不加粗。
+	ui::FontSpec clockFont{};
+	clockFont.families = { L"Segoe UI" };
+	clockFont.size = 20.0f;
+	clockFont.weight = DWRITE_FONT_WEIGHT_NORMAL;
+	clockFont.features.push_back(DWRITE_FONT_FEATURE{ DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1 });
+	auto& topRow = page.Add(ui::Row{ .gap = 8, .padding = 0 });
 	topRow.Add<ui::Spacer>({ .grow = 1.0f });
 	auto& clockRow = topRow.Add(ui::Row{ .gap = 0, .padding = 0 });
+	clockRow.preferredWidth = 12.0f * 6.0f + 7.0f * 2.0f;   // 6 位 + 2 个冒号，固定宽度
 	const std::tm initialTime = LocalNow();
 	const std::wstring initial = PackedDigits(PackTime(initialTime));
 	state->shown = initial;
 	for (int i = 0; i < 6; ++i) {
 		auto& digit = clockRow.Add<ui::TextBlock>({
 			.text = std::wstring(1, initial[static_cast<size_t>(i)]),
-			.fontSize = 22.0f,
-			.bold = false,
-			.fontFamily = L"Consolas",
+			.font = clockFont,
 			.wrap = DWRITE_WORD_WRAPPING_NO_WRAP,
 		});
-		digit.preferredWidth = 15.0f;
+		digit.preferredWidth = 12.0f;
 		digit.accentColor = ui::rgb(0x1B2A53);
 		state->digit[i] = &digit;
 		if (i == 1 || i == 3) {
 			auto& colon = clockRow.Add<ui::TextBlock>({
-				.text = L":", .fontSize = 22.0f, .bold = false, .fontFamily = L"Consolas",
-				.wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
-			colon.preferredWidth = 8.0f;
+				.text = L":", .font = clockFont, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
+			colon.preferredWidth = 7.0f;
 			colon.accentColor = ui::rgb(0x1B2A53);
 		}
 	}
 
-	auto& hint = form.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+	// 中间内容整块垂直居中：上下各一个 grow spacer；左右靠 page padding=48 等距。
+	page.Add<ui::Spacer>({ .grow = 1.0f });
+	auto& block = page.Add(ui::Column{ .gap = 0, .padding = 0 });
+	auto& hint = block.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
 	hint.accentColor = ui::rgb(0x7A2E2E);
-	ui::TextInput& name = form.Add<ui::TextInput>({ .placeholder = L"名字…" });
-
-	// 确定 / 退出 同一行，各占一半。
-	auto& buttons = form.Add(ui::Row{ .gap = 12, .padding = 0 });
+	ui::TextInput& name = block.Add<ui::TextInput>({ .placeholder = L"名字…" });
+	// 标签/输入框整体上移，和下方按钮拉开固定间距。
+	block.Add<ui::Spacer>({ .height = 30.0f });
+	auto& buttons = block.Add(ui::Row{ .gap = 12, .padding = 0 });
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
 	ok.stretch = 1.0f;
 	quit.stretch = 1.0f;
+	page.Add<ui::Spacer>({ .grow = 1.0f });
 
 	ok.OnClick([&] { app.title = std::format(L"你好，{}", name.text); });
 	quit.OnClick([&] { app.Quit(); });
 
-	std::atomic<bool> stop{ false };
-	std::thread worker([&] {
-		while (!stop.load(std::memory_order_acquire)) {
+	// C++20：std::jthread，析构自动 join；停止用 stop_token。
+	std::jthread worker([state](std::stop_token stopToken) {
+		while (!stopToken.stop_requested()) {
 			const std::tm local = LocalNow();
 			const int packed = PackTime(local);
 			// 后台线程直接写每一位的 text（R4：Property 任意线程可写），
@@ -134,15 +142,13 @@ int main() {
 				}
 			}
 			state->packed.store(packed, std::memory_order_release);
-			for (int i = 0; i < 10 && !stop.load(std::memory_order_acquire); ++i) {
+			for (int i = 0; i < 10 && !stopToken.stop_requested(); ++i) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(100));
 			}
 		}
 	});
 
 	app.Run();
-
-	stop.store(true, std::memory_order_release);
-	worker.join();
+	worker.request_stop();
 	return 0;
 }

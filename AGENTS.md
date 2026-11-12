@@ -756,6 +756,8 @@
 
 ## R52 — 标题+菜单 band + DWM 三键 必须提供可复制模板示例（Canvas 内容）
 
+- **行为必须遵守 `docs/RULES_ARCHIVE.md` 标题菜单栏全套 R35–R47**（双态 band/整宽可拖/点击语义/
+  flyout 折叠与 hover/拖拽即收菜单/同 alpha/压诊断），模板只是它的可复制封装。
 - 交付：`examples/caption_canvas_window.cpp`（单文件、可复制）+ CMake target `ui_caption_canvas`
   + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法、关键代码、坑位）。
 - 模板窗口：`WindowFrame::System` + `extendIntoClientArea` + band 标题/MenuBar + 右侧止于三键 +

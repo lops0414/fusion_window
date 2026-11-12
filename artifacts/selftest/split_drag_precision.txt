@@ -1,0 +1,2 @@
+split_drag samples=20 maxErr=0.00 minClamp=120.0 reverse=1 noSnap=1 flick=1 pass=1
+split_drag detail reverseErr=0.00 noSnapErr=0.00 flickErr=0.00 foreground=1 realMouse=1 screenshot=1

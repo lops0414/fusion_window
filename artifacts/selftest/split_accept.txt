@@ -1,0 +1,1 @@
+split drag from=0.50 to=0.30 actual=0.2999 min=120 double=0.500 keyboard=+8/+32 nested=3 p99=18.30 drop=0.0000 over=0 pass=1

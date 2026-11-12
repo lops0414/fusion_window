@@ -2044,7 +2044,12 @@ namespace fusion::platform {
 			wc.hbrBackground = nullptr;
 			wc.lpszClassName = state.config.className;
 			if (!RegisterClassExW(&wc)) {
-				return nullptr;
+				// R31：同一进程里创建第二个 App/窗口时，窗口类已注册过是正常情况
+				//（同一个 UiWindowProc、同一实例），不能当成失败——否则多窗口/多 App
+				// 场景会直接 abort（date_picker_test 就踩到了）。
+				if (GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+					return nullptr;
+				}
 			}
 
 			// 蹇呴』涓?demo 涓€鑷达細Per-Monitor V2銆傚皯浜嗚繖涓€鍙ワ紝杩涚▼鍦?200% 灞忎笂琚?DWM

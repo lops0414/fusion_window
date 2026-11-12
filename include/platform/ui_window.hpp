@@ -942,6 +942,19 @@ namespace fusion::platform {
 			case ui::CursorKind::IBeam:
 				id = IDC_IBEAM;
 				break;
+			// R33：尺寸调整区域必须换系统光标，否则用户不知道能拖。
+			case ui::CursorKind::SizeWE:
+				id = IDC_SIZEWE;
+				break;
+			case ui::CursorKind::SizeNS:
+				id = IDC_SIZENS;
+				break;
+			case ui::CursorKind::SizeNWSE:
+				id = IDC_SIZENWSE;
+				break;
+			case ui::CursorKind::SizeNESW:
+				id = IDC_SIZENESW;
+				break;
 			default:
 				break;
 			}

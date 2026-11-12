@@ -333,6 +333,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Arrow,
 		Hand,
 		IBeam,
+		// R33：可拖拽的尺寸调整区域必须给出对应的系统光标。
+		SizeWE,   // 水平调整（左右分栏）
+		SizeNS,   // 垂直调整（上下分栏）
+		SizeNWSE, // 对角调整（右下角等）
+		SizeNESW, // 对角调整（左下角等）
 	};
 
 	class UIAnimationSystem;

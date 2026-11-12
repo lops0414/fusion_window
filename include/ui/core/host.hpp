@@ -1970,6 +1970,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
 					::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
 					component->Render(targetContext);
+					// R48：Popup lane 直接 Render 绕过渲染引擎的脏账本，必须在这里清；
+					// 否则非缓存弹层（Popover/Dropdown/ThemeMenu…）cacheDirty_ 恒真，
+					// 静止时宿主每帧空转（drawDelta>0）。
+					component->AcknowledgeCulledDraw();
 				}
 			}
 			const auto afterDiagnostics = std::chrono::steady_clock::now();

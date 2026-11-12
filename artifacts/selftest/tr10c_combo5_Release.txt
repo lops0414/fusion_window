@@ -1,0 +1,5 @@
+﻿hit id=0 t=969 cx=480.7 cy=345.3 hits=1 targetHits=1 combo=1 mult=1 border=#C42B1C
+hit id=0 t=1125 cx=484.8 cy=307.0 hits=2 targetHits=2 combo=2 mult=1 border=#C42B1C
+hit id=0 t=1297 cx=481.4 cy=271.5 hits=3 targetHits=3 combo=3 mult=2 border=#C42B1C
+hit id=0 t=1454 cx=475.2 cy=243.4 hits=4 targetHits=4 combo=4 mult=2 border=#C42B1C
+hit id=0 t=1579 cx=464.4 cy=228.8 hits=5 targetHits=5 combo=5 mult=2 border=#C42B1C

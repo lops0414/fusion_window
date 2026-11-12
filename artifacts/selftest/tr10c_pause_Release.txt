@@ -1,0 +1,13 @@
+﻿pause t=1531 active=0
+resume t=3203
+during_pause_same_value=98_frames
+p id=0 t=1531 cx=471.6 cy=238.6 scale=1.00
+p id=0 t=1547 cx=471.6 cy=238.6 scale=1.00
+p id=0 t=1562 cx=471.6 cy=238.6 scale=1.00
+resume:
+p id=0 t=3203 cx=471.6 cy=238.6 scale=1.00
+p id=0 t=3218 cx=471.6 cy=238.6 scale=1.00
+p id=0 t=3234 cx=469.4 cy=237.9 scale=1.00
+p id=0 t=3250 cx=467.2 cy=237.1 scale=1.00
+p id=0 t=3265 cx=465.0 cy=236.3 scale=1.00
+p id=0 t=3281 cx=462.7 cy=235.6 scale=1.00

@@ -1,0 +1,4 @@
+﻿cycle end id=0 hitsInCycle=0 nextDurMs=4000
+despawn id=0 generation=1 t=4141 durMs=300
+respawn id=0 generation=2 t=4454
+perf frames=252 p50=17.090 p99=17.966 drop=0 dropRate=0.0000 firstMs=8.67 peakMs=1.98 wallPeakMs=2.27 over=0 activeTracks=16

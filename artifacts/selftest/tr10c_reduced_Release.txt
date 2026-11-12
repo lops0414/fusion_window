@@ -1,0 +1,6 @@
+﻿reduced motion=1
+hit id=0 t=2063 cx=405.0 cy=305.0 hits=1 targetHits=1 combo=1 mult=1 border=#C42B1C
+hit id=0 t=2344 cx=405.0 cy=305.0 hits=2 targetHits=2 combo=2 mult=1 border=#C42B1C
+hit id=0 t=2547 cx=405.0 cy=305.0 hits=3 targetHits=3 combo=3 mult=2 border=#C42B1C
+hit id=0 t=2735 cx=405.0 cy=305.0 hits=4 targetHits=4 combo=4 mult=2 border=#C42B1C
+perf frames=122 p50=17.159 p99=18.013 drop=0 dropRate=0.0000 firstMs=5.62 peakMs=0.75 wallPeakMs=0.75 over=0 activeTracks=0

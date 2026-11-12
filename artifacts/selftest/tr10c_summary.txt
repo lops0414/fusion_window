@@ -1,0 +1,45 @@
+10c 验收摘要：打靶场玩法与效果（HEAD 87ad24f + 本笔）
+
+1) 幽灵拖尾
+- 每个目标默认 ghostOpacity=0.18，TargetComponent 画 2 个低透明度副本；
+  命中时 ghostOpacity 1.00→0.18（500ms opacity 过渡，trace: ghost pulse id=0）。
+- 开/关截图：artifacts/target_range/ghost_on.png、ghost_off.png（8 目标）。
+- 64 目标（ghost on）10s：Release peakMs=2.37 over=0；Debug peakMs=1.59 over=0。
+
+2) 连击/倍率 + 点空
+- 连击 3 起 ×2、10 起 ×3；HUD "命中 N · 连击 C ×M"，命中时 HUD scale 1→1.18→1（220ms）。
+- 连续命中 5 次：hit id=0 t=1579 hits=5 combo=5 mult=2（截图 artifacts/target_range/combo5.png）。
+- 点空：miss t=1281 x=480.5 y=349.0 combo=0；对最近目标 translateX ±6px/150ms/3 次衰减
+  （trace: miss shake id=0）；之后首次命中 combo=1。
+
+3) 逃逸/重生
+- 满圈未中：cycle end id=0 hitsInCycle=0 → despawn id=0 generation=1 t=4141 durMs=300
+  （scale→0.15 + opacity→0，300ms）→ respawn id=0 generation=2 t=4454（313ms）→ 重建 cycle。
+- 目标 id 复用、generation 递增；trace 见 tr10c_respawn.trace.txt。
+
+4) 暂停/继续
+- 自动暂停：pause t=1531 active=0；暂停期 98 帧 p0=(471.6,238.6) 完全同值。
+- 继续：resume t=3203 首帧仍 (471.6,238.6)，随后逐帧 (469.4,237.9)/(467.2,237.1)… 单调，
+  每帧位移 ~2.2px ≤ 正常最大步长 4.2px×1.5。
+
+5) reduced-motion
+- 勾选/环境变量后 activeTracks=0，目标直落静态位（p0 恒为 405,305），无中间帧；
+  HUD 仍可玩：hit id=0 t=2547 combo=3 mult=2；perf over=0。
+
+6) 菜单 3003
+- demo WM_COMMAND 3003 → CreateProcess 同目录 ui_target_range.exe；实测启动 1 个进程，
+  MainWindowTitle="ui_target_range · 6 trajectories"；失败路径写 title 错误。
+- 截图：artifacts/target_range/menu_3003.png。
+
+64 目标性能（10s，真实窗口）
+- Release: frames=653 p50=17.089 p99=18.109 dropRate=0.0000 over=0 activeTracks=128 peakMs=2.37 closeMs=73
+- Debug  : frames=672 p50=16.583 p99=17.974 dropRate=0.0000 over=0 activeTracks=128 peakMs=1.59 closeMs=72
+- 首帧 firstMs 单列（R1），over 基线从第 2 帧起算。
+
+录屏/证据
+- artifacts/target_range/10c.mp4（10s，64 目标，18 次点击）；10c_sheet.png（5x2 contact sheet）。
+- 截图：artifacts/target_range/{ghost_on,ghost_off,combo5,menu_3003}.png。
+- 证据文本：tr10c_summary.txt、tr10c_r15_{Release,Debug}.txt、tr10c_perf_{Release,Debug}.txt、
+  tr10c_pause_Release.txt、tr10c_despawn_Release.txt、tr10c_reduced_Release.txt、
+  tr10c_combo_Release.txt、tr10c_combo5_Release.txt、tr10c_menu3003.txt、tr10c_record.txt。
+- 构建：build_10c_release.txt / build_10c_debug.txt（全 target exit=0）。

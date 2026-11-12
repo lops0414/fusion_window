@@ -881,6 +881,40 @@ std::ostream* CaptionProbeStream() {
 	return stream.is_open() ? &stream : nullptr;
 }
 
+// 3003「极简打靶场」：10c 起真正拉起同目录的 ui_target_range.exe（独立窗口）。
+// CreateProcess 直接启动，不走 ShellExecute（R11：避免安全警告弹窗）。
+void LaunchTargetRange() {
+	wchar_t module[MAX_PATH]{};
+	if (GetModuleFileNameW(nullptr, module, MAX_PATH) == 0) {
+		if (g_app != nullptr) {
+			g_app->title = L"打靶场启动失败：取 exe 路径失败";
+		}
+		return;
+	}
+	std::wstring path(module);
+	const std::size_t slash = path.find_last_of(L"\\/");
+	path.resize(slash == std::wstring::npos ? 0 : slash + 1);
+	path += L"ui_target_range.exe";
+
+	STARTUPINFOW startup{};
+	startup.cb = sizeof(startup);
+	PROCESS_INFORMATION process{};
+	if (CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+		CloseHandle(process.hThread);
+		CloseHandle(process.hProcess);
+		if (g_app != nullptr) {
+			g_app->title = L"已打开打靶场 ui_target_range";
+		}
+		utils::console("demo: launched ui_target_range path=ui_target_range.exe\n");
+	}
+	else {
+		if (g_app != nullptr) {
+			g_app->title = L"打靶场启动失败：ui_target_range.exe 不存在或无法启动";
+		}
+		utils::console("demo: launch ui_target_range failed error={}\n", GetLastError());
+	}
+}
+
 bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& result) {
 	static auto init = 0;
 	switch (msg) {
@@ -933,9 +967,8 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 	case WM_COMMAND: {
 		if (LOWORD(wParam) == 3004 || LOWORD(wParam) == 2001) { PostDemoCommand(WM_APP_DEMO_RESET_CANVAS); RequestRedraw(); }
 		if (LOWORD(wParam) == 2002) { DestroyWindow(hwnd); }
-		// 9f：3003「极简打靶场」还没有 ui_target_range 实现，先给可见占位提示，
-		// 不留空分支（标题栏文字就是探针可读的反馈）。
-		if (LOWORD(wParam) == 3003 && g_app != nullptr) { g_app->title = L"打靶场：待 ui_target_range 实现"; }
+		// 9f/10c：3003「极简打靶场」真正拉起同目录的独立 exe（不再只改标题占位）。
+		if (LOWORD(wParam) == 3003 && g_app != nullptr) { LaunchTargetRange(); }
 		result = 0; return true;
 	}
 	case WM_MOUSEMOVE: {

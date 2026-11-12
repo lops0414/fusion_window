@@ -1,0 +1,10 @@
+﻿ghost pulse id=0 t=515 opacity 1.00->0.18 durMs=500
+hit id=0 t=515 cx=448.4 cy=373.1 hits=1 targetHits=1 combo=1 mult=1 border=#C42B1C
+miss shake id=0 t=1281
+miss t=1281 x=480.5 y=349.0 combo=0
+ghost pulse id=0 t=1500 opacity 1.00->0.18 durMs=500
+hit id=0 t=1500 cx=470.6 cy=237.2 hits=2 targetHits=2 combo=1 mult=1 border=#C42B1C
+ghost pulse id=0 t=1671 opacity 1.00->0.18 durMs=500
+hit id=0 t=1671 cx=458.9 cy=227.4 hits=3 targetHits=3 combo=2 mult=1 border=#C42B1C
+ghost pulse id=0 t=1828 opacity 1.00->0.18 durMs=500
+hit id=0 t=1828 cx=442.8 cy=242.0 hits=4 targetHits=4 combo=3 mult=2 border=#C42B1C

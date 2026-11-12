@@ -1,0 +1,4 @@
+motion=Input property=hover from=0.000 to=1.000 samples=8 span=100ms reduced=0 pass=1
+motion=Input property=focus from=0.000 to=1.000 samples=8 span=90ms reduced=0 pass=1
+motion=Select property=popup from=0.000 to=1.000 samples=7 span=160ms reduced=0 pass=1
+motion=Field property=errorOpacity from=0.000 to=1.000 samples=5 span=104ms reduced=0 pass=1

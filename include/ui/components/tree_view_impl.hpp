@@ -661,6 +661,9 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	inline void TreeView::OnHover(bool hovered) {
 		UIComponent::OnHover(hovered);
+		// R38：宿主 hover 必须传给 ScrollBar，否则条永远停在 opacity=0（不淡入）。
+		scrollbar_.bounds = ScrollbarBounds();
+		scrollbar_.SetHostHovered(hovered);
 		if (!hovered) {
 			SetHoverRow(kNoVirtualRow);
 			scrollbar_.OnHover(false);

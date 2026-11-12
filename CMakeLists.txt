@@ -336,7 +336,6 @@ target_link_options(ui_date_picker_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mai
 target_compile_options(ui_date_picker_test PRIVATE "/bigobj")
 target_compile_definitions(ui_date_picker_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_date_picker_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-
 # ==================== v2(17e/10)：ColorPicker（R17.5）真实窗口验收 ====================
 # hex 往返 / HSV↔RGB ΔE / SV·hue·alpha 拖动像素 / 键盘（Tab/方向键/Enter/Esc）/
 # 最近色 / light-dark token 取色 / popover 160ms + hover 100ms + thumb 跟手 trace /
@@ -348,3 +347,14 @@ target_link_options(ui_color_picker_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:ma
 target_compile_options(ui_color_picker_test PRIVATE "/bigobj")
 target_compile_definitions(ui_color_picker_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_color_picker_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== v2(22/10)：SplitView（R22）真实窗口验收 ====================
+# 拖拽 50%->30% / 下限 minSize / 双击 200ms 动画 / 键盘 ±8/±32 / 嵌套 3 层 /
+# 8DIP 命中 / 5s 拖动 p99 / 内容尺寸下限 / light-dark token 取色 / 双配置。
+# 结果写 artifacts/selftest/split_accept*.txt 与 motion_SplitView.txt（文本，R12）。
+add_executable(ui_split_view_test WIN32 "${FUSION_SRC_DIR}/split_view_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_split_view_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_split_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_split_view_test PRIVATE "/bigobj")
+target_compile_definitions(ui_split_view_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_split_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

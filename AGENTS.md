@@ -747,6 +747,9 @@
   其余行为同 ChromeWindow。
 - core 允许的最小支撑：`Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时，`aver::verify`）
   与 `App::AddWindowProcHook/AddFrameCallback`（attach-before-Run），空 vector 快路径；不改 platform/components。
+- **装饰器可选、缺省不变**：不写 `|` 时 `ui::App app(config, hooks);` 行为与现状完全一致——
+  普通 System 窗口（原生 caption、客户区从 caption 下方开始）、无 band、不要求 `app.menus`；
+  惰性建窗对默认路径必须透明（`Root()/WindowHandle()/Run()` 任一首次需要时建窗），不得改变 gallery/demo/测试行为。
 - **惰性建窗**：`ui::App` 构造不得立即 `CreateWindow`；`|` 装饰器先写 frame（System/Frameless、extend、caption）
   再 `EnsureWindow()` 创建，窗口首次显示前扩展帧必须已生效；**禁止**运行时补 `ApplyChrome` 留下原生 caption
   （曾出现 DWM 原生标题 + 自绘 band = 双行，R52 判不合格）。用装饰器时在 `|` 前调 `WindowHandle()` 必须断言失败。

@@ -122,6 +122,7 @@
 - 不许以"上下文耗尽"为由换人：先 `/compact`；报耗尽必须给 HEAD、完成/未完成清单、一次压缩后仍失败的证据。
 - 长任务（构建/自检/压测/录屏/fresh clone）必须后台跑并轮询，单次前台不超 ~60s；结束必须收口、不留孤儿进程。
 - 提交前 `git status` 只 add 自己的文件；编不过立刻 `git checkout` 回绿，不许留半成品。
+- **提交后必须重建再验**：验收数字必须来自 HEAD 的二进制；禁止用提交前构建的 exe 取证（曾出现 exe 比提交早 20 分钟）。
 - 测试 exe 只从 `build\Release` / `build\Debug` 启动；其它目录产物先复制进 `build\Release`。
 
 ## R11 — 构建产物禁止安全警告弹窗（已解决：工作区文件夹状态，重建即恢复）
@@ -212,29 +213,14 @@
   d) 拖动一个正在动画的控件：捕获不断、跟手；动画与拖动同时改属性时的合成规则在文档里写明并一致；
   e) 动画结束后的命中与静止态完全一致（同一坐标点命中 id 相同）。
 
-## R16 — 字体必须**多字体 + facade 管理**（禁止把 `Segoe UI` 写死在渲染路径）
+## R16 — 字体多字体 + facade 管理
 
-- **现状缺口**：`TextStyle` 只有 `fontFamily` 字段，实际格式由各处 `CreateTextFormat` 现建；
-  host 里固定 5 个格式；没有字体注册表、没有 family 回退链、没有自定义字体加载、没有 run 级字体。
-- **要求**：
-  1. **`ui::FontSpec`**（值类型）：`families`（**回退链**，如 `{"Segoe UI","Microsoft YaHei","Segoe UI Emoji"}`）、
-     `weight`、`style`（normal/italic/oblique）、`stretch`、`size`（DIP）、可选 `features`；
-     `FontSpec` 是唯一字体描述，任何控件/富文本 run 都用它，不许再传裸 `L"Segoe UI"`。
-  2. **`ui::FontRegistry`（App 拥有）**：`Resolve(FontSpec) -> FontHandle`，**按 spec 缓存 `IDWriteTextFormat`**；
-     `LoadFontFile(path)` / `LoadFontCollection(files)` 支持自定义 ttf/otf；`DefaultFont` 可设；
-     缓存 key = 完整 spec 哈希；**禁止每帧/每次排版新建 TextFormat**（给命中的 `cacheHits` 计数）。
-  3. **回退**：缺字形时按 `families` 顺序 + `IDWriteFontFallback` 回退（CJK/emoji/符号）；给"拉丁+中文+emoji 混排"用例。
-  4. **run 级字体**：富文本 run 可各自带 `FontSpec`（family/weight/size/color），同一段落内混排；
-     `TextBlock`/`TextInput` 的 facade 暴露 `font`（`FontSpec` 属性）与 run 级设置入口。
-  5. **facade 语法糖**：`textBlock.font = ui::FontSpec{ .families={"Microsoft YaHei"}, .size=16 }`；
-     全局默认走 `app.fonts.DefaultFont`，改默认后**新**控件生效，已存在控件保持原 spec（文档写清）。
-  6. **性能与线程**：`Resolve` 线程安全（任意线程可调用）、命中缓存时不分配；`LoadFontFile` 只允许初始化期调用。
-- **验收**（真实窗口 + 像素/trace）：
-  a) 同一行 `Hello 世界 🎯` 三种字形都正确渲染（截图 + 缺字形计数 0）；
-  b) 同一段落两段不同 family（Segoe UI / 微软雅黑）与不同 weight/size，各自像素区域与 `FontSpec` 对应；
-  c) 自定义 ttf 加载后显示并可通过 family 名引用；
-  d) 200 个控件用 20 个不同 `FontSpec`：`cacheHits` 占主导、`over=0`、排版耗时数字；
-  e) 删除某个 family 的文件后回退链仍然渲染（给回退命中日志）。
+- `ui::FontSpec`（families 回退链、weight、style、stretch、size、features）是唯一字体描述，禁止裸 `Segoe UI`。
+- `ui::FontRegistry`（App 拥有）：按 spec 缓存 `IDWriteTextFormat`，`Resolve` 线程安全、命中不分配；
+  支持 `LoadFontFile/LoadFontCollection`；`cacheHits` 可观测；禁止每帧新建 TextFormat。
+- 缺字形按 families + `IDWriteFontFallback` 回退；富文本 run 可各自带 `FontSpec`。
+- facade：`textBlock.font = ui::FontSpec{...}`；改 `app.fonts.DefaultFont` 只对新控件生效。
+- 验收：`Hello 世界 🎯` 三种字形齐、两段不同 family/weight 像素对应、自定义 ttf 可用、200 控件 20 spec 命中缓存、删字体仍回退。
 
 ## R17 — 必须补齐 shadcn 类热门控件：TreeView / SpinButton / DatePicker / ColorPicker
 

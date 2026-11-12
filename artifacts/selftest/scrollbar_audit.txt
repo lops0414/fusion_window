@@ -1,8 +1,8 @@
 control bound selfDrawn selfProportion result
-scroll_area.hpp NO yes no FAIL
-virtual_list_view.hpp NO no no FAIL
-list_box.hpp NO no no FAIL
-table.hpp NO no no FAIL
+scroll_area.hpp yes no no PASS
+virtual_list_view.hpp yes no no PASS
+list_box.hpp yes no no PASS
+table.hpp yes no no PASS
 tree_view_impl.hpp yes no no PASS
-combo_box.hpp NO no no FAIL
-scrollbar_audit controls=6 unbound=5 pass=0
+combo_box.hpp yes no no PASS
+scrollbar_audit controls=6 unbound=0 pass=1

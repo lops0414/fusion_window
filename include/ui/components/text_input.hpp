@@ -811,7 +811,7 @@ namespace fusion::ui {
 			CursorKind Cursor() const override { return CursorKind::IBeam; }
 			bool IsAnimating() const override {
 				return UIComponent::IsAnimating() || caretOpacityAnimation_.IsAnimating() || horizontalScrollVisibilityAnimation_.IsAnimating() || verticalScrollVisibilityAnimation_.IsAnimating()
-					|| hScrollBar_.IsAnimating() || vScrollBar_.IsAnimating();
+					;
 			}
 
 			bool WantsFrameTick() const override {
@@ -912,8 +912,6 @@ namespace fusion::ui {
 					animator_->Attach(horizontalScrollVisibilityAnimation_, 0.0f);
 					animator_->Attach(verticalScrollVisibilityAnimation_, 0.0f);
 				}
-				hScrollBar_.AttachAnimationSystem(animator_);
-				vScrollBar_.AttachAnimationSystem(animator_);
 			}
 
 			// 绘制阶段需要的共享状态（text_/caret_/composition 等）在锁内一次性拷出来。
@@ -2118,17 +2116,8 @@ namespace fusion::ui {
 				float vOpacity) {
 				if (visual.renderHorizontalScroll) {
 					const auto& hs = visual.horizontalScroll;
-					const float hExt = hs.contentExtent > 0.01f ? hs.contentExtent : 1.0f;
-					const float hVp = hs.viewport.right - hs.viewport.left;
-					hScrollBar_.bounds = hs.viewport;
-					hScrollBar_.SetPageSize((std::clamp)(hVp / hExt, 0.05f, 1.0f));
-					hScrollBar_.SetInset(hs.inset);
-					hScrollBar_.SetEdgePadding(hs.edgePadding);
-					hScrollBar_.SetVisibilityOpacity(hOpacity);
-					hScrollBar_.SetExternalState(hs.hovered, hs.dragging);
-					hScrollBar_.ApplyExternalValue(
-						hs.MaxOffset() > 0.01f ? hs.offset / hs.MaxOffset() : 0.0f);
-					hScrollBar_.Render(context);
+					// R39：画法与统一 ScrollBar 共用同一套 Radix 条（track muted / thumb accent）。
+					RenderStandardScrollbar(context, hs, selectionColor_, outlineColor_, hOpacity);
 				}
 				if (multiline_) {
 					const bool forceVerticalCue = VerticalOverflowHintActive();
@@ -2138,17 +2127,7 @@ namespace fusion::ui {
 						if (forceVerticalCue && effectiveVerticalOpacity < 0.01f) {
 							effectiveVerticalOpacity = 1.0f;
 						}
-						const float vExt = vScroll.contentExtent > 0.01f ? vScroll.contentExtent : 1.0f;
-						const float vVp = vScroll.viewport.bottom - vScroll.viewport.top;
-						vScrollBar_.bounds = vScroll.viewport;
-						vScrollBar_.SetPageSize((std::clamp)(vVp / vExt, 0.05f, 1.0f));
-						vScrollBar_.SetInset(vScroll.inset);
-						vScrollBar_.SetEdgePadding(vScroll.edgePadding);
-						vScrollBar_.SetVisibilityOpacity(effectiveVerticalOpacity);
-						vScrollBar_.SetExternalState(vScroll.hovered, vScroll.dragging);
-						vScrollBar_.ApplyExternalValue(vScroll.MaxOffset() > 0.01f
-							? vScroll.offset / vScroll.MaxOffset() : 0.0f);
-						vScrollBar_.Render(context);
+						RenderStandardScrollbar(context, vScroll, selectionColor_, outlineColor_, effectiveVerticalOpacity);
 					}
 				}
 			}
@@ -3247,8 +3226,6 @@ namespace fusion::ui {
 			UIAnimation caretOpacityAnimation_{};
 			UIAnimation horizontalScrollVisibilityAnimation_{};
 			UIAnimation verticalScrollVisibilityAnimation_{};
-			ScrollBar hScrollBar_{ ScrollOrientation::Horizontal, outlineColor_, selectionColor_, outlineColor_, 0.0f, 0.5f, nullptr };
-			ScrollBar vScrollBar_{ ScrollOrientation::Vertical, outlineColor_, selectionColor_, outlineColor_, 0.0f, 0.5f, nullptr };
 			std::chrono::steady_clock::time_point nextCaretBlinkToggle_ = std::chrono::steady_clock::now();
 			std::wstring imeComposition_;
 			LONG imeCursorPos_ = 0;

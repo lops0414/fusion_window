@@ -23,7 +23,7 @@
 //   | Render / 命中 / 键盘         | 渲染线程        | 普通成员                         | O(可见行)            |
 //   | OnSelectionChanged          | 选择变化线程    | Signal 快照 + 令牌复查            | 0（不持锁）          |
 
-#include "ui/components/scrollbar_unified.hpp"
+#include "ui/components/scroll_bar.hpp"
 #include "ui/components/text_layout_cache.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/ui_component.hpp"

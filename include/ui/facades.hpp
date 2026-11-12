@@ -14,6 +14,7 @@
 //   · text / accentColor / value(float) 等仍走 WidgetCell，帧首统一 commit。
 
 #include "ui/widgets.hpp"
+#include "ui/components/expandable_note.hpp"
 
 namespace ui {
 
@@ -581,10 +582,14 @@ namespace ui {
 		ScrollBar(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ScrollBar>(
-				  options_.orientation, context.tokens.background, context.tokens.primary,
-				  context.tokens.border, options_.value, options_.pageSize,
-				  [this](float value) { onInput_.Emit(value); })) {
+				  fusion::ui::detail::ScrollBar::Options{
+					  .vertical = options_.orientation == fusion::ui::detail::ScrollOrientation::Vertical,
+				  })) {
 			component_ = widget_.get();
+			adapter_.owner = this;
+			widget_->Bind(&adapter_);
+			// 独立滚动条（gallery 演示页）没有"内容宿主"，显式常驻（R38 的 alwaysVisible 例外）。
+			widget_->SetAlwaysVisible(true);
 			InitPreferredHeight(context, options_.orientation == fusion::ui::detail::ScrollOrientation::Horizontal ? 16.0f : 200.0f);
 		}
 
@@ -595,7 +600,7 @@ namespace ui {
 		}
 
 		Property<float> value = Property<float>(
-			[this] { const auto* widget = Raw(); return widget ? widget->Value() : 0.0f; },
+			[this] { return value_; },
 			[this](float newValue) { valueCell_.Store(newValue); });
 
 		void CommitFrame() override { valueCell_.Commit(); }
@@ -605,11 +610,29 @@ namespace ui {
 		fusion::ui::detail::ScrollBar* Raw() const {
 			return static_cast<fusion::ui::detail::ScrollBar*>(component_);
 		}
+
+		// R24/R38：独立 ScrollBar 只是一个内容契约适配器；值 0..1，pageSize = 可视比例。
+		struct Adapter final : fusion::ui::ScrollableContent {
+			ScrollBar* owner = nullptr;
+			[[nodiscard]] float ContentHeight() const override { return 1.0f; }
+			[[nodiscard]] float ViewportHeight() const override { return (std::max)(0.05f, owner->options_.pageSize); }
+			[[nodiscard]] float ScrollY() const override { return owner->value_; }
+			void SetScrollY(float value) override {
+				owner->value_ = (std::clamp)(value, 0.0f, 1.0f);
+				owner->onInput_.Emit(owner->value_);
+			}
+		};
+
 		Options options_;
+		Adapter adapter_{};
 		std::unique_ptr<fusion::ui::detail::ScrollBar> widget_;
 		Signal<float> onInput_;
+		float value_ = 0.0f;
 		WidgetCell<float> valueCell_{ [this](const float& newValue) {
-			if (auto* widget = Raw()) { widget->ApplyExternalValue(newValue); }
+			value_ = (std::clamp)(newValue, 0.0f, 1.0f);
+			if (auto* widget = Raw()) {
+				widget->ScrollTo(value_);
+			}
 		} };
 	};
 

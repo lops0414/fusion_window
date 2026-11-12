@@ -6,7 +6,7 @@
 // 百万行也只实现可见窗口；悬停动画前 64 行保留逐行槽（兼容画廊探针），
 // 其余走 2 槽交叉淡入，槽数不随 rows 增长。
 
-#include "ui/components/scrollbar_unified.hpp"
+#include "ui/components/scroll_bar.hpp"
 #include "ui/components/toggle_button.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/surface_style.hpp"
@@ -150,15 +150,23 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				// R38：指针进入/离开宿主 ⇒ 滚动条淡入 / 800ms 后淡出。
+				scrollbar_.SetHostHovered(hovered);
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					scrollbar_.OnHover(false);
 					UpdateHoverRow(-1);
 				}
 			}
 
+			void OnFocus(bool focused) override {
+				UIComponent::OnFocus(focused);
+				scrollbar_.SetFocused(focused);
+			}
+
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				UIComponent::OnPointerDown(point);
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(true);
 				const D2D1_POINT_2F local = LocalPoint(point);
 				// R24：overlay=true 时轨道区穿透（只有 滑块 可拖）；overlay=false 时轨道可翻页。
 				const bool overBar = scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
@@ -179,6 +187,7 @@ namespace fusion::ui {
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(ContainsPoint(point));
 				if (scrollbar_.DraggingForTest()) {
 					scrollbar_.OnPointerMove(point);
 					MarkCacheDirty();
@@ -201,6 +210,7 @@ namespace fusion::ui {
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				auto* self = const_cast<Table*>(this);
 				self->scrollbar_.bounds = self->ScrollbarBounds();
+				self->scrollbar_.SetHostHovered(ContainsPoint(point));
 				const D2D1_POINT_2F local = LocalPoint(point);
 				const bool overBar = self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local);
 				self->scrollbar_.OnHover(overBar);

@@ -69,3 +69,11 @@ class ScrollBar : public UIComponent {
 8. 命中：thumb 外扩 2px 仍可拖；`overlay` 模式下不遮挡行点击（命中穿透到内容）；
 9. 记录：`artifacts/selftest/scrollbar_<control>.txt`：
    `scrollbar=<control> visible=1 thumbPx=.. trackPx=.. drag=ok wheel=ok fade=150/200 over=0 pass=1`。
+## 6. R41/R42 appearance constants (source of truth)
+
+- thumbWidth = 10 DIP (pre-reserve band = 10 DIP, thickness constant, hover never changes width)
+- trackOpacity = 0.14 (idle) / 0.18 (hover) / 0.22 (drag)
+- thumbOpacity = 0.62 (idle) / 0.74 (hover) / 0.84 (drag)
+- radius = full (min(width,height)/2), no outline
+- drawing source = text_layout_cache.hpp RenderStandardScrollbar / DrawRadixScrollbar (only implementation)
+- forbidden: dark #27272A / #3F3F46 as normal thumb; a second self-drawn thumb/track in scroll_bar.hpp

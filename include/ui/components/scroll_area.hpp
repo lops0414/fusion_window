@@ -6,7 +6,7 @@
 // 全部由它负责），本控件只提供 `ScrollableContent` 量并转发指针。
 // R35：默认给滚动条预留 10 DIP（内容不画到条底下）；`overlay=true` 才允许浮层覆盖内容。
 
-#include "ui/components/scrollbar_unified.hpp"
+#include "ui/components/scroll_bar.hpp"
 // 兼容既有传递包含：image_frame.hpp 等旧控件历史上依赖本头带来旧 ScrollBar 声明。
 // （ScrollArea 自己已不用旧 ScrollBar，见下。）
 #include "ui/components/scroll_bar.hpp"
@@ -118,6 +118,7 @@ namespace fusion::ui {
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				auto* self = const_cast<ScrollArea*>(this);
 				self->scrollbar_.bounds = self->ScrollbarBounds();
+				self->scrollbar_.SetHostHovered(ContainsPoint(point));
 				const D2D1_POINT_2F local = LocalPoint(point);
 				self->scrollbar_.OnHover(self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local));
 				return CursorKind::Arrow;
@@ -125,13 +126,21 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				// R38：指针进入/离开宿主 ⇒ 滚动条淡入 / 800ms 后淡出。
+				scrollbar_.SetHostHovered(hovered);
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					scrollbar_.OnHover(false);
 				}
 			}
 
+			void OnFocus(bool focused) override {
+				UIComponent::OnFocus(focused);
+				scrollbar_.SetFocused(focused);
+			}
+
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(true);
 				const D2D1_POINT_2F local = LocalPoint(point);
 				// R24：overlay=true 时轨道区穿透到内容（只有 滑块 可拖）；默认（预留条宽）轨道可翻页。
 				const bool overBar = scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
@@ -144,6 +153,7 @@ namespace fusion::ui {
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(ContainsPoint(point));
 				if (scrollbar_.DraggingForTest()) {
 					scrollbar_.OnPointerMove(point);
 					MarkCacheDirty();

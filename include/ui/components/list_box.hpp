@@ -7,7 +7,7 @@
 // 兼容项：画廊动画探针仍读 RowHoverKey(2)/RowSelectedKey(2)；前 64 行保留逐行
 // 动画槽（数量有界，不随 items 增长），第 65 行起走 2 槽交叉淡入（池固定）。
 
-#include "ui/components/scrollbar_unified.hpp"
+#include "ui/components/scroll_bar.hpp"
 #include "ui/components/text_input.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/surface_style.hpp"
@@ -132,6 +132,7 @@ namespace fusion::ui {
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				UIComponent::OnPointerDown(point);
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(true);
 				const D2D1_POINT_2F local = LocalPoint(point);
 				// R24：overlay=true 时轨道区穿透到行（只有 滑块 可拖）；overlay=false 时
 				// 条占独立 gutter，轨道点击翻页。
@@ -155,6 +156,8 @@ namespace fusion::ui {
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
+				// R38：指针在宿主内（含预留带）就让条淡入；离开由 OnHover(false) 处理。
+				scrollbar_.SetHostHovered(ContainsPoint(point));
 				if (scrollbar_.DraggingForTest()) {
 					scrollbar_.OnPointerMove(point);
 					NotifyScrollChanged();
@@ -175,10 +178,17 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				// R38：指针进入/离开宿主 ⇒ 滚动条淡入 / 800ms 后淡出。
+				scrollbar_.SetHostHovered(hovered);
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					scrollbar_.OnHover(false);
 					UpdateHoverRow(std::nullopt);
 				}
+			}
+
+			void OnFocus(bool focused) override {
+				UIComponent::OnFocus(focused);
+				scrollbar_.SetFocused(focused);
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
@@ -265,6 +275,7 @@ namespace fusion::ui {
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				auto* self = const_cast<ListBox*>(this);
 				self->scrollbar_.bounds = self->ScrollbarBounds();
+				self->scrollbar_.SetHostHovered(ContainsPoint(point));
 				const D2D1_POINT_2F local = LocalPoint(point);
 				const bool overBar = self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local);
 				self->scrollbar_.OnHover(overBar);

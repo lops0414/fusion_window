@@ -1,0 +1,2 @@
+scrollbar=Table idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=47.2 trackPx=144.0 drag=ok wheel=ok page=ok reserve=10 overlayPass=1 over=0 pass=1
+detail: name=Table mode=auto idleOpacity=0.000 fadeInMs=185.1 fadeInSamples=8 holdMs=844.3 fadeOutMs=183.3 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=118.00 reserveBand=10.00 hoverWidth=10.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=4 clickContent=1 overFrames=0

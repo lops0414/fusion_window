@@ -358,3 +358,13 @@ target_link_options(ui_split_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:main
 target_compile_options(ui_split_view_test PRIVATE "/bigobj")
 target_compile_definitions(ui_split_view_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_split_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== v2(17i/10)：五控件统一 ScrollBar 验收（R24/R35/R38）====================
+# 自动隐藏淡入淡出 / thumb 比例 / 拖动↔滚轮 / 点轨道翻页 / hover 10→12 / 预留 10DIP /
+# overlay 命中穿透 / 100 万行拖条 5s。R37：默认交互窗口，--auto 才跑断言。
+add_executable(ui_scrollbar_controls_test WIN32 "${FUSION_SRC_DIR}/scrollbar_controls_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_scrollbar_controls_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
+target_link_options(ui_scrollbar_controls_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_scrollbar_controls_test PRIVATE "/bigobj")
+target_compile_definitions(ui_scrollbar_controls_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_scrollbar_controls_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

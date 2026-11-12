@@ -1,0 +1,1 @@
+scrollbar_fade Table idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=17 fadeInSamples=8 fadeOutSamples=9 fadeInMs=185.1 fadeOutMs=183.3 pass=1

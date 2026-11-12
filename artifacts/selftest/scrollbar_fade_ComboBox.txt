@@ -1,0 +1,1 @@
+scrollbar_fade ComboBox idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=18 fadeInSamples=8 fadeOutSamples=10 fadeInMs=172.3 fadeOutMs=181.9 pass=1

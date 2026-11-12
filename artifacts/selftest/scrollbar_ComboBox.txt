@@ -1,0 +1,2 @@
+scrollbar=ComboBox idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=84.9 trackPx=135.9 drag=ok wheel=ok page=ok reserve=10 overlayPass=1 over=0 pass=1
+detail: name=ComboBox mode=auto idleOpacity=0.000 fadeInMs=172.3 fadeInSamples=8 holdMs=848.0 fadeOutMs=181.9 fadeOutSamples=10 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=84.00 reserveBand=10.00 hoverWidth=10.00 hoverAlpha=0.74 hoverSamples=5 overlayRow=2 clickContent=1 overFrames=0

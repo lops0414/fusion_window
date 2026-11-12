@@ -1,0 +1,1 @@
+scrollbar_visual thumbWidth=10 trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 radius=full source=DrawRadixScrollbar galleryDiff=0 pass=1

@@ -3,12 +3,14 @@
 // ComboBox：下拉选择 + 动画。
 
 #include "ui/components/chip_strip.hpp"
+#include "ui/components/scroll_bar.hpp"
 #include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
 
-		class ComboBox final : public UIComponent {
+		// R24：下拉候选也走统一 ScrollBar（弹层内的 ScrollableContent 由本控件实现）。
+		class ComboBox final : public UIComponent, public ScrollableContent {
 		public:
 			ComboBox(std::vector<std::wstring> items,
 				ComPtr<IDWriteFactory> dwriteFactory,
@@ -25,14 +27,13 @@ namespace fusion::ui {
 				// 仍按 bounds_ 高度算，与旧几何一致）。
 				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, kCornerRadius,
 					EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
+				popupBar_.Bind(this);
 			}
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
-			bool IsAnimating() const override { return UIComponent::IsAnimating() || openAnimation_.IsAnimating() || popupScrollBar_.IsAnimating(); }
-			bool WantsFrameTick() const override {
-				return IsAnimating() || HasOpenPopup() || PopupScrollRevealActive() || PopupScrollBarOpacity() > 0.01f || popupScrollBarHovered_ || popupDraggingScroll_;
-			}
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || openAnimation_.IsAnimating() || popupBar_.WantsFrameTick(); }
+			bool WantsFrameTick() const override { return IsAnimating() || HasOpenPopup(); }
 
 			bool HasOpenPopup() const override {
 				return open_ || openAnimation_.Value() > 0.01f;
@@ -101,7 +102,6 @@ namespace fusion::ui {
 
 			void Render(ID2D1DeviceContext* context) override {
 				const float openAmount = openAnimation_.Value();
-				UpdatePopupScrollBarAnimation(ShouldRevealPopupScrollBar());
 				// 闭合框：填充 + 边框走 SurfaceStyle。焦点/展开调制保持原乘数
 				// （宽度 1 + progress、描边 alpha 0.5 + 0.5 * progress），
 				// alpha 烘进边框色，画刷不透明度固定 1.0。
@@ -131,8 +131,7 @@ namespace fusion::ui {
 				// 不跟随 surface_：展开、命中、滚动条状态都以这组固定常量为准。
 				context->FillRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_, popupAlpha));
 				context->DrawRoundedRectangle(D2D1::RoundedRect(popup, 12.0f, 12.0f), PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, popupAlpha), 1.5f);
-				const bool renderScrollBar = NeedsPopupScrollBar() || PopupScrollBarOpacity() > 0.01f;
-				const D2D1_RECT_F popupContent = PopupContentBounds(popup, renderScrollBar);
+				const D2D1_RECT_F popupContent = PopupContentBounds(popup, PopupReservesScrollbar());
 				if (popupContent.right > popupContent.left && popupContent.bottom > popupContent.top) {
 					context->PushAxisAlignedClip(popupContent, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 					for (size_t index = 0; index < items_.size(); ++index) {
@@ -155,18 +154,9 @@ namespace fusion::ui {
 					}
 					context->PopAxisAlignedClip();
 				}
-				if (renderScrollBar) {
-					const auto state = MakePopupScrollState(popup);
-					const float ext = state.contentExtent > 0.01f ? state.contentExtent : 1.0f;
-					const float vp = state.viewport.bottom - state.viewport.top;
-					popupScrollBar_.bounds = state.viewport;
-					popupScrollBar_.SetPageSize((std::clamp)(vp / ext, 0.05f, 1.0f));
-					popupScrollBar_.SetInset(state.inset);
-					popupScrollBar_.SetEdgePadding(state.edgePadding);
-					popupScrollBar_.SetVisibilityOpacity(PopupScrollBarOpacity());
-					popupScrollBar_.SetExternalState(state.hovered, state.dragging);
-					popupScrollBar_.ApplyExternalValue(state.MaxOffset() > 0.01f ? state.offset / state.MaxOffset() : 0.0f);
-					popupScrollBar_.Render(context);
+				if (HasOpenPopup()) {
+					popupBar_.bounds = PopupBarBounds(popup);
+					popupBar_.Render(context);
 				}
 			}
 
@@ -175,57 +165,55 @@ namespace fusion::ui {
 					return;
 				}
 				const D2D1_RECT_F popup = PopupBounds(openAnimation_.Value());
-				if (popupDraggingScroll_ && pressed_ && NeedsPopupScrollBar()) {
-					TouchPopupScrollReveal();
-					const auto state = MakePopupScrollState(popup);
-					const auto track = state.TrackBounds();
-					const auto thumb = state.ThumbBounds();
-					const float travel = (std::max)(1.0f, (track.bottom - track.top) - (thumb.bottom - thumb.top));
-					const float nextScrollOffset = (std::clamp)(popupScrollOrigin_ + ((point.y - popupDragOriginY_) / travel) * PopupMaxScrollOffset(), 0.0f, PopupMaxScrollOffset());
-					if (!NearlyEqual(nextScrollOffset, popupScrollOffset_, 0.05f)) {
-						popupScrollOffset_ = nextScrollOffset;
-						MarkCacheDirty();
-					}
+				popupBar_.bounds = PopupBarBounds(popup);
+				popupBar_.SetHostHovered(PointInRect(popup, point));
+				if (popupBar_.DraggingForTest()) {
+					popupBar_.OnPointerMove(point);
+					MarkCacheDirty();
 					return;
 				}
-				AssignAndDirty(popupScrollBarHovered_, NeedsPopupScrollBar() && MakePopupScrollState(popup).HitTrack(point));
-				if (popupScrollBarHovered_) {
-					TouchPopupScrollReveal();
+				const D2D1_POINT_2F local = LocalPoint(point);
+				const bool overBar = popupBar_.VisibleForTest() && popupBar_.HitBar(local);
+				popupBar_.OnHover(overBar);
+				if (overBar) {
+					popupBar_.OnPointerMove(point);
+					AssignAndDirty(hoveredIndex_, std::optional<size_t>{});
+					return;
 				}
 				AssignAndDirty(hoveredIndex_, PopupRowFromPoint(point));
 			}
 
 			void OnAttachAnimations() override {
-				RegisterAnimationSlot(L"popupScrollbarVisibility", 0.0f);
 				if (animator_) {
 					animator_->Attach(openAnimation_, open_ ? 1.0f : 0.0f);
 				}
-				popupScrollBar_.AttachAnimationSystem(animator_);
-				popupScrollBar_.SetSuppressOutline(true);
+				// R24/R38：弹层内的标准滚动条接同一个动画系统（150/800/200ms 时序）。
+				popupBar_.AttachAnimationSystem(animator_);
+			}
+
+			void OnFocus(bool focused) override {
+				UIComponent::OnFocus(focused);
+				popupBar_.SetFocused(focused);
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				UIComponent::OnPointerDown(point);
-				if (!HasOpenPopup() || !NeedsPopupScrollBar()) {
+				if (!HasOpenPopup()) {
 					return;
 				}
 				const D2D1_RECT_F popup = PopupBounds(openAnimation_.Value());
-				auto state = MakePopupScrollState(popup);
-				if (!state.HitTrack(point)) {
+				popupBar_.bounds = PopupBarBounds(popup);
+				const D2D1_POINT_2F local = LocalPoint(point);
+				// R24/R35：弹层给条预留 10 DIP 独立带，带内点击归条（thumb 拖动/轨道翻页）；
+				// overlay=true 时只有 thumb 归条，轨道区穿透到候选行。
+				const bool overBar = popupBar_.VisibleForTest() && popupBar_.HitBar(local);
+				if (overBar && (popupBar_.HitThumb(local) || !popupOverlay_)) {
+					popupBar_.SetHostHovered(true);
+					popupBar_.OnPointerDown(point);
+					popupBarPress_ = true;
+					CapturePointer(ActivePointerId());
+					MarkCacheDirty();
 					return;
-				}
-				popupDraggingScroll_ = true;
-				AssignAndDirty(popupScrollBarHovered_, true);
-				TouchPopupScrollReveal();
-				popupDragOriginY_ = point.y;
-				popupScrollOrigin_ = popupScrollOffset_;
-				if (!state.HitThumb(point)) {
-					const float nextScrollOffset = (std::clamp)(ScrollbarOffsetForPointer(state, point.y), 0.0f, PopupMaxScrollOffset());
-					if (!NearlyEqual(nextScrollOffset, popupScrollOffset_, 0.05f)) {
-						popupScrollOffset_ = nextScrollOffset;
-						MarkCacheDirty();
-					}
-					popupScrollOrigin_ = popupScrollOffset_;
 				}
 			}
 
@@ -233,14 +221,14 @@ namespace fusion::ui {
 				if (!pressed_) {
 					return;
 				}
-				const bool wasDraggingScroll = popupDraggingScroll_;
+				const bool wasBarPress = popupBarPress_;
+				popupBarPress_ = false;
 				UIComponent::OnPointerUp(point);
-				if (wasDraggingScroll) {
-					popupDraggingScroll_ = false;
-					AssignAndDirty(popupScrollBarHovered_, HasOpenPopup() && NeedsPopupScrollBar() && MakePopupScrollState(PopupBounds(openAnimation_.Value())).HitTrack(point));
-					if (popupScrollBarHovered_) {
-						TouchPopupScrollReveal();
-					}
+				if (wasBarPress) {
+					popupBar_.bounds = PopupBarBounds(PopupBounds(openAnimation_.Value()));
+					popupBar_.OnPointerUp(point);
+					ReleasePointer(ActivePointerId());
+					MarkCacheDirty();
 					return;
 				}
 				if (ContainsPoint(point)) {
@@ -258,8 +246,9 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
-				if (!hovered && !popupDraggingScroll_) {
-					AssignAndDirty(popupScrollBarHovered_, false);
+				popupBar_.SetHostHovered(hovered && HasOpenPopup());
+				if (!hovered && !popupBar_.DraggingForTest()) {
+					popupBar_.OnHover(false);
 					if (!HasOpenPopup()) {
 						AssignAndDirty(hoveredIndex_, std::optional<size_t>{});
 					}
@@ -267,16 +256,16 @@ namespace fusion::ui {
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
-				if (!HasOpenPopup() || !PointInRect(PopupBounds(openAnimation_.Value()), point) || !NeedsPopupScrollBar()) {
+				if (!HasOpenPopup() || !PointInRect(PopupBounds(openAnimation_.Value()), point)) {
+					return false;
+				}
+				popupBar_.SetHostHovered(true);
+				if (!NeedsPopupScrollBar()) {
 					return false;
 				}
 				const float previous = popupScrollOffset_;
-				popupScrollOffset_ = (std::clamp)(popupScrollOffset_ + (delta > 0 ? -PopupRowHeight() : PopupRowHeight()), 0.0f, PopupMaxScrollOffset());
+				SetScrollY(popupScrollOffset_ + (delta > 0 ? -PopupRowHeight() : PopupRowHeight()));
 				const bool changed = !NearlyEqual(previous, popupScrollOffset_, 0.05f);
-				if (changed) {
-					MarkCacheDirty();
-					TouchPopupScrollReveal();
-				}
 				AssignAndDirty(hoveredIndex_, PopupRowFromPoint(point));
 				return changed;
 			}
@@ -292,6 +281,29 @@ namespace fusion::ui {
 				if (key == VK_ESCAPE) {
 					ClosePopup();
 					return;
+				}
+				if (HasOpenPopup() && NeedsPopupScrollBar()) {
+					const float page = PopupViewportHeight();
+					const float previous = popupScrollOffset_;
+					switch (key) {
+					case VK_PRIOR:
+						SetScrollY(popupScrollOffset_ - page);
+						break;
+					case VK_NEXT:
+						SetScrollY(popupScrollOffset_ + page);
+						break;
+					case VK_HOME:
+						SetScrollY(0.0f);
+						break;
+					case VK_END:
+						SetScrollY(PopupMaxScrollOffset());
+						break;
+					default:
+						break;
+					}
+					if (!NearlyEqual(previous, popupScrollOffset_, 0.05f)) {
+						return;
+					}
 				}
 				if (key == VK_UP && selectedIndex_ > 0) {
 					SelectIndex(selectedIndex_ - 1);
@@ -332,65 +344,68 @@ namespace fusion::ui {
 			}
 
 			float PopupContentHeight() const {
-				return static_cast<float>(items_.size()) * PopupRowHeight() + 12.0f;
+				// 只有候选行算内容高度；12px 是弹层内边距，不属于可滚动内容
+				// （否则 3 行的下拉也会凭空溢出 12px、永远挂一条滚动条）。
+				return static_cast<float>(items_.size()) * PopupRowHeight();
 			}
 
 			float PopupMaxScrollOffset() const {
-				return (std::max)(0.0f, PopupContentHeight() - PopupExpandedHeight());
+				return (std::max)(0.0f, PopupContentHeight() - PopupViewportHeight());
 			}
 
 			bool NeedsPopupScrollBar() const {
 				return PopupMaxScrollOffset() > 0.5f;
 			}
 
+			// R35：默认给滚动条预留 10 DIP；只有显式 overlay 才浮层覆盖（命中穿透到行）。
+			bool PopupReservesScrollbar() const {
+				return NeedsPopupScrollBar() && !popupOverlay_;
+			}
+
 			D2D1_RECT_F PopupContentBounds(const D2D1_RECT_F& popup, bool reserveScrollbar) const {
 				D2D1_RECT_F content = D2D1::RectF(popup.left + 6.0f, popup.top + 6.0f, popup.right - 6.0f, popup.bottom - 6.0f);
 				if (reserveScrollbar) {
-					content.right = (std::max)(content.left + 1.0f, content.right - kPopupScrollGutter);
+					// R35：预留宽度取自 ScrollBar::ReserveExtent()（10 DIP），不写死。
+					content.right = (std::max)(content.left + 1.0f, content.right - popupBar_.ReserveExtent());
 				}
 				content.bottom = (std::max)(content.top + 1.0f, content.bottom);
 				return content;
 			}
 
+			// R24/R35：弹层滚动条固定落在预留带内（右 10 DIP）；hover 变宽只改绘制。
+			D2D1_RECT_F PopupBarBounds(const D2D1_RECT_F& popup) const {
+				return D2D1::RectF(popup.right - 13.0f, popup.top + 6.0f, popup.right - 3.0f, popup.bottom - 6.0f);
+			}
+
+			float PopupViewportHeight() const {
+				return (std::max)(1.0f, PopupExpandedHeight() - 12.0f);
+			}
+
+			D2D1_RECT_F PopupContentRect() const {
+				return PopupContentBounds(PopupBounds(openAnimation_.Value()), PopupReservesScrollbar());
+			}
+
+			// ---- R24 ScrollableContent：下拉候选列表的滚动量 ----
+			[[nodiscard]] float ContentHeight() const override { return PopupContentHeight(); }
+			[[nodiscard]] float ViewportHeight() const override { return PopupViewportHeight(); }
+			[[nodiscard]] float ScrollY() const override { return popupScrollOffset_; }
+			void SetScrollY(float value) override {
+				const float clamped = (std::clamp)(value, 0.0f, PopupMaxScrollOffset());
+				if (NearlyEqual(clamped, popupScrollOffset_, 0.01f)) {
+					return;
+				}
+				popupScrollOffset_ = clamped;
+				MarkCacheDirty();
+				popupBar_.ContentScrolled();
+			}
+			void OnScrollbarPage(int direction) override {
+				SetScrollY(popupScrollOffset_ + static_cast<float>(direction) * PopupViewportHeight());
+			}
+			void OnScrollbarReveal() override { popupBar_.ContentScrolled(); }
+
 			D2D1_RECT_F PopupRowRect(const D2D1_RECT_F& popupContent, size_t index) const {
 				const float rowTop = popupContent.top + static_cast<float>(index) * PopupRowHeight() - popupScrollOffset_;
 				return D2D1::RectF(popupContent.left + 1.0f, rowTop + 1.0f, popupContent.right - 1.0f, rowTop + PopupRowHeight() - 3.0f);
-			}
-
-			ScrollbarState MakePopupScrollState(const D2D1_RECT_F& popup) const {
-				ScrollbarState state{ ScrollOrientation::Vertical };
-				state.viewport = popup;
-				state.contentExtent = PopupContentHeight();
-				state.offset = popupScrollOffset_;
-				state.inset = 6.0f;
-				state.edgePadding = 2.0f;
-				state.hovered = popupScrollBarHovered_ || popupDraggingScroll_;
-				state.dragging = popupDraggingScroll_;
-				return state;
-			}
-
-			float PopupScrollBarOpacity() const {
-				return AnimationSlotValue(L"popupScrollbarVisibility", 0.0f);
-			}
-
-			bool PopupScrollRevealActive() const {
-				return popupScrollRevealUntil_ > std::chrono::steady_clock::now();
-			}
-
-			void TouchPopupScrollReveal() const {
-				popupScrollRevealUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(900);
-			}
-
-			bool ShouldRevealPopupScrollBar() const {
-				return NeedsPopupScrollBar() && HasOpenPopup() && (popupScrollBarHovered_ || popupDraggingScroll_ || PopupScrollRevealActive());
-			}
-
-			void UpdatePopupScrollBarAnimation(bool visible) {
-				if (visible == popupScrollBarVisibleTarget_) {
-					return;
-				}
-				popupScrollBarVisibleTarget_ = visible;
-				AnimateSlotLinear(L"popupScrollbarVisibility", visible ? 1.0f : 0.0f, 0.16);
 			}
 
 			void EnsureSelectedVisible() {
@@ -439,24 +454,18 @@ namespace fusion::ui {
 
 			void OpenPopup() {
 				open_ = true;
-				popupDraggingScroll_ = false;
-				AssignAndDirty(popupScrollBarHovered_, false);
+				popupBar_.SetHostHovered(false);
 				AssignAndDirty(hoveredIndex_, items_.empty() ? std::optional<size_t>{} : std::optional<size_t>(selectedIndex_));
 				EnsureSelectedVisible();
 				MarkCacheDirty();
 				Animate(openAnimation_, 1.0f, 0.16, 0.3, 0.3);
-				if (NeedsPopupScrollBar()) {
-					TouchPopupScrollReveal();
-				}
 			}
 
 			void ClosePopup() {
 				open_ = false;
-				popupDraggingScroll_ = false;
-				AssignAndDirty(popupScrollBarHovered_, false);
+				popupBar_.SetHostHovered(false);
 				AssignAndDirty(hoveredIndex_, std::optional<size_t>{});
 				MarkCacheDirty();
-				UpdatePopupScrollBarAnimation(false);
 				Animate(openAnimation_, 0.0f, 0.16, 0.3, 0.3);
 			}
 
@@ -479,8 +488,7 @@ namespace fusion::ui {
 				if (!PointInRect(popup, point)) {
 					return std::nullopt;
 				}
-				const bool renderScrollBar = NeedsPopupScrollBar() || PopupScrollBarOpacity() > 0.01f;
-				const D2D1_RECT_F popupContent = PopupContentBounds(popup, renderScrollBar);
+				const D2D1_RECT_F popupContent = PopupContentBounds(popup, PopupReservesScrollbar());
 				if (!PointInRect(popupContent, point)) {
 					return std::nullopt;
 				}
@@ -493,14 +501,23 @@ namespace fusion::ui {
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
-				if (HasOpenPopup() && NeedsPopupScrollBar() && MakePopupScrollState(PopupBounds(openAnimation_.Value())).HitTrack(point)) {
-					AssignAndDirty(popupScrollBarHovered_, true);
-					TouchPopupScrollReveal();
-					const_cast<ComboBox*>(this)->UpdatePopupScrollBarAnimation(ShouldRevealPopupScrollBar());
-					return CursorKind::Arrow;
+				auto* self = const_cast<ComboBox*>(this);
+				self->popupBar_.bounds = self->PopupBarBounds(self->PopupBounds(openAnimation_.Value()));
+				const bool insidePopup = HasOpenPopup() && PointInRect(self->PopupBounds(openAnimation_.Value()), point);
+				self->popupBar_.SetHostHovered(insidePopup);
+				const D2D1_POINT_2F local = LocalPoint(point);
+				const bool overBar = self->popupBar_.VisibleForTest() && self->popupBar_.HitBar(local);
+				self->popupBar_.OnHover(overBar);
+				if (insidePopup) {
+					std::optional<size_t> row;
+					if (!overBar) {
+						row = self->PopupRowFromPoint(point);
+					}
+					if (self->hoveredIndex_ != row) {
+						self->hoveredIndex_ = row;
+						self->MarkCacheDirty();
+					}
 				}
-				AssignAndDirty(popupScrollBarHovered_, false);
-				const_cast<ComboBox*>(this)->UpdatePopupScrollBarAnimation(ShouldRevealPopupScrollBar());
 				return CursorKind::Arrow;
 			}
 
@@ -517,12 +534,8 @@ namespace fusion::ui {
 			bool open_ = false;
 			UIAnimation openAnimation_{};
 			float popupScrollOffset_ = 0.0f;
-			bool popupDraggingScroll_ = false;
-			mutable bool popupScrollBarHovered_ = false;
-			bool popupScrollBarVisibleTarget_ = false;
-			float popupDragOriginY_ = 0.0f;
-			float popupScrollOrigin_ = 0.0f;
-			mutable std::chrono::steady_clock::time_point popupScrollRevealUntil_{};
+			bool popupBarPress_ = false;
+			bool popupOverlay_ = false;   // R35：默认预留条宽
 			std::optional<size_t> hoveredIndex_;
 			std::function<void(std::wstring_view)> onChanged_;
 			mutable bool cachedPopupBoundsValid_ = false;
@@ -533,9 +546,9 @@ namespace fusion::ui {
 			// 弹层不在此列，见 Render 里的固定几何。公开入口见 SetSurfaceStyle。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), kCornerRadius,
 				EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
-			ScrollBar popupScrollBar_{ ScrollOrientation::Vertical, surfaceColor_, accentColor_, outlineColor_, 0.0f, 0.5f, nullptr };
+			// R24/R38：弹层候选列表唯一滚动条实现（自动隐藏；预留 10 DIP 独立带）。
+			UnifiedScrollBar popupBar_{ UnifiedScrollBar::Options{ .vertical = true, .overlay = false, .thickness = 10.0f, .minThumb = 24.0f } };
 			static constexpr size_t kPopupMaxVisibleRows = 5;
-			static constexpr float kPopupScrollGutter = 18.0f;
 
 		public:
 			// 逐边/逐角定制入口：闭合框的边框不再硬编码。
@@ -544,6 +557,26 @@ namespace fusion::ui {
 			// 闭合框内容视区 = 外框 - 四边边框 - 内边距；文字绘制用它。
 			// 箭头仍按 ChevronGeometry()（与 kCornerRadius 绑定），不改几何探针契约。
 			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
+
+			// ---- R24/R35/R38 探针 ----
+			[[nodiscard]] D2D1_RECT_F PopupBoundsForTest() const { return PopupBounds(openAnimation_.Value()); }
+			[[nodiscard]] D2D1_RECT_F PopupBarBoundsForTest() const { return PopupBarBounds(PopupBounds(openAnimation_.Value())); }
+			[[nodiscard]] D2D1_RECT_F PopupContentRectForTest() const { return PopupContentRect(); }
+			[[nodiscard]] float PopupScrollOffsetForTest() const { return popupScrollOffset_; }
+			[[nodiscard]] bool PopupOpenForTest() const { return HasOpenPopup(); }
+			[[nodiscard]] size_t PopupRowFromPointForTest(D2D1_POINT_2F point) const {
+				const auto row = PopupRowFromPoint(point);
+				return row ? *row : static_cast<size_t>(-1);
+			}
+			[[nodiscard]] UnifiedScrollBar& popupBarForTest() { return popupBar_; }
+			[[nodiscard]] bool PopupScrollbarOverlay() const { return popupOverlay_; }
+			void SetPopupScrollbarOverlay(bool overlay) {
+				if (popupOverlay_ == overlay) {
+					return;
+				}
+				popupOverlay_ = overlay;
+				MarkContentChanged();
+			}
 		};
 
 

@@ -13,7 +13,7 @@
 // 滚动条范围来自 VirtualList::TotalHeight()。
 // R23：hover/选中 2 槽交叉淡入（100/120ms）；loading 骨架 160ms 淡入。
 
-#include "ui/components/scrollbar_unified.hpp"
+#include "ui/components/scroll_bar.hpp"
 #include "ui/components/text_layout_cache.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/ui_component.hpp"
@@ -270,14 +270,22 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
+				// R38：指针进入/离开宿主 ⇒ 滚动条淡入 / 800ms 后淡出。
+				scrollbar_.SetHostHovered(hovered && options_.showScrollbar);
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					SetHoverRow(kNoVirtualRow);
 					scrollbar_.OnHover(false);
 				}
 			}
 
+			void OnFocus(bool focused) override {
+				UIComponent::OnFocus(focused);
+				scrollbar_.SetFocused(focused && options_.showScrollbar);
+			}
+
 			void OnPointerMove(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(ContainsPoint(point) && options_.showScrollbar);
 				if (scrollbar_.DraggingForTest()) {
 					scrollbar_.OnPointerMove(point);
 					MarkContentChanged();
@@ -299,6 +307,7 @@ namespace fusion::ui {
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				UIComponent::OnPointerDown(point);
 				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.SetHostHovered(true);
 				const D2D1_POINT_2F local = LocalPoint(point);
 				// R24：overlay=true 时轨道区穿透到行（只有 滑块 可拖）；overlay=false 时轨道翻页。
 				const bool overBar = options_.showScrollbar && scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
@@ -480,7 +489,6 @@ namespace fusion::ui {
 
 		private:
 			static constexpr size_t kCrossfadeSlots = 2;
-			static constexpr float kScrollbarWidth = 8.0f;
 
 			[[nodiscard]] static std::wstring HoverSlotKey(size_t slot) {
 				return L"vlHover" + std::to_wstring(slot);
@@ -516,7 +524,9 @@ namespace fusion::ui {
 				if (local.x < area.left || local.x > area.right || local.y < area.top || local.y > area.bottom) {
 					return kNoVirtualRow;
 				}
-				if (options_.showScrollbar && local.x > area.right - kScrollbarWidth) {
+				if (options_.showScrollbar && !options_.overlay
+					&& local.x > area.right - scrollbar_.ReserveExtent()) {
+					// R38/R35：非 overlay 的预留带归 ScrollBar；overlay 时行命中穿透。
 					return kNoVirtualRow;
 				}
 				const auto window = BindWindow(ContentHeight());
@@ -621,6 +631,8 @@ namespace fusion::ui {
 			[[nodiscard]] float ViewportContentHeight() const {
 				return (std::max)(1.0f, bounds_.bottom - bounds_.top - 2.0f);
 			}
+			public:
+			// ---- R24/R35/R38 探针与开关（公开给验收测试）----
 			[[nodiscard]] bool ScrollbarOverlay() const { return options_.overlay; }
 			void SetScrollbarOverlay(bool overlay) {
 				if (options_.overlay == overlay) {
@@ -630,9 +642,13 @@ namespace fusion::ui {
 				MarkContentChanged();
 			}
 			[[nodiscard]] float RowAreaWidthForTest() const { return RowArea().right - RowArea().left; }
+			[[nodiscard]] D2D1_RECT_F ContentRectForTest() const { return RowArea(); }
+			[[nodiscard]] D2D1_RECT_F ScrollbarBoundsForTest() const { return ScrollbarBounds(); }
+			[[nodiscard]] float MaxScrollForTest() const { return MaxScrollY(ViewportContentHeight()); }
 			[[nodiscard]] UnifiedScrollBar& scrollbarForTest() { return scrollbar_; }
 			[[nodiscard]] ScrollableContent& scrollContentForTest() { return scrollContent_; }
 
+		private:
 			void DrawFocusRing(ID2D1DeviceContext* context, const D2D1_RECT_F& area) {
 				const float progress = FocusProgress();
 				if (progress <= 0.01f) {

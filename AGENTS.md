@@ -760,5 +760,7 @@
   + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法、关键代码、坑位）。
 - 模板窗口：`WindowFrame::System` + `extendIntoClientArea` + band 标题/MenuBar + 右侧止于三键 +
   整条带可拖 + 三键区优先；内容区**一个 Canvas**（默认静态，不常驻动画）。
+- **标题与菜单必须同一行**（二合一）：band 顶在客户区 y=0，标题与菜单同一水平线；
+  **禁止**系统 caption 行 + 自绘 band 行叠成两行（曾因未处理 NCCALCSIZE/未清窗口文本被判不合格）。
 - 验收 `template_caption.txt`：`caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=1 close=0 pass=1`
   + 整窗截图 + 三键/菜单真实可操作（关闭 <2s）。

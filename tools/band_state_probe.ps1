@@ -28,6 +28,7 @@ public class BSP {
  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h,int a,out RECT v,int n);
  public delegate bool EnumProc(IntPtr h,IntPtr p);
  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
@@ -112,6 +113,10 @@ $refTitle = Join-Path $RecordDir 'band_ref_title.png'
 $refMenu = Join-Path $RecordDir 'band_ref_menu.png'
 if (Test-Path $refTitle) { Remove-Item $refTitle }
 if (Test-Path $refMenu) { Remove-Item $refMenu }
+# topmost + 前台断言在任何截图之前：被别的窗口盖住时 hover/menu 不会激活。
+[void][BSP]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
+if (-not (ForceForeground $h)) { throw 'foreground assert failed before refs' }
+Start-Sleep -Milliseconds 250
 # 参考态 1：指客户区空白 -> 标题态（menu alpha 0）
 [void][BSP]::SetCursorPos($blankX, $blankY)
 Start-Sleep -Milliseconds 800
@@ -122,6 +127,11 @@ Start-Sleep -Milliseconds 900
 Capture-Band $refMenu
 [void][BSP]::SetCursorPos($blankX, $blankY)
 Start-Sleep -Milliseconds 600
+# topmost（只改 z-order，不改几何）+ 前台断言：别的窗口盖住 demo 时 hover/band 不会激活。
+[void][BSP]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
+if (-not (ForceForeground $h)) { throw 'foreground assert failed before recording' }
+Start-Sleep -Milliseconds 250
+if ([BSP]::GetForegroundWindow() -ne $h) { throw 'foreground assert failed before recording' }
 
 $ffArgs = @(
     '-hide_banner','-loglevel','warning','-y',
@@ -135,12 +145,16 @@ Start-Sleep -Milliseconds 300
 if (-not (ForceForeground $h)) { $ff.Kill(); throw 'demo lost foreground before recording' }
 Start-Sleep -Milliseconds 250
 if ([BSP]::GetForegroundWindow() -ne $h) { $ff.Kill(); throw 'demo lost foreground before recording' }
+Start-Sleep -Milliseconds 200
+if ([BSP]::GetForegroundWindow() -ne $h) { $ff.Kill(); throw 'demo lost foreground before recording' }
 
 # Timeline（纯移动）: 0.5 关闭键 -> 1.0-1.4 竖直下移进客户区 -> 2.6 前停客户区
 #          -> 2.6 进菜单带 -> 4.0 -> 4.0 回客户区 -> 5.4 -> 恢复。
 $sw = [Diagnostics.Stopwatch]::StartNew()
+$lost = $false
 while ($sw.ElapsedMilliseconds -lt ($DurationSec * 1000)) {
     $ms = $sw.ElapsedMilliseconds
+    if (($ms % 60) -lt 3 -and [BSP]::GetForegroundWindow() -ne $h) { $lost = $true }
     if ($ms -ge 500 -and $ms -lt 1000) { [void][BSP]::SetCursorPos($closeSx, $closeSy) }
     elseif ($ms -ge 1000 -and $ms -le 1400) {
         $f = ($ms - 1000) / 400.0
@@ -153,7 +167,9 @@ while ($sw.ElapsedMilliseconds -lt ($DurationSec * 1000)) {
 }
 $ff.WaitForExit(8000) | Out-Null
 if (-not $ff.HasExited) { $ff.Kill() }
+if ($lost) { throw 'foreground lost during band timeline' }
 [void][BSP]::SetCursorPos($save.X, $save.Y)
+[void][BSP]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
 Start-Sleep -Milliseconds 300
 [void][BSP]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
 if (-not $p.WaitForExit(2000)) { $p.Kill(); $p.WaitForExit(1000) | Out-Null }
@@ -261,7 +277,7 @@ if ($prevState -eq 'mid' -and $midStart -ge 0) {
 $endState = $prevState
 $endTitle = if ($endState -eq 'title') { 1.0 } else { 0.0 }
 $endMenu = if ($endState -eq 'menu') { 1.0 } else { 0.0 }
-$pass = if (($endState -eq 'title' -or $endState -eq 'menu') -and $maxStallMs -le 100) { 1 } else { 0 }
+$pass = if (($endState -eq 'title' -or $endState -eq 'menu') -and $maxStallMs -le 100 -and $transitions -ge 2) { 1 } else { 0 }
 $summary = ("band_state transitions={0} maxMidStayMs={1} endTitleAlpha={2} endMenuAlpha={3} endState={4} frames={5} midTransitionMs={6} pass={7}" -f
     $transitions, $maxStallMs, $endTitle, $endMenu, $endState, $frames.Count, $maxMidMs, $pass)
 @(

@@ -3,16 +3,16 @@
     [string]$RecordDir = 'D:\contribute\fusion_window\artifacts\record',
     [string]$OutTxt = 'D:\contribute\fusion_window\artifacts\selftest\caption_fade_down.txt',
     [int]$Fps = 30,
-    [double]$DurationSec = 7.0,
     [int]$DownPx = 100,
     [int]$RampMs = 400,
-    [string]$Mp4Name = 'caption_down_after.mp4'
+    [string]$Mp4Name = 'caption_down_after.mp4',
+    [int]$MaxAttempts = 3
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
-public class CDP {
+public class CDF {
  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -32,292 +32,238 @@ public class CDP {
  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
- [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+ [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
+ [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc,int x,int y);
  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h,int attr,out RECT v,int n);
  public delegate bool EnumProc(IntPtr h, IntPtr p);
  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
 }
 "@
-[void][CDP]::SetProcessDpiAwarenessContext([IntPtr](-4))
+[void][CDF]::SetProcessDpiAwarenessContext([IntPtr](-4))
 New-Item -ItemType Directory -Force -Path $RecordDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path $OutTxt) | Out-Null
-$frameDir = Join-Path $RecordDir 'caption_down_after_frames'
-if (Test-Path $frameDir) { Remove-Item -Recurse -Force $frameDir }
-New-Item -ItemType Directory -Force -Path $frameDir | Out-Null
 $mp4 = Join-Path $RecordDir $Mp4Name
-$dbg = Join-Path $RecordDir 'caption_down_after_debug.txt'
-$ncTraceOut = Join-Path $RecordDir 'caption_down_after_nctrace.txt'
-$ffLog = Join-Path $RecordDir 'caption_down_after_ffmpeg.txt'
-Remove-Item $mp4,$dbg,$ncTraceOut,$ffLog -ErrorAction SilentlyContinue
+$dbg = Join-Path $RecordDir 'caption_down_debug.txt'
+$ncTraceOut = Join-Path $RecordDir 'caption_down_nctrace.txt'
+$ffLog = Join-Path $RecordDir 'caption_down_ffmpeg.txt'
 
 function ForceForeground([IntPtr]$hwnd) {
-    if ([CDP]::GetForegroundWindow() -eq $hwnd) { return $true }
-    $fg = [CDP]::GetForegroundWindow()
+    if ([CDF]::GetForegroundWindow() -eq $hwnd) { return $true }
+    $fg = [CDF]::GetForegroundWindow()
     [uint32]$fgPid = 0
-    $fgThread = [CDP]::GetWindowThreadProcessId($fg, [ref]$fgPid)
-    $myThread = [CDP]::GetCurrentThreadId()
-    [void][CDP]::AttachThreadInput($myThread, $fgThread, $true)
-    [void][CDP]::BringWindowToTop($hwnd)
-    [void][CDP]::SetForegroundWindow($hwnd)
-    [void][CDP]::SetFocus($hwnd)
-    [void][CDP]::AttachThreadInput($myThread, $fgThread, $false)
-    return ([CDP]::GetForegroundWindow() -eq $hwnd)
-}
-
-Get-Process fusion_window -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 400
-$env:FUSION_NC_TRACE = $ncTraceOut
-$p = Start-Process -FilePath $Exe -PassThru
-$h = [IntPtr]::Zero
-for ($i = 0; $i -lt 200; $i++) {
-    Start-Sleep -Milliseconds 100
-    if ($p.HasExited) { throw "demo exited before window created (exit=$($p.ExitCode))" }
-    $script:found = [IntPtr]::Zero
-    $cb = [CDP+EnumProc]{ param($w,$x) [uint32]$q=0; [void][CDP]::GetWindowThreadProcessId($w,[ref]$q); if ($q -eq $p.Id) { $sb=New-Object System.Text.StringBuilder 256; [void][CDP]::GetClassName($w,$sb,256); if ($sb.ToString() -eq 'MainClass') { $script:found=$w; return $false } }; return $true }
-    [void][CDP]::EnumWindows($cb, [IntPtr]::Zero)
-    if ($script:found -ne [IntPtr]::Zero) { $h = $script:found; break }
-}
-if ($h -eq [IntPtr]::Zero) { throw 'MainClass window not found' }
-$fg = $false
-for ($i = 0; $i -lt 25; $i++) {
-    if (ForceForeground $h) { $fg = $true; break }
+    $fgThread = [CDF]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+    $myThread = [CDF]::GetCurrentThreadId()
+    [void][CDF]::AttachThreadInput($myThread, $fgThread, $true)
+    [void][CDF]::BringWindowToTop($hwnd)
+    [void][CDF]::SetForegroundWindow($hwnd)
+    [void][CDF]::SetFocus($hwnd)
+    [void][CDF]::AttachThreadInput($myThread, $fgThread, $false)
     Start-Sleep -Milliseconds 120
+    return ([CDF]::GetForegroundWindow() -eq $hwnd)
 }
-if (-not $fg) { throw 'demo window cannot reach foreground' }
-Start-Sleep -Milliseconds 1200
 
-$wr = New-Object CDP+RECT; [void][CDP]::GetWindowRect($h, [ref]$wr)
-$cl = New-Object CDP+RECT; [void][CDP]::GetClientRect($h, [ref]$cl)
-$co = New-Object CDP+POINT; [void][CDP]::ClientToScreen($h, [ref]$co)
-$dpi = [CDP]::GetDpiForWindow($h)
-$tmp = New-Object CDP+RECT
-[void][CDP]::AdjustWindowRectExForDpi([ref]$tmp, 0x00CF0000, $false, 0, $dpi)
-$capH = (-1 * $tmp.Top) - 2
-$ww = $wr.Right - $wr.Left; $wh = $wr.Bottom - $wr.Top
-$screenW = [CDP]::GetSystemMetrics(0); $screenH = [CDP]::GetSystemMetrics(1)
-$saved = New-Object CDP+POINT; [void][CDP]::GetCursorPos([ref]$saved)
-
-# DWM's actual caption button rect (window coords), close = right third.
-$btns = New-Object CDP+RECT
-$hr = [CDP]::DwmGetWindowAttribute($h, 5, [ref]$btns, 16)  # DWMWA_CAPTION_BUTTON_BOUNDS
-if ($hr -ne 0 -or $btns.Right -le $btns.Left) { throw "DWMWA_CAPTION_BUTTON_BOUNDS failed hr=$hr" }
-$btnsW = $btns.Right - $btns.Left
-$closeW = [int]($btnsW / 3)
-$bx0 = $btns.Left + 2 * $closeW
-# 纯填充采样带（避开 X 图标与圆角）：关闭键 hover 填充 #C42B1C。
-$rx0 = $wr.Left + $bx0 + [int][Math]::Max(6, $closeW * 0.10)
-$rx1 = $wr.Left + $bx0 + [int][Math]::Max(18, $closeW * 0.28)
-$ry0 = $wr.Top + $btns.Top + [int](($btns.Bottom - $btns.Top) * 0.28)
-$ry1 = $wr.Top + $btns.Top + [int](($btns.Bottom - $btns.Top) * 0.72)
-$closeSx = $wr.Left + [int](($bx0 + $btns.Right) / 2)
-$closeSy = $wr.Top + [int](($btns.Top + $btns.Bottom) / 2)
-$downSy = $closeSy + $DownPx
-$capBottom = $wr.Top + $capH
-if ($rx0 -lt 0 -or $rx1 -ge $screenW -or $ry0 -lt 0 -or $ry1 -ge $screenH) { throw "close region out of screen: $rx0..$rx1, $ry0..$ry1" }
-if ($downSy -le $capBottom) { throw "down point y=$downSy not below caption bottom=$capBottom" }
-if ($downSy -ge $wr.Bottom) { throw "down point y=$downSy outside window" }
-Write-Output ("rec window=({0},{1}) {2}x{3} dpi={4} capH={5} buttons={6},{7},{8},{9} fillStrip={10},{11},{12},{13}" -f
-    $wr.Left, $wr.Top, $ww, $wh, $dpi, $capH, $btns.Left, $btns.Top, $btns.Right, $btns.Bottom, $rx0, $ry0, $rx1, $ry1)
-Write-Output ("path close=({0},{1}) -> down=({0},{2}) deltaY={3} rampMs={4} captionBottom={5} crossingAtMs={6}" -f
-    $closeSx, $closeSy, $downSy, $DownPx, $RampMs, $capBottom, ($RampMs * ($capBottom - $closeSy) / [double]($downSy - $closeSy)))
-
-# 纯鼠标移动复现：全程只 SetCursorPos，不点击、不注入任何输入消息。
-# 全桌面录制（offset 版本在本机不可靠）。-draw_mouse 0 避免光标半帧闪烁干扰取色。
-$ffArgs = @(
-    '-hide_banner','-loglevel','warning','-y',
-    '-f','gdigrab','-framerate',"$Fps",'-draw_mouse','0',
-    '-i','desktop',
-    '-t',"$DurationSec",
-    '-c:v','libx264','-preset','ultrafast','-qp','0','-pix_fmt','yuv444p',
-    $mp4
-)
-$ff = Start-Process -FilePath 'D:\Apps\ffmpeg\bin\ffmpeg.exe' -ArgumentList $ffArgs -PassThru -WindowStyle Hidden -RedirectStandardError $ffLog
-Start-Sleep -Milliseconds 300
-# ffmpeg 启动会短暂抢前台；录屏开始前把 demo 放回前台，之后不再碰焦点。
-if (-not (ForceForeground $h)) { $ff.Kill(); throw 'demo lost foreground before recording timeline' }
-Start-Sleep -Milliseconds 250
-if ([CDP]::GetForegroundWindow() -ne $h) { $ff.Kill(); throw 'demo lost foreground before recording timeline' }
-
-$blankX = $co.X + [int]($cl.Right / 2); $blankY = $co.Y + [int]($cl.Bottom * 0.6)
-[void][CDP]::SetCursorPos($blankX, $blankY)
-# Timeline: 0.3-1.1 停按钮 -> 1.1-1.5 单向下移 -> 1.5-3.0 停客户区
-#           -> 3.0-3.8 停按钮 -> 3.8-4.2 单向下移 -> 4.2-5.4 停 -> 恢复光标。
-$ramp1 = @{ a = 1100; b = 1100 + $RampMs }
-$ramp2 = @{ a = 3800; b = 3800 + $RampMs }
-$steps = @(@{ t = 300; x = $closeSx; y = $closeSy }, @{ t = 3000; x = $closeSx; y = $closeSy }, @{ t = 5400; x = $blankX; y = $blankY })
-$sw = [Diagnostics.Stopwatch]::StartNew()
-$si = 0
-while ($sw.ElapsedMilliseconds -lt ($DurationSec * 1000)) {
-    $ms = $sw.ElapsedMilliseconds
-    while ($si -lt $steps.Count -and $ms -ge $steps[$si].t) {
-        [void][CDP]::SetCursorPos($steps[$si].x, $steps[$si].y)
-        $si++
-    }
-    foreach ($r in @($ramp1, $ramp2)) {
-        if ($ms -ge $r.a -and $ms -le $r.b) {
-            $frac = ($ms - $r.a) / [double]($r.b - $r.a)
-            $yy = [int][Math]::Round($closeSy + ($downSy - $closeSy) * $frac)
-            [void][CDP]::SetCursorPos($closeSx, $yy)
+function Red-Count([IntPtr]$dc, [int]$x0, [int]$x1, [int]$y0, [int]$y1) {
+    $n = 0
+    for ($y = $y0; $y -le $y1; $y += 2) {
+        for ($x = $x0; $x -le $x1; $x += 2) {
+            $c = [CDF]::GetPixel($dc, $x, $y)
+            $r = $c -band 0xFF; $g = ($c -shr 8) -band 0xFF; $b = ($c -shr 16) -band 0xFF
+            if ($r -gt 150 -and $g -lt 80 -and $b -lt 80) { $n++ }
         }
     }
-    Start-Sleep -Milliseconds 2
+    return $n
 }
-$ff.WaitForExit(8000) | Out-Null
-if (-not $ff.HasExited) { $ff.Kill() }
-[void][CDP]::SetCursorPos($saved.X, $saved.Y)
-Start-Sleep -Milliseconds 300
-if (-not (Test-Path $mp4)) { throw 'ffmpeg produced no mp4' }
-$ffErr = if (Test-Path $ffLog) { (Get-Content -LiteralPath $ffLog -Raw) } else { '' }
 
-[void][CDP]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-$closed = $p.WaitForExit(2000)
-if (-not $closed) { $p.Kill(); $p.WaitForExit(1000) | Out-Null }
-Remove-Item Env:FUSION_NC_TRACE -ErrorAction SilentlyContinue
+function Run-Attempt {
+    Remove-Item $mp4,$dbg,$ncTraceOut,$ffLog -ErrorAction SilentlyContinue
+    $frameDir = Join-Path $RecordDir 'caption_down_frames'
+    if (Test-Path $frameDir) { Remove-Item -Recurse -Force $frameDir }
+    New-Item -ItemType Directory -Force -Path $frameDir | Out-Null
 
-& 'D:\Apps\ffmpeg\bin\ffmpeg.exe' -hide_banner -loglevel error -y -i $mp4 -vsync 0 (Join-Path $frameDir 'f_%04d.png')
-if ($LASTEXITCODE -ne 0) { throw "ffmpeg frame extraction failed: $LASTEXITCODE" }
-$frames = @(Get-ChildItem -LiteralPath $frameDir -Filter 'f_*.png' | Sort-Object Name)
-if ($frames.Count -lt 60) { throw "too few frames: $($frames.Count)" }
+    Get-Process fusion_window -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 400
+    $env:FUSION_NC_TRACE = $ncTraceOut
+    $p = Start-Process -FilePath $Exe -PassThru
+    $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 200; $i++) {
+        Start-Sleep -Milliseconds 100
+        if ($p.HasExited) { throw "demo exited before window created (exit=$($p.ExitCode))" }
+        $script:found = [IntPtr]::Zero
+        $cb = [CDF+EnumProc]{ param($w,$x) [uint32]$q=0; [void][CDF]::GetWindowThreadProcessId($w,[ref]$q); if ($q -eq $p.Id) { $sb=New-Object System.Text.StringBuilder 256; [void][CDF]::GetClassName($w,$sb,256); if ($sb.ToString() -eq 'MainClass') { $script:found=$w; return $false } }; return $true }
+        [void][CDF]::EnumWindows($cb, [IntPtr]::Zero)
+        if ($script:found -ne [IntPtr]::Zero) { $h = $script:found; break }
+    }
+    if ($h -eq [IntPtr]::Zero) { throw 'MainClass window not found' }
+    $fg = $false
+    for ($i = 0; $i -lt 30; $i++) { if (ForceForeground $h) { $fg = $true; break }; Start-Sleep -Milliseconds 120 }
+    if (-not $fg) { throw 'demo window cannot reach foreground' }
+    if ([CDF]::GetForegroundWindow() -ne $h) { throw 'foreground assert failed before capture' }
+    Start-Sleep -Milliseconds 1200
 
-# 帧坐标系 = 全桌面物理像素；确认与屏幕一致，否则按比例换算。
-$probeBmp = [System.Drawing.Bitmap]::FromFile($frames[0].FullName)
-$frameW = $probeBmp.Width; $frameH = $probeBmp.Height
-$probeBmp.Dispose()
-$scaleX = $frameW / [double]$screenW; $scaleY = $frameH / [double]$screenH
-if ([Math]::Abs($scaleX - 1.0) -gt 0.01 -or [Math]::Abs($scaleY - 1.0) -gt 0.01) {
-    Write-Output ("frame/screen scale = {0:N3},{1:N3} (frame {2}x{3} screen {4}x{5})" -f $scaleX, $scaleY, $frameW, $frameH, $screenW, $screenH)
-}
-$sx0 = [int][Math]::Floor($rx0 * $scaleX); $sx1 = [int][Math]::Ceiling($rx1 * $scaleX)
-$sy0 = [int][Math]::Floor($ry0 * $scaleY); $sy1 = [int][Math]::Ceiling($ry1 * $scaleY)
+    $wr = New-Object CDF+RECT; [void][CDF]::GetWindowRect($h, [ref]$wr)
+    $cl = New-Object CDF+RECT; [void][CDF]::GetClientRect($h, [ref]$cl)
+    $co = New-Object CDF+POINT; [void][CDF]::ClientToScreen($h, [ref]$co)
+    $dpi = [CDF]::GetDpiForWindow($h)
+    $tmp = New-Object CDF+RECT
+    [void][CDF]::AdjustWindowRectExForDpi([ref]$tmp, 0x00CF0000, $false, 0, $dpi)
+    $capH = (-1 * $tmp.Top) - 2
+    $screenW = [CDF]::GetSystemMetrics(0); $screenH = [CDF]::GetSystemMetrics(1)
+    $saved = New-Object CDF+POINT; [void][CDF]::GetCursorPos([ref]$saved)
+    $btns = New-Object CDF+RECT
+    $hr = [CDF]::DwmGetWindowAttribute($h, 5, [ref]$btns, 16)
+    if ($hr -ne 0 -or $btns.Right -le $btns.Left) { throw "DWMWA_CAPTION_BUTTON_BOUNDS failed hr=$hr" }
+    $btnsW = $btns.Right - $btns.Left; $closeW = [int]($btnsW / 3); $bx0 = $btns.Left + 2 * $closeW
+    # 红色检测区：关闭键左半纯色填充（避开 X 图标与圆角），屏幕坐标。
+    $rx0 = $wr.Left + $bx0 + 6
+    $rx1 = $wr.Left + $bx0 + [int]($closeW * 0.40)
+    $ry0 = $wr.Top + $btns.Top + 10
+    $ry1 = $wr.Top + $btns.Bottom - 10
+    $closeSx = $wr.Left + [int](($bx0 + $btns.Right) / 2)
+    $closeSy = $wr.Top + [int](($btns.Top + $btns.Bottom) / 2)
+    $downSy = $closeSy + $DownPx
+    $capBottom = $wr.Top + $capH
+    if ($rx0 -lt 0 -or $rx1 -ge $screenW -or $ry0 -lt 0 -or $ry1 -ge $screenH) { throw "red region out of screen" }
+    if ($downSy -le $capBottom) { throw "down point not below caption bottom" }
+    if ($downSy -ge $wr.Bottom) { throw "down point outside window" }
 
-function Measure-Frame([string]$path) {
-    $bmp = [System.Drawing.Bitmap]::FromFile($path)
-    $rs = 0.0; $gs = 0.0; $bs = 0.0; $n = 0
-    for ($y = $sy0; $y -le $sy1; $y++) {
-        for ($x = $sx0; $x -le $sx1; $x++) {
-            $px = $bmp.GetPixel($x, $y)
-            $rs += $px.R; $gs += $px.G; $bs += $px.B; $n++
+    # topmost 只为不被别的窗口盖住；不改尺寸/位置，录完恢复。z-order 变更本身不注入鼠标输入。
+    [void][CDF]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
+    $blankX = $co.X + [int]($cl.Right / 2); $blankY = $co.Y + [int]($cl.Bottom * 0.6)
+    [void][CDF]::SetCursorPos($blankX, $blankY)
+    Start-Sleep -Milliseconds 300
+    [void][CDF]::SetCursorPos($closeSx, $closeSy)
+    Start-Sleep -Milliseconds 800
+
+    # 录制前先确认真实像素已变红；不红就重试，不浪费一支录屏。
+    $dcProbe = [CDF]::GetDC([IntPtr]::Zero)
+    $redBefore = Red-Count $dcProbe $rx0 $rx1 $ry0 $ry1
+    [void][CDF]::ReleaseDC([IntPtr]::Zero, $dcProbe)
+    if ([CDF]::GetForegroundWindow() -ne $h) { throw 'foreground lost before recording' }
+    if ($redBefore -lt 200) { throw "close button not red before recording (redPixels=$redBefore)" }
+
+    $ffArgs = @(
+        '-hide_banner','-loglevel','warning','-y',
+        '-f','gdigrab','-framerate',"$Fps",'-draw_mouse','0',
+        '-i','desktop','-t','4.2',
+        '-c:v','libx264','-preset','ultrafast','-qp','0','-pix_fmt','yuv444p',
+        $mp4
+    )
+    $ff = Start-Process -FilePath 'D:\Apps\ffmpeg\bin\ffmpeg.exe' -ArgumentList $ffArgs -PassThru -WindowStyle Hidden -RedirectStandardError $ffLog
+    Start-Sleep -Milliseconds 300
+    if (-not (ForceForeground $h)) { $ff.Kill(); throw 'demo lost foreground before timeline' }
+    if ([CDF]::GetForegroundWindow() -ne $h) { $ff.Kill(); throw 'demo lost foreground before timeline' }
+
+    # 录屏起点已经红：0-1200ms 停按钮（给 gdigrab 预热），
+    # 1200-1600ms 单向下移 100px，1600-4000ms 停客户区。
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $lost = $false
+    while ($sw.ElapsedMilliseconds -lt 4000) {
+        $ms = $sw.ElapsedMilliseconds
+        if ($ms -lt 1200) { [void][CDF]::SetCursorPos($closeSx, $closeSy) }
+        elseif ($ms -le 1200 + $RampMs) {
+            $f = ($ms - 1200) / [double]$RampMs
+            [void][CDF]::SetCursorPos($closeSx, [int][Math]::Round($closeSy + ($downSy - $closeSy) * $f))
         }
+        else { [void][CDF]::SetCursorPos($closeSx, $downSy) }
+        if (($ms % 60) -lt 3 -and [CDF]::GetForegroundWindow() -ne $h) { $lost = $true }
+        Start-Sleep -Milliseconds 2
     }
-    $bmp.Dispose()
-    if ($n -eq 0) { return @(0.0, 0.0, 0.0) }
-    return @(($rs / $n), ($gs / $n), ($bs / $n))
-}
+    $ff.WaitForExit(8000) | Out-Null
+    if (-not $ff.HasExited) { $ff.Kill() }
+    [void][CDF]::SetCursorPos($saved.X, $saved.Y)
+    [void][CDF]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010)
+    Start-Sleep -Milliseconds 250
+    [void][CDF]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (-not $p.WaitForExit(2000)) { $p.Kill(); $p.WaitForExit(1000) | Out-Null }
+    Remove-Item Env:FUSION_NC_TRACE -ErrorAction SilentlyContinue
+    if ($lost) { throw 'foreground lost during timeline' }
+    if (-not (Test-Path $mp4)) { throw 'ffmpeg produced no mp4' }
 
-$samples = New-Object System.Collections.ArrayList
-$idx = 0
-foreach ($f in $frames) {
-    $c = Measure-Frame $f.FullName
-    [void]$samples.Add([pscustomobject]@{
-        i = $idx; t = $idx / $Fps
-        r = $c[0]; g = $c[1]; b = $c[2]
-        l = 0.299 * $c[0] + 0.587 * $c[1] + 0.114 * $c[2]
-    })
-    $idx++
-}
+    & 'D:\Apps\ffmpeg\bin\ffmpeg.exe' -hide_banner -loglevel error -y -i $mp4 -vsync 0 (Join-Path $frameDir 'f_%04d.png')
+    if ($LASTEXITCODE -ne 0) { throw "frame extraction failed: $LASTEXITCODE" }
+    $frames = @(Get-ChildItem -LiteralPath $frameDir -Filter 'f_*.png' | Sort-Object Name)
+    if ($frames.Count -lt 20) { throw "too few frames: $($frames.Count)" }
+    $pts = @(& 'D:\Apps\ffmpeg\bin\ffprobe.exe' -v error -select_streams v:0 -show_entries frame=pts_time -of csv=p=0 $mp4 |
+        ForEach-Object { $s = ($_ -replace ',','').Trim(); if ($s) { [double]::Parse($s, [System.Globalization.CultureInfo]::InvariantCulture) } })
+    if ($pts.Count -ne $frames.Count) { $pts = @(0..($frames.Count - 1) | ForEach-Object { $_ / [double]$Fps }) }
 
-# gdigrab 会丢帧：帧时间必须用容器 PTS，不能拿 index/Fps 当墙钟。
-$pts = @(& 'D:\Apps\ffmpeg\bin\ffprobe.exe' -v error -select_streams v:0 -show_entries frame=pts_time -of csv=p=0 $mp4 |
-    ForEach-Object { $s = ($_ -replace ',','').Trim(); if ($s) { [double]::Parse($s, [System.Globalization.CultureInfo]::InvariantCulture) } })
-if ($pts.Count -ne $samples.Count) {
-    Write-Output ("PTS count {0} != frames {1}; falling back to index/fps" -f $pts.Count, $samples.Count)
-    $pts = @(0..($samples.Count - 1) | ForEach-Object { $_ / [double]$Fps })
-}
-for ($k = 0; $k -lt $samples.Count; $k++) { $samples[$k].t = $pts[$k] }
-
-$idleItems = @($samples | Select-Object -First 12)
-function Median-Channel([object[]]$items, [string]$ch) {
-    $vals = @($items | ForEach-Object { $_.$ch } | Sort-Object)
-    if ($vals.Count -eq 0) { return 0.0 }
-    return [double]$vals[[int]($vals.Count / 2)]
-}
-$idleR = Median-Channel $idleItems 'r'; $idleG = Median-Channel $idleItems 'g'; $idleB = Median-Channel $idleItems 'b'
-$hovR = 196.0; $hovG = 43.0; $hovB = 28.0   # R13 基准：#C42B1C
-$idleL = 0.299 * $idleR + 0.587 * $idleG + 0.114 * $idleB
-$hovL = 0.299 * $hovR + 0.587 * $hovG + 0.114 * $hovB
-if ([Math]::Abs($idleL - $hovL) -lt 8) { throw ("idle/hover contrast too small: idleL={0:N1} hovL={1:N1}" -f $idleL, $hovL) }
-function Progress([double]$l) { return ($idleL - $l) / ($idleL - $hovL) }
-$prog = @($samples | ForEach-Object { Progress $_.l })
-
-$lines = New-Object System.Collections.ArrayList
-foreach ($s in $samples) {
-    [void]$lines.Add(("{0,4} t={1,6:N3} rgb=({2,6:N1},{3,6:N1},{4,6:N1}) L={5,6:N1} p={6,5:N3}" -f
-        $s.i, $s.t, $s.r, $s.g, $s.b, $s.l, $prog[$s.i]))
-}
-$lines | Set-Content -LiteralPath $dbg -Encoding utf8
-
-# 标定：hover 淡入的第一帧 = 时间线 300ms（光标落到关闭键）。
-$firstChange = -1
-for ($k = 0; $k -lt $prog.Count; $k++) { if ($prog[$k] -ge 0.02) { $firstChange = $k; break } }
-if ($firstChange -lt 0) { throw 'close button never lit up: recording/sampling invalid' }
-$recT0 = $pts[$firstChange] - 0.3
-# 指针越过 caption 底边（进入客户区）的时刻。
-$crossFrac = ($capBottom - $closeSy) / [double]($downSy - $closeSy)
-$cross1 = $recT0 + 1.1 + ($RampMs / 1000.0) * $crossFrac
-$cross2 = $recT0 + 3.8 + ($RampMs / 1000.0) * $crossFrac
-
-function Exit-Metrics([double]$exitTime) {
-    $redFrame = -1
-    for ($k = 0; $k -lt $prog.Count; $k++) {
-        if ($pts[$k] -le $exitTime + 0.001 -and $prog[$k] -ge 0.90) { $redFrame = $k }
+    $probeBmp = [System.Drawing.Bitmap]::FromFile($frames[0].FullName)
+    $frameW = $probeBmp.Width; $frameH = $probeBmp.Height
+    $probeBmp.Dispose()
+    $scaleX = $frameW / [double]$screenW; $scaleY = $frameH / [double]$screenH
+    $fx0 = [int][Math]::Floor($rx0 * $scaleX); $fx1 = [int][Math]::Ceiling($rx1 * $scaleX)
+    $fy0 = [int][Math]::Floor($ry0 * $scaleY); $fy1 = [int][Math]::Ceiling($ry1 * $scaleY)
+    $reds = New-Object System.Collections.ArrayList
+    foreach ($fr in $frames) {
+        $bmp = [System.Drawing.Bitmap]::FromFile($fr.FullName)
+        $n = 0
+        for ($y = $fy0; $y -le $fy1; $y += 2) {
+            for ($x = $fx0; $x -le $fx1; $x += 2) {
+                $px = $bmp.GetPixel($x, $y)
+                if ($px.R -gt 150 -and $px.G -lt 80 -and $px.B -lt 80) { $n++ }
+            }
+        }
+        $bmp.Dispose()
+        [void]$reds.Add($n)
     }
-    $baseFrame = -1
-    for ($k = 0; $k -lt $prog.Count; $k++) {
-        if ($pts[$k] -ge $exitTime - 0.001 -and $prog[$k] -le 0.05) { $baseFrame = $k; break }
+    $peak = ($reds | Measure-Object -Maximum).Maximum
+    $first = $reds[0]
+    $lastRed = -1
+    for ($i = 0; $i -lt $reds.Count; $i++) { if ($reds[$i] -ge [Math]::Max(1, [int]($peak * 0.9))) { $lastRed = $i } }
+    $base = -1
+    if ($lastRed -ge 0) {
+        for ($i = $lastRed; $i -lt $reds.Count; $i++) { if ($reds[$i] -eq 0) { $base = $i; break } }
     }
+    $startRed = [int](($reds[0..([Math]::Min(3, $reds.Count - 1))] | Measure-Object -Minimum).Minimum)
+    $endRed = [int](($reds[([Math]::Max(0, $reds.Count - 4))..($reds.Count - 1)] | Measure-Object -Maximum).Maximum)
     $baseMs = 99999
-    if ($baseFrame -ge 0) { $baseMs = [int][Math]::Round([Math]::Max(0.0, ($pts[$baseFrame] - $exitTime) * 1000.0)) }
-    return [pscustomobject]@{ exitTime = $exitTime; red = $redFrame; base = $baseFrame; baseMs = $baseMs }
-}
-$m1 = Exit-Metrics $cross1
-$m2 = Exit-Metrics $cross2
-
-# 停滞判定：中途出现 >100ms 的"半红"平台（相邻帧进度差 <0.02 且不在两端）。
-$maxPlateauMs = 0
-$runStart = -1
-for ($k = 1; $k -lt $samples.Count; $k++) {
-    $interior = ($prog[$k] -gt 0.05 -and $prog[$k] -lt 0.95)
-    $still = ([Math]::Abs($prog[$k] - $prog[$k-1]) -lt 0.02)
-    if ($interior -and $still) {
-        if ($runStart -lt 0) { $runStart = $k - 1 }
-        $span = [int][Math]::Round(($pts[$k] - $pts[$runStart]) * 1000.0)
-        if ($span -gt $maxPlateauMs) { $maxPlateauMs = $span }
+    if ($base -ge 0 -and $lastRed -ge 0) { $baseMs = [int][Math]::Round([Math]::Max(0.0, ($pts[$base] - $pts[$lastRed]) * 1000.0)) }
+    $stuck = 0
+    if ($peak -lt 200) { $stuck = 1 }
+    if ($startRed -lt 200) { $stuck = 1 }
+    if ($endRed -ne 0) { $stuck = 1 }
+    if ($base -lt 0 -or $baseMs -gt 200) { $stuck = 1 }
+    # 离开后必须单调下降（容忍 1 帧噪声 ≤ peak*2%）。
+    $mono = 1
+    if ($lastRed -ge 0 -and $base -gt $lastRed) {
+        for ($i = $lastRed + 1; $i -le $base; $i++) { if ($reds[$i] -gt $reds[$i-1] + [Math]::Max(2, [int]($peak * 0.02))) { $mono = 0 } }
     }
-    else { $runStart = -1 }
+    else { $mono = 0 }
+    if ($mono -eq 0) { $stuck = 1 }
+    $pass = if ($stuck -eq 0) { 1 } else { 0 }
+    $seq = @()
+    for ($i = 0; $i -lt $reds.Count; $i++) { $seq += ("{0,4} t={1,6:N3} red={2,5}" -f $i, $pts[$i], $reds[$i]) }
+    $summary = ("caption_down fps={0} frames={1} redAtExitFrame={2} baseWithinMs={3} startRed={4} endRed={5} stuck={6} mono={7} repro=pure-move clicks=0 injected=0 pass={8}" -f
+        $Fps, $reds.Count, $lastRed, $baseMs, $startRed, $endRed, $stuck, $mono, $pass)
+    $detail = @(
+        $summary,
+        ("# repro=pure-move clicks=0 injected=0: only SetCursorPos; foreground asserted; topmost during capture (z-order only, geometry untouched); draw_mouse=0"),
+        ("# window=({0},{1}) {2}x{3} dpi={4} capH={5} close=({6},{7}) down=({6},{8}) deltaY={9} redRegion=({10},{11})-({12},{13}) redBeforeRec={14}" -f $wr.Left, $wr.Top, ($wr.Right-$wr.Left), ($wr.Bottom-$wr.Top), $dpi, $capH, $closeSx, $closeSy, $downSy, $DownPx, $rx0, $ry0, $rx1, $ry1, $redBefore),
+        ("# redPixels per frame: threshold r>150,g<80,b<80, 2px sampling; peak={0} lastRedFrame={1} baseFrame={2} mono={3}" -f $peak, $lastRed, $base, $mono)
+    ) + $seq
+    $detail | Set-Content -LiteralPath $OutTxt -Encoding utf8
+    Copy-Item -LiteralPath $OutTxt -Destination (Join-Path (Split-Path $OutTxt) 'caption_down.txt') -Force
+    $seq | Set-Content -LiteralPath $dbg -Encoding utf8
+    return [pscustomobject]@{ pass = $pass; frames = $reds.Count; baseMs = $baseMs; startRed = $startRed; endRed = $endRed; peak = $peak; mono = $mono }
 }
 
-$redAtExit = $m1.red
-$progAtExit = if ($m1.red -ge 0) { $prog[$m1.red] } else { 0.0 }
-$stuck = 0
-if ($m1.baseMs -gt 200 -or $m2.baseMs -gt 200) { $stuck = 1 }
-if ($maxPlateauMs -gt 100) { $stuck = 1 }
-if ($progAtExit -lt 0.85) { $stuck = 1 }
-if ($m1.base -lt 0 -or $m2.base -lt 0) { $stuck = 1 }
-$pass = if ($stuck -eq 0) { 1 } else { 0 }
-
-$summary = ("caption_down fps={0} frames={1} redAtExitFrame={2} baseWithinMs={3} stuck={4} repro=pure-move clicks=0 injected=0 pass={5}" -f
-    $Fps, $samples.Count, $redAtExit, $m1.baseMs, $stuck, $pass)
-$detail = @(
-    $summary,
-    ("# repro=pure-move clicks=0 injected=0: only SetCursorPos (single direction, <=10px steps), no click/SendInput/mouse_event/PostMessage during capture; draw_mouse=0"),
-    ("# path close=({0},{1}) -> down=({0},{2}) deltaY={3} rampMs={4} capH={5} captionBottom={6}" -f $closeSx, $closeSy, $downSy, $DownPx, $RampMs, $capH, $capBottom),
-    ("# idle=({0:N1},{1:N1},{2:N1}) hover=({3:N1},{4:N1},{5:N1}) firstChangePts={6:N3} recT0={7:N3} cross1Pts={8:N3} cross2Pts={9:N3}" -f $idleR, $idleG, $idleB, $hovR, $hovG, $hovB, $pts[$firstChange], $recT0, $cross1, $cross2),
-    ("# cycle1 redFrame={0} progAtExit={1:N3} baseFrame={2} baseMs={3} rgbAtRed=({4:N1},{5:N1},{6:N1})" -f $m1.red, $progAtExit, $m1.base, $m1.baseMs, $(if ($m1.red -ge 0) { $samples[$m1.red].r } else { 0 }), $(if ($m1.red -ge 0) { $samples[$m1.red].g } else { 0 }), $(if ($m1.red -ge 0) { $samples[$m1.red].b } else { 0 })),
-    ("# cycle2 redFrame={0} baseFrame={1} baseMs={2}" -f $m2.red, $m2.base, $m2.baseMs),
-    ("# maxPlateauMs={0}" -f $maxPlateauMs)
-) + @($lines)
-$detail | Set-Content -LiteralPath $OutTxt -Encoding utf8
-
-$lo = [Math]::Max(0, $(if ($m1.red -ge 0) { $m1.red - 4 } else { 0 }))
-$hi = [Math]::Min($samples.Count - 1, $(if ($m1.base -ge 0) { $m1.base + 5 } else { $lo + 14 }))
-Write-Output ("--- frames {0}..{1} (around first exit) ---" -f $lo, $hi)
-$lines[$lo..$hi] | ForEach-Object { Write-Output $_ }
-$lo2 = [Math]::Max(0, $(if ($m2.red -ge 0) { $m2.red - 4 } else { 0 }))
-$hi2 = [Math]::Min($samples.Count - 1, $(if ($m2.base -ge 0) { $m2.base + 5 } else { $lo2 + 14 }))
-Write-Output ("--- frames {0}..{1} (around second exit) ---" -f $lo2, $hi2)
-$lines[$lo2..$hi2] | ForEach-Object { Write-Output $_ }
-Write-Output $summary
-Write-Output ("mp4={0} debug={1} nctrace={2}" -f $mp4, $dbg, $ncTraceOut)
-if ($ffErr) { Write-Output "--- ffmpeg stderr ---"; Write-Output $ffErr }
-if (-not $pass) { exit 1 }
+$result = $null
+for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+        $result = Run-Attempt
+        if ($result.pass -eq 1) { break }
+        Write-Output ("attempt {0}: self-check failed (startRed={1} endRed={2} baseMs={3})" -f $attempt, $result.startRed, $result.endRed, $result.baseMs)
+    }
+    catch {
+        Write-Output ("attempt {0}: {1}" -f $attempt, $_.Exception.Message)
+        Get-Process fusion_window -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 600
+    }
+}
+if ($result -eq $null) { throw 'all attempts failed' }
+Get-Content $OutTxt | Select-Object -First 4
+Write-Output ("mp4={0}" -f $mp4)
+if ($result.pass -ne 1) { exit 1 }

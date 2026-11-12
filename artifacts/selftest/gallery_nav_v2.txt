@@ -1,2 +1,2 @@
-gallery_nav_v2 searchBox=1 filter=53/53 noLeafIcon=1 themeSelect=1 navBorder=0 navBorderFocus=0 autoExit=0 pass=1
+gallery_nav_v2 searchBox=1 filter=54/54 noLeafIcon=1 themeSelect=1 navBorder=0 navBorderFocus=0 autoExit=0 pass=1
 gallery_nav_v2 search="tree" hits=1 expanded=1 empty=1 escClear=1 tabStay=1 themePicks=4 shots=artifacts/gallery/search_tree.png,artifacts/gallery/search_empty.png,artifacts/gallery/nav_flat.png pass=1

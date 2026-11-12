@@ -41,6 +41,7 @@
 #include "ui/components/split_view.hpp"
 #include "ui/components/tree_view_facade.hpp"
 #include "ui/components/virtual_list_view.hpp"
+#include "gallery/canvas_demo.hpp"
 
 namespace gallery {
 	namespace catalog {
@@ -672,7 +673,7 @@ namespace gallery {
 				auto note = deps.note;
 				deps.firstRowId = L"vlist";
 				auto& list = deps.Add<ui::VirtualScrollView>(ui::VirtualListView::Options{
-					.list = { .rowHeight = 28.0f, .showScrollbar = true, .preferredHeight = 360.0f } });
+					.list = { .rowHeight = 28.0f, .showScrollbar = true, .preferredHeight = 260.0f } });
 				list.Virtualize(10000, [](size_t row) {
 					return L"Row " + std::to_wstring(row) + L"  ·  10k 模式";
 				});
@@ -823,6 +824,33 @@ namespace gallery {
 				auto& first = deps.Add<ui::ImageFrame>({});
 				AddHint(deps, L"hint", L"ImageFrame：等比图片框（无图时显示占位棋盘），圆角/描边走 tokens。");
 				return first.ReleaseComponent();
+			}
+
+			// R45（54 号叶子）：真实 ui::Canvas（CanvasRenderingContext2D）。
+			// 默认静态一帧（Play=Pause 都是零重绘）；Play 时 driver 每帧重画旋转角。
+			inline ComponentPtr MakeCanvas(CatalogDeps& deps) {
+				deps.firstRowId = L"canvas";
+				constexpr float kWidth = 720.0f;
+				constexpr float kHeight = 320.0f;
+				auto& canvas = deps.Add<ui::Canvas>({
+					.width = kWidth, .height = kHeight, .mode = ui::CanvasMode::Composited });
+				// 静态首帧：进入页面就能看到网格 / 渐变带 / 旋转矩形 / clip 条纹 / 合成。
+				canvas_demo::DrawScene(canvas, kWidth, kHeight, 0.0f);
+				auto driver = std::make_unique<CanvasDemoDriver>(&canvas, kWidth, kHeight);
+				CanvasDemoDriver* driverPtr = driver.get();
+				deps.AddRow(L"canvas-driver", 0.0f, false, std::move(driver));
+				auto& play = deps.Add<ui::Button>({ .text = L"Play" });
+				auto* playPtr = &play;
+				play.OnClick([driverPtr, playPtr]() {
+					const bool playing = driverPtr->Toggle();
+					playPtr->text = playing ? L"Pause" : L"Play";
+				});
+				deps.AddRow(L"canvas-play", 40.0f, true, play);
+				deps.AddRow(L"hint", 48.0f, false, deps.Add<ui::TextBlock>({
+					.text = L"Canvas：网格 / 带状渐变 / translate+rotate / globalAlpha / clip / lighter。"
+						L"默认静态；Play 持续重绘、Pause 恢复静止。",
+					.fontSize = 12.0f, .wrap = DWRITE_WORD_WRAPPING_WRAP }));
+				return canvas.ReleaseComponent();
 			}
 
 			// ---- 9. 弹层 ----
@@ -987,8 +1015,8 @@ namespace gallery {
 			{ L"cat.list", L"列表 / 表格", L"\uE8FD", 34, 5 },
 			{ L"cat.picker", L"选择器 / 日期", L"\uE787", 39, 3 },
 			{ L"cat.navigation", L"导航", L"\uE72A", 42, 4 },
-			{ L"cat.media", L"媒体", L"\uE722", 46, 1 },
-			{ L"cat.overlay", L"弹层", L"\uE8A5", 47, 6 },
+			{ L"cat.media", L"媒体", L"\uE722", 46, 2 },
+			{ L"cat.overlay", L"弹层", L"\uE8A5", 48, 6 },
 		};
 
 		inline const LeafSpec kLeaves[] = {
@@ -1071,7 +1099,7 @@ namespace gallery {
 				L"ui::Table t({ .headers = { L\"名称\" }, .rows = { { L\"值\" } } });" },
 			{ L"tree-view", L"TreeView", L"New", L"树：1 万节点虚拟化、10 层展开、全键盘。", 280.0f, true, &detail::MakeTreeViewPage,
 				L"auto& tree = deps.Add<ui::TreeView>({ .tree = { .rowHeight = 40.0f } }); tree.AddNode(...);" },
-			{ L"virtual-list-view", L"VirtualListView", L"New", L"虚拟滚动：10k/1M 行切换。", 360.0f, true, &detail::MakeVirtualListsPage,
+			{ L"virtual-list-view", L"VirtualListView", L"New", L"虚拟滚动：10k/1M 行切换。", 260.0f, true, &detail::MakeVirtualListsPage,
 				L"ui::VirtualScrollView v({}); v.Virtualize(1000000, [](size_t i) { return RowText(i); });" },
 			{ L"chip-strip", L"ChipStrip", L"", L"胶囊标签条。", 68.0f, false, &detail::MakeChipStrip,
 				L"ui::ChipStrip c({ .items = { L\"C++20\", L\"D2D\" } });" },
@@ -1091,9 +1119,11 @@ namespace gallery {
 				L"ui::Pagination p({ .current = 1, .totalPages = 10 });" },
 			{ L"breadcrumb", L"Breadcrumb", L"", L"面包屑。", 26.0f, true, &detail::MakeBreadcrumb,
 				L"ui::Breadcrumb b({ .items = { L\"首页\", L\"控件\" } });" },
-			// 8. 媒体（1）
+			// 8. 媒体（2）
 			{ L"image-frame", L"ImageFrame", L"", L"图片框。", 120.0f, false, &detail::MakeImageFrame,
 				L"deps.Add<ui::ImageFrame>({});" },
+			{ L"canvas", L"Canvas", L"New", L"CanvasRenderingContext2D：变换/渐变/alpha/composite/clip。", 320.0f, false, &detail::MakeCanvas,
+				L"auto& c = deps.Add<ui::Canvas>({ .width = 720.0f, .height = 320.0f }); c.ctx.fillRect(...);" },
 			// 9. 弹层（6）
 			{ L"popover", L"Popover", L"", L"浮出层。", 44.0f, true, &detail::MakePopoverPage,
 				L"auto& p = deps.Add<ui::Popover>({ ... }); p.follow(trigger); p.Open();" },

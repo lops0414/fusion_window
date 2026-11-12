@@ -1988,16 +1988,37 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				RenderCacheDiagnostics(targetContext);
 			}
 			// R37.2：Popup lane 在诊断 pass 之后单独绘制（顺序由 pass 保证）。
+			// R55：同一 lane 内按**打开序号**置顶（后开的在最上）；此前按 components_
+			// 插入顺序绘制，先建的弹层永远压住后开的（还压住主题菜单）。
+			std::vector<UIComponent*> popupDrawOrder;
 			for (const auto& component : components_) {
-				if (component && component->Visible() && component->IsPopupLayer()) {
-					const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
-					::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
-					component->Render(targetContext);
-					// R48：Popup lane 直接 Render 绕过渲染引擎的脏账本，必须在这里清；
-					// 否则非缓存弹层（Popover/Dropdown/ThemeMenu…）cacheDirty_ 恒真，
-					// 静止时宿主每帧空转（drawDelta>0）。
-					component->AcknowledgeCulledDraw();
+				if (!component || !component->Visible() || !component->IsPopupLayer()) {
+					continue;
 				}
+				if (component->PopupOpenForOrder()) {
+					// 组件打开时自报序号；Select/Combobox 这类内部弹层在这里按首次
+					// 观察到"打开"补一个，保证它们后开时也在最上。
+					if (component->PopupOrder() == 0) {
+						component->BringPopupToFront();
+					}
+					popupDrawOrder.push_back(component.get());
+				}
+				else if (component->PopupOrder() != 0) {
+					component->ResetPopupOrder();
+				}
+			}
+			std::stable_sort(popupDrawOrder.begin(), popupDrawOrder.end(),
+				[](const UIComponent* lhs, const UIComponent* rhs) {
+					return lhs->PopupOrder() < rhs->PopupOrder();
+				});
+			for (UIComponent* component : popupDrawOrder) {
+				const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
+				::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
+				component->Render(targetContext);
+				// R48：Popup lane 直接 Render 绕过渲染引擎的脏账本，必须在这里清；
+				// 否则非缓存弹层（Popover/Dropdown/ThemeMenu…）cacheDirty_ 恒真，
+				// 静止时宿主每帧空转（drawDelta>0）。
+				component->AcknowledgeCulledDraw();
 			}
 			const auto afterDiagnostics = std::chrono::steady_clock::now();
 			// 分阶段记账：超预算那一帧要能说清楚时间花在哪个阶段，
@@ -2558,30 +2579,43 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (!card) {
 				return;
 			}
+			// R54：只排**可见**子项，并把隐藏子项排除在 contentHeight 之外。
+			// gallery 的切页是"整页显隐"：隐藏页的控件仍留在卡片 lane 的子项列表里，
+			// 如果把它们的 bounds/高度也累加，contentHeight 会变成所有页之和，
+			// 于是每个短页都出现"假滚动条"（thumb 只占一小段）。
+			// 隐藏项保留旧 bounds（不画、不命中），重新显示时下一次 Arrange 会重排。
+			cardVisibleItems_.clear();
+			cardVisibleItems_.reserve(items.size());
 			for (auto* item : items) {
 				if (!item) {
 					continue;
 				}
 				item->parent = card;
 				item->SetLayoutManaged(true);
+				if (item->Visible()) {
+					cardVisibleItems_.push_back(item);
+				}
 			}
+			const std::span<UIComponent*> visibleItems(cardVisibleItems_.data(), cardVisibleItems_.size());
 			// 先按"上一帧有没有留滚动条"来排，不要每次都先按不留给一遍。
 			// 那一遍会把所有子控件按另一个宽度挪一次、再挪回来：净结果没变，
 			// 但每个控件都经历了一次 bounds 变化，缓存整片作废——
 			// 切页时"整页重录"就是这么来的（每次布局正好两次多余的重排）。
 			bool reserveScrollBar = card->ShouldReserveVerticalScrollBar();
-			float contentHeight = layout_->Arrange(items, card->LayoutBounds(reserveScrollBar), dpiScale_, card->ScrollOffset());
+			float contentHeight = layout_->Arrange(visibleItems, card->LayoutBounds(reserveScrollBar), dpiScale_, card->ScrollOffset());
 			card->RefreshContentMetrics(contentHeight);
 			const bool reserveAfterArrange = card->ShouldReserveVerticalScrollBar();
 			if (reserveAfterArrange != reserveScrollBar) {
 				const float arrangedOffset = card->ScrollOffset();
-				contentHeight = layout_->Arrange(items, card->LayoutBounds(reserveAfterArrange), dpiScale_, arrangedOffset);
+				contentHeight = layout_->Arrange(visibleItems, card->LayoutBounds(reserveAfterArrange), dpiScale_, arrangedOffset);
 				card->RefreshContentMetrics(contentHeight);
 				if (card->ScrollOffset() != arrangedOffset) {
-					layout_->Arrange(items, card->LayoutBounds(card->ShouldReserveVerticalScrollBar()), dpiScale_, card->ScrollOffset());
+					layout_->Arrange(visibleItems, card->LayoutBounds(card->ShouldReserveVerticalScrollBar()), dpiScale_, card->ScrollOffset());
 				}
 			}
 			lastCardContentHeight_[card] = contentHeight;
+			// 命中索引仍按"全部子项"记账：隐藏页控件的旧 bounds 也要写回索引，
+			// IsHittable() 会把不可见项排除在查询之外，避免"隐藏页抢命中"。
 			QueueHitIndexUpdates(items);
 #ifndef NDEBUG
 			// 诊断：谁的位置在每次布局里偷偷变了（布局不幂等会让缓存整片作废）。
@@ -3192,6 +3226,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		std::unique_ptr<LayoutBase> layout_;
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastLayoutBounds_;
 		std::unordered_map<CardSurface*, float> lastCardContentHeight_;
+		// R54：ArrangeCard 的可见子项缓冲（成员复用，避免每帧分配）。
+		std::vector<UIComponent*> cardVisibleItems_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};
 		std::atomic<uint64_t> hitIndexRebuilds_{ 0 };

@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -535,6 +536,7 @@ namespace gallery {
 			UpdatePagePopupBounds();
 			UpdatePageStageBounds();
 			UpdatePageHooks();
+			UpdateSyntheticClick();
 			// R45 v2：搜索框焦点/按键在帧首落一次（窗口线程只写原子，不碰控件）。
 			if (navSearchComponent_ != nullptr) {
 				searchFocused_.store(host_.FocusedComponent() == navSearchComponent_, std::memory_order_relaxed);
@@ -1149,6 +1151,28 @@ namespace gallery {
 			themeCommand_ = std::move(handler);
 		}
 
+		// R53/R54：右页滚动条自检（每页断言"不溢出就不该有条"）。
+		struct RightCardScrollProbe {
+			float contentHeight = 0.0f;
+			float viewportHeight = 0.0f;
+			float maxScroll = 0.0f;
+			bool barVisible = false;
+			bool overflow = false;
+		};
+		[[nodiscard]] RightCardScrollProbe RightCardScrollProbeNow() {
+			RightCardScrollProbe probe;
+			if (rightCard_ == nullptr) {
+				return probe;
+			}
+			probe.contentHeight = rightCard_->ContentHeight();
+			probe.viewportHeight = rightCard_->ViewportHeight();
+			probe.maxScroll = rightCard_->MaxScrollOffset();
+			auto& bar = rightCard_->scrollbarForTest();
+			probe.barVisible = bar.VisibleForTest();
+			probe.overflow = bar.Overflow();
+			return probe;
+		}
+
 		// R27 回归探针：右卡（内容卡）的卡片矩形/内容视口/滚动范围。
 		struct RightCardClipProbe {
 			D2D1_RECT_F card{};
@@ -1367,7 +1391,71 @@ namespace gallery {
 			if (pendingShowPage_ >= 0 && static_cast<size_t>(pendingShowPage_) < pageShowHooks_.size()) {
 				RunPageHooks(pageShowHooks_[static_cast<size_t>(pendingShowPage_)]);
 			}
+			// 截图夹具：本页展示后再等两帧（布局/命中稳定）做一次内部合成点击。
+			if (pendingShowPage_ >= 0 && std::getenv("FUSION_GALLERY_CLICK_TRIGGER") != nullptr) {
+				pendingClickPage_ = currentPage_;
+				pendingClickFrames_ = 2;
+			}
 			pendingShowPage_ = -1;
+		}
+
+		void UpdateSyntheticClick() {
+			if (pendingClickPage_ < 0) {
+				return;
+			}
+			if (pendingClickPage_ != currentPage_ || pendingClickFrames_ > 0) {
+				--pendingClickFrames_;
+				return;
+			}
+			pendingClickPage_ = -1;
+			SyntheticClickForCapture();
+		}
+
+		// R54：截图/验收用的"内部合成点击"（R44：不碰物理鼠标）。
+		// FUSION_GALLERY_CLICK_TRIGGER=1      → 点当前页第一个可聚焦行（弹层页的触发按钮）；
+		// FUSION_GALLERY_CLICK_TRIGGER=theme  → 点右上角主题按钮。
+		// 走组件真实 OnPointerDown/OnPointerUp 路径，等价于用户点击的命中链路。
+		void SyntheticClickForCapture() {
+			static const std::string mode = [] {
+				const char* value = std::getenv("FUSION_GALLERY_CLICK_TRIGGER");
+				return value != nullptr ? std::string(value) : std::string{};
+			}();
+			if (mode.empty()) {
+				return;
+			}
+			UIComponent* target = nullptr;
+			if (mode == "theme") {
+				target = themeButton_;
+			}
+			else if (currentPage_ >= 0 && static_cast<size_t>(currentPage_) < pageStages_.size()
+				&& !pageStages_[static_cast<size_t>(currentPage_)].empty()) {
+				// 选择器类页面：点舞台上的控件本体（Select/DatePicker/Combobox）。
+				target = pageStages_[static_cast<size_t>(currentPage_)].front().component;
+			}
+			else if (currentPage_ >= 0) {
+				for (const auto& id : pageIdsByPage_[static_cast<size_t>(currentPage_)]) {
+					auto found = pageRowById_.find(id);
+					if (found == pageRowById_.end() || found->second == nullptr) {
+						continue;
+					}
+					UIComponent* candidate = found->second;
+					if (candidate->Visible() && candidate->IsFocusable()) {
+						target = candidate;
+						break;
+					}
+				}
+			}
+			if (target == nullptr || !target->Visible()) {
+				return;
+			}
+			const D2D1_RECT_F bounds = target->Bounds();
+			const D2D1_POINT_2F point = D2D1::Point2F(
+				(bounds.left + bounds.right) * 0.5f, (bounds.top + bounds.bottom) * 0.5f);
+			target->OnPointerDown(point);
+			target->OnPointerUp(point);
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
 		}
 
 		void UpdatePageStageBounds() {
@@ -1609,6 +1697,7 @@ namespace gallery {
 			}
 			pageIds_.clear();
 			pageComponentById_.clear();
+			pageRowById_.clear();
 			for (auto& popups : pagePopups_) {
 				popups.clear();
 			}
@@ -2118,6 +2207,7 @@ namespace gallery {
 				pageIdsByPage_[page].push_back(key);
 				// 探针查找表：页内短 id 唯一（同一页不会出现重复 id）。
 				pageComponentById_[std::to_string(buildingPage_) + "." + ToAscii(id)] = raw;
+				pageRowById_[key] = raw;
 			}
 			pageIds_.push_back(std::move(key));
 		}
@@ -2228,6 +2318,10 @@ namespace gallery {
 		std::vector<std::vector<std::function<void()>>> pageHideHooks_;
 		int pendingShowPage_ = -1;
 		int pendingHidePage_ = -1;
+		int pendingClickPage_ = -1;
+		int pendingClickFrames_ = 0;
+		// 页面行 id → 组件（只含 AddPage 加进来的真实行，不含弹层/舞台）。
+		std::unordered_map<std::string, UIComponent*> pageRowById_;
 		ui::detail::WidgetContext widgetContext_;
 		fusion::ui::FontRegistry fonts_;
 		std::vector<std::string> pageIds_;

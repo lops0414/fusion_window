@@ -33,6 +33,10 @@ namespace ui {
 
 		struct Options {
 			std::vector<Item> items;
+			// gallery 演示用：菜单条**常显**（不依赖"指针在带内"）。
+			// 默认 false = frameless 标题栏原行为（只有指针在带内 / Alt-F10 才淡入），
+			// 不改 demo 与窗口标题栏语义。常显只影响"标签可见"，展开/键盘路径完全不变。
+			bool persistent = false;
 		};
 
 		MenuBar(const detail::WidgetContext& context, Options options)
@@ -70,12 +74,36 @@ namespace ui {
 					  }
 				  }) {
 			component_ = widget_.get();
+			persistent_ = options.persistent;
 			// 菜单条高度 = caption 高度（demo 的 28 逻辑像素）；Overlay 容器也按它开洞。
 			InitPreferredHeight(context, 28.0f);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
+		}
+
+		// 常显（persistent=true）：每帧确保"带内激活"，且**不**假装 hover 某个条目。
+		// 只在菜单条的空白右端上激活：hoverTop_ 保持 -1，标签常显、无条目高亮；
+		// 真实指针进入仍走组件自己的 OnPointerHover（展开/键盘路径不变）。
+		void CommitFrame() override {
+			if (!persistent_) {
+				return;
+			}
+			auto* widget = Raw();
+			if (widget == nullptr || !widget->Visible() || !widget->Enabled()) {
+				return;
+			}
+			if (widget->IsActive() && widget->MenuAlpha() >= 0.999f) {
+				return;
+			}
+			const D2D1_RECT_F bounds = widget->Bounds();
+			if (bounds.right - bounds.left <= 4.0f || bounds.bottom - bounds.top <= 1.0f) {
+				return;
+			}
+			// 右端 2DIP：仍在带内（ContainsPoint 真），但不压在任何 top item 上。
+			widget->OnPointerHover(D2D1::Point2F(bounds.right - 2.0f,
+				(bounds.top + bounds.bottom) * 0.5f));
 		}
 
 		Connection OnMenuOpened(std::function<void(int)> callback) {
@@ -112,6 +140,7 @@ namespace ui {
 		}
 
 		std::unique_ptr<fusion::ui::detail::MenuBar> widget_;
+		bool persistent_ = false;
 		std::wstring openedText_;
 		Signal<int> onOpened_;
 		Signal<int> onClosed_;

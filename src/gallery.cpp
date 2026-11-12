@@ -239,7 +239,7 @@ namespace {
 	// R44/R45：--auto 自驱动验收（真窗口；合成指针/键盘走组件内部路径，
 	// 不移动/锁定真实鼠标、不抢焦点；渲染线程的 onFrame 每帧推进一步）。
 	// -----------------------------------------------------------------------
-	constexpr int kAutoLeafTotal = 53;
+	constexpr int kAutoLeafTotal = 54;
 
 	struct AutoDriveState {
 		bool enabled = false;
@@ -299,6 +299,11 @@ namespace {
 		D2D1_RECT_F dividerRect{};
 		std::vector<float> expandSamples;
 		std::vector<float> collapseSamples;
+		// R54：逐页滚动条自检（不溢出就不该有条）。
+		int scrollChecked = 0;
+		int scrollOverflowPages = 0;
+		int scrollUnexpectedBars = 0;
+		int pendingScrollSampleLeaf = -1;
 		ULONGLONG startedAt = 0;
 		HWND hwnd = nullptr;
 	};
@@ -429,6 +434,19 @@ namespace {
 		}
 	}
 
+	// R54：右页滚动条误报的验收行。
+	void WriteGalleryScrollArtifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_scroll.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
 	// R48：静止 3s 零重绘的验收行。
 	void WriteIdleRedrawArtifact(const std::string& line) {
 		static std::ofstream stream = [] {
@@ -492,7 +510,7 @@ namespace {
 		}
 		const bool expandAnim = state.expandSamples.size() >= 3 && state.collapseSamples.size() >= 3;
 		const bool leafSwitch = state.leafSwitchOk == kAutoLeafTotal;
-		// R45 v2 的四项：搜索框 / 53/53 过滤 / 无叶子图标 / 主题 Select（外加去左栏边框）。
+		// R45 v2 的四项：搜索框 / 54/54 过滤 / 无叶子图标 / 主题 Select（外加去左栏边框）。
 		const bool searchV2 = state.searchBox && state.filterAll && state.searchHits == 1 && state.searchExpanded
 			&& state.searchEmpty && state.searchEsc && state.searchTab;
 		const bool themeV2 = state.themeSelect && state.themePicks == 4
@@ -506,29 +524,37 @@ namespace {
 		const auto catalogCounts = CountGalleryCatalog();
 		const bool badgeCoverage = state.badgeKinds == catalogCounts.badgeKinds && catalogCounts.badgeKinds >= 2;
 		const bool plannedZero = catalogCounts.planned == 0;
+		// R54：54 页全部采过样，且"不溢出"的页没有多出滚动条。
+		const bool scrollOk = state.scrollChecked == static_cast<int>(gallery::catalog::kLeafCount)
+			&& state.scrollUnexpectedBars == 0;
 		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
 			&& state.scrollbar && expandAnim && state.chevrons == 9
-			&& badgeCoverage && plannedZero
+			&& badgeCoverage && plannedZero && scrollOk
 			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
 			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat
 			&& state.navBorderFocus == 0 && splitOk;
 		const std::string line = std::format(
-			"gallery_nav categories=9 leaves=53 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
-			" categoryNoSwitch={} leafSwitch={}/53 persist={} scrollbar={} pass={}",
+			"gallery_nav categories=9 leaves=54 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
+			" categoryNoSwitch={} leafSwitch={}/54 persist={} scrollbar={} pass={}",
 			expandAnim ? 1 : 0, state.chevrons, static_cast<int>(state.rowHeight + 0.5f), state.badgeKinds,
 			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
 			state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
 		WriteGalleryNavArtifact(line);
-		// R53：53/53 真实页面（planned 只统计 make == nullptr 的叶子）。
+		// R53：54/54 真实页面（planned 只统计 make == nullptr 的叶子）。
 		const int totalPages = static_cast<int>(gallery::catalog::kLeafCount);
 		WriteGalleryPagesArtifact(std::format(
 			"gallery_pages total={} real={} planned={} pass={}",
 			totalPages, catalogCounts.real, catalogCounts.planned,
 			(catalogCounts.planned == 0 && pass) ? 1 : 0));
+		// R54：逐页滚动条自检。
+		WriteGalleryScrollArtifact(std::format(
+			"gallery_scroll pages={} unexpectedBars={} maxOverflowPages={} pass={}",
+			totalPages, state.scrollUnexpectedBars, state.scrollOverflowPages,
+			(scrollOk && catalogCounts.planned == 0) ? 1 : 0));
 		// R45 v2 验收行（字段顺序是硬口径；navBorder=0 表示左栏没有画出任何边框）。
 		WriteGalleryNavV2Artifact(std::format(
-			"gallery_nav_v2 searchBox={} filter={}/53 noLeafIcon={} themeSelect={} navBorder={} navBorderFocus={} autoExit={} pass={}",
-			state.searchBox ? 1 : 0, state.filterAll ? 53 : 0, state.noLeafIcon ? 1 : 0,
+			"gallery_nav_v2 searchBox={} filter={}/54 noLeafIcon={} themeSelect={} navBorder={} navBorderFocus={} autoExit={} pass={}",
+			state.searchBox ? 1 : 0, state.filterAll ? 54 : 0, state.noLeafIcon ? 1 : 0,
 			state.themeSelect ? 1 : 0, state.navBorder, state.navBorderFocus, pass ? 0 : 1, pass ? 1 : 0));
 		WriteGalleryNavV2Artifact(std::format(
 			"gallery_nav_v2 search=\"tree\" hits={} expanded={} empty={} escClear={} tabStay={} themePicks={}"
@@ -551,18 +577,18 @@ namespace {
 		log("gallery: auto leafSwitch={}/{} categoryNoSwitch={} persist={} scrollbar={} keyboard={} reason={}\n",
 			state.leafSwitchOk, kAutoLeafTotal, state.categoryNoSwitch, state.persist, state.scrollbar,
 			state.keyboard, reason);
-		log("gallery: auto v2 searchBox={} filter={}/53 hits={} expanded={} empty={} escClear={} tabStay={}"
+		log("gallery: auto v2 searchBox={} filter={}/54 hits={} expanded={} empty={} escClear={} tabStay={}"
 			" noLeafIcon={} themeSelect={} themePicks={} navBorder={} navFlat={} searchV2={} themeV2={}\n",
-			state.searchBox, state.filterAll ? 53 : 0, state.searchHits, state.searchExpanded,
+			state.searchBox, state.filterAll ? 54 : 0, state.searchHits, state.searchExpanded,
 			state.searchEmpty, state.searchEsc, state.searchTab, state.noLeafIcon, state.themeSelect,
 			state.themePicks, state.navBorder, state.navFlat, searchV2, themeV2);
-		log("gallery: mode=auto categories=9 leaves=53 chevron={} rowH={} badge={} selectedFullRow={}"
-			" categoryNoSwitch={} leafSwitch={}/53 expandAnim={} persist={} scrollbar={} searchBox={}"
-			" filter={}/53 noLeafIcon={} themeSelect={} navBorder={} pass={}\n",
+		log("gallery: mode=auto categories=9 leaves=54 chevron={} rowH={} badge={} selectedFullRow={}"
+			" categoryNoSwitch={} leafSwitch={}/54 expandAnim={} persist={} scrollbar={} searchBox={}"
+			" filter={}/54 noLeafIcon={} themeSelect={} navBorder={} pass={}\n",
 			state.chevrons, static_cast<int>(state.rowHeight + 0.5f), state.badgeKinds,
 			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
 			expandAnim ? 1 : 0, state.persist ? 1 : 0, state.scrollbar ? 1 : 0, state.searchBox ? 1 : 0,
-			state.filterAll ? 53 : 0, state.noLeafIcon ? 1 : 0, state.themeSelect ? 1 : 0,
+			state.filterAll ? 54 : 0, state.noLeafIcon ? 1 : 0, state.themeSelect ? 1 : 0,
 			state.navBorder, pass ? 1 : 0);
 		if (!state.hold && state.hwnd != nullptr) {
 			PostMessageW(state.hwnd, WM_CLOSE, 0, 0);
@@ -597,11 +623,11 @@ namespace {
 		}
 		switch (state.phase) {
 		case 1: {
-			// 初始状态：9/53、默认展开"基础/反馈"、选中 Button、chevron/行高/Badge 形态。
+			// 初始状态：9/54、默认展开"基础/反馈"、选中 Button、chevron/行高/Badge 形态。
 			state.chevrons = scene.NavChevronRowCount();
 			state.badgeKinds = scene.NavBadgeKindCount();
 			state.rowHeight = scene.NavRowHeightPx();
-			const bool counts = scene.NavCategoryCount() == 9 && scene.NavLeafCount() == 53;
+			const bool counts = scene.NavCategoryCount() == 9 && scene.NavLeafCount() == 54;
 			const bool defaultExpanded = scene.NavCategoryExpanded(0);
 			const std::wstring selected = scene.NavSelectedLeafId();
 			const std::wstring page = scene.NavCurrentPageId();
@@ -627,6 +653,20 @@ namespace {
 			return;
 		}
 		case 2: {
+			// R54：上一帧点开的页面已布局完，先采"是否溢出/是否多出滚动条"。
+			if (state.pendingScrollSampleLeaf >= 0) {
+				const auto probe = scene.RightCardScrollProbeNow();
+				if (probe.overflow) {
+					++state.scrollOverflowPages;
+					log("gallery: auto scroll-overflow id={} content={:.1f} viewport={:.1f}\n",
+						Narrow(scene.NavCurrentPageId().c_str()), probe.contentHeight, probe.viewportHeight);
+				}
+				else if (probe.barVisible) {
+					++state.scrollUnexpectedBars;
+				}
+				++state.scrollChecked;
+				state.pendingScrollSampleLeaf = -1;
+			}
 			// 53 个叶子逐个点击（必要时先展开/滚动到对应分类），校验右页 page id。
 			if (state.leaf >= kAutoLeafTotal) {
 				log("gallery: auto leaf clicks done ok={}/{} categoriesExpanded={}\n",
@@ -674,6 +714,7 @@ namespace {
 				state.failed = true;
 			}
 			++state.leaf;
+			state.pendingScrollSampleLeaf = leaf;
 			return;
 		}
 		case 3: {
@@ -1773,6 +1814,13 @@ int main() {
 		// 静止验收固定在 Button 页：Spinner/ProgressBar 页有"正在播放的动画"（R48 例外），
 		// 不能拿它证明静止零重绘。页面选择是测试夹具，不是场景层清脏。
 		g_navState.selectedPage = L"button";
+		// FUSION_GALLERY_IDLE_PAGE 可指定其它叶子（例如 canvas：证明静态 Canvas 页
+		// 在 Pause 状态下同样零重绘）。
+		wchar_t idlePage[64]{};
+		if (GetEnvironmentVariableW(L"FUSION_GALLERY_IDLE_PAGE", idlePage, 64) != 0 && idlePage[0] != L'\0'
+			&& gallery::catalog::LeafIndex(idlePage) >= 0) {
+			g_navState.selectedPage = idlePage;
+		}
 		g_navState.fromRegistry = true;
 	}
 
@@ -2124,7 +2172,8 @@ int main() {
 				if (delta > 0) {
 					g_idleProbe.stageDraws += delta;
 					++g_idleProbe.stageDirtyTicks;
-					g_idleProbe.lastDetail = Narrow(g_scene->IdleFrameCulprits().c_str());
+					g_idleProbe.lastDetail = Narrow(g_scene->IdleFrameCulprits().c_str())
+					+ "|dirty=" + Narrow(g_scene->IdleDirtyCulprits().c_str());
 				}
 				return now - g_idleProbe.stageStart >= 3000;
 			};

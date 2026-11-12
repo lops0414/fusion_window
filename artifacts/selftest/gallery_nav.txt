@@ -1,1 +1,1 @@
-gallery_nav categories=9 leaves=53 expandAnim=1 chevron=9 rowH=40 badge=3 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=53/53 persist=1 scrollbar=1 pass=1
+gallery_nav categories=9 leaves=54 expandAnim=1 chevron=9 rowH=40 badge=2 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=54/54 persist=1 scrollbar=1 pass=1

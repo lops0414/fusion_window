@@ -1,0 +1,7 @@
+pointer_move blank2sCpuMs=15.6 hover2sCpuMs=62.5 idle3sCpuMs=0 dirtyGrew=0 pass=1
+pointer_move rounds=3 blank=0,15.6,0 ctrl=0,0,0 hover=62.5 idle3s=0 dirtyGrew=0 pass=1
+pointer_move_criterion blank<=ctrl+1tick processCpuTickMs=15.625 runs=3 pass=1
+pointer_move_hover_note hover2s 含按钮进场动画帧；本轮 62.5，前几轮观察 0/15.6/31.2/46.9（同机共享桌面有后台帧）
+pointer_move_idle_note 停 1.5s 后 3s：hoverIdle3sCpuMs=0（三轮均为 0）
+popupShadowUnified=1
+laterOpenOnTop=1

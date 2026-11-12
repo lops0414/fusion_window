@@ -198,21 +198,33 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				return nullptr;
 			};
 
-			auto updateCardHoverState = [&](D2D1_POINT_2F point, UIComponent* target) {
+			// 卡片 hover 只在"指针真的进入/离开卡片"时才算变化（R48：指针移动本身不算脏）。
+			// CursorAt 仍随指针调用：滚动条的淡入/hover 要跟着指针位置走，但它是幂等的，
+			// 状态没变不会起动画、不会请求帧。返回是否发生了卡片 hover 状态变化。
+			auto updateCardHoverState = [&](D2D1_POINT_2F point, UIComponent* target) -> bool {
+				bool changed = false;
 				auto updateOneCard = [&](detail::ScrollArea* card) {
 					if (!card || !card->Visible() || host.captured_ == card) {
 						return;
 					}
 					if (target == card || UIComponent::PointInRect(card->Bounds(), point)) {
 						card->CursorAt(point);
-						card->MarkDirty();
+						if (host.hoveredCard_ != card) {
+							host.hoveredCard_ = card;
+							card->MarkDirty();
+							changed = true;
+						}
 					}
-					else {
+					else if (host.hoveredCard_ == card) {
+						host.hoveredCard_ = nullptr;
 						card->OnHover(false);
+						card->MarkDirty();
+						changed = true;
 					}
 				};
 				updateOneCard(host.leftCard_);
 				updateOneCard(host.rightCard_);
+				return changed;
 			};
 
 			D2D1_POINT_2F point = D2D1::Point2F();
@@ -265,16 +277,26 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 							dragModifiers, true, false);
 					}
 				}
+				// R48：WM_MOUSEMOVE 不再无条件标脏/出帧。只有 hover 目标真的变了、
+				// 捕获拖拽在动、或卡片 hover/滚动量变了，才 MarkDirty + 请求一帧。
+				// 其余情况只是指针在空白处移动：光标照常更新，画面一个像素都不画。
+				const bool dragging = host.captured_ != nullptr || host.HasActivePointerDrag();
 				if (!host.PointInViewport(point)) {
-					updateCardHoverState(point, nullptr);
+					const bool cardHoverChanged = updateCardHoverState(point, nullptr);
+					const bool hoverChanged = host.hovered_ != nullptr;
 					host.ClearHover();
 					host.currentCursor_ = CursorKind::None;
-					host.dynamicDirty_ = true;
+					if (hoverChanged || cardHoverChanged || dragging) {
+						host.dynamicDirty_ = true;
+						host.RequestFrame();
+					}
 					return;
 				}
 				UIComponent* target = host.captured_ ? host.captured_ : resolvePointerTarget(point, true);
-				updateCardHoverState(point, target);
+				UIComponent* const previousHover = host.hovered_;
+				const bool cardHoverChanged = updateCardHoverState(point, target);
 				host.UpdateHovered(target == host.leftCard_ || target == host.rightCard_ ? nullptr : target);
+				const bool hoverChanged = host.hovered_ != previousHover;
 				if (target) {
 					// 悬停切换（MenuBar 的顶级项/下拉行）：每次移动都通知目标一次。
 					target->OnPointerHover(point);
@@ -283,18 +305,30 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					host.currentCursor_ = CursorKind::Arrow;
 				}
 				else {
+					// 光标形状只影响 SetCursor（WM_SETCURSOR），不参与"要不要重绘"。
 					host.currentCursor_ = (target && target != host.leftCard_ && target != host.rightCard_) ? target->CursorAt(point) : CursorKind::Arrow;
-					if (target) {
-						target->MarkDirty();
-					}
 				}
+				bool capturedChanged = false;
 				if (host.captured_) {
 					const float previousScrollOffset = host.ScrollOffsetForCard(host.captured_);
 					host.captured_->OnPointerMove(point);
 					host.captured_->MarkDirty();
 					host.RefreshCardLayoutIfScrollChanged(host.captured_, previousScrollOffset);
+					capturedChanged = true;
 				}
-				host.dynamicDirty_ = true;
+				if (hoverChanged || cardHoverChanged || capturedChanged) {
+					if (hoverChanged) {
+						// 新旧 hover 目标都要重画：进场与退场动画各在自己的控件里跑。
+						if (previousHover) {
+							previousHover->MarkDirty();
+						}
+						if (host.hovered_) {
+							host.hovered_->MarkDirty();
+						}
+					}
+					host.dynamicDirty_ = true;
+					host.RequestFrame();
+				}
 				return;
 			}
 			case WM_LBUTTONDOWN: {
@@ -3246,6 +3280,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		float contentLeftInset_ = 24.0f;
 		float fixedLeftWidth_ = 0.0f;
 		UIComponent* hovered_ = nullptr;
+		// R48：指针当前所在的卡片（leftCard_/rightCard_），只在进入/离开时标脏；
+		// 指针在卡片里移动不算 hover 变化。
+		UIComponent* hoveredCard_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;
 		// 8a：每指针拖拽路由状态（下标 = 指针 id - 1）。

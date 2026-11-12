@@ -1,0 +1,159 @@
+theme: with base=#FAFAFA original=#FAFAFA custom=dark-custom radius=10 control=40
+theme: token-table mode=light name=light
+theme: token light background=#FFFFFF expect=#FFFFFF alpha=1.00 pass=1
+theme: token light foreground=#09090B expect=#09090B alpha=1.00 pass=1
+theme: token light card=#FFFFFF expect=#FFFFFF alpha=1.00 pass=1
+theme: token light popover=#FFFFFF expect=#FFFFFF alpha=1.00 pass=1
+theme: token light primary=#18181B expect=#18181B alpha=1.00 pass=1
+theme: token light primaryForeground=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token light secondary=#F4F4F5 expect=#F4F4F5 alpha=1.00 pass=1
+theme: token light muted=#F4F4F5 expect=#F4F4F5 alpha=1.00 pass=1
+theme: token light mutedForeground=#71717A expect=#71717A alpha=1.00 pass=1
+theme: token light accent=#F4F4F5 expect=#F4F4F5 alpha=1.00 pass=1
+theme: token light destructive=#EF4444 expect=#EF4444 alpha=1.00 pass=1
+theme: token light destructiveForeground=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token light border=#E4E4E7 expect=#E4E4E7 alpha=1.00 pass=1
+theme: token light input=#E4E4E7 expect=#E4E4E7 alpha=1.00 pass=1
+theme: token light ring=#A1A1AA expect=#A1A1AA alpha=1.00 pass=1
+theme: token light selection=#18181B expect=#18181B alpha=1.00 pass=1
+theme: token light radius=4/6/8/12 control=36/12/24 space=4/8/12/16/24 fonts=12/14/16/18/20/24/30 shadow=0.05/0.10
+theme: token-table mode=dark name=dark
+theme: token dark background=#09090B expect=#09090B alpha=1.00 pass=1
+theme: token dark foreground=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token dark card=#09090B expect=#09090B alpha=1.00 pass=1
+theme: token dark popover=#09090B expect=#09090B alpha=1.00 pass=1
+theme: token dark primary=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token dark primaryForeground=#18181B expect=#18181B alpha=1.00 pass=1
+theme: token dark secondary=#27272A expect=#27272A alpha=1.00 pass=1
+theme: token dark muted=#27272A expect=#27272A alpha=1.00 pass=1
+theme: token dark mutedForeground=#A1A1AA expect=#A1A1AA alpha=1.00 pass=1
+theme: token dark accent=#27272A expect=#27272A alpha=1.00 pass=1
+theme: token dark destructive=#7F1D1D expect=#7F1D1D alpha=1.00 pass=1
+theme: token dark destructiveForeground=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token dark border=#27272A expect=#27272A alpha=1.00 pass=1
+theme: token dark input=#27272A expect=#27272A alpha=1.00 pass=1
+theme: token dark ring=#D4D4D8 expect=#D4D4D8 alpha=1.00 pass=1
+theme: token dark selection=#FAFAFA expect=#FAFAFA alpha=1.00 pass=1
+theme: token dark radius=4/6/8/12 control=36/12/24 space=4/8/12/16/24 fonts=12/14/16/18/20/24/30 shadow=0.05/0.10
+theme: registry size=4 current=light-custom brandPrimary=#7C3AED
+theme: frame-boundary writes=3 appliedBefore=0 appliedAfter=1 current=high-contrast
+theme: system-mode appliedCount=2 current=light mode=light
+theme: high-contrast background=#FFFFFF foreground=#000000 ring=#0078D7
+theme: contrast light body/bg=19.90 buttonText/button=16.97 muted/bg=4.83 destructiveText/destructive=3.61 (需 >=4.5；destructive 为 R18 原值，仅记录)
+theme: contrast dark body/bg=19.06 buttonText/button=16.97 muted/bg=7.76 destructiveText/destructive=9.60 (需 >=4.5；destructive 为 R18 原值，仅记录)
+theme: PASS With(.primary=0x7C3AED) 生效
+theme: PASS With(primary) 时 selection 跟随 primary
+theme: PASS With(.radiusMd=10) 生效
+theme: PASS With(.controlHeight=40) 生效
+theme: PASS With(.cardPadding=28) 生效
+theme: PASS With(.space4=20) 生效
+theme: PASS With 后 name 追加 -custom（可观测）
+theme: PASS With 只改 primary/selection，其余 14 个颜色 token 不变
+theme: PASS With 未覆盖的间距不变
+theme: PASS With 未覆盖的几何/字号不变
+theme: PASS 原 Theme.primary 未被 With 修改
+theme: PASS 原 Theme.ring 未被 With 修改
+theme: PASS 原 Theme.radiusMd 未被 With 修改
+theme: PASS 原 Theme.name 未变
+theme: PASS AsThemeColors 映射 background/primary/border/foreground
+theme: PASS token light background == #FFFFFF
+theme: PASS token light foreground == #09090B
+theme: PASS token light card == #FFFFFF
+theme: PASS token light popover == #FFFFFF
+theme: PASS token light primary == #18181B
+theme: PASS token light primaryForeground == #FAFAFA
+theme: PASS token light secondary == #F4F4F5
+theme: PASS token light muted == #F4F4F5
+theme: PASS token light mutedForeground == #71717A
+theme: PASS token light accent == #F4F4F5
+theme: PASS token light destructive == #EF4444
+theme: PASS token light destructiveForeground == #FAFAFA
+theme: PASS token light border == #E4E4E7
+theme: PASS token light input == #E4E4E7
+theme: PASS token light ring == #A1A1AA
+theme: PASS token light selection == #18181B
+theme: PASS token light 圆角阶梯 4/6/8/12
+theme: PASS token light 控件几何 36/12/24
+theme: PASS token light 间距 4/8/12/16/24
+theme: PASS token light 字号阶梯 12..30
+theme: PASS token light 阴影 alpha .05/.10
+theme: PASS token dark background == #09090B
+theme: PASS token dark foreground == #FAFAFA
+theme: PASS token dark card == #09090B
+theme: PASS token dark popover == #09090B
+theme: PASS token dark primary == #FAFAFA
+theme: PASS token dark primaryForeground == #18181B
+theme: PASS token dark secondary == #27272A
+theme: PASS token dark muted == #27272A
+theme: PASS token dark mutedForeground == #A1A1AA
+theme: PASS token dark accent == #27272A
+theme: PASS token dark destructive == #7F1D1D
+theme: PASS token dark destructiveForeground == #FAFAFA
+theme: PASS token dark border == #27272A
+theme: PASS token dark input == #27272A
+theme: PASS token dark ring == #D4D4D8
+theme: PASS token dark selection == #FAFAFA
+theme: PASS token dark 圆角阶梯 4/6/8/12
+theme: PASS token dark 控件几何 36/12/24
+theme: PASS token dark 间距 4/8/12/16/24
+theme: PASS token dark 字号阶梯 12..30
+theme: PASS token dark 阴影 alpha .05/.10
+theme: PASS Registry 构造即注册 light/dark/high-contrast
+theme: PASS Find(light) 命中
+theme: PASS Find(未知名字) == nullopt
+theme: PASS Find(dark) 与 Theme::Dark() 相等
+theme: PASS Registry 默认 Current == Light
+theme: PASS Register(brand) 成功
+theme: PASS Register 同名返回 false（不覆盖）
+theme: PASS Find(brand).primary == #7C3AED
+theme: PASS SetCurrent(brand) 成功
+theme: PASS Current == brand
+theme: PASS SetCurrent(未知名字) 失败
+theme: PASS 失败的 SetCurrent 不改变 Current
+theme: PASS Registry Size == 4
+theme: PASS ThemeService 初始 Current == Light
+theme: PASS ThemeService 初始 mode == Light
+theme: PASS mode 读回请求值（Dark）
+theme: PASS mode=Dark 在帧首 Apply 生效
+theme: PASS Apply 后 Current == Dark
+theme: PASS AppliedMode == Dark
+theme: PASS mode=Light 在帧首 Apply 生效
+theme: PASS Apply 后 Current == Light
+theme: PASS 同一帧写 3 次 theme：pending 收到 3 次
+theme: PASS Apply 之前 0 次生效（帧边界）
+theme: PASS Apply 之前 Current 仍是旧主题
+theme: PASS 帧首 Apply 应用最后 1 次写入
+theme: PASS 连续 3 写只生效 1 次（appliedCount +1）
+theme: PASS 生效的是最后 1 次写入（high-contrast）
+theme: PASS 没有 pending 时 Apply 返回 false
+theme: PASS 空 Apply 不再增加 appliedCount
+theme: PASS System + AppsUseLightTheme=1 → Light
+theme: PASS WM_SETTINGCHANGE 后帧首 Apply 发生切换
+theme: PASS System + AppsUseLightTheme=0 → Dark
+theme: PASS AppliedMode 保持 System
+theme: PASS 系统改回浅色后帧首 Apply 再次切换
+theme: PASS System 跟随回 Light
+theme: PASS mode != System 时 WM_SETTINGCHANGE 不切换
+theme: PASS mode != System 时 appliedCount 不变
+theme: PASS Apply（帧首）不派发 OnThemeChanged
+theme: PASS 帧尾 Dispatch 派发一次
+theme: PASS OnThemeChanged 回调拿到生效主题 Dark
+theme: PASS 同一帧只派发一次（无新切换时 false）
+theme: PASS 没有新切换不再派发
+theme: PASS 同帧两次切换帧尾派发一次
+theme: PASS 派发的是末值 Light
+theme: PASS OnThemeChanged Connection 可断开
+theme: PASS HighContrast.background == GetSysColor(COLOR_WINDOW)
+theme: PASS HighContrast.foreground == GetSysColor(COLOR_WINDOWTEXT)
+theme: PASS HighContrast.ring == GetSysColor(COLOR_HIGHLIGHT)
+theme: PASS HighContrast.border == foreground
+theme: PASS 对比度 light 正文/背景 19.90 >= 4.5
+theme: PASS 对比度 light 按钮文字/按钮底 16.97 >= 4.5
+theme: PASS 对比度 light 次要文字/背景 4.83 >= 4.5
+theme: PASS 对比度 dark 正文/背景 19.06 >= 4.5
+theme: PASS 对比度 dark 按钮文字/按钮底 16.97 >= 4.5
+theme: PASS 对比度 dark 次要文字/背景 7.76 >= 4.5
+theme: PASS 后台线程写后、帧首 Apply 前仍是旧主题
+theme: PASS 后台线程写的 theme 在帧首 Apply 生效
+theme: PASS 后台线程写入的 Dark 生效
+theme: config=release checks=115 failures=0 result=PASS

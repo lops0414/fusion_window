@@ -193,6 +193,15 @@ add_executable(ui_transition_test "${FUSION_SRC_DIR}/ui_transition_test.cpp" ${F
 target_link_libraries(ui_transition_test PRIVATE fusion_ui d2d1)
 target_compile_options(ui_transition_test PRIVATE "/bigobj")
 
+# ==================== v2(19a/10)：主题 facade 核心（headless，无窗口） ====================
+# R18 token 逐字节校验 / Theme::With 不可变 / ThemeRegistry / 帧边界切换 /
+# System 模式 fake reader / OnThemeChanged 帧尾派发 / HighContrast SystemColors / 对比度。
+# 结果写 artifacts/selftest/ui_theme_accept.txt（文本，R12 允许）。
+add_executable(ui_theme_test "${FUSION_SRC_DIR}/ui_theme_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_theme_test PRIVATE fusion_ui)
+target_compile_definitions(ui_theme_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_theme_test PRIVATE "/bigobj")
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

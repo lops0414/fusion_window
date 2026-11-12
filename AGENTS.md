@@ -165,75 +165,31 @@
 - 验收：`git ls-files artifacts | grep -v '^artifacts/selftest/'` 必须为空；
   `git ls-files artifacts/selftest` 里不得出现上述二进制后缀；`git status --ignored` 里能看到被忽略的证据目录。
 
-## R13 — Frameless 标题栏必须**对齐 Win11 原生**：字体图标三键、精确颜色与过渡、App 图标 + HTSYSMENU、NCHITTEST 分区、截图不越界
+## R13 — Frameless 标题栏必须对齐 Win11 原生（三键/颜色/命中/截图）
 
-`ui_frameless` 曾被判不合格，以下逐条为硬要求（实现只在 `platform/dwm.hpp` + `ui/title_bar.hpp`，
-app 层不许手绘三键）：
+- 三键必须字体图标（`Segoe Fluent Icons`，回退 `Segoe MDL2 Assets`）：`\uE921/\uE922/\uE923/\uE8BB`，
+  尺寸 `SM_CXSIZE`，高度=标题栏高。
+- 浅色：常态透明；最小化/最大化 hover `#E5E5E5`；关闭 hover `#C42B1C` + 图标 `#FFFFFF`；关闭按下 `#B22A1D`；
+  深色按主题推导，不写死。
+- hover/press 必须 100–150ms 渐变（从当前进度反向），只改 alpha/颜色，不触发重排。
+- App 图标用 `HICON`，尺寸 `SM_CXSMICON`，命中 `HTSYSMENU`（单击/右键系统菜单，双击关闭）。
+- NCHITTEST：`HTSYSMENU / HTMINBUTTON / HTMAXBUTTON / HTCLOSE / HTCAPTION / HTLEFT…`，只在 `platform/dwm.hpp` 判。
+- `WM_NCCALCSIZE` 保留 DWM 阴影；`MARGINS{1,1,1,1}`；截图用 `DWMWA_EXTENDED_FRAME_BOUNDS` + `PrintWindow(2)`。
+- 标题栏高度用 `StandardCaptionHeight(HWND)`（`AdjustWindowRectExForDpi` 后 `-rc.top-2`），禁止写死 32/36；
+  验收打印 `dpi/rc.top/物理高度/DIP` 且 `caption_layout delta=0`。
+- 验收：关闭键 hover 像素 `#C42B1C`/图标 `#FFFFFF`；t=0/t+80ms 渐变；命中表；图标单击系统菜单、双击 exit=0；
+  抓图四周无窗口外像素；双配置绿、关窗 <2s。细节见 `docs/RULES_ARCHIVE.md`。
 
-1. **三键必须是字体图标**，不许再用 `ImageButton` 的几何符号：
-   `Segoe Fluent Icons`（回退 `Segoe MDL2 Assets`）——最小化 `\uE921`、最大化 `\uE922`、
-   还原 `\uE923`、关闭 `\uE8BB`；尺寸按 `GetSystemMetrics(SM_CXSIZE)`（Win11 常为 46px），
-   高度 = 标题栏高，高 DPI 下清晰。
-2. **颜色精确**（浅色主题）：常态背景**透明**、图标取主题前景色；最小化/最大化 hover → 背景过渡到
-   `#E5E5E5`；**关闭 hover → `#C42B1C`，图标变纯白 `#FFFFFF`**；按下态关闭 `#B22A1D`、
-   其它键更深灰，图标不透明度约 0.5。深色主题不得写死浅色值，按主题推导。
-3. **hover/press 必须是渐变过渡**（100–150ms，从当前进度反向），禁止瞬间跳色；
-   动画只改 alpha/颜色，不改布局、不触发静态段重录。
-4. **左侧 App 图标**：用窗口 `HICON`（`WM_GETICON`/`GetClassLongPtr(ICON_SMALL)`）绘制，
-   尺寸 `SM_CXSMICON`，左侧留系统标准边距；命中返回 **`HTSYSMENU`**（右键/单击弹系统菜单，
-   双击等价关闭由系统处理），不许返回 `HTCAPTION`。
-5. **NCHITTEST 分区**：App 图标 `HTSYSMENU`；三键区 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`
-   （最大化按钮在最大化状态仍为 `HTMAXBUTTON`）；标题空白 `HTCAPTION`；四边四角
-   `HTLEFT/HTRIGHT/HTTOP/HTBOTTOM/HTTOPLEFT/…`；全部只在 `platform/dwm.hpp` 里判。
-6. **WM_NCCALCSIZE**：Frameless 下移除标准边框但**保留 DWM 阴影与缩放动画**（返回 `WVR_ALIGN*`
-   或 `0` 视需要，不能把阴影裁掉）。
-7. **截图不许越界**：`DwmExtendFrameIntoClientArea` 的 `MARGINS` 用 `{1,1,1,1}`；
-   取窗口边界必须用 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`（不是 `GetWindowRect`）；
-   抓图用 `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT = 2)`；截图区域不得出现窗口外的桌面内容。
-8. **标题栏高度必须用系统标准公式**（禁止写死 32/36）：`platform/dwm.hpp` 提供
-   `StandardCaptionHeight(HWND)`，内部 `AdjustWindowRectExForDpi(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd))`
-   后返回 `-rc.top - 2`（物理像素）；Frameless 的 caption 高度、TitleBar 高度（`height<=0` 时取
-   `app.frame.captionHeightLogical`）、NCHITTEST 的 caption 带、图标/三键垂直居中、EFB 裁剪全部沿用它。
-   验收必须打印 `dpi / rc.top / 物理高度 / DIP`，并证明 `caption_layout(DIP)` 与它 `delta=0`。
-9. **验收**（每条给证据）：
-   a) 三键 hover 前/后各一张截图 + 关闭键 hover 的像素取色 **= `#C42B1C`**、图标 **= `#FFFFFF`**；
-   b) 同一交互 t=0/t+80ms 的数值或像素证明"渐变而非瞬变"（R6）；
-   c) 命中探针逐点返回 `HTSYSMENU / HTMINBUTTON / HTMAXBUTTON / HTCLOSE / HTCAPTION / HTLEFT…` 表格；
-   d) 图标区单击弹出系统菜单（截图），双击关闭窗口（退出码 0）；
-   e) `EXTENDED_FRAME_BOUNDS` 与 `PrintWindow(2)` 抓图四周无窗口外像素（与屏幕截图比对）；
-   f) 双配置构建绿、关窗 <2s。
+## R14 — `WindowFrame::System` 的 DWM 三键必须真正可点（回归红线）
 
-## R14 — `WindowFrame::System` 的 DWM 三键必须**真正可点**（回归红线）
-
-- **现象**：非 Frameless（System）窗口，标题栏右侧 DWM 绘制的 最小化/最大化/关闭 点击无反应。
-  根因是命中/消息被自绘路径吃掉：NCHITTEST 对整条 band 返回 `HTCAPTION`，或
-  `WM_NCLBUTTONDOWN` 把 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE` 无条件路由给 TitleBar 控件
-  （System 下根本没有这些控件），且没有交回 `DefWindowProc`。
-- **要求**：
-  1. **System 的命中由平台判定**：在扩展帧（caption 变客户区）下，`platform::dwm::HitTest`
-     必须按系统度量给出三键命中——从客户区右缘往左：`HTCLOSE` / `HTMAXBUTTON` / `HTMINBUTTON`，
-     按钮宽度用 `GetSystemMetricsForDpi(SM_CXSIZE, dpi)`，其余 caption 带才返回 `HTCAPTION`；
-  2. **System 的三键消息必须交回系统**：`WM_NCLBUTTONDOWN`/`WM_NCLBUTTONDBLCLK` 命中三键时
-     `break` → `DefWindowProc`（由系统执行 close/maximize/minimize），**禁止**走 TitleBar 控件路由、
-     禁止 `SetCapture` 后什么都不做；
-  3. band 拖拽与菜单命中只能作用于**三键左侧**的区域；菜单命中区（`captionContentRect`）优先走场景命中；
-  4. Frameless 的三键仍走自绘控件（R13），两条路径不得互相污染。
-- **实现细则（2026-11-09 回归复盘，必须照做）**：
-  1. System 的 `WM_NCHITTEST` **先调 `DwmDefWindowProc`**；有答案就用它的（悬停高亮由 DWM 原生绘制）。
-     只有 DWM 不回答时才用 `DWMWA_CAPTION_BUTTON_BOUNDS` 的实际矩形三等分兜底——
-     **禁止**用 `SM_CXSIZE` 估算按钮区（估偏会把关闭键命中成最大化键）。
-  2. `WM_NCMOUSEMOVE` / `WM_NCMOUSELEAVE` 在 System 下**必须转发 `DefWindowProc`**
-     （否则系统不重绘三键悬停，表现为"悬停没有任何反应"）；Frameless 才由自绘控件处理。
-  3. 菜单命中带（`captionContentRect`）的右边界必须**夹到三键左边界**；
-     命中判定里三键区**永远优先**于菜单带。
-  4. 这些路径只允许在 `platform/` 内实现；app 层不许再写一遍 NCHITTEST/NC 消息。
-- **验收（真实鼠标，逐条给状态断言）**：
-  a) `WM_NCHITTEST` 在关闭/最大化/最小化按钮上分别返回 `HTCLOSE(20)/HTMAXBUTTON(9)/HTMINBUTTON(8)`，
-     按钮左侧同一高度返回 `HTCAPTION(2)`；
-  b) 点最大化两次 → `IsZoomed` 由 `False→True→False`；
-  c) 点最小化 → `IsIconic == True`；
-  d) 点关闭 → 进程 `exit=0`，关窗 <2s；
-  e) 点 band 空白仍能拖动窗口（`HTCAPTION`），点菜单项仍能展开菜单。
+- System 的 `WM_NCHITTEST` **先调 `DwmDefWindowProc`**；不回答才用 `DWMWA_CAPTION_BUTTON_BOUNDS` 实际矩形
+  三等分兜底（**禁止** `SM_CXSIZE` 估算）。
+- System 三键命中时 `WM_NCLBUTTONDOWN/DBLCLK` 必须 `break` → `DefWindowProc`（系统执行 close/max/min），
+  禁止走 TitleBar 控件路由或 `SetCapture` 空转。
+- `WM_NCMOUSEMOVE/LEAVE` 在 System 下必须转发 `DefWindowProc`（否则无 hover）；Frameless 才自绘。
+- 菜单命中带右边界夹到三键左边界，三键区永远优先；这些路径只在 `platform/` 实现。
+- 验收：命中 `HTCLOSE/HTMAXBUTTON/HTMINBUTTON/HTCAPTION` 表格；最大化两次 `IsZoomed False→True→False`；
+  最小化 `IsIconic=True`；关闭 exit=0 且 <2s；band 空白可拖、菜单可开。
 
 ## R15 — 动画中的元素，**命中区域必须与动画后的几何同步**（禁止用上一帧 bounds 命中）
 
@@ -596,69 +552,33 @@ app 层不许手绘三键）：
   7. 记录 `overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1`。
 - 设计与排查清单见 `docs/ROW_LAYOUT.md`。
 
-## R29 — 终极验收：`ui_regedit` 必须**功能 1:1 对标 regedit + 读取真实注册表**
+## R29 — 终极验收：`ui_regedit` 功能 1:1 对标 regedit + 读取真实注册表
 
-- **真实性（硬要求）**：必须用 Win32 Registry API（`RegOpenKeyEx/RegEnumKeyEx/RegEnumValue/RegQueryValueEx/
-  RegSetValueEx/RegCreateKeyEx/RegDeleteKeyEx/RegDeleteValue`）读取**真实注册表**；
-  支持 `KEY_WOW64_64KEY/KEY_WOW64_32KEY` 视图切换；**禁止 mock 数据/内置假树/只读 JSON 快照**。
-  大键按 R21 虚拟化 + `RegEnumKeyEx` 游标增量枚举。
-- **功能对拍**（与系统 regedit 一致，缺一不可）：五根键懒加载树、右列表 名称/类型/数据 三列、
-  类型字符串与数据格式化（DWORD/QWORD/BINARY/EXPAND_SZ/MULTI_SZ/NONE）、地址栏跳转、新建项/值、
-  F2 重命名、Delete 删除（含子项确认）、双击修改（字符串/十进制+十六进制 DWORD/hex 二进制/多行 MULTI_SZ）、
-  F5 刷新保留选中、Ctrl+F/F3 搜索（项名/值名/数据，范围=分支/全表，结果双击跳转）、收藏夹（持久化到
-  `HKCU\Software\FusionWindow\Regedit\Favorites`）、`.reg` 导入导出（UTF-16LE，roundtrip）、
-  拒绝访问错误提示、状态栏（路径/子项数/值数/32-64 位）、菜单与快捷键（F2/F5/Delete/Ctrl+C/V）、值列表多选删除。
-- **UI 必须是我们自己的风格**：R21 虚拟化树/表 + R24 统一 ScrollBar + R25 可组合 Row +
-  R22 SplitView 分栏（比例持久化）+ R19 主题 + R23 动效 + R16 字体；视觉遵循 R18 token，不照抄 regedit 皮肤，
-  但行高 28、列宽可拖、信息密度接近。
-- **安全**：默认只读，写入需显式开关（状态栏红色标识）；写前自动导出
-  `%TEMP%\fusion_regedit_backup_<ts>.reg`；`HKLM` 写入二次确认；测试写操作**只允许**在
-  `HKCU\Software\FusionWindow\Regedit\Sandbox`；进程 `asInvoker` 不自动提权。
-- **验收（真实窗口 + 真实注册表）**：
-  1. 对 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` 与 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer`
-     用 `reg.exe query /s` 导出比对：子键名集合、值名/类型/数据 **0 差异**（给 N/M 数量）；
-  2. DWORD/QWORD/BINARY/MULTI_SZ 显示与 regedit 截图一致（≥5 值）；
-  3. `HKLM\SOFTWARE` 搜 "Windows" 前 20 条与 regedit 集合一致，F3 循环；
-  4. 展开 `HKLM\SOFTWARE\Classes`（万级子键）`p50≤17.5/p99≤20/drop<1%/over=0`；
-  5. 沙箱闭环：新建项/值→改名→改数据→删除，每步 `reg.exe query` 验证真实落盘；
-  6. 导出→删除→导入 roundtrip 0 差异；
-  7. 只读键写入：明确错误、不崩、无 UAF；
-  8. 并发 F5/展开/切换根键/边枚举边关窗：无崩溃、关窗 <2s；
-  9. 双配置 exit=0、无泄漏；`artifacts/selftest/regedit_parity.txt` + 截图 + 10s 录屏。
-- **控件实战验收映射（这个项目的真正目的：用 regedit 场景验收控件实际效果）**：
-  | 控件 | regedit 中必须验证的实际行为 |
-  | --- | --- |
-  | TreeView（R17.2/R25/R28） | 五根键懒加载、展开/收起动画**每个节点都有**、10 层缩进、可组合行（图标+键名+值数 Badge）、复选/多选不适用但行选中与键盘 ↑↓←→ 必须正确、命中随滚动 |
-  | Table（R21/R28） | 名称/类型/数据三列、列宽可拖、行高 28、类型与数据格式化、多选删除、行命中与列命中 |
-  | SplitView（R22） | 左树/右表分栏拖拽、最小 160DIP、双击复位、比例持久化 |
-  | ScrollBar（R24） | 树与表各自滚动条：thumb 公式、拖动/滚轮双向同步、150/200ms 淡入出、overlay 不挡行点击 |
-  | Dialog / 输入框（R17/R18） | 编辑值对话框（字符串/DWORD 十进制+十六进制/二进制 hex/MULTI_SZ）、新建项/值、确认删除 |
-  | Popover / Menu / ContextMenu | 右键菜单（新建/重命名/删除/导出）、菜单快捷键列、禁用项（只读时） |
-  | Input / Button / Badge | 地址栏跳转、工具栏按钮、值类型 Badge、只读标识 |
-  | Toast / 状态栏 | 保存/导入/权限错误提示、状态栏实时计数 |
-  | Tab/主题（R19） | 多标签页（可选）与 Light/Dark 切换后全控件颜色/裁剪正确（R27） |
-  | 虚拟化（R21） | `HKLM\SOFTWARE\Classes` 万级子键展开/滚动不卡、内存 O(可见) |
-- 验收时**每一条控件行为都要有数值/截图证据**（不是"窗口能开就行"）；这就是终极验收的意义：
-  **用真实注册表数据把 TreeView/Table/SplitView/ScrollBar/Dialog 等控件逼到极限**。
-- 完整矩阵与落地顺序见 `docs/REGEDIT_ACCEPTANCE.md`。
+- **必须真实**：Win32 Registry API（`RegOpenKeyEx/RegEnumKeyEx/RegEnumValue/RegQueryValueEx/RegSetValueEx/
+  RegCreateKeyEx/RegDeleteKeyEx/RegDeleteValue`），支持 64/32 位视图；**禁止 mock/假树/JSON 快照**；
+  大键按 R21 虚拟化 + 游标增量枚举。
+- **功能对拍**：五根键懒加载、名称/类型/数据三列与格式化（DWORD/QWORD/BINARY/EXPAND_SZ/MULTI_SZ/NONE）、
+  地址栏、新建项/值、F2 改名、Delete（子项确认）、双击编辑（字符串/DWORD 10/16 进制/hex/MULTI_SZ）、
+  F5 保留选中、Ctrl+F/F3 搜索、收藏夹、`.reg` 导入导出（UTF-16LE roundtrip）、只读模式、状态栏、多选删除。
+- **UI 用我们自己的**：R21 虚拟化 + R24 统一 ScrollBar（含 R35 预留区）+ R25 可组合 Row + R22 SplitView +
+  R19 主题 + R23 动效 + R16 字体；行高 28、列宽可拖。
+- **安全**：默认只读；写入需显式开关（红色标识）；写前导出 `%TEMP%\fusion_regedit_backup_<ts>.reg`；
+  HKLM 二次确认；测试写只允许 `HKCU\Software\FusionWindow\Regedit\Sandbox`；asInvoker 不提权。
+- **验收**：与 `reg.exe query /s` 对拍 0 差异（给 N/M）；`HKLM\SOFTWARE\Classes` 万级展开
+  `p50≤17.5/p99≤20/over=0`；沙箱闭环真实落盘；导入导出 roundtrip；只读写入报错不崩；并发关窗 <2s；
+  双配置 exit=0；`artifacts/selftest/regedit_parity.txt` + 截图 + 10s 录屏。
+- 控件实战映射与逐项清单见 `docs/REGEDIT_ACCEPTANCE.md`。
 
-## R30 — 终极验收目标**只有三个**：Markdown 编辑器、空当接龙、注册表编辑器
+## R30 — 终极验收目标只有三个：Markdown 编辑器、空当接龙、注册表编辑器
 
-- 终极目标 = 三个产品级程序（`docs/ULTIMATE_ACCEPTANCE.md` 是唯一清单）：
-  1. **U1 Markdown 编辑器**：`TextInput` 多行（R5）、富文本 run（R16）、`SplitView`（R22）、
-     `ScrollArea`+`ScrollBar`（R24）、IME/TSF、撤销/查找、1MB 文档虚拟化（R21）、主题（R19）；
-     硬指标：输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、`caretVis=1`、exe 关窗 <2s。
-  2. **U2 空当接龙 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消，第 8 步）、布局/z 顺序、
-     发牌/移动/翻牌/胜利动画（R23）、撤销 ≥100 步、规则与 Windows FreeCell 逐张对拍；
-     硬指标：发牌 52 张 `p99≤18/drop=0/over=0`、无效移动回弹 ≤200ms、拖拽 delta 误差 ≤1px。
-  3. **U3 注册表编辑器 regedit**：**真实注册表**（Win32 API，禁 mock）、TreeView/Table/SplitView/
-     ScrollBar/Dialog 实战、与 `reg.exe query /s` 对拍 **0 差异**、万级展开 `over=0`、
-     沙箱闭环真实落盘、导入导出 roundtrip。
-- **其余程序（demo/gallery/canvas/target range/lifecycle/step8/font/theme/hitindex 等）是回归/特性测试，
-  不是终极目标**；但任何控件/框架改动后，三个终极目标必须重跑。
-- **验收要求**：每个终极目标逐条对照"验证控件 / UI 特性 / 硬指标"，缺一项即不通过；
-  证据落 `artifacts/selftest/` 文本 + `artifacts/<目标>/` 截图/录屏（gitignore）。
-- **通过顺序**：U1 → U2 → U3（U3 依赖控件全部收口，是控件的"终极考试"）。
+- **U1 Markdown**：`TextInput` 多行（R5）、富文本 run（R16）、`SplitView`（R22）、`ScrollArea`+`ScrollBar`
+  （R24/R35）、IME、撤销/查找、1MB 文档虚拟化、主题；指标：输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、
+  `caretVis=1`、关窗 <2s。
+- **U2 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消）、布局/z、发牌/移动/翻牌动画、撤销 ≥100 步、
+  规则与 Windows FreeCell 对拍；指标：发牌 52 张 `p99≤18/drop=0/over=0`、回弹 ≤200ms、拖拽误差 ≤1px。
+- **U3 regedit**：真实注册表（R29）、全控件实战、0 差异、万级展开、roundtrip。
+- 其余程序（demo/gallery/canvas/target range/lifecycle/step8/font/theme/hitindex）是回归测试，不是终极目标；
+  任何控件/框架改动后三个终极目标必须重跑。逐项清单见 `docs/ULTIMATE_ACCEPTANCE.md`。
 
 ## R31 — 同一进程必须支持**多个 App/窗口**（窗口类重复注册不得 abort）
 

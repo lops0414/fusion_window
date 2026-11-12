@@ -287,6 +287,16 @@ namespace {
 		int navBorder = -1;			// 画出来的左边框边数（0 = 无边框）
 		int navBorderFocus = -1;	// 聚焦左栏时的边框/焦点环（0 = 无）
 		bool navFlat = false;		// 无边框 + 无圆角
+		// R45 #8：右页去卡片 + 两栏 1px 竖分隔线。
+		int rightBorder = -1;
+		bool rightFlat = false;
+		int dividerPx = -1;
+		bool dividerColor = false;
+		int dividerTop = -1;
+		int dividerBottom = -1;
+		int dividerGapLeft = -1;
+		int dividerGapRight = -1;
+		D2D1_RECT_F dividerRect{};
 		std::vector<float> expandSamples;
 		std::vector<float> collapseSamples;
 		ULONGLONG startedAt = 0;
@@ -361,6 +371,19 @@ namespace {
 		}
 	}
 
+	// R45 #8：右页去卡片 + 两栏 1px 竖分隔线的验收行。
+	void WriteGallerySplitArtifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_split.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
 	// R48：静止 3s 零重绘的验收行。
 	void WriteIdleRedrawArtifact(const std::string& line) {
 		static std::ofstream stream = [] {
@@ -402,11 +425,16 @@ namespace {
 		const bool themeV2 = state.themeSelect && state.themePicks == 4
 			&& state.themeAnchor && state.themeGhost && state.themeMenuItems == 4
 			&& state.themeCheck == 1 && !state.themeClipped;
+		// R45 #8：右页无边框/圆角、两栏之间恰好一条 1px border 色竖线、上下各 16DIP、左右各 16DIP。
+		const bool splitOk = state.rightBorder == 0 && state.rightFlat && state.navBorder == 0
+			&& state.dividerPx == 1 && state.dividerColor
+			&& state.dividerTop == 16 && state.dividerBottom == 16
+			&& state.dividerGapLeft == 16 && state.dividerGapRight == 16;
 		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
 			&& state.scrollbar && expandAnim && state.chevrons == 9 && state.badgeKinds == 3
 			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
 			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat
-			&& state.navBorderFocus == 0;
+			&& state.navBorderFocus == 0 && splitOk;
 		const std::string line = std::format(
 			"gallery_nav categories=9 leaves=53 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
 			" categoryNoSwitch={} leafSwitch={}/53 persist={} scrollbar={} pass={}",
@@ -428,6 +456,12 @@ namespace {
 			"gallery_theme_pos anchor={} ghost={} menu={} check={} clipped={} themePicks={} autoExit={} pass={}",
 			state.themeAnchor ? "pageHeader" : "none", state.themeGhost ? 1 : 0, state.themeMenuItems,
 			state.themeCheck, state.themeClipped ? 1 : 0, state.themePicks, pass ? 0 : 1, pass ? 1 : 0));
+		// R45 #8 验收行（字段顺序是硬口径）。
+		WriteGallerySplitArtifact(std::format(
+			"gallery_split rightBorder={} navBorder={} dividerPx={} dividerColor={} dividerTop={} dividerBottom={} autoExit={} pass={}",
+			state.rightBorder, state.navBorder, state.dividerPx,
+			state.dividerColor ? "border" : "other", state.dividerTop, state.dividerBottom,
+			pass ? 0 : 1, pass ? 1 : 0));
 		log("gallery: auto anim expandSamples={} collapseSamples={} valuesExpand={} valuesCollapse={}\n",
 			state.expandSamples.size(), state.collapseSamples.size(),
 			SampleValues(state.expandSamples), SampleValues(state.collapseSamples));
@@ -821,6 +855,22 @@ namespace {
 				state.wait = 2;
 				return;
 			case 9: {
+				// R45 #8：右页去卡片 + 两栏 1px 竖线（主题已切到 Brand，顺带验颜色跟随 tokens）。
+				state.rightBorder = scene.RightDrawnBorderCount();
+				state.rightFlat = scene.RightBorderless();
+				state.navBorder = scene.NavDrawnBorderCount();
+				state.navFlat = scene.NavBorderless();
+				state.dividerPx = static_cast<int>(std::lround(scene.SplitDividerPhysicalPx()));
+				state.dividerColor = scene.SplitDividerColorIsBorder();
+				state.dividerTop = static_cast<int>(std::lround(scene.SplitDividerTopInset()));
+				state.dividerBottom = static_cast<int>(std::lround(scene.SplitDividerBottomInset()));
+				state.dividerGapLeft = static_cast<int>(std::lround(scene.SplitDividerLeftGap()));
+				state.dividerGapRight = static_cast<int>(std::lround(scene.SplitDividerRightGap()));
+				state.dividerRect = scene.SplitDividerBounds();
+				log("gallery: auto split rightBorder={} rightFlat={} dividerPx={} color={} top={} bottom={} gapL={} gapR={} line=({:.1f},{:.1f},{:.1f},{:.1f})\n",
+					state.rightBorder, state.rightFlat, state.dividerPx, state.dividerColor,
+					state.dividerTop, state.dividerBottom, state.dividerGapLeft, state.dividerGapRight,
+					state.dividerRect.left, state.dividerRect.top, state.dividerRect.right, state.dividerRect.bottom);
 				// 键盘聚焦左栏：外圈不得出现边框/焦点环，焦点只用选中行 accent 体现。
 				scene.NavFocusTree();
 				++state.searchStep;
@@ -1714,6 +1764,25 @@ int main() {
 				[](const gallery::NavPersistState& nav) { SaveGalleryNavState(nav); },
 				state.hwnd);
 			g_scene = g_sceneOwner.get();
+			// R45 #8 截图探针：FUSION_GALLERY_THEME=dark|brand 在场景建好之后走一次
+			// 运行期主题切换（与 F5–F8 同一条 app.themeMode / app.theme 入口）——
+			// capture freeze 下物理按键不可靠，而且构造期就设主题不会触发既有控件的重烘。
+			{
+				wchar_t themeName[16]{};
+				if (GetEnvironmentVariableW(L"FUSION_GALLERY_THEME", themeName, 16) != 0 && g_app != nullptr) {
+					if (_wcsicmp(themeName, L"dark") == 0) {
+						g_app->themeMode = ui::ThemeMode::Dark;
+					}
+					else if (_wcsicmp(themeName, L"system") == 0) {
+						g_app->themeMode = ui::ThemeMode::System;
+					}
+					else if (_wcsicmp(themeName, L"brand") == 0) {
+						if (const auto brand = g_app->themes.Find(L"brand")) {
+							g_app->theme = *brand;
+						}
+					}
+				}
+			}
 			if (g_idleProbe.enabled && g_auto.hwnd != nullptr) {
 				// R48：100ms 采样一次；定时器只在 UI 线程跑，不请求渲染帧。
 				SetTimer(g_auto.hwnd, kIdleProbeTimer, 100, nullptr);

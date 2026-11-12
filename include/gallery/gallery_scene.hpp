@@ -423,6 +423,50 @@ namespace gallery {
 		int pressed_ = -1;
 	};
 
+	// R45 #8：左右两栏之间唯一的 1px 竖分隔线。
+	// 它必须是场景图里真实存在的元素（不是画在卡片/别的控件里的装饰线），
+	// 并且 `zIndex = 0`：命中索引只收 zIndex > 0 的控件，所以这条线
+	// 不参与命中、也不会随 hover 变粗（R45：两栏都不许再出现卡片边框）。
+	class SplitDivider final : public UIComponent {
+	public:
+		SplitDivider(const D2D1_COLOR_F& color, HWND) : color_(color) {
+			// zIndex = 0 同时满足"只是分隔线，不是可交互控件"。
+			zIndex = 0;
+		}
+
+		bool IsDynamic() const override {
+			// 分隔线画在两张卡片之后（动态层），静态层不会把线盖住。
+			return true;
+		}
+
+		void Render(ID2D1DeviceContext* context) override {
+			if (!Visible() || context == nullptr) {
+				return;
+			}
+			// R45 #8：宽 1 **物理**像素——200% DPI 下把左右边界对到设备像素网格，
+			// 避免一条 1DIP 的线横跨两列设备像素、发虚成 2px。
+			float dpiX = 96.0f;
+			float dpiY = 96.0f;
+			context->GetDpi(&dpiX, &dpiY);
+			const float scale = (dpiX > 0.0f ? dpiX : 96.0f) / 96.0f;
+			const float leftPx = std::round(bounds_.left * scale);
+			const D2D1_RECT_F line = D2D1::RectF(leftPx / scale, bounds_.top,
+				(leftPx + 1.0f) / scale, bounds_.bottom);
+			ID2D1SolidColorBrush* brush = gd::PrepareSharedBrush(context, gd::SharedBrushSlot::Primary, color_);
+			if (brush != nullptr) {
+				context->FillRectangle(line, brush);
+			}
+		}
+
+		[[nodiscard]] float PhysicalWidth() const {
+			// 绘制时始终只覆盖 1 个设备像素（R45 #8）。
+			return 1.0f;
+		}
+
+	private:
+		D2D1_COLOR_F color_;
+	};
+
 	class GalleryScene {
 	public:
 		// 宿主由 App 拥有；工厂从宿主同一份 GraphicsContext 来（D2D 对象必须
@@ -454,6 +498,7 @@ namespace gallery {
 			host_.RemoveSceneComponentById("gallery.page.theme.menu");
 			host_.RemoveSceneComponentById("gallery.page.theme.tooltip");
 			host_.RemoveSceneComponentById("gallery.page.theme.button");
+			host_.RemoveSceneComponentById("gallery.split.divider");
 			for (auto& widget : pageWidgets_) {
 				widget->OnHostDestroyed();
 			}
@@ -476,6 +521,7 @@ namespace gallery {
 			::fusion::ui::detail::overlay::SetFocusBridge(host_.FocusedComponent(),
 				[this](UIComponent* component) { host_.FocusComponentForTest(component); });
 			// 主题按钮锚在当前页标题行右端（每帧按标题真实几何重算，窗口任意高度都不截断）。
+			UpdateSplitLayout();
 			UpdateThemeButtonLayout();
 			// R45 v2：搜索框焦点/按键在帧首落一次（窗口线程只写原子，不碰控件）。
 			if (navSearchComponent_ != nullptr) {
@@ -1169,9 +1215,21 @@ namespace gallery {
 			auto rightCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
 			rightCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
 			rightCard->zIndex = 0;
+			// R45 #8：右页也不是卡片——0 边框 / 0 圆角 / 无阴影，只剩 background 填充。
+			// 内容裁剪仍是 ScrollArea 的固定 2DIP 内缩 + 布局 22DIP 内边距 = 24DIP。
+			rightCard->SetSurfaceStyle(fusion::ui::SurfaceStyle::Uniform(0.0f, outlineColor_, 0.0f,
+				fusion::ui::EdgeInsets{ 24.0f, 24.0f, 24.0f, 24.0f }));
+			rightCard->SetContentClipInset(2.0f);
 			gd::ScrollArea* rightRaw = rightCard.get();
 			host_.AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
 			rightCard_ = rightRaw;
+
+			// R45 #8：两栏之间唯一的 1px 竖线。真实场景元素（Floating lane），
+			// zIndex = 0 → 不进命中索引；位置/纵向留白由 UpdateSplitLayout() 每帧按两栏几何重算。
+			auto divider = std::make_unique<SplitDivider>(outlineColor_, hwnd_);
+			splitDivider_ = divider.get();
+			host_.AddSceneComponent("gallery.split.divider", std::move(divider),
+				SceneGraph::Lane::Floating, false);
 
 			host_.SetCardSurfaces(leftRaw, rightRaw);
 			// App 的内置 ShadowHost 默认是单栏内容模式（隐藏左卡）。画廊要的是
@@ -1179,7 +1237,7 @@ namespace gallery {
 			host_.SetContentLayout(false, 0.0f);
 			// 侧栏定宽 300，内容卡铺满右侧（不要留黑边）。
 			host_.SetCardLayout(300.0f);
-			host_.SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
+			host_.SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(22.0f, 8.0f));
 			host_.SetCacheDiagnostics(true);
 
 			// ---- 左栏：R45 分类树（ui::TreeView；R25 可组合 Row）+ 搜索框 + 主题 Select ----
@@ -1567,6 +1625,98 @@ namespace gallery {
 				&& std::fabs(lhs.right - rhs.right) <= 0.01f && std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
 		}
 
+		public:
+		// ---- R45 #8：两栏之间 1px 竖分隔线 ----
+		// 宿主的两栏 gap 固定 24DIP；验收要求"左栏—线—右栏"各 16DIP，
+		// 所以把左栏卡片的右缘收进 9DIP（左栏内容按原宽度排版，右缘只会多出留白，
+		// 不会压缩文字），得到 16 + 1 + 16 = 33DIP 的栏间空档。
+		// 分隔线画在右栏左缘左侧 17DIP 处：与左栏边缘 16DIP、与右栏 16DIP。
+		void UpdateSplitLayout() {
+			if (leftCard_ == nullptr || rightCard_ == nullptr || splitDivider_ == nullptr) {
+				return;
+			}
+			const D2D1_RECT_F left = leftCard_->Bounds();
+			const D2D1_RECT_F right = rightCard_->Bounds();
+			if (right.right - right.left <= 1.0f || left.bottom - left.top <= 1.0f) {
+				return;
+			}
+			const float leftRight = right.left - (kSplitMargin * 2.0f + kSplitLineWidth);
+			if (std::fabs(left.right - leftRight) > 0.01f) {
+				leftCard_->bounds = D2D1::RectF(left.left, left.top, leftRight, left.bottom);
+			}
+			const float dividerLeft = right.left - kSplitMargin - kSplitLineWidth;
+			splitDivider_->bounds = D2D1::RectF(dividerLeft, left.top + kSplitMargin,
+				dividerLeft + kSplitLineWidth, left.bottom - kSplitMargin);
+		}
+
+		// 验收读数：0 表示右页没有画出任何边框。
+		int RightDrawnBorderCount() const {
+			if (rightCard_ == nullptr) {
+				return -1;
+			}
+			int drawn = 0;
+			for (const auto& edge : rightCard_->GetSurfaceStyle().edges) {
+				if (edge.Draws()) {
+					++drawn;
+				}
+			}
+			return drawn;
+		}
+		bool RightBorderless() const {
+			if (rightCard_ == nullptr) {
+				return false;
+			}
+			const auto& style = rightCard_->GetSurfaceStyle();
+			for (const auto& edge : style.edges) {
+				if (edge.Draws()) {
+					return false;
+				}
+			}
+			return style.radius.topLeft <= 0.01f && style.radius.topRight <= 0.01f
+				&& style.radius.bottomRight <= 0.01f && style.radius.bottomLeft <= 0.01f;
+		}
+		D2D1_RECT_F SplitDividerBounds() const {
+			return splitDivider_ != nullptr ? splitDivider_->Bounds() : D2D1::RectF();
+		}
+		float SplitDividerPhysicalPx() const {
+			return splitDivider_ != nullptr ? splitDivider_->PhysicalWidth() : 0.0f;
+		}
+		// 分隔线颜色必须解析成当前主题的 tokens.border（R19 主题切换跟随）。
+		bool SplitDividerColorIsBorder() const {
+			if (splitDivider_ == nullptr) {
+				return false;
+			}
+			const D2D1_COLOR_F resolved = ::ui::detail::ResolveThemeColor(outlineColor_);
+			const D2D1_COLOR_F border = ::ui::detail::ActiveThemeTokens().border;
+			return std::fabs(resolved.r - border.r) <= 0.002f
+				&& std::fabs(resolved.g - border.g) <= 0.002f
+				&& std::fabs(resolved.b - border.b) <= 0.002f;
+		}
+		float SplitDividerTopInset() const {
+			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+				return -1.0f;
+			}
+			return splitDivider_->Bounds().top - leftCard_->Bounds().top;
+		}
+		float SplitDividerBottomInset() const {
+			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+				return -1.0f;
+			}
+			return leftCard_->Bounds().bottom - splitDivider_->Bounds().bottom;
+		}
+		float SplitDividerLeftGap() const {
+			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+				return -1.0f;
+			}
+			return splitDivider_->Bounds().left - leftCard_->Bounds().right;
+		}
+		float SplitDividerRightGap() const {
+			if (splitDivider_ == nullptr || rightCard_ == nullptr) {
+				return -1.0f;
+			}
+			return rightCard_->Bounds().left - splitDivider_->Bounds().right;
+		}
+
 	private:
 		// R48：Popup lane 的控件由宿主直接 Render，脏标记不会经由渲染引擎清账。
 		// 完全关闭（含淡出结束）后清一次；打开/淡出中 HasOpenPopup() 为真，保持原样。
@@ -1810,6 +1960,9 @@ namespace gallery {
 		ComPtr<IDWriteTextFormat> iconFormat_;
 		// R45 分类树（左栏导航）
 		static constexpr float kNavRowHeight = 40.0f;
+		// R45 #8：两栏与 1px 竖线的留白（线到左栏/右栏各 16DIP）。
+		static constexpr float kSplitMargin = 16.0f;
+		static constexpr float kSplitLineWidth = 1.0f;
 		// R45 v3：482 = 2px 内缩 + 12 行整行（40DIP）。主题按钮移出左栏后，
 		// 树把之前给底部 Select 预留的高度收回来（482，不再有 442 的占位）。
 		static constexpr float kNavTreeHeight = 482.0f;
@@ -1855,6 +2008,7 @@ namespace gallery {
 		std::function<void(int)> themeCommand_;
 		gd::ScrollArea* leftCard_ = nullptr;
 		gd::ScrollArea* rightCard_ = nullptr;
+		SplitDivider* splitDivider_ = nullptr;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
 		const D2D1_COLOR_F surfaceAltColor_ = gd::MakeColor(0.964f, 0.965f, 0.973f, 1.0f);

@@ -1,0 +1,1 @@
+gallery_split rightBorder=0 navBorder=0 dividerPx=1 dividerColor=border dividerTop=16 dividerBottom=16 autoExit=0 pass=1

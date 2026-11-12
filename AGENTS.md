@@ -749,3 +749,19 @@
 - 面板外扩 16DIP 阴影区，Layer bounds 必须含它；阴影不参与命中。
 - 实测：四边各取 2/6/12DIP 采 RGB；要求单调、相邻差 ≤8/255、左右差 ≤2/255、底部暗度>顶部。
 - 验收 `popup_surface.txt`：`blur=12 offsetY=4 alpha=.12/.20 margin=16 clipped=0 hardEdge=0 sym=.. monotonic=1 pass=1` + 四边采样表 + 浅/深截图。
+
+## R48 — 静止帧必须**零重绘**（红线）：无输入、无动画时 draw/present/rebuilds 增量必须为 0
+
+- **事故**：`ui_gallery` 静止（鼠标不动、无动画）仍持续重绘，CPU 空转；这是不可逾越的红线。
+- **定义**：注入/交互结束后 **2s 稳定期**，再观察 **3s**，该窗口内：
+  `drawDelta=0`、`presentDelta=0`、`rebuildsDelta=0`、`dirtyFrames=0`；只允许诊断浮层自身的显示（可关）。
+- **允许的例外（必须显式）**：
+  1. 正在播放的动画（`Skeleton` shimmer、Toast 进出、显式 `animate`）；
+  2. 焦点在 `TextInput` 且有**光标闪烁**（仅该控件区域重绘）；
+  3. 显式 `alwaysVisible` 的调试 HUD。
+  除此之外任何"常驻 tick"都是缺陷：`WantsHostFrameTick`/`IsAnimating` 只允许在**真的有动画/脏**时返回 true。
+- **必须定位**：先量 `drawDelta`，再二分 `WantsHostFrameTick` 的返回者（ScrollBar/Lane/TreeView/控件动画槽）；
+  禁止用"关掉动画/砍功能"过验收。
+- **验收**：`artifacts/selftest/idle_redraw.txt`：
+  `idle_redraw window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1`；
+  另给一段 3s 诊断日志（帧号不连续/计数不变即可证明）。

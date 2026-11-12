@@ -1,0 +1,22 @@
+﻿clip: toggle=1 theme=dark totalBad=0
+clip: toggle=2 theme=light totalBad=0
+clip: toggle=3 theme=dark totalBad=0
+clip: toggle=4 theme=light totalBad=0
+clip: toggle=5 theme=dark totalBad=0
+clip: toggle=6 theme=light totalBad=0
+clip: toggle=7 theme=dark totalBad=0
+clip: toggle=8 theme=light totalBad=0
+clip: toggle=9 theme=dark totalBad=0
+clip: toggle=10 theme=light totalBad=0
+clip: toggle=11 theme=dark totalBad=0
+clip: toggle=12 theme=light totalBad=0
+clip: toggle=13 theme=dark totalBad=0
+clip: toggle=14 theme=light totalBad=0
+clip: toggle=15 theme=dark totalBad=0
+clip: toggle=16 theme=light totalBad=0
+clip: toggle=17 theme=dark totalBad=0
+clip: toggle=18 theme=light totalBad=0
+clip: toggle=19 theme=dark totalBad=0
+clip: toggle=20 theme=light totalBad=0
+theme_clipping toggles=20 scroll=3 outOfViewportPixels=0 over=0 hitMismatch=0 pass=1
+theme_clipping detail: close=OK 125ms exit=0

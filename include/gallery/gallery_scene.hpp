@@ -121,6 +121,32 @@ namespace gallery {
 			themeCommand_ = std::move(handler);
 		}
 
+		// R27 回归探针：右卡（内容卡）的卡片矩形/内容视口/滚动范围。
+		struct RightCardClipProbe {
+			D2D1_RECT_F card{};
+			D2D1_RECT_F viewport{};
+			float maxScroll = 0.0f;
+		};
+		[[nodiscard]] RightCardClipProbe RightCardClip() const {
+			RightCardClipProbe probe;
+			if (rightCard_ != nullptr) {
+				probe.card = rightCard_->Bounds();
+				probe.viewport = rightCard_->ContentClipBounds();
+				probe.maxScroll = rightCard_->MaxScrollOffset();
+			}
+			return probe;
+		}
+		// ratio ∈ [0,1]：滚到内容的 25% / 50% / 100%。
+		void ScrollRightTo(float ratio) {
+			if (rightCard_ == nullptr) {
+				return;
+			}
+			rightCard_->scrollOffset = (std::clamp)(ratio, 0.0f, 1.0f) * rightCard_->MaxScrollOffset();
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+
 		void ShowPage(int index) {
 			if (index < 0 || index >= PageCount()) {
 				return;
@@ -228,12 +254,14 @@ namespace gallery {
 			leftCard->zIndex = 0;
 			gd::ScrollArea* leftRaw = leftCard.get();
 			host_.AddSceneComponent("gallery.nav.card", std::move(leftCard), SceneGraph::Lane::Floating, false);
+			leftCard_ = leftRaw;
 
 			auto rightCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
 			rightCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
 			rightCard->zIndex = 0;
 			gd::ScrollArea* rightRaw = rightCard.get();
 			host_.AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
+			rightCard_ = rightRaw;
 
 			host_.SetCardSurfaces(leftRaw, rightRaw);
 			// App 的内置 ShadowHost 默认是单栏内容模式（隐藏左卡）。画廊要的是
@@ -426,6 +454,8 @@ namespace gallery {
 		std::wstring lastInteraction_;
 		std::function<void(int)> pageRequest_;
 		std::function<void(int)> themeCommand_;
+		gd::ScrollArea* leftCard_ = nullptr;
+		gd::ScrollArea* rightCard_ = nullptr;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
 		const D2D1_COLOR_F surfaceAltColor_ = gd::MakeColor(0.964f, 0.965f, 0.973f, 1.0f);

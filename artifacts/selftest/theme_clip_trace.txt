@@ -1,0 +1,199 @@
+theme-win: start
+clip: theme name=light hit=0 over=0 card=0.0,0.0,1.0,200.0 viewport=2.0,2.0,-1.0,198.0 maxScroll=0.0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=10.825
+theme-win: hit-index frame=2 from=0 to=1 pendingTheme=0
+theme-win: ready hwnd=14288202 dpiScale=2.000 client=1920x1440 button=18.0,86.2,100.0,146.2 sample=136.0,86.2,192.0,146.2 sidebar=18.0,158.2,298.0,482.2 hitIndexRebuilds=1
+theme-win: hit-index frame=3 from=1 to=2 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=2 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.416
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=47 from=2 to=3 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=58 from=3 to=4 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=68 from=4 to=5 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=5 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.192
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=82 from=5 to=6 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=91 from=6 to=7 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=102 from=7 to=8 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=8 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.370
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=118 from=8 to=9 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=129 from=9 to=10 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=140 from=10 to=11 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=11 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.371
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=154 from=11 to=12 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=165 from=12 to=13 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=176 from=13 to=14 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=14 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.727
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=192 from=14 to=15 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=203 from=15 to=16 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=214 from=16 to=17 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=17 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.148
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=228 from=17 to=18 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=239 from=18 to=19 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=250 from=19 to=20 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=20 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.635
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=266 from=20 to=21 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=277 from=21 to=22 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=288 from=22 to=23 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=23 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.974
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=302 from=23 to=24 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=313 from=24 to=25 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=324 from=25 to=26 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=26 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.476
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=339 from=26 to=27 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=350 from=27 to=28 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=361 from=28 to=29 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=29 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=2.523
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=375 from=29 to=30 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=386 from=30 to=31 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=397 from=31 to=32 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=32 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.353
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=413 from=32 to=33 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=424 from=33 to=34 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=433 from=34 to=35 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=35 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.576
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=446 from=35 to=36 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=456 from=36 to=37 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=467 from=37 to=38 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=38 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.443
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=482 from=38 to=39 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=492 from=39 to=40 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=503 from=40 to=41 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=41 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.104
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=516 from=41 to=42 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=527 from=42 to=43 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=538 from=43 to=44 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=44 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.320
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=554 from=44 to=45 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=564 from=45 to=46 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=575 from=46 to=47 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=47 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.074
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=589 from=47 to=48 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=600 from=48 to=49 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=611 from=49 to=50 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=50 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=2.409
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=627 from=50 to=51 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=638 from=51 to=52 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=648 from=52 to=53 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=53 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.406
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=662 from=53 to=54 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=673 from=54 to=55 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=684 from=55 to=56 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme-req=2 pending=1
+clip: theme name=dark hit=56 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.314
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=700 from=56 to=57 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=711 from=57 to=58 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=722 from=58 to=59 pendingTheme=0
+clip: theme-req=1 pending=1
+clip: theme name=light hit=59 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,922.0,552.2 maxScroll=127.9
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.178
+clip: scroll req=1 ratio=0.25 offset=32.0 max=127.9
+theme-win: hit-index frame=736 from=59 to=60 pendingTheme=0
+clip: scroll req=2 ratio=0.50 offset=63.9 max=127.9
+theme-win: hit-index frame=747 from=60 to=61 pendingTheme=0
+clip: scroll req=3 ratio=1.00 offset=127.9 max=127.9
+theme-win: hit-index frame=758 from=61 to=62 pendingTheme=0
+theme-win: exit code=0
+theme-win: contrast light body/bg=19.90 buttonText/button=16.97 bg=#FFFFFF fg=#09090B
+theme-win: contrast dark body/bg=19.06 buttonText/button=16.97 bg=#09090B fg=#FAFAFA

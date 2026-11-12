@@ -279,6 +279,30 @@ token 同步：
 已知限制：命令列表缓存烘焙颜色，切换后必须重录一次（`cacheRebuilds` 每切换帧 1 次），
 这是颜色生效的必要成本，不改变布局/命中索引。
 
+## 6.1 R27 裁剪修复（`v2(19c/10)`）
+
+事故：gallery 连续切主题几次后内容越出 ScrollArea 视口。根因与修法：
+
+1. **clip 归属被清空却没重建**：主题切换调用 `RenderEngine::InvalidateStaticCaches()`，
+   其中 `componentClipOwners_.clear()` 只是防悬垂；原来只有 `NeedsRenderOrderRefresh(host)`
+   为真才重建 clip 归属。纯颜色切换可见集合没变 → 重烘的命令列表拿到空 clip（不裁剪）。
+   修法：新增 `clipOwnersDirty_`，清空后下一帧**无条件** `RefreshComponentClipOwners`。
+2. **归档段带旧主题颜色/旧 clip**：`archivedSegments_` 原样保留，切页时
+   `TakeArchivedSegment` 会把旧段拿回来。修法：主题失效时清空归档段；段 key 增加
+   `recordedClip/hasRecordedClip`，`TakeArchivedSegment` 与 `SegmentNeedsRebuild` 都比较
+   当前 clip，视口变了必须重录。
+3. **高 DPI clip 取整**：`PushAxisAlignedClip` 前新增 `SnapClipRect`（按 DC DPI floor/ceil
+   到设备像素），避免 200% 下边缘多 1px；段录制与动态绘制共用。
+4. **几何 token 变更**：`ApplyThemeFrameBegin` 比较 `ChangedTokensAreGeometryOnly`，
+   半径/控件高/间距/字号变才 `RequestLayout()`；纯颜色不重排。
+5. **回归**：`ui_theme_window_test` 驱动 20 次主题（Dark/Light/System/Brand）× 25%/50%/100%
+   滚动，逐帧 PrintWindow 取色检查视口外 8px 环；`ui_gallery` 同样 20×3，检查右卡外
+   4px 边带。结果：
+   - `ui_theme_window_test`: `theme_clipping toggles=20 scroll=3 outOfViewportPixels=0 over=0 hitMismatch=0 pass=1`
+   - `ui_gallery`: `theme_clipping gallery toggles=20 scroll=3 outOfViewportPixels=0 checked=2541600 pass=1`
+   - 脚本：`tools/probes/theme_clip_regression.ps1`、`tools/probes/theme_gallery_clip.ps1`;
+     证据：`artifacts/selftest/theme_clip_regression.txt`、`theme_clip_gallery.txt`。
+
 ## 7. 文件与目标
 
 | 文件 | 作用 |

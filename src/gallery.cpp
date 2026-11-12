@@ -1051,11 +1051,33 @@ int main() {
 		}
 		// R19：键盘入口（F5 Light / F6 Dark / F7 System / F8 brand）——与导航区按钮同一条路径。
 		if (msg == WM_KEYDOWN && g_app != nullptr) {
-			if (wParam == VK_F5) { g_app->themeMode = ui::ThemeMode::Light; return true; }
-			if (wParam == VK_F6) { g_app->themeMode = ui::ThemeMode::Dark; return true; }
-			if (wParam == VK_F7) { g_app->themeMode = ui::ThemeMode::System; return true; }
+			bool themeKey = false;
+			if (wParam == VK_F5) { g_app->themeMode = ui::ThemeMode::Light; themeKey = true; }
+			if (wParam == VK_F6) { g_app->themeMode = ui::ThemeMode::Dark; themeKey = true; }
+			if (wParam == VK_F7) { g_app->themeMode = ui::ThemeMode::System; themeKey = true; }
 			if (wParam == VK_F8) {
 				if (const auto brand = g_app->themes.Find(L"brand")) { g_app->theme = *brand; }
+				themeKey = true;
+			}
+			if (themeKey) {
+				// R27 回归探针：主题请求 + 当前右卡几何 / 超预算累计 / 命中索引重建数。
+				if (g_scene != nullptr) {
+					const auto clip = g_scene->RightCardClip();
+					log("clip: theme over={} hit={} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} max={:.1f}\n",
+						g_scene->Host().OverBudgetFrameCount(), g_scene->Host().HitIndexRebuilds(),
+						clip.card.left, clip.card.top, clip.card.right, clip.card.bottom,
+						clip.viewport.left, clip.viewport.top, clip.viewport.right, clip.viewport.bottom, clip.maxScroll);
+				}
+				return true;
+			}
+			// R27：F9/F10/F11 把右侧内容卡滚到 25% / 50% / 100%（回归探针用）。
+			if ((wParam == VK_F9 || wParam == VK_F10 || wParam == VK_F11) && g_scene != nullptr) {
+				const float ratio = wParam == VK_F9 ? 0.25f : (wParam == VK_F10 ? 0.5f : 1.0f);
+				g_scene->ScrollRightTo(ratio);
+				const auto clip = g_scene->RightCardClip();
+				log("clip: scroll ratio={:.2f} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} max={:.1f}\n",
+					ratio, clip.card.left, clip.card.top, clip.card.right, clip.card.bottom,
+					clip.viewport.left, clip.viewport.top, clip.viewport.right, clip.viewport.bottom, clip.maxScroll);
 				return true;
 			}
 		}

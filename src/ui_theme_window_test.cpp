@@ -114,14 +114,22 @@ namespace {
 		std::atomic<double> requestMs{ 0.0 };
 		std::atomic<bool> pending{ false };
 		std::atomic<std::uint64_t> hitAtClick{ 0 };
+		std::atomic<int> themeRequest{ 0 };   // 1 Light / 2 Dark / 3 System / 4 Brand
+		std::atomic<int> scrollRequest{ 0 };  // 1 25% / 2 50% / 3 100%
 		std::uint64_t lastHitIndexRebuilds = 0;
 		std::uint64_t currentHitIndexRebuilds = 0;
 		std::uint64_t frame = 0;
 		ui::Button* button = nullptr;
 		ui::Button* sampleButton = nullptr;
 		ui::Container* sidebar = nullptr;
+		ui::Container* clipScroll = nullptr;
 		ui::App* app = nullptr;
+		std::wstring lastThemeName;
+		bool budgetHooked = false;
 		bool readyLogged = false;
+		bool switchCheckPending = false;
+		std::uint64_t overBeforeSwitchFrame = 0;
+		fusion::ui::UiHost* host = nullptr;
 	};
 
 } // namespace
@@ -143,12 +151,93 @@ int main() {
 	auto state = std::make_shared<SwitchState>();
 
 	fusion::platform::UiWindowHooks hooks;
+	// R27 回归入口：F5 Light / F6 Dark / F7 System / F8 Brand；
+	// F9/F10/F11 把 ScrollView 滚到 25% / 50% / 100%。
+	hooks.onMessage = [state](HWND, UINT msg, WPARAM wParam, LPARAM) -> bool {
+		if (msg != WM_KEYDOWN) {
+			return false;
+		}
+		bool accepted = true;
+		switch (wParam) {
+		case VK_F5: state->themeRequest.store(1, std::memory_order_release); break;
+		case VK_F6: state->themeRequest.store(2, std::memory_order_release); break;
+		case VK_F7: state->themeRequest.store(3, std::memory_order_release); break;
+		case VK_F8: state->themeRequest.store(4, std::memory_order_release); break;
+		case VK_F9: state->scrollRequest.store(1, std::memory_order_release); break;
+		case VK_F10: state->scrollRequest.store(2, std::memory_order_release); break;
+		case VK_F11: state->scrollRequest.store(3, std::memory_order_release); break;
+		default: accepted = false; break;
+		}
+		if (accepted) {
+			// 请求要先叫醒渲染线程，否则空闲时 onFrame 不跑，请求会一直挂着。
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		}
+		return accepted;
+	};
+	// R27：只统计"切换帧本身"是否超预算（滚动/动画帧的超预算另算，不属于主题切换）。
+	// R27：切换帧的 over 在"下一帧帧首"读取（此时上一帧的绘制已完成；
+	// onAfterPresent 在部分平台路径不派发，不能依赖）。
 	hooks.onFrame = [state](fusion::ui::UiHost& host) {
 		if (state->app == nullptr || state->button == nullptr) {
 			return;
 		}
+		state->host = &host;
+		if (state->switchCheckPending) {
+			state->switchCheckPending = false;
+			const std::uint64_t overNow = host.OverBudgetFrameCount();
+			TraceLine(std::format("clip: switch-frame overDelta={} overTotal={} cpuMs={:.3f}",
+				overNow - state->overBeforeSwitchFrame, overNow, host.LastFrameCpuMs()));
+		}
 		const auto* component = state->button->Component();
 		++state->frame;
+		// R27 回归驱动：主题/滚动都投递到帧首（渲染线程），与真实交互同一条路径。
+		if (state->clipScroll != nullptr) {
+			if (!state->budgetHooked) {
+				state->budgetHooked = true;
+				host.SetDrawBudgetViolationCallback([](double ms, int rebuilds, int rendered, int segments, double segmentMs, const std::string& ids) {
+					TraceLine(std::format("clip: OVER ms={:.3f} rebuilds={} rendered={} segments={} segmentMs={:.3f} ids={}",
+						ms, rebuilds, rendered, segments, segmentMs, ids));
+				});
+			}
+			if (const int scroll = state->scrollRequest.exchange(0, std::memory_order_acq_rel); scroll != 0) {
+				const float ratio = scroll == 1 ? 0.25f : (scroll == 2 ? 0.5f : 1.0f);
+				const float maxScroll = state->clipScroll->MaxScrollY();
+				state->clipScroll->scrollOffset = ratio * maxScroll;
+				TraceLine(std::format("clip: scroll req={} ratio={:.2f} offset={:.1f} max={:.1f}",
+					scroll, ratio, ratio * maxScroll, maxScroll));
+			}
+			if (const int request = state->themeRequest.exchange(0, std::memory_order_acq_rel); request != 0) {
+				if (request == 1) {
+					state->app->themeMode = ui::ThemeMode::Light;
+				}
+				else if (request == 2) {
+					state->app->themeMode = ui::ThemeMode::Dark;
+				}
+				else if (request == 3) {
+					state->app->themeMode = ui::ThemeMode::System;
+				}
+				else if (const auto found = state->app->themes.Find(L"brand")) {
+					state->app->theme = *found;
+				}
+				TraceLine(std::format("clip: theme-req={} pending=1", request));
+			}
+			const std::wstring applied = static_cast<ui::Theme>(state->app->theme).name;
+			if (applied != state->lastThemeName) {
+				state->lastThemeName = applied;
+				state->switchCheckPending = true;
+				state->overBeforeSwitchFrame = host.OverBudgetFrameCount();
+				if (const auto* area = dynamic_cast<const fusion::ui::detail::ScrollArea*>(state->clipScroll->Component())) {
+					const D2D1_RECT_F card = area->Bounds();
+					const D2D1_RECT_F viewport = area->ContentClipBounds();
+					TraceLine(std::format(
+						"clip: theme name={} hit={} over={} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} maxScroll={:.1f}",
+						Narrow(applied), host.HitIndexRebuilds(), host.OverBudgetFrameCount(),
+						card.left, card.top, card.right, card.bottom,
+						viewport.left, viewport.top, viewport.right, viewport.bottom,
+						state->clipScroll->MaxScrollY()));
+				}
+			}
+		}
 		const std::uint64_t hit = host.HitIndexRebuilds();
 		state->currentHitIndexRebuilds = hit;
 		if (hit != state->lastHitIndexRebuilds) {
@@ -266,6 +355,20 @@ int main() {
 		[[maybe_unused]] auto& check = content.Add<ui::Checkbox>({ .text = L"复选框", .checked = true });
 		[[maybe_unused]] auto& toggle = content.Add<ui::Switch>({ .text = L"开关", .checked = true });
 		[[maybe_unused]] auto& list = content.Add<ui::ListBox>({ .items = { L"列表项 1", L"列表项 2", L"列表项 3", L"列表项 4" } });
+	}
+
+	{
+		// R27：可滚动区域（内容远高于视口）。主题切换 × 滚动的组合在这里回归。
+		auto& page = root.Add(ui::ScrollView{ .gap = 6, .padding = 8 });
+		page.preferredHeight = 60.0f;
+		for (int index = 0; index < 5; ++index) {
+			[[maybe_unused]] auto& row = page.Add<ui::TextBlock>({
+				.text = std::format(L"裁剪回归行 {}：主题切换后内容不得越出 ScrollArea 视口", index),
+				.fontSize = 14,
+			});
+		}
+		[[maybe_unused]] auto& tail = page.Add<ui::Button>({ .text = L"内容末行按钮", .primary = true });
+		state->clipScroll = &page;
 	}
 
 	TraceLine("theme-win: start");

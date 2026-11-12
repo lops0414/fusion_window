@@ -1139,6 +1139,7 @@ namespace ui {
 		if (!changed && themePublished_) {
 			return;
 		}
+		const ::ui::ThemeTokens previousTokens = theme_.tokens;
 		theme_ = themeService_.Current();
 		// 新建控件从 tokens 取色；已存在控件由绘制期角色映射换色。
 		widgetContext_.theme = theme_;
@@ -1149,6 +1150,11 @@ namespace ui {
 		if (changed) {
 			// 只作废"颜色已烘焙"的渲染缓存/静态段；布局与命中索引不动（纯颜色切换不重排）。
 			host.InvalidateRenderCachesForTheme();
+			// R27：只有几何类 token（radius/controlHeight/spacing/字号/阴影）变了才允许重排。
+			// 重排后 ScrollArea 视口/滚动范围会变，clip 由下一帧按新 bounds 重算（host 负责）。
+			if (!::ui::ChangedTokensAreGeometryOnly(previousTokens, theme_.tokens)) {
+				host.RequestLayout();
+			}
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		}
 	}

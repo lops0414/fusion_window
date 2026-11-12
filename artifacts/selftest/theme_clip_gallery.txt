@@ -1,0 +1,2 @@
+﻿theme_clipping gallery toggles=20 scroll=3 outOfViewportPixels=0 checked=2541600 pass=1
+theme_clipping detail: close=OK 106ms exit=0

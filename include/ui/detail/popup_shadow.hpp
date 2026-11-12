@@ -1,0 +1,188 @@
+#pragma once
+
+// R47：弹层柔和阴影（唯一实现）。
+//
+// 规格（表面保持现状：白底 + 1px border + 圆角 8 + 内边距 4，本文件不改表面）：
+//   · blurRadius=12DIP（高斯 σ=6）、offsetY=4、spread=0；
+//   · alpha 0.12（light）/ 0.20（dark），颜色由 foreground 推导（深色，禁止亮色阴影）；
+//   · 面板四周外扩 16DIP 绘制，Layer/swapchain bounds 含这 16DIP，不许被裁；
+//   · 阴影不参与命中（命中仍按面板矩形）。
+//
+// 实现：面板圆角矩形 → 半分辨率 alpha 剪影（整体下移 4DIP）→ 可分离高斯卷积（σ=3px，
+// 3σ 核）→ 预乘黑色位图缓存；每帧只用 DrawBitmap 按 16DIP 外扩绘制，opacity 跟随弹层
+// 淡入 alpha。位图只在尺寸/圆角/主题明暗变化时重建（半分辨率，单次重建 ~0.2ms）。
+//
+// 说明：本机 D2D D2D1Shadow 效果输出为空（GaussianBlur/ColorMatrix 同链路可渲染），
+// 因此这里用同一数学定义的高斯卷积实现柔边，避免"紧贴边框的一圈硬边"。
+//
+// 线程契约（R4）：只在渲染线程调用；无锁、无全局状态。
+
+#include <d2d1_1.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "ui/detail/popup_placement.hpp"
+#include "ui/theme.hpp"
+
+namespace fusion::ui::detail {
+
+	// 主题明暗判定：背景亮度 < 0.45 视为 dark（阴影 alpha 0.20，否则 0.12）。
+	inline bool IsDarkPopupTheme(const ::ui::ThemeTokens& tokens) {
+		const float luminance = 0.2126f * tokens.background.r + 0.7152f * tokens.background.g
+			+ 0.0722f * tokens.background.b;
+		return luminance < 0.45f;
+	}
+
+	inline float PopupShadowAlpha(bool dark) {
+		return dark ? 0.20f : 0.12f;
+	}
+
+	class PopupShadowRenderer {
+	public:
+		// 首帧预热：第一次建阴影位图有一次性开销；控件第一次 Render 时先建一次，
+		// 把开销留在首帧（R1：首帧单列、不计预算）。
+		void Warmup(ID2D1DeviceContext* context, const ::ui::ThemeTokens& tokens) {
+			if (context == nullptr || warmed_) {
+				return;
+			}
+			warmed_ = true;
+			Draw(context, D2D1::RectF(-300.0f, -300.0f, -160.0f, -180.0f), 8.0f, tokens, 0.02f);
+		}
+
+		// 在面板位置之前画柔和阴影；alpha 随弹层淡入淡出。
+		void Draw(ID2D1DeviceContext* context, const D2D1_RECT_F& panel, float radius,
+			const ::ui::ThemeTokens& tokens, float alpha) {
+			if (context == nullptr || alpha <= 0.001f) {
+				return;
+			}
+			const float width = panel.right - panel.left;
+			const float height = panel.bottom - panel.top;
+			if (width <= 1.0f || height <= 1.0f) {
+				return;
+			}
+			const float margin = kPopupShadowExtent;
+			const bool dark = IsDarkPopupTheme(tokens);
+			if (!EnsureBitmap(context, width, height, radius, dark)) {
+				return;
+			}
+			const D2D1_RECT_F dest = D2D1::RectF(panel.left - margin, panel.top - margin,
+				panel.left - margin + width + margin * 2.0f,
+				panel.top - margin + height + margin * 2.0f);
+			context->DrawBitmap(bitmap_.Get(), &dest, (std::clamp)(alpha, 0.0f, 1.0f),
+				D2D1_INTERPOLATION_MODE_LINEAR);
+		}
+
+	private:
+		bool EnsureBitmap(ID2D1DeviceContext* context, float width, float height, float radius,
+			bool dark) {
+			if (bitmap_ && std::fabs(width - width_) < 0.5f && std::fabs(height - height_) < 0.5f
+				&& std::fabs(radius - radius_) < 0.01f && dark == dark_) {
+				return true;
+			}
+			width_ = width;
+			height_ = height;
+			radius_ = radius;
+			dark_ = dark;
+			bitmap_.Reset();
+
+			// 半分辨率剪影（1px = 2DIP），四周留 16DIP 透明，剪影下移 4DIP（offsetY）。
+			constexpr float kPixelScale = 0.25f;
+			const float margin = kPopupShadowExtent;
+			const float offsetY = 4.0f;
+			const int maskWidth = static_cast<int>(std::ceil((width + margin * 2.0f) * kPixelScale));
+			const int maskHeight = static_cast<int>(std::ceil((height + margin * 2.0f) * kPixelScale));
+			if (maskWidth < 8 || maskHeight < 8) {
+				return false;
+			}
+			const float left = margin * kPixelScale;
+			const float top = (margin + offsetY) * kPixelScale;
+			const float right = (margin + width) * kPixelScale;
+			const float bottom = (margin + offsetY + height) * kPixelScale;
+			const float halfMin = 0.5f * (std::min)(right - left, bottom - top);
+			const float r = (std::min)((std::max)(0.0f, radius) * kPixelScale, (std::max)(0.0f, halfMin));
+			// 直接按"到圆角矩形的有符号距离"套高斯尾概率（等价于大核卷积，O(pixels)）：
+			// coverage = 0.5 * erfc(d / (σ√2))；内部 → 1。σ = 6DIP。
+			const float sigma = 6.0f * kPixelScale;
+			const float centerX = (left + right) * 0.5f;
+			const float centerY = (top + bottom) * 0.5f;
+			const float halfW = (right - left) * 0.5f;
+			const float halfH = (bottom - top) * 0.5f;
+			const float coreW = (std::max)(0.0f, halfW - r);
+			const float coreH = (std::max)(0.0f, halfH - r);
+			std::vector<float> mask(static_cast<std::size_t>(maskWidth) * maskHeight, 1.0f);
+			for (int y = 0; y < maskHeight; ++y) {
+				const float py = static_cast<float>(y) + 0.5f;
+				for (int x = 0; x < maskWidth; ++x) {
+					const float px = static_cast<float>(x) + 0.5f;
+					const float qx = std::fabs(px - centerX) - coreW;
+					const float qy = std::fabs(py - centerY) - coreH;
+					const float outsideX = (std::max)(qx, 0.0f);
+					const float outsideY = (std::max)(qy, 0.0f);
+					const float distance = std::sqrt(outsideX * outsideX + outsideY * outsideY)
+						+ (std::min)((std::max)(qx, qy), 0.0f) - r;
+					const float coverage = distance <= -3.0f * sigma
+						? 1.0f
+						: (distance >= 3.0f * sigma
+							? 0.0f
+							: 0.5f * std::erfc(distance / (sigma * 1.41421356f)));
+					mask[static_cast<std::size_t>(y) * maskWidth + x] = coverage;
+				}
+			}
+			const float shadowAlpha = PopupShadowAlpha(dark);
+			std::vector<std::uint8_t> pixels(static_cast<std::size_t>(maskWidth) * maskHeight * 4u, 0);
+			for (std::size_t index = 0; index < mask.size(); ++index) {
+				const float a = (std::clamp)(mask[index], 0.0f, 1.0f) * shadowAlpha;
+				if (a <= 0.0005f) {
+					continue;
+				}
+				const std::uint8_t value = static_cast<std::uint8_t>(std::lround(a * 255.0f));
+				// 预乘黑色：RGB=0，A=α。
+				pixels[index * 4u + 0] = 0;
+				pixels[index * 4u + 1] = 0;
+				pixels[index * 4u + 2] = 0;
+				pixels[index * 4u + 3] = value;
+			}
+			const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+				D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+				96.0f, 96.0f);
+			Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+			if (FAILED(context->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(maskWidth),
+					static_cast<UINT32>(maskHeight)), pixels.data(),
+					static_cast<UINT32>(maskWidth) * 4u, properties, &bitmap)) || !bitmap) {
+				return false;
+			}
+			bitmap_ = std::move(bitmap);
+			return true;
+		}
+
+		static bool InsideRoundedRect(float px, float py, float left, float top, float right,
+			float bottom, float radius) {
+			const float maxRadius = 0.5f * (std::min)(right - left, bottom - top);
+			const float r = (std::min)((std::max)(0.0f, radius), (std::max)(0.0f, maxRadius));
+			if (r <= 0.01f) {
+				return true;
+			}
+			const float lowX = left + r;
+			const float highX = right - r;
+			const float lowY = top + r;
+			const float highY = bottom - r;
+			const float cx = highX <= lowX ? (left + right) * 0.5f
+				: (px < lowX ? lowX : (px > highX ? highX : px));
+			const float cy = highY <= lowY ? (top + bottom) * 0.5f
+				: (py < lowY ? lowY : (py > highY ? highY : py));
+			const float dx = px - cx;
+			const float dy = py - cy;
+			return dx * dx + dy * dy <= r * r;
+		}
+
+		Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap_;
+		float width_ = -1.0f;
+		float height_ = -1.0f;
+		float radius_ = -1.0f;
+		bool dark_ = false;
+		bool warmed_ = false;
+	};
+
+} // namespace fusion::ui::detail

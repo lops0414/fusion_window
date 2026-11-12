@@ -1,0 +1,4 @@
+popup_placement below=1 above=1 flipX=1 maxHeight=1 resizeReclip=1 pass=1
+anchor=(18,219,36) panel=(18,4,240,211) flippedY=1 flippedX=0 maxH=211
+anchor=(18,219,36) panel=(0,259,198,264) flippedY=0 flippedX=1 maxH=264
+anchor=(18,219,36) panel=(18,259,240,112) flippedY=0 flippedX=0 maxH=112

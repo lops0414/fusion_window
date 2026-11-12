@@ -7,6 +7,7 @@
 #include "ui/core/scene_graph.hpp"
 #include "ui/detail/font_registry.hpp"
 #include "ui/detail/animation_backend.hpp"
+#include "ui/detail/popup_placement.hpp"
 #include "ui/detail/theme_color_map.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
@@ -1847,6 +1848,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		void UpdateViewport(const D2D1_RECT_F& viewport, float dpiScale) {
+			// R46：弹层工作区 = 当前宿主可视区（窗口客户区 DIP）；resize 后下一帧弹层自动重算。
+			detail::SetPopupHostWorkArea(viewport);
 			if (viewport.left != viewport_.left || viewport.top != viewport_.top || viewport.right != viewport_.right || viewport.bottom != viewport_.bottom || dpiScale != dpiScale_) {
 				const D2D1_RECT_F previousViewport = viewport_;
 				viewport_ = viewport;

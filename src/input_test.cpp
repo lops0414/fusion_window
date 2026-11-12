@@ -123,6 +123,27 @@ namespace {
 		int virtVisible = 0;
 		bool virtOpen = false;
 
+		// R46 弹层自适应方向
+		struct PopupCase {
+			D2D1_RECT_F anchor{};
+			D2D1_RECT_F panel{};
+			bool flippedY = false;
+			bool flippedX = false;
+			float maxHeight = 0.0f;
+		};
+		PopupCase popupCases[3]{};
+		int popupCaseCount = 0;
+		bool popupAbove = false;
+		bool popupBelow = false;
+		bool popupFlipX = false;
+		bool popupMaxHeight = false;
+		bool popupLastVisible = false;
+		bool popupResizeReclip = false;
+		bool popupFirstVisible = false;
+		float popupScrollY = 0.0f;
+		bool popupRow0 = false;
+
+
 		// Combobox
 		bool comboFilter = false;
 		bool comboSelect = false;
@@ -238,6 +259,7 @@ namespace {
 	// ------------------------------------------------------------------
 	bool Advance(fusion::ui::UiHost& host, double now) {
 		Scene& scene = *g.scene;
+
 		using fusion::ui::detail::InputField;
 		using fusion::ui::detail::Textarea;
 		using fusion::ui::detail::Select;
@@ -717,7 +739,113 @@ namespace {
 			return true;
 		}
 
-		case 10: {   // 收口
+		case 10: {   // R46：弹层自适应方向（贴底→上弹 / 贴右→翻左 / 限高内滚 / resize 重算）
+			auto* select = Raw<Select>(*scene.select);
+			if (select == nullptr) {
+				return true;
+			}
+			auto recordCase = [&]() {
+				if (g.popupCaseCount >= 3) {
+					return;
+				}
+				AutoState::PopupCase& item = g.popupCases[g.popupCaseCount++];
+				item.anchor = select->TriggerRectForTest();
+				item.panel = select->PopupRectForTest();
+				item.flippedY = select->PopupFlippedYForTest();
+				item.flippedX = select->PopupFlippedXForTest();
+				item.maxHeight = select->PopupMaxHeightForTest();
+			};
+			if (g.sub == 0) {
+				if (select->IsOpen()) {
+					select->Close();
+					g.subStart = now;
+					return false;
+				}
+				const D2D1_RECT_F anchor = select->TriggerRectForTest();
+				// 控件贴工作区底边（下方只剩 2DIP）：必须翻上。
+				select->SetPopupWorkArea(D2D1::RectF(anchor.left - 20.0f, 0.0f,
+					anchor.right + 400.0f, anchor.bottom + 2.0f));
+				select->Open();
+				g.sub = 1;
+				g.subStart = now;
+				return false;
+			}
+			if (g.sub == 1) {
+				if (!waitFor(220.0)) {
+					return false;
+				}
+				recordCase();
+				const D2D1_RECT_F anchor = select->TriggerRectForTest();
+				const D2D1_RECT_F panel = select->PopupRectForTest();
+				const D2D1_RECT_F work = select->PopupWorkAreaForTest();
+				g.popupAbove = select->PopupFlippedYForTest()
+					&& panel.bottom <= work.bottom + 0.5f
+					&& panel.bottom <= anchor.top - 4.0f + 0.5f
+					&& select->PopupRowVisibleForTest(0);
+				g.popupRow0 = select->PopupRowVisibleForTest(0);
+				g.popupFirstVisible = g.popupRow0;
+				g.popupScrollY = select->PopupScrollYForTest();
+
+				// 贴右缘：面板右边界超出工作区 → 水平翻左/右对齐。
+				select->SetPopupWorkArea(D2D1::RectF(0.0f, 0.0f, anchor.right - 60.0f, 720.0f));
+				g.sub = 2;
+				g.subStart = now;
+				return false;
+			}
+			if (g.sub == 2) {
+				if (!waitFor(160.0)) {
+					return false;
+				}
+				recordCase();
+				const D2D1_RECT_F panel = select->PopupRectForTest();
+				const D2D1_RECT_F work = select->PopupWorkAreaForTest();
+				g.popupFlipX = select->PopupFlippedXForTest() && panel.right <= work.right + 0.5f;
+				// 可用高 120：最大高度 = 120 - 8 = 112，列表内滚，End 后最后一项可见。
+				const D2D1_RECT_F anchor = select->TriggerRectForTest();
+				select->SetPopupWorkArea(D2D1::RectF(anchor.left - 20.0f, anchor.bottom + 4.0f,
+					anchor.right + 400.0f, anchor.bottom + 120.0f));
+				host.FocusComponentForTest(scene.select->Component());
+				SendKey(VK_END);
+				g.sub = 3;
+				g.subStart = now;
+				return false;
+			}
+			if (g.sub == 3) {
+				if (!waitFor(200.0)) {
+					return false;
+				}
+				recordCase();
+				const int lastPos = static_cast<int>(select->FilteredCountForTest()) - 1;
+				const float maxHeight = select->PopupMaxHeightForTest();
+				g.popupMaxHeight = std::fabs(maxHeight - 112.0f) <= 1.0f
+					&& select->PopupMaxScrollForTest() > 0.5f;
+				g.popupLastVisible = lastPos >= 0 && select->PopupRowVisibleForTest(lastPos)
+					&& select->PopupScrollYForTest() > 0.5f;
+				// resize 重算：工作区放大回整窗 → 已打开弹层立即改为向下、矩形重算。
+				select->SetPopupWorkArea(D2D1::RectF(0.0f, 0.0f, 1080.0f, 720.0f));
+				g.sub = 4;
+				g.subStart = now;
+				return false;
+			}
+			if (g.sub == 4) {
+				if (!waitFor(120.0)) {
+					return false;
+				}
+				const D2D1_RECT_F anchor = select->TriggerRectForTest();
+				const D2D1_RECT_F panel = select->PopupRectForTest();
+				g.popupResizeReclip = !select->PopupFlippedYForTest()
+					&& panel.top >= anchor.bottom + 3.5f;
+				g.popupBelow = g.popupResizeReclip;
+				select->SetPopupWorkArea(std::nullopt);
+				select->Close();
+				g.sub = 5;
+				g.subStart = now;
+				return false;
+			}
+			return true;
+		}
+
+		case 11: {   // 收口
 			g.quitAt = NowMs();
 			g.finished = true;
 			g.app->Quit();
@@ -763,6 +891,28 @@ namespace {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		}
 		if (!g.autoMode) {
+			// R37 交互模式：默认不自动开弹层；截图/人工取证时用环境变量显式打开并保持。
+			static int interactiveFrames = 0;
+			static bool popupOpened = false;
+			++interactiveFrames;
+			const char* wantPopup = std::getenv("FUSION_TEST_OPEN_POPUP");
+			if (!popupOpened && interactiveFrames > 30 && wantPopup != nullptr) {
+				popupOpened = true;
+				const std::string which = wantPopup;
+				if (which == "select") {
+					if (auto* select = Raw<fusion::ui::detail::Select>(*g.scene->select)) {
+						select->Open();
+						const D2D1_RECT_F panel = select->PopupRectForTest();
+						std::ofstream rect("D:/contribute/fusion_window/build/popup_rect.txt", std::ios::trunc);
+						rect << panel.left << " " << panel.top << " " << panel.right << " " << panel.bottom << "\n";
+					}
+				}
+				else if (which == "combo") {
+					if (auto* combo = Raw<fusion::ui::detail::Combobox>(*g.scene->combo)) {
+						combo->Open();
+					}
+				}
+			}
 			UpdateHud(host);
 			return;
 		}
@@ -890,6 +1040,9 @@ int main(int argc, char** argv) {
 		ui::App app(config, hooks);
 		Scene scene = BuildScene(app);
 		g.app = &app;
+		if (std::getenv("FUSION_TEST_DARK") != nullptr) {
+			app.theme = ui::Theme::Dark();
+		}
 		g.scene = &scene;
 		g.hwnd = app.WindowHandle();
 		g.dpiScale = g.hwnd != nullptr ? static_cast<float>(GetDpiForWindow(g.hwnd)) / 96.0f : 1.0f;
@@ -932,6 +1085,11 @@ int main(int argc, char** argv) {
 	expect(g.comboEmpty, "combobox.emptyState");
 	expect(g.comboCustom, "combobox.allowCustom");
 	expect(g.fieldError, "field.errorAnimation");
+	expect(g.popupAbove, "popup.flipAbove");
+	expect(g.popupFirstVisible, "popup.firstItemVisible");
+	expect(g.popupFlipX, "popup.flipX");
+	expect(g.popupMaxHeight && g.popupLastVisible, "popup.maxHeightScroll");
+	expect(g.popupResizeReclip && g.popupBelow, "popup.resizeReclip");
 	expect(g.fieldFocus, "field.htmlForFocus");
 	expect(g.overFrames == 0, "perf.over");
 	const bool closeOk = g.hold || (g.closeMs >= 0.0 && g.closeMs < 2000.0);
@@ -959,7 +1117,7 @@ int main(int argc, char** argv) {
 
 	std::printf("%s", detail.c_str());
 	std::string phases;
-	for (int index = 0; index < 12; ++index) {
+	for (int index = 0; index < 13; ++index) {
 		phases += std::format(" p{}={:.2f}", index, g.phasePeak[index]);
 	}
 	std::printf("mode=auto input phasePeak%s\n", phases.c_str());
@@ -978,6 +1136,24 @@ int main(int argc, char** argv) {
 	WriteText(root + "\\artifacts\\selftest\\input_accept.txt", accept);
 	WriteText(root + "\\artifacts\\selftest\\input_trace.txt", detail);
 	WriteText(root + "\\artifacts\\selftest\\input_accept" + suffix + ".txt", accept);
+	const bool popupPass = g.popupBelow && g.popupAbove && g.popupFlipX && g.popupMaxHeight
+		&& g.popupLastVisible && g.popupResizeReclip && g.popupFirstVisible;
+	std::string popupText = std::format(
+		"popup_placement below={} above={} flipX={} maxHeight={} resizeReclip={} pass={}\n",
+		g.popupBelow ? 1 : 0, g.popupAbove ? 1 : 0, g.popupFlipX ? 1 : 0,
+		g.popupMaxHeight ? 1 : 0, g.popupResizeReclip ? 1 : 0, popupPass ? 1 : 0);
+
+	for (int index = 0; index < g.popupCaseCount; ++index) {
+		const AutoState::PopupCase& item = g.popupCases[index];
+		popupText += std::format(
+			"anchor=({:.0f},{:.0f},{:.0f}) panel=({:.0f},{:.0f},{:.0f},{:.0f}) flippedY={} flippedX={} maxH={:.0f}\n",
+			item.anchor.left, item.anchor.top, item.anchor.bottom - item.anchor.top,
+			item.panel.left, item.panel.top, item.panel.right - item.panel.left,
+			item.panel.bottom - item.panel.top, item.flippedY ? 1 : 0, item.flippedX ? 1 : 0,
+			item.maxHeight);
+	}
+
+	WriteText(root + "\\artifacts\\selftest\\popup_placement.txt", popupText);
 	const std::string motion = std::format(
 		"motion=Input property=hover from=0.000 to=1.000 samples={} span=100ms reduced=0 pass={}\n"
 		"motion=Input property=focus from=0.000 to=1.000 samples={} span=90ms reduced=0 pass={}\n"

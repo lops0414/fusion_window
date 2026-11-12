@@ -1,0 +1,12 @@
+popup_surface blur=12 offsetY=4 alpha=.12/.20 margin=16 clipped=0 hardEdge=0 sym=1 monotonic=1 pass=1
+outerPx=#F4F4F4 bg=#FFFFFF
+light panel=(48,576,528,912) bg=#FFFFFF fourSided=1
+  top: 2DIP=#FAFAFA(d=5) 6DIP=#FEFEFE(d=1) 12DIP=#FFFFFF(d=0)
+  bottom: 2DIP=#ECECEC(d=19) 6DIP=#F4F4F4(d=11) 12DIP=#FBFBFB(d=4)
+  left: 2DIP=#F4F4F4(d=11) 6DIP=#FAFAFA(d=5) 12DIP=#FFFFFF(d=0)
+  right: 2DIP=#F4F4F4(d=11) 6DIP=#FAFAFA(d=5) 12DIP=#FEFEFE(d=1)
+dark panel=(48,576,528,912) bg=#09090B fourSided=1
+  top: 2DIP=#09090B(d=0) 6DIP=#09090B(d=0) 12DIP=#09090B(d=0)
+  bottom: 2DIP=#08080A(d=1) 6DIP=#08080A(d=1) 12DIP=#09090B(d=0)
+  left: 2DIP=#08080A(d=1) 6DIP=#09090B(d=0) 12DIP=#09090B(d=0)
+  right: 2DIP=#08080A(d=1) 6DIP=#09090B(d=0) 12DIP=#09090B(d=0)

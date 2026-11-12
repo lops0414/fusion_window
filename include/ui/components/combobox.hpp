@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -107,8 +108,10 @@ namespace fusion::ui::detail {
 			list_.SetOpen(true);
 			list_.ApplyFilter(L"");
 			list_.SetSelected(selected_);
+			SyncListGeometry();
+			// 每次打开从顶部开始，再保证选中项可见（翻上时首项贴 anchor）。
+			list_.SetScrollY(0.0f);
 			list_.HoverSelectedOrFirst();
-			list_.SyncGeometry(bounds_);
 			empty_ = list_.Empty();
 			AnimateSlot(L"comboOpen", 1.0f, 0.16);
 			list_.TouchReveal();
@@ -151,6 +154,15 @@ namespace fusion::ui::detail {
 		[[nodiscard]] float OpenProgressForTest() const { return AnimationSlotValue(L"comboOpen", 0.0f); }
 		[[nodiscard]] D2D1_RECT_F ContentRectForTest() const { return list_.ContentRect(); }
 		[[nodiscard]] ScrollBar& BarForTest() { return list_.Bar(); }
+		// ---- R46 几何观测 ----
+		[[nodiscard]] bool PopupFlippedYForTest() const { return list_.FlippedY(); }
+		[[nodiscard]] bool PopupFlippedXForTest() const { return list_.FlippedX(); }
+		[[nodiscard]] float PopupMaxHeightForTest() const { return list_.MaxPopupHeight(); }
+		void SetPopupWorkArea(std::optional<D2D1_RECT_F> area) {
+			popupWorkArea_ = area;
+			SyncListGeometry();
+			MarkContentChanged();
+		}
 		[[nodiscard]] float ReserveForTest() const { return list_.Bar().ReserveExtent(); }
 		[[nodiscard]] bool PopupEmptyTextVisibleForTest() const { return open_ && list_.Empty(); }
 
@@ -193,7 +205,9 @@ namespace fusion::ui::detail {
 			if (context == nullptr) {
 				return;
 			}
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
+			// R47：首帧预热阴影管线（开销记入首帧，不计 R1 预算）。
+			list_.WarmupShadow(context);
 			TextInputSurface::Render(context);
 			const float progress = AnimationSlotValue(L"comboOpen", 0.0f);
 			if (progress > 0.01f) {
@@ -223,7 +237,7 @@ namespace fusion::ui::detail {
 			if (!Enabled()) {
 				return;
 			}
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (open_ && PointInRect(list_.PopupRect(), point)) {
 				barPressed_ = list_.HitBar(point);
 				if (barPressed_) {
@@ -248,7 +262,7 @@ namespace fusion::ui::detail {
 		}
 
 		void OnPointerMove(D2D1_POINT_2F point) override {
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (barPressed_) {
 				list_.Bar().OnPointerMove(point);
 				MarkContentChanged();
@@ -269,7 +283,7 @@ namespace fusion::ui::detail {
 		}
 
 		void OnPointerUp(D2D1_POINT_2F point) override {
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (barPressed_) {
 				list_.Bar().OnPointerUp(point);
 				barPressed_ = false;
@@ -418,6 +432,10 @@ namespace fusion::ui::detail {
 		}
 
 	private:
+		void SyncListGeometry() {
+			const D2D1_RECT_F work = popupWorkArea_.has_value() ? *popupWorkArea_ : PopupWorkArea(this);
+			list_.SyncGeometry(bounds_, work);
+		}
 		static InputOptions MakeBaseOptions(const ComboboxOptions& options) {
 			InputOptions input;
 			input.placeholder = options.placeholder;
@@ -466,6 +484,7 @@ namespace fusion::ui::detail {
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat_;
 		std::function<void(int)> onChanged_;
 		SelectList list_;
+		std::optional<D2D1_RECT_F> popupWorkArea_;
 		bool open_ = false;
 		bool suppress_ = false;
 		bool empty_ = false;

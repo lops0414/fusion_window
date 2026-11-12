@@ -14,6 +14,8 @@
 
 #include "ui/components/input_field.hpp"
 #include "ui/components/scroll_bar.hpp"
+#include "ui/detail/popup_placement.hpp"
+#include "ui/detail/popup_shadow.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +23,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -138,20 +141,33 @@ namespace fusion::ui::detail {
 		[[nodiscard]] int HoveredItem() const { return ItemForOrderPos(hoverPos_); }
 
 		// ---- 几何（每次绘制/命中前由 owner 调 SyncGeometry）----
-		void SyncGeometry(const D2D1_RECT_F& triggerBounds) {
+		// R46：`workArea` = 弹层可用工作区（窗口客户区 / 容器可视区，DIP）。下方不够就翻上，
+		// 四向都不够时按 `maxHeight` 限高内滚；已打开弹层在 workArea/bounds 变化时自动重算。
+		void SyncGeometry(const D2D1_RECT_F& triggerBounds, const D2D1_RECT_F& workArea) {
 			triggerBounds_ = triggerBounds;
-			const float fullHeight = FullHeight();
-			popupRect_ = D2D1::RectF(triggerBounds.left, triggerBounds.bottom + 4.0f,
-				triggerBounds.right, triggerBounds.bottom + 4.0f + fullHeight);
+			workArea_ = workArea;
+			const float wantWidth = (std::max)(1.0f, triggerBounds.right - triggerBounds.left);
+			const float wantHeight = (std::max)(1.0f, FullHeight());
+			const PopupPlacement placement = PlacePopup(triggerBounds, D2D1::SizeF(wantWidth, wantHeight),
+				workArea);
+			placement_ = placement;
+			flipped_ = placement.flippedY;
+			popupRect_ = placement.rect;
 			contentRect_ = D2D1::RectF(popupRect_.left + 4.0f, popupRect_.top + 4.0f,
 				popupRect_.right - 4.0f, popupRect_.bottom - 4.0f);
 			viewportHeight_ = (std::max)(1.0f, contentRect_.bottom - contentRect_.top);
+			scrollY_ = scrollY_ < 0.0f ? 0.0f : (scrollY_ > MaxScroll() ? MaxScroll() : scrollY_);
 			// R1：空态/候选行 layout 在几何第一次确定时预热（此时还没打开弹层），
 			// 避免打开/过滤到空态那一帧才创建 layout 冲高单帧峰值。
 			RowLayout(L"No results.", EmptyTextWidth(), rowHeight_);
 		}
 		[[nodiscard]] D2D1_RECT_F PopupRect() const { return popupRect_; }
 		[[nodiscard]] D2D1_RECT_F ContentRect() const { return contentRect_; }
+		[[nodiscard]] D2D1_RECT_F WorkArea() const { return workArea_; }
+		[[nodiscard]] const PopupPlacement& Placement() const { return placement_; }
+		[[nodiscard]] bool FlippedY() const { return placement_.flippedY; }
+		[[nodiscard]] bool FlippedX() const { return placement_.flippedX; }
+		[[nodiscard]] float MaxPopupHeight() const { return placement_.maxHeight; }
 		[[nodiscard]] D2D1_RECT_F BarBounds() const {
 			return D2D1::RectF(popupRect_.right - kScrollbarReserveExtent, popupRect_.top + 4.0f,
 				popupRect_.right, popupRect_.bottom - 4.0f);
@@ -172,6 +188,9 @@ namespace fusion::ui::detail {
 			const float a = (std::clamp)(alpha, 0.0f, 1.0f);
 			const D2D1_RECT_F popup = D2D1::RectF(popupRect_.left, popupRect_.top - 4.0f * (1.0f - a),
 				popupRect_.right, popupRect_.bottom - 4.0f * (1.0f - a));
+			// R47：柔和阴影先画在面板下（D2D1Shadow，blur 8 / offsetY 2 / alpha 0.10|0.16），
+			// 面板表面保持白底 + 1px border + 圆角 8 不变。
+			shadow_.Draw(context, popup, 8.0f, tokens, a);
 			// 弹层：只改透明度/位移，不搭布局（R23）。
 			context->FillRoundedRectangle(D2D1::RoundedRect(popup, 8.0f, 8.0f),
 				PrepareSharedBrush(context, SharedBrushSlot::Primary,
@@ -197,9 +216,21 @@ namespace fusion::ui::detail {
 				return;
 			}
 
-			const int first = (std::max)(0, static_cast<int>(std::floor(scrollY_ / rowHeight_)) - kOverscan);
-			const int visible = static_cast<int>(std::ceil(viewportHeight_ / rowHeight_)) + 2 * kOverscan;
-			const int last = (std::min)(static_cast<int>(order_.size()), first + visible);
+			// R46：翻到上方时列表向上生长（首项贴 anchor / 面板底边），滚动方向相应反着走。
+			int first = 0;
+			int last = 0;
+			const int rowCount = static_cast<int>(order_.size());
+			if (flipped_) {
+				const int bottomPos = static_cast<int>(std::floor(scrollY_ / rowHeight_));
+				first = (std::max)(0, bottomPos - kOverscan);
+				last = (std::min)(rowCount,
+					bottomPos + static_cast<int>(std::ceil(viewportHeight_ / rowHeight_)) + kOverscan + 1);
+			}
+			else {
+				first = (std::max)(0, static_cast<int>(std::floor(scrollY_ / rowHeight_)) - kOverscan);
+				const int visible = static_cast<int>(std::ceil(viewportHeight_ / rowHeight_)) + 2 * kOverscan;
+				last = (std::min)(rowCount, first + visible);
+			}
 			int drawn = 0;
 			context->PushAxisAlignedClip(content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			for (int pos = first; pos < last; ++pos) {
@@ -268,6 +299,13 @@ namespace fusion::ui::detail {
 			}
 		}
 		[[nodiscard]] int LastDrawnRows() const { return lastDrawnRows_; }
+		[[nodiscard]] bool RowVisibleForTest(int pos) const {
+			if (pos < 0 || static_cast<size_t>(pos) >= order_.size()) {
+				return false;
+			}
+			const D2D1_RECT_F row = RowRect(contentRect_, pos);
+			return row.bottom > contentRect_.top + 0.5f && row.top < contentRect_.bottom - 0.5f;
+		}
 		[[nodiscard]] float MaxScroll() const {
 			return (std::max)(0.0f, ContentHeight() - viewportHeight_);
 		}
@@ -275,6 +313,11 @@ namespace fusion::ui::detail {
 		[[nodiscard]] ScrollBar& Bar() { return bar_; }
 		[[nodiscard]] const ScrollBar& Bar() const { return bar_; }
 		void SetHostHovered(bool hovered) { bar_.SetHostHovered(hovered && NeedsBar()); }
+		// R47：首帧预热阴影管线（渲染线程，首帧开销不计 R1 预算）。
+		void WarmupShadow(ID2D1DeviceContext* context) {
+			shadow_.Warmup(context, ::ui::detail::ActiveThemeTokens());
+		}
+
 		void SetFocused(bool focused) { bar_.SetFocused(focused); }
 		void AttachAnimations(UIAnimationSystem* animator) {
 			if (animator != nullptr) {
@@ -288,8 +331,9 @@ namespace fusion::ui::detail {
 			if (!UIComponent::PointInRect(contentRect_, point)) {
 				return -1;
 			}
-			const float y = point.y - contentRect_.top + scrollY_;
-			const int pos = static_cast<int>(std::floor(y / rowHeight_));
+			const int pos = flipped_
+				? static_cast<int>(std::floor((contentRect_.bottom - point.y + scrollY_) / rowHeight_))
+				: static_cast<int>(std::floor((point.y - contentRect_.top + scrollY_) / rowHeight_));
 			return pos >= 0 && static_cast<size_t>(pos) < order_.size() ? pos : -1;
 		}
 		[[nodiscard]] bool HitBar(D2D1_POINT_2F point) const {
@@ -299,7 +343,9 @@ namespace fusion::ui::detail {
 			return UIComponent::PointInRect(BarBounds(), point) || bar_.HitBar(point);
 		}
 		[[nodiscard]] D2D1_RECT_F RowRect(const D2D1_RECT_F& content, int pos) const {
-			const float top = content.top + static_cast<float>(pos) * rowHeight_ - scrollY_;
+			const float top = flipped_
+				? content.bottom - static_cast<float>(pos + 1) * rowHeight_ + scrollY_
+				: content.top + static_cast<float>(pos) * rowHeight_ - scrollY_;
 			return D2D1::RectF(content.left, top, content.right, top + rowHeight_);
 		}
 
@@ -335,6 +381,17 @@ namespace fusion::ui::detail {
 		}
 		void EnsureVisible(int pos) {
 			if (pos < 0) {
+				return;
+			}
+			if (flipped_) {
+				// 翻转布局：pos 越大越靠上；可见区间 scrollY ∈ [(pos+1)h - viewport, pos*h]。
+				const float needBottom = static_cast<float>(pos + 1) * rowHeight_ - viewportHeight_;
+				if (scrollY_ < needBottom) {
+					SetScrollY(needBottom);
+				}
+				if (scrollY_ > static_cast<float>(pos) * rowHeight_) {
+					SetScrollY(static_cast<float>(pos) * rowHeight_);
+				}
 				return;
 			}
 			const float top = static_cast<float>(pos) * rowHeight_;
@@ -402,6 +459,10 @@ namespace fusion::ui::detail {
 		D2D1_RECT_F triggerBounds_{};
 		D2D1_RECT_F popupRect_{};
 		D2D1_RECT_F contentRect_{};
+		D2D1_RECT_F workArea_{};
+		PopupPlacement placement_{};
+		bool flipped_ = false;
+		PopupShadowRenderer shadow_{};
 		int lastDrawnRows_ = 0;
 		bool open_ = false;
 		float layoutWidth_ = -1.0f;
@@ -467,7 +528,10 @@ namespace fusion::ui::detail {
 			}
 			open_ = true;
 			list_.SetOpen(true);
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
+			// 弹层每次打开都从顶部开始（翻上时就是"首项贴 anchor"），
+			// 再保证当前选中项可见；避免沿用上一次弹层的滚动位置。
+			list_.SetScrollY(0.0f);
 			list_.HoverSelectedOrFirst();
 			AnimateSlot(L"selectOpen", 1.0f, 0.16);
 			list_.TouchReveal();
@@ -517,6 +581,24 @@ namespace fusion::ui::detail {
 		[[nodiscard]] float ReserveForTest() const { return list_.Bar().ReserveExtent(); }
 		[[nodiscard]] D2D1_RECT_F ContentRectForTest() const { return list_.ContentRect(); }
 
+		// ---- R46 几何观测 ----
+		[[nodiscard]] bool PopupFlippedYForTest() const { return list_.FlippedY(); }
+		[[nodiscard]] bool PopupFlippedXForTest() const { return list_.FlippedX(); }
+		[[nodiscard]] float PopupMaxHeightForTest() const { return list_.MaxPopupHeight(); }
+		[[nodiscard]] D2D1_RECT_F PopupWorkAreaForTest() const { return list_.WorkArea(); }
+		[[nodiscard]] bool PopupRowVisibleForTest(int pos) const { return list_.RowVisibleForTest(pos); }
+		[[nodiscard]] float PopupScrollYForTest() const { return list_.ScrollY(); }
+		[[nodiscard]] float PopupMaxScrollForTest() const { return list_.MaxScroll(); }
+
+		[[nodiscard]] const PopupPlacement& PlacementForTest() const { return list_.Placement(); }
+
+		// 显式工作区（嵌入滚动容器时用容器可视区）；不设置则用窗口客户区（R46）。
+		void SetPopupWorkArea(std::optional<D2D1_RECT_F> area) {
+			popupWorkArea_ = area;
+			SyncListGeometry();
+			MarkContentChanged();
+		}
+
 		// ---- UIComponent ----
 		bool IsFocusable() const override { return true; }
 		bool SupportsCachedRendering() const override { return false; }
@@ -554,7 +636,9 @@ namespace fusion::ui::detail {
 			if (context == nullptr) {
 				return;
 			}
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
+			// R47：首帧预热阴影管线（开销记入首帧，不计 R1 预算）。
+			list_.WarmupShadow(context);
 			DrawTrigger(context);
 			const float progress = AnimationSlotValue(L"selectOpen", 0.0f);
 			if (progress > 0.01f) {
@@ -587,7 +671,7 @@ namespace fusion::ui::detail {
 			if (!Enabled()) {
 				return;
 			}
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (open_ && PointInRect(list_.PopupRect(), point)) {
 				barPressed_ = list_.HitBar(point);
 				if (barPressed_) {
@@ -611,7 +695,7 @@ namespace fusion::ui::detail {
 		}
 
 		void OnPointerMove(D2D1_POINT_2F point) override {
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (barPressed_) {
 				list_.Bar().OnPointerMove(point);
 				MarkContentChanged();
@@ -631,7 +715,7 @@ namespace fusion::ui::detail {
 		}
 
 		void OnPointerUp(D2D1_POINT_2F point) override {
-			list_.SyncGeometry(bounds_);
+			SyncListGeometry();
 			if (barPressed_) {
 				list_.Bar().OnPointerUp(point);
 				barPressed_ = false;
@@ -713,6 +797,10 @@ namespace fusion::ui::detail {
 		}
 
 	private:
+		void SyncListGeometry() {
+			const D2D1_RECT_F work = popupWorkArea_.has_value() ? *popupWorkArea_ : PopupWorkArea(this);
+			list_.SyncGeometry(bounds_, work);
+		}
 		void SetSelected(int index) {
 			selected_ = index >= 0 && static_cast<size_t>(index) < list_.Items().size() ? index : -1;
 			list_.SetSelected(selected_);
@@ -820,6 +908,7 @@ namespace fusion::ui::detail {
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat_;
 		std::function<void(int)> onChanged_;
 		SelectList list_;
+		std::optional<D2D1_RECT_F> popupWorkArea_;
 		bool open_ = false;
 		int selected_ = -1;
 		bool triggerPressed_ = false;

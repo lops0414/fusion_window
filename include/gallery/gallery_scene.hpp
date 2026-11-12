@@ -13,6 +13,7 @@
 // 宿主虚函数（WarmupPending 等）不再被重写，预热改由
 // platform::UiWindowHooks 的 warmup* 钩子驱动（接线见 src/gallery.cpp）。
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -34,6 +35,14 @@ namespace gallery {
 	using fusion::ui::SceneGraph;
 	using fusion::ui::UiHost;
 
+	// R45：左栏分类树的持久化状态（HKCU\Software\FusionWindow\Gallery）。
+	// expandedCategories = 分类 id 列表；selectedPage = 叶子 id（== 页面 id）。
+	struct NavPersistState {
+		std::vector<std::wstring> expandedCategories;
+		std::wstring selectedPage;
+		bool fromRegistry = false;
+	};
+
 	class GalleryScene {
 	public:
 		// 宿主由 App 拥有；工厂从宿主同一份 GraphicsContext 来（D2D 对象必须
@@ -41,11 +50,15 @@ namespace gallery {
 		// requestRedraw：facade 的属性写之后叫醒渲染线程（任意线程可调）；为空时
 		// 只在场景自身请求帧的路径上生效。
 		GalleryScene(fusion::ui::UiHost& host, ComPtr<ID2D1Factory1> d2dFactory, ComPtr<IDWriteFactory> dwriteFactory,
-			std::function<void()> requestRedraw = {})
+			std::function<void()> requestRedraw = {}, NavPersistState navState = {},
+			std::function<void(const NavPersistState&)> persistNav = {}, HWND hwnd = nullptr)
 			: host_(host),
 			  dwriteFactory_(std::move(dwriteFactory)),
 			  d2dFactory_(std::move(d2dFactory)),
-			  requestRedraw_(std::move(requestRedraw)) {
+			  requestRedraw_(std::move(requestRedraw)),
+			  navState_(std::move(navState)),
+			  persistNav_(std::move(persistNav)),
+			  hwnd_(hwnd) {
 			CreateFormats();
 			BuildWidgetContext();
 			BuildGallery();
@@ -55,6 +68,8 @@ namespace gallery {
 		// 宿主对象（动画系统）的指针。facade 先 OnHostDestroyed 切断裸指针，
 		// 再让宿主删组件。调用点保证 host 还活着（onShutdown）。
 		~GalleryScene() {
+			// 导航树的行工厂捕获了 this（Badge 自绘），必须先摘掉再析构。
+			host_.RemoveSceneComponentById("gallery.nav.tree");
 			for (auto& widget : pageWidgets_) {
 				widget->OnHostDestroyed();
 			}
@@ -75,6 +90,241 @@ namespace gallery {
 			for (auto& widget : pageWidgets_) {
 				widget->CommitFrame();
 			}
+			// R45：展开状态/选中项变化后才写注册表（不是每帧写）。
+			PersistNavIfChanged();
+		}
+
+		// R44：自动模式自己驱动（内部合成点击/按键，不碰物理鼠标键盘）。
+		// 置位后叶子点击直接切页（不等 PostMessage），保证自驱动时序可复现。
+		void SetAutoDriving(bool on) {
+			autoDriving_ = on;
+		}
+
+		// ---- R45 导航观测/驱动（只能在渲染线程的帧回调里调用）----
+		int NavCategoryCount() const { return static_cast<int>(catalog::kCategoryCount); }
+		int NavLeafCount() const { return static_cast<int>(catalog::kLeafCount); }
+		std::wstring NavCategoryId(int index) const {
+			const auto* category = catalog::CategoryAt(index);
+			return category != nullptr ? std::wstring(category->id) : std::wstring{};
+		}
+		std::wstring NavCategoryName(int index) const {
+			const auto* category = catalog::CategoryAt(index);
+			return category != nullptr ? std::wstring(category->name) : std::wstring{};
+		}
+		std::wstring NavLeafId(int index) const {
+			const auto* leaf = catalog::LeafAt(index);
+			return leaf != nullptr ? std::wstring(leaf->id) : std::wstring{};
+		}
+		std::wstring NavLeafName(int index) const {
+			const auto* leaf = catalog::LeafAt(index);
+			return leaf != nullptr ? std::wstring(leaf->name) : std::wstring{};
+		}
+		std::wstring NavLeafBadge(int index) const {
+			const auto* leaf = catalog::LeafAt(index);
+			return leaf != nullptr ? std::wstring(leaf->badge) : std::wstring{};
+		}
+		int NavLeafCategory(int index) const { return catalog::LeafCategoryIndex(index); }
+		int NavCurrentPageIndex() const { return currentPage_; }
+		std::wstring NavCurrentPageId() const {
+			if (currentPage_ < 0 || static_cast<size_t>(currentPage_) >= catalog::kLeafCount) {
+				return std::wstring{};
+			}
+			return std::wstring(catalog::kLeaves[static_cast<size_t>(currentPage_)].id);
+		}
+		std::wstring NavSelectedRowId() const {
+			const auto* tree = NavTree();
+			return tree != nullptr ? tree->selectedId.Get() : std::wstring{};
+		}
+		std::wstring NavSelectedLeafId() const { return selectedLeafId_; }
+		bool NavCategoryExpanded(int index) const {
+			const auto* tree = NavTree();
+			const auto* category = catalog::CategoryAt(index);
+			return tree != nullptr && category != nullptr && tree->IsExpanded(category->id);
+		}
+		float NavCategoryExpandProgress(int index) const {
+			const auto* tree = NavTree();
+			const auto* category = catalog::CategoryAt(index);
+			return tree != nullptr && category != nullptr ? tree->ExpandProgress(category->id) : 0.0f;
+		}
+		int NavRowIndexForId(std::wstring_view id) const {
+			const auto* tree = NavTree();
+			return tree != nullptr ? static_cast<int>(tree->RowIndexOf(id)) : -1;
+		}
+		// 保证某行完整可见；需要滚动时启动 150–250ms 动画并返回 false，下一帧再来。
+		bool NavPrepareRow(std::wstring_view id) {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			const size_t row = tree->RowIndexOf(id);
+			if (row == fusion::ui::detail::kNoVirtualRow || row >= tree->FlatRowCount()) {
+				return false;
+			}
+			if (tree->RowFullyVisible(row)) {
+				navScrollRow_ = fusion::ui::detail::kNoVirtualRow;
+				return true;
+			}
+			if (navScrollRow_ != row || tree->ScrollAnimationProgress() <= 0.0f) {
+				navScrollRow_ = row;
+				tree->scrollToRowAnimated(row, true);
+			}
+			return tree->RowFullyVisible(row);
+		}
+		// 内部合成点击（R44：不移动/捕获真实指针）。行内点避开箭头，走"行体点击"。
+		bool NavClickRow(std::wstring_view id) {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			const size_t row = tree->RowIndexOf(id);
+			if (row == fusion::ui::detail::kNoVirtualRow || row >= tree->FlatRowCount()) {
+				return false;
+			}
+			const auto probe = tree->ProbeRowLayout(row);
+			if (probe.rowHeight <= 0.0f) {
+				return false;
+			}
+			const D2D1_POINT_2F point = D2D1::Point2F(
+				probe.rowRect.left + 80.0f, (probe.rowRect.top + probe.rowRect.bottom) * 0.5f);
+			syntheticNavClick_ = true;
+			syntheticNavPoint_ = point;
+			tree->OnPointerDown(point);
+			tree->OnPointerUp(point);
+			syntheticNavClick_ = false;
+			navScrollRow_ = fusion::ui::detail::kNoVirtualRow;
+			return true;
+		}
+		bool NavKey(int vk) {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			tree->OnKeyDown(static_cast<WPARAM>(vk), fusion::ui::KeyModifiers{});
+			return true;
+		}
+		bool NavFocusTree() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			host_.FocusComponentForTest(tree);
+			return true;
+		}
+		bool NavCollapseAll() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			tree->collapseAll();
+			return true;
+		}
+		bool NavExpandCategory(int index) {
+			auto* tree = NavTree();
+			const auto* category = catalog::CategoryAt(index);
+			if (tree == nullptr || category == nullptr) {
+				return false;
+			}
+			tree->expand(category->id);
+			return true;
+		}
+		// 分类行是否真的画了 chevron（R45：9 个分类各一个）。
+		int NavChevronRowCount() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return 0;
+			}
+			int count = 0;
+			for (size_t index = 0; index < catalog::kCategoryCount; ++index) {
+				const size_t row = tree->RowIndexOf(catalog::kCategories[index].id);
+				if (row != fusion::ui::detail::kNoVirtualRow && tree->ProbeRowLayout(row).hasArrow) {
+					++count;
+				}
+			}
+			return count;
+		}
+		// 行高（40DIP，R45）。
+		float NavRowHeightPx() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return 0.0f;
+			}
+			const size_t row = tree->RowIndexOf(catalog::kCategories[0].id);
+			return row != fusion::ui::detail::kNoVirtualRow ? tree->ProbeRowLayout(row).rowHeight : 0.0f;
+		}
+		// 叶子 Badge 槽的取值种类数（New / Updated / Planned = 3）。
+		int NavBadgeKindCount() const {
+			std::vector<std::wstring> kinds;
+			for (const auto& leaf : catalog::kLeaves) {
+				const std::wstring badge = leaf.badge;
+				if (badge.empty()) {
+					continue;
+				}
+				if (std::ranges::find(kinds, badge) == kinds.end()) {
+					kinds.push_back(badge);
+				}
+			}
+			return static_cast<int>(kinds.size());
+		}
+		// 选中行高亮几何：整行（树内部按 rowRect 左右各内缩 2 绘制 accent）。
+		bool NavSelectedRowIsFullWidth() {
+			auto* tree = NavTree();
+			if (tree == nullptr || selectedLeafId_.empty()) {
+				return false;
+			}
+			const size_t row = tree->RowIndexOf(selectedLeafId_);
+			if (row == fusion::ui::detail::kNoVirtualRow) {
+				return false;
+			}
+			const auto probe = tree->ProbeRowLayout(row);
+			const D2D1_RECT_F bounds = tree->Bounds();
+			return probe.rowRect.right - probe.rowRect.left >= (bounds.right - bounds.left) - 4.0f;
+		}
+		// 统一 ScrollBar（R24/R43）：宽 8、内容溢出时滚动范围 > 0。
+		bool NavScrollbarReady() {
+			auto* facade = navTreeFacade_;
+			auto* tree = NavTree();
+			if (facade == nullptr || tree == nullptr) {
+				return false;
+			}
+			return facade->scrollbarWidthPx() == 8.0f && facade->maxScrollOffset() > 0.0f
+				&& facade->scrollbarTrackPx() > 0.0f;
+		}
+		float NavScrollbarWidthPx() {
+			return navTreeFacade_ != nullptr ? navTreeFacade_->scrollbarWidthPx() : 0.0f;
+		}
+		float NavMaxScroll() {
+			return navTreeFacade_ != nullptr ? navTreeFacade_->maxScrollOffset() : 0.0f;
+		}
+		// 诊断：树/左卡几何（截图前确认行可见）。
+		std::wstring NavDebugGeometry() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return L"nav=<null>";
+			}
+			const D2D1_RECT_F treeBounds = tree->Bounds();
+			const int viewportRows = static_cast<int>((treeBounds.bottom - treeBounds.top) / 40.0f);
+			std::wstring text = L"nav.bounds=" + ToWide(treeBounds.left) + L"," + ToWide(treeBounds.top) + L","
+				+ ToWide(treeBounds.right) + L"," + ToWide(treeBounds.bottom)
+				+ L" rows=" + std::to_wstring(viewportRows);
+			if (leftCard_ != nullptr) {
+				const D2D1_RECT_F card = leftCard_->Bounds();
+				const D2D1_RECT_F viewport = leftCard_->ContentClipBounds();
+				text += L" card=" + ToWide(card.top) + L".." + ToWide(card.bottom)
+					+ L" viewport=" + ToWide(viewport.top) + L".." + ToWide(viewport.bottom);
+			}
+			return text;
+		}
+		NavPersistState NavPersistSnapshot() const {
+			NavPersistState state;
+			const auto* tree = NavTree();
+			for (const auto& category : catalog::kCategories) {
+				if (tree != nullptr && tree->IsExpanded(category.id)) {
+					state.expandedCategories.emplace_back(category.id);
+				}
+			}
+			state.selectedPage = selectedLeafId_;
+			state.fromRegistry = true;
+			return state;
 		}
 
 		int PageCount() const {
@@ -197,7 +447,8 @@ namespace gallery {
 		}
 
 		void FinishWarmup() {
-			ShowPage(0);
+			// 预热把所有页都画了一遍、最后停在页 0；恢复注册表里的选中页。
+			ShowPage(navInitialPage_);
 			warmupPage_ = PageCount();
 			warmupFinished_ = true;
 		}
@@ -209,6 +460,11 @@ namespace gallery {
 				[this](std::wstring_view text) { Note(text); },
 				host_.ProgressAnimation(),
 				[this](int index) {
+					if (autoDriving_) {
+						// R44 自动驱动：同一帧内直接切页（帧回调里跑，仍在布局/绘制之前）。
+						ShowPage(index);
+						return;
+					}
 					if (pageRequest_) {
 						pageRequest_(index);
 					}
@@ -231,13 +487,32 @@ namespace gallery {
 			AddPage(L"title", std::make_unique<gd::TextBlock>(spec.label, dwriteFactory_, titleFormat_, textColor_), 40.0f, false);
 			AddPage(L"summary", std::make_unique<gd::TextBlock>(spec.description, dwriteFactory_, captionFormat_, mutedTextColor_), 30.0f, false);
 			catalog::CatalogDeps deps = MakeCatalogDeps();
-			auto first = spec.make(deps);
-			aver::verify(first && deps.firstRowId, "catalog: 页面工厂必须建出首行并登记首行 id");
-			AddPage(deps.firstRowId, std::move(first), spec.height, spec.focusable);
-			for (auto& row : deps.rows) {
-				AddPage(row.id, std::move(row.component), row.height, row.focusable);
+			if (spec.make != nullptr) {
+				auto first = spec.make(deps);
+				aver::verify(first && deps.firstRowId, "catalog: 页面工厂必须建出首行并登记首行 id");
+				AddPage(deps.firstRowId, std::move(first), spec.height, spec.focusable);
+				for (auto& row : deps.rows) {
+					AddPage(row.id, std::move(row.component), row.height, row.focusable);
+				}
+				deps.rows.clear();
 			}
-			deps.rows.clear();
+			else {
+				// R45：未实现的控件页 = 统一占位（控件名 + planned Badge），条目仍可达、不报错。
+				auto& badge = deps.Add<ui::Badge>({ .text = L"planned" });
+				AddPage(L"planned-badge", badge.ReleaseComponent(), 26.0f, false);
+				auto& note = deps.Add<ui::TextBlock>({ .text = std::wstring(L"「") + spec.label
+					+ L"」尚未实现，先显示 planned 占位页；左栏条目仍然可达。",
+					.fontSize = 13.0f, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
+				deps.AddRow(L"planned-note", 34.0f, false, note);
+				auto noteSink = deps.note;
+				auto& action = deps.Add<ui::Button>({ .text = L"planned · 占位操作" });
+				action.OnClick([noteSink]() { if (noteSink) { noteSink(L"planned page"); } });
+				deps.AddRow(L"planned-action", 44.0f, true, action);
+				for (auto& row : deps.rows) {
+					AddPage(row.id, std::move(row.component), row.height, row.focusable);
+				}
+				deps.rows.clear();
+			}
 			// facade 控件本体由场景持有：组件已经通过 ReleaseComponent 交给宿主，
 			// facade 只留裸指针转发属性 + 帧首 CommitFrame。
 			for (auto& widget : deps.facades) {
@@ -272,37 +547,59 @@ namespace gallery {
 			host_.SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(20.0f, 8.0f));
 			host_.SetCacheDiagnostics(true);
 
-			// ---- 左栏：全部用真实控件拼出来 ----
+			// ---- 左栏：R45 分类树（ui::TreeView；R25 可组合 Row）+ 主题切换 ----
 			AddNav(L"brand", std::make_unique<gd::TextBlock>(L"控件画廊", dwriteFactory_, titleFormat_, textColor_), 36.0f, false);
-			AddNav(L"hint", std::make_unique<gd::TextBlock>(L"选一个分类，右侧看全部控件实例。", dwriteFactory_, captionFormat_, mutedTextColor_), 28.0f, false);
-			// 高度要和 demo 的单行输入框对齐（label 18 + 文字行 + 横向滚动条带子）：
-			// 56 的时候内容区只剩 24px，滚动条一带上来文字就被裁掉下半截。
-			AddNav(L"search", std::make_unique<gd::TextInput>(L"搜索", L"搜索控件…", L"", dwriteFactory_, fieldFormat_, surfaceColor_, outlineColor_, textColor_, mutedTextColor_, accentColor_, false,
-				[this](std::wstring_view) { Note(L"search changed"); }), 64.0f, true);
+			AddNav(L"hint", std::make_unique<gd::TextBlock>(L"点分类只折叠，点控件才切页。", dwriteFactory_, captionFormat_, mutedTextColor_), 24.0f, false);
 
 			catalog::CatalogDeps navDeps = MakeCatalogDeps();
-			const auto switchPage = navDeps.switchPage;
-			std::vector<std::wstring> items;
-			items.reserve(catalog::PageCount());
-			for (size_t i = 0; i < catalog::PageCount(); ++i) {
-				items.emplace_back(catalog::Pages()[i].label);
+			auto& tree = navDeps.Add<ui::TreeView>(ui::TreeView::Options{
+				.tree = { .rowHeight = kNavRowHeight, .indent = 24.0f, .checkable = false, .multiSelect = false },
+				.preferredHeight = kNavTreeHeight });
+			navTreeFacade_ = &tree;
+			tree.RowFactory([this](const fusion::ui::TreeNode& node) { return MakeNavRow(node); });
+			tree.OnSelectionChanged([this](std::wstring_view id) { OnNavSelection(id); });
+			for (const auto& category : catalog::kCategories) {
+				tree.AddNode(L"", fusion::ui::TreeNode{ .id = category.id, .text = category.name, .hasChildren = true });
+				for (int i = 0; i < category.leafCount; ++i) {
+					const catalog::LeafSpec& leaf = catalog::kLeaves[static_cast<size_t>(category.firstLeaf + i)];
+					tree.AddNode(category.id, fusion::ui::TreeNode{ .id = leaf.id, .text = leaf.name, .hasChildren = false });
+				}
 			}
-			auto nav = std::make_unique<gd::ListBox>(std::move(items), dwriteFactory_, bodyFormat_,
-				surfaceColor_, accentColor_, outlineColor_, textColor_,
-				[switchPage](std::wstring_view name) {
-					for (size_t i = 0; i < catalog::PageCount(); ++i) {
-						if (name == catalog::Pages()[i].label) {
-							switchPage(static_cast<int>(i));
-							return;
-						}
-					}
-				});
-			nav->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, 470.0f);
-			nav->zIndex = 3;
-			AddNav(L"list", std::move(nav), 470.0f, true);
-			AddNav(L"settings", std::make_unique<gd::Button>(L"Settings", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_,
-				[this]() { Note(L"settings clicked"); }, false), 42.0f, true);
-			// R19：主题切换（工具栏/导航区）。只改 app.theme/themeMode，帧边界生效。
+			// 初始展开：有注册表记录就按记录（空列表 = 全部收起）；没有记录才默认展开"基础 / 反馈"。
+			std::vector<std::wstring> expanded = navState_.expandedCategories;
+			if (!navState_.fromRegistry && expanded.empty()) {
+				expanded.emplace_back(catalog::kCategories[0].id);
+			}
+			for (const auto& id : expanded) {
+				// 第一次 expand() 会先同步插入队列里的全部节点（构造期语义）。
+				if (catalog::CategoryIndex(id) >= 0) {
+					tree.expand(id);
+				}
+			}
+			int initialPage = catalog::LeafIndex(navState_.selectedPage);
+			if (initialPage < 0) {
+				initialPage = catalog::LeafIndex(L"button");
+			}
+			if (initialPage < 0) {
+				initialPage = 0;
+			}
+			navInitialPage_ = initialPage;
+			selectedLeafId_ = catalog::kLeaves[static_cast<size_t>(initialPage)].id;
+			tree.selectedId = selectedLeafId_;
+			auto treeComponent = tree.ReleaseComponent();
+			treeComponent->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, kNavTreeHeight);
+			treeComponent->zIndex = 1;
+			navTree_ = dynamic_cast<fusion::ui::detail::TreeView*>(treeComponent.get());
+			aver::verify(navTree_ != nullptr, "gallery nav: TreeView facade 的组件必须是 detail::TreeView");
+			host_.AddSceneComponent("gallery.nav.tree", std::move(treeComponent), SceneGraph::Lane::LeftCard, true);
+			// facade 本体由场景持有（组件所有权已经交给宿主）。
+			for (auto& widget : navDeps.facades) {
+				pageWidgets_.push_back(std::move(widget));
+			}
+			navDeps.facades.clear();
+			navDeps.rows.clear();
+
+			// R19：主题切换（左栏树下方）。只改 app.theme/themeMode，帧边界生效。
 			const auto themeButton = [this](const wchar_t* id, const wchar_t* label, int which) {
 				auto button = std::make_unique<gd::Button>(label, dwriteFactory_, bodyFormat_, accentColor_,
 					surfaceAltColor_, outlineColor_, textColor_, [this, which]() { if (themeCommand_) { themeCommand_(which); } }, false);
@@ -315,7 +612,7 @@ namespace gallery {
 
 			pageIdsByPage_.resize(static_cast<size_t>(PageCount()));
 			pageBuilt_.assign(static_cast<size_t>(PageCount()), false);
-			ShowPage(0);
+			ShowPage(navInitialPage_);
 		}
 		void ClearPage() {
 			// 所有已构建页面的控件都要还回场景再析构（退出时一次性清空）。
@@ -336,6 +633,159 @@ namespace gallery {
 			component->zIndex = 1;
 			std::string key = "gallery.nav." + ToAscii(id);
 			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::LeftCard, focusable);
+		}
+
+		// ---- R45 分类树 ----
+		fusion::ui::detail::TreeView* NavTree() {
+			return navTree_;
+		}
+		const fusion::ui::detail::TreeView* NavTree() const {
+			return navTree_;
+		}
+
+		static std::wstring ToWide(float value) {
+			return std::to_wstring(static_cast<long long>(value));
+		}
+
+		// R25 可组合 Row：分类 = 图标 + 文本（无 Badge）；叶子 = 图标 + 文本 + Badge + 8DIP 预留。
+		fusion::ui::RowSpec MakeNavRow(const fusion::ui::TreeNode& node) {
+			fusion::ui::RowSpec spec;
+			spec.gap = 8.0f;
+			const int categoryIndex = catalog::CategoryIndex(node.id);
+			if (categoryIndex >= 0) {
+				spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Icon,
+					.text = catalog::kCategories[categoryIndex].icon, .width = 20.0f });
+				spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Text, .text = node.text });
+				return spec;
+			}
+			const int leafIndex = catalog::LeafIndex(node.id);
+			spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Icon, .text = L"\uE7C3", .width = 20.0f });
+			spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Text, .text = node.text });
+			const wchar_t* badge = leafIndex >= 0 ? catalog::kLeaves[static_cast<size_t>(leafIndex)].badge : L"";
+			if (badge != nullptr && badge[0] != L'\0') {
+				const std::wstring label = badge;
+				const float badgeWidth = (std::max)(34.0f, static_cast<float>(label.size()) * 7.0f + 16.0f);
+				const ::ui::ThemeTokens tokens = widgetContext_.tokens;
+				IDWriteTextFormat* format = badgeFormat_.Get();
+				fusion::ui::RowPart part{ .kind = fusion::ui::RowPart::Kind::Custom, .width = badgeWidth, .id = L"badge" };
+				part.drawCustom = [label, format, tokens, badgeWidth](ID2D1DeviceContext* context, const D2D1_RECT_F& rect, bool) {
+					if (context == nullptr || format == nullptr) {
+						return;
+					}
+					const float height = 20.0f;
+					const float centerY = (rect.top + rect.bottom) * 0.5f;
+					const D2D1_RECT_F box = D2D1::RectF(rect.left, centerY - height * 0.5f,
+						rect.left + badgeWidth, centerY + height * 0.5f);
+					const D2D1_ROUNDED_RECT rounded = D2D1::RoundedRect(box, 4.0f, 4.0f);
+					ComPtr<ID2D1SolidColorBrush> fill;
+					if (SUCCEEDED(context->CreateSolidColorBrush(tokens.secondary, &fill)) && fill) {
+						context->FillRoundedRectangle(rounded, fill.Get());
+					}
+					ComPtr<ID2D1SolidColorBrush> stroke;
+					if (SUCCEEDED(context->CreateSolidColorBrush(tokens.ring, &stroke)) && stroke) {
+						context->DrawRoundedRectangle(rounded, stroke.Get(), 1.0f);
+					}
+					ComPtr<ID2D1SolidColorBrush> text;
+					if (SUCCEEDED(context->CreateSolidColorBrush(tokens.mutedForeground, &text)) && text) {
+						context->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), format, box, text.Get(),
+							D2D1_DRAW_TEXT_OPTIONS_CLIP);
+					}
+				};
+				spec.parts.push_back(std::move(part));
+			}
+			// R35/R45：滚动条 8DIP 预留带，条不压行文本。
+			spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Custom, .width = 8.0f, .id = L"reserve" });
+			return spec;
+		}
+
+		void OnNavSelection(std::wstring_view id) {
+			const int categoryIndex = catalog::CategoryIndex(id);
+			if (categoryIndex >= 0) {
+				// 分类行点击 = 只展开/折叠，右页保持不变。
+				if (!NavSelectionFromMouse()) {
+					return;   // 键盘移动/Enter：TreeView 已经处理展开
+				}
+				if (!NavPointerOnArrow()) {
+					if (auto* tree = NavTree()) {
+						tree->toggleExpand(id);
+					}
+				}
+				// 不把选中项拨回叶子：ApplySelectedIdFromProperty 会自动展开父分类，
+				// 会把刚折叠的分类又弹开；右页本来就保持不动，这里只展开/折叠。
+				return;
+			}
+			const int leafIndex = catalog::LeafIndex(id);
+			if (leafIndex < 0) {
+				return;
+			}
+			// 叶子行点击才切页（同一时刻只有一页）。
+			selectedLeafId_ = catalog::kLeaves[static_cast<size_t>(leafIndex)].id;
+			if (autoDriving_) {
+				ShowPage(leafIndex);
+			}
+			else if (pageRequest_) {
+				pageRequest_(leafIndex);
+			}
+			else {
+				ShowPage(leafIndex);
+			}
+		}
+
+		// 这次选中变化是否由指针点击触发（物理左键按下 / 自动模式内部合成点击）。
+		bool NavSelectionFromMouse() const {
+			if (syntheticNavClick_) {
+				return true;
+			}
+			return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+		}
+
+		// 指针是否点在 chevron 槽里（TreeView 已 toggle 过，避免二次反转）。
+		bool NavPointerOnArrow() {
+			auto* tree = NavTree();
+			if (tree == nullptr) {
+				return false;
+			}
+			D2D1_POINT_2F point{};
+			if (syntheticNavClick_) {
+				point = syntheticNavPoint_;
+			}
+			else {
+				POINT cursor{};
+				if (hwnd_ == nullptr || !GetCursorPos(&cursor)) {
+					return false;
+				}
+				ScreenToClient(hwnd_, &cursor);
+				const float scale = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
+				point = D2D1::Point2F(static_cast<float>(cursor.x) / scale, static_cast<float>(cursor.y) / scale);
+			}
+			const size_t row = tree->RowFromClientPoint(point);
+			if (row == fusion::ui::detail::kNoVirtualRow) {
+				return false;
+			}
+			const auto probe = tree->ProbeRowLayout(row);
+			return probe.hasArrow && point.x >= probe.arrow.left - 2.0f && point.x <= probe.arrow.right + 2.0f;
+		}
+
+		// 展开状态/选中项一变就写 HKCU\Software\FusionWindow\Gallery（不是每帧写）。
+		void PersistNavIfChanged() {
+			auto* tree = NavTree();
+			if (tree == nullptr || !persistNav_) {
+				return;
+			}
+			NavPersistState state;
+			for (const auto& category : catalog::kCategories) {
+				if (tree->IsExpanded(category.id)) {
+					state.expandedCategories.emplace_back(category.id);
+				}
+			}
+			state.selectedPage = selectedLeafId_;
+			state.fromRegistry = true;
+			if (state.selectedPage == lastPersisted_.selectedPage
+				&& state.expandedCategories == lastPersisted_.expandedCategories) {
+				return;
+			}
+			lastPersisted_ = state;
+			persistNav_(state);
 		}
 
 		void AddPage(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
@@ -379,6 +829,12 @@ namespace gallery {
 			make(24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, titleFormat_);
 			make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, bodyFormat_);
 			make(11.5f, DWRITE_FONT_WEIGHT_NORMAL, captionFormat_);
+			// R45：叶子 Badge 文本 12px。
+			make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, badgeFormat_);
+			if (badgeFormat_) {
+				badgeFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+				badgeFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+			}
 			// 输入框单独一份：段落必须顶部对齐。make() 里统一设的是 CENTER，
 			// 这里覆盖掉，等价于 demo 的 fieldFormat_->SetParagraphAlignment(NEAR)。
 			make(13.0f, DWRITE_FONT_WEIGHT_NORMAL, fieldFormat_);
@@ -446,6 +902,23 @@ namespace gallery {
 		// "光标和选区没对齐文字"。
 		ComPtr<IDWriteTextFormat> fieldFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
+		ComPtr<IDWriteTextFormat> badgeFormat_;
+		// R45 分类树（左栏导航）
+		static constexpr float kNavRowHeight = 40.0f;
+		// 482 = 2px 内缩 + 12 行整行（40DIP），底部不出现半行。
+		static constexpr float kNavTreeHeight = 482.0f;
+		ui::TreeView* navTreeFacade_ = nullptr;
+		fusion::ui::detail::TreeView* navTree_ = nullptr;
+		NavPersistState navState_;
+		std::function<void(const NavPersistState&)> persistNav_;
+		NavPersistState lastPersisted_;
+		std::wstring selectedLeafId_;
+		int navInitialPage_ = 0;
+		bool autoDriving_ = false;
+		bool syntheticNavClick_ = false;
+		D2D1_POINT_2F syntheticNavPoint_{};
+		size_t navScrollRow_ = fusion::ui::detail::kNoVirtualRow;
+		HWND hwnd_ = nullptr;
 		int currentPage_ = -1;
 		// 预热进度：把所有页面提前画一遍，切页才不会第一次就重录。
 		int warmupPage_ = 0;

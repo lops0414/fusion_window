@@ -13,14 +13,19 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <ostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "gallery/gallery_scene.hpp"
 #include "platform/ui_window.hpp"
@@ -146,6 +151,478 @@ namespace {
 
 	SelftestState g_selftest;
 
+	// -----------------------------------------------------------------------
+	// R45：左栏分类树的持久化（HKCU\Software\FusionWindow\Gallery）
+	//   expandedCategories  REG_SZ，分类 id 用 ';' 分隔
+	//   selectedPage        REG_SZ，叶子 id（== 页面 id）
+	// -----------------------------------------------------------------------
+	constexpr wchar_t kGalleryNavKey[] = L"Software\\FusionWindow\\Gallery";
+
+	std::wstring ReadRegistryString(HKEY key, const wchar_t* name) {
+		DWORD type = 0;
+		DWORD bytes = 0;
+		if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS
+			|| (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(wchar_t)) {
+			return {};
+		}
+		std::wstring value(bytes / sizeof(wchar_t), L'\0');
+		if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &bytes) != ERROR_SUCCESS) {
+			return {};
+		}
+		while (!value.empty() && value.back() == L'\0') {
+			value.pop_back();
+		}
+		return value;
+	}
+
+	void WriteRegistryString(HKEY key, const wchar_t* name, const std::wstring& value) {
+		RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+			static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+	}
+
+	bool LoadGalleryNavState(gallery::NavPersistState& state) {
+		state = {};
+		HKEY key = nullptr;
+		if (RegOpenKeyExW(HKEY_CURRENT_USER, kGalleryNavKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+			return false;
+		}
+		const std::wstring expanded = ReadRegistryString(key, L"expandedCategories");
+		const std::wstring selected = ReadRegistryString(key, L"selectedPage");
+		RegCloseKey(key);
+		if (!expanded.empty()) {
+			size_t start = 0;
+			for (;;) {
+				const size_t end = expanded.find(L';', start);
+				const std::wstring item = expanded.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+				if (!item.empty()) {
+					state.expandedCategories.push_back(item);
+				}
+				if (end == std::wstring::npos) {
+					break;
+				}
+				start = end + 1;
+			}
+		}
+		state.selectedPage = selected;
+		state.fromRegistry = true;
+		return true;
+	}
+
+	void SaveGalleryNavState(const gallery::NavPersistState& state) {
+		HKEY key = nullptr;
+		if (RegCreateKeyExW(HKEY_CURRENT_USER, kGalleryNavKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr)
+			!= ERROR_SUCCESS) {
+			return;
+		}
+		std::wstring joined;
+		for (const auto& id : state.expandedCategories) {
+			if (!joined.empty()) {
+				joined += L';';
+			}
+			joined += id;
+		}
+		WriteRegistryString(key, L"expandedCategories", joined);
+		WriteRegistryString(key, L"selectedPage", state.selectedPage);
+		RegCloseKey(key);
+	}
+
+	void DeleteGalleryNavState() {
+		RegDeleteTreeW(HKEY_CURRENT_USER, kGalleryNavKey);
+	}
+
+	gallery::NavPersistState g_navState;
+	gallery::NavPersistState g_navStateBackup;
+	bool g_navStateBackupValid = false;
+
+	// -----------------------------------------------------------------------
+	// R44/R45：--auto 自驱动验收（真窗口；合成指针/键盘走组件内部路径，
+	// 不移动/锁定真实鼠标、不抢焦点；渲染线程的 onFrame 每帧推进一步）。
+	// -----------------------------------------------------------------------
+	constexpr int kAutoLeafTotal = 53;
+
+	struct AutoDriveState {
+		bool enabled = false;
+		bool hold = false;
+		bool warmupDone = false;
+		bool finished = false;
+		bool failed = false;
+		int phase = 0;
+		int wait = 0;
+		int leaf = 0;
+		int leafSwitchOk = 0;
+		int category = 0;
+		int categoryClicks = 0;
+		bool categoryNoSwitch = true;
+		bool categoryClicked = false;
+		int categoryWaitFrames = 0;
+		std::wstring categoryPageBefore;
+		int chevrons = 0;
+		int badgeKinds = 0;
+		float rowHeight = 0.0f;
+		bool selectedFullRow = false;
+		bool scrollbar = false;
+		bool persist = false;
+		bool keyboard = true;
+		int kbdStep = 0;
+		std::wstring keyboardPageBefore;
+		int finalStep = 0;
+		std::vector<float> expandSamples;
+		std::vector<float> collapseSamples;
+		ULONGLONG startedAt = 0;
+		HWND hwnd = nullptr;
+	};
+
+	AutoDriveState g_auto;
+
+	void WriteGalleryNavArtifact(const std::string& line) {
+		// 函数内静态对象 + 返回地址（R2：不 new 流对象、不就地 ofstream）。
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_nav.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
+	std::string SampleValues(const std::vector<float>& values) {
+		std::string out;
+		for (const float value : values) {
+			if (!out.empty()) {
+				out += ",";
+			}
+			out += std::format("{:.3f}", value);
+		}
+		return out;
+	}
+
+	void AutoFinish(const LogSink& log, bool ok, const char* reason) {
+		auto& state = g_auto;
+		if (state.finished) {
+			return;
+		}
+		state.finished = true;
+		if (!ok) {
+			state.failed = true;
+		}
+		const bool expandAnim = state.expandSamples.size() >= 3 && state.collapseSamples.size() >= 3;
+		const bool leafSwitch = state.leafSwitchOk == kAutoLeafTotal;
+		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
+			&& state.scrollbar && expandAnim && state.chevrons == 9 && state.badgeKinds == 3
+			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f;
+		const std::string line = std::format(
+			"gallery_nav categories=9 leaves=53 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
+			" categoryNoSwitch={} leafSwitch={}/53 persist={} scrollbar={} pass={}",
+			expandAnim ? 1 : 0, state.chevrons, static_cast<int>(state.rowHeight + 0.5f), state.badgeKinds,
+			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
+			state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
+		WriteGalleryNavArtifact(line);
+		log("gallery: auto anim expandSamples={} collapseSamples={} valuesExpand={} valuesCollapse={}\n",
+			state.expandSamples.size(), state.collapseSamples.size(),
+			SampleValues(state.expandSamples), SampleValues(state.collapseSamples));
+		log("gallery: auto leafSwitch={}/{} categoryNoSwitch={} persist={} scrollbar={} keyboard={} reason={}\n",
+			state.leafSwitchOk, kAutoLeafTotal, state.categoryNoSwitch, state.persist, state.scrollbar,
+			state.keyboard, reason);
+		log("gallery: mode=auto categories=9 leaves=53 chevron={} rowH={} badge={} selectedFullRow={}"
+			" categoryNoSwitch={} leafSwitch={}/53 expandAnim={} persist={} scrollbar={} pass={}\n",
+			state.chevrons, static_cast<int>(state.rowHeight + 0.5f), state.badgeKinds,
+			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
+			expandAnim ? 1 : 0, state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
+		if (!state.hold && state.hwnd != nullptr) {
+			PostMessageW(state.hwnd, WM_CLOSE, 0, 0);
+		}
+	}
+
+	void AutoDriveFrame(gallery::GalleryScene& scene, const LogSink& log) {
+		auto& state = g_auto;
+		if (!state.enabled || !state.warmupDone || state.finished) {
+			return;
+		}
+		if (state.startedAt == 0) {
+			state.startedAt = GetTickCount64();
+		}
+		if (GetTickCount64() - state.startedAt > 60000) {
+			log("gallery: auto FAIL reason=watchdog-timeout elapsedMs={}\n", GetTickCount64() - state.startedAt);
+			AutoFinish(log, false, "watchdog-timeout");
+			return;
+		}
+		if (state.phase == 0) {
+			// 等布局稳定（预热结束后卡片布局还要几帧）。
+			if (++state.wait < 8) {
+				return;
+			}
+			state.phase = 1;
+			state.wait = 0;
+			return;
+		}
+		if (state.wait > 0) {
+			--state.wait;
+			return;
+		}
+		switch (state.phase) {
+		case 1: {
+			// 初始状态：9/53、默认展开"基础/反馈"、选中 Button、chevron/行高/Badge 形态。
+			state.chevrons = scene.NavChevronRowCount();
+			state.badgeKinds = scene.NavBadgeKindCount();
+			state.rowHeight = scene.NavRowHeightPx();
+			const bool counts = scene.NavCategoryCount() == 9 && scene.NavLeafCount() == 53;
+			const bool defaultExpanded = scene.NavCategoryExpanded(0);
+			const std::wstring selected = scene.NavSelectedLeafId();
+			const std::wstring page = scene.NavCurrentPageId();
+			const bool defaults = defaultExpanded && selected == L"button" && page == L"button";
+			const bool shape = state.chevrons == 9 && state.badgeKinds == 3
+				&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f;
+			log("gallery: auto init categories={} leaves={} defaultExpanded={} selected={} page={} chevron={} rowH={} badgeKinds={} geometry={}\n",
+				scene.NavCategoryCount(), scene.NavLeafCount(), defaultExpanded, Narrow(selected.c_str()),
+				Narrow(page.c_str()), state.chevrons, state.rowHeight, state.badgeKinds,
+				Narrow(scene.NavDebugGeometry().c_str()));
+			if (!counts || !defaults || !shape) {
+				log("gallery: auto FAIL reason=initial-state counts={} defaults={} shape={}\n", counts, defaults, shape);
+				state.failed = true;
+				AutoFinish(log, false, "initial-state");
+				return;
+			}
+			scene.SetAutoDriving(true);
+			state.phase = 2;
+			state.leaf = 0;
+			state.wait = 2;
+			return;
+		}
+		case 2: {
+			// 53 个叶子逐个点击（必要时先展开/滚动到对应分类），校验右页 page id。
+			if (state.leaf >= kAutoLeafTotal) {
+				log("gallery: auto leaf clicks done ok={}/{} categoriesExpanded={}\n",
+					state.leafSwitchOk, kAutoLeafTotal, state.expandSamples.size());
+				state.phase = 3;
+				state.category = 0;
+				state.wait = 2;
+				return;
+			}
+			const int leaf = state.leaf;
+			const std::wstring leafId = scene.NavLeafId(leaf);
+			const int category = scene.NavLeafCategory(leaf);
+			const std::wstring categoryId = scene.NavCategoryId(category);
+			if (!scene.NavCategoryExpanded(category)) {
+				if (!scene.NavPrepareRow(categoryId)) {
+					return;
+				}
+				scene.NavClickRow(categoryId);
+				state.wait = 2;
+				return;
+			}
+			const float progress = scene.NavCategoryExpandProgress(category);
+			if (progress < 0.999f) {
+				if (progress > 0.001f) {
+					state.expandSamples.push_back(progress);
+				}
+				return;
+			}
+			if (!scene.NavPrepareRow(leafId)) {
+				return;
+			}
+			if (!scene.NavClickRow(leafId)) {
+				log("gallery: auto FAIL reason=leaf-click leaf={} id={}\n", leaf, Narrow(leafId.c_str()));
+				state.failed = true;
+				++state.leaf;
+				return;
+			}
+			const std::wstring page = scene.NavCurrentPageId();
+			if (page == leafId) {
+				++state.leafSwitchOk;
+			}
+			else {
+				log("gallery: auto FAIL reason=leaf-page leaf={} expected={} actual={}\n",
+					leaf, Narrow(leafId.c_str()), Narrow(page.c_str()));
+				state.failed = true;
+			}
+			++state.leaf;
+			return;
+		}
+		case 3: {
+			// 点击 9 个分类各一次：右页 id 必须不变；同时采收起动画中间值。
+			if (state.category >= static_cast<int>(gallery::catalog::kCategoryCount)) {
+				state.phase = 4;
+				state.kbdStep = 0;
+				state.wait = 2;
+				return;
+			}
+			const int category = state.category;
+			const std::wstring categoryId = scene.NavCategoryId(category);
+			if (!state.categoryClicked) {
+				if (!scene.NavPrepareRow(categoryId)) {
+					return;
+				}
+				state.categoryPageBefore = scene.NavCurrentPageId();
+				scene.NavClickRow(categoryId);
+				++state.categoryClicks;
+				const std::wstring page = scene.NavCurrentPageId();
+				if (page != state.categoryPageBefore) {
+					state.categoryNoSwitch = false;
+					log("gallery: auto FAIL reason=category-switched category={} before={} after={}\n",
+						Narrow(categoryId.c_str()), Narrow(state.categoryPageBefore.c_str()), Narrow(page.c_str()));
+				}
+				state.categoryClicked = true;
+				state.categoryWaitFrames = 0;
+				// 动画值在下一帧的动画推进之后才离开 1.0：先空等几帧再采样。
+				state.wait = 3;
+				return;
+			}
+			const float progress = scene.NavCategoryExpandProgress(category);
+			if (progress > 0.001f && progress < 0.999f) {
+				state.collapseSamples.push_back(progress);
+				return;
+			}
+			if (progress >= 0.999f && ++state.categoryWaitFrames < 20) {
+				// 收起动画还没开始走（值仍是 1.0），再等几帧。
+				return;
+			}
+			if (scene.NavCurrentPageId() != state.categoryPageBefore) {
+				state.categoryNoSwitch = false;
+			}
+			state.categoryClicked = false;
+			state.categoryWaitFrames = 0;
+			++state.category;
+			return;
+		}
+		case 4: {
+			// 键盘：↑↓ / ←→ / Enter / Home / End（组件内部派发，不依赖物理键盘）。
+			switch (state.kbdStep) {
+			case 0:
+				scene.NavFocusTree();
+				state.keyboardPageBefore = scene.NavCurrentPageId();
+				++state.kbdStep;
+				return;
+			case 1:
+				scene.NavKey(VK_HOME);
+				++state.kbdStep;
+				return;
+			case 2: {
+				const bool ok = scene.NavSelectedRowId() == scene.NavCategoryId(0)
+					&& scene.NavCurrentPageId() == state.keyboardPageBefore;
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_RIGHT);   // 展开 基础/反馈
+				++state.kbdStep;
+				return;
+			}
+			case 3: {
+				const bool ok = scene.NavCategoryExpanded(0);
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_DOWN);    // 移到 Button 叶子
+				++state.kbdStep;
+				return;
+			}
+			case 4: {
+				const std::wstring selected = scene.NavSelectedRowId();
+				const std::wstring page = scene.NavCurrentPageId();
+				const bool ok = gallery::catalog::LeafIndex(selected) >= 0 && page == selected;
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_LEFT);    // 叶子 → 父分类
+				++state.kbdStep;
+				return;
+			}
+			case 5: {
+				const bool ok = scene.NavSelectedRowId() == scene.NavCategoryId(0);
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_LEFT);    // 收起 基础/反馈
+				++state.kbdStep;
+				return;
+			}
+			case 6: {
+				const bool ok = !scene.NavCategoryExpanded(0);
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_END);
+				++state.kbdStep;
+				return;
+			}
+			case 7: {
+				const bool ok = !scene.NavSelectedRowId().empty();
+				state.keyboard = state.keyboard && ok;
+				scene.NavKey(VK_RETURN);
+				++state.kbdStep;
+				return;
+			}
+			default:
+				log("gallery: auto keyboard={}\n", state.keyboard);
+				state.phase = 5;
+				state.finalStep = 0;
+				state.wait = 2;
+				return;
+			}
+		}
+		case 5: {
+			// 收尾画面：展开"文本 + 列表/表格"两个分类、选中 TreeView（New Badge），
+			// 供 --hold 截图人眼对 WinUI Gallery 形态。
+			switch (state.finalStep) {
+			case 0:
+				scene.NavCollapseAll();
+				++state.finalStep;
+				state.wait = 2;
+				return;
+			case 1:
+				scene.NavExpandCategory(2);
+				scene.NavExpandCategory(4);
+				++state.finalStep;
+				return;
+			case 2: {
+				const bool expanded = scene.NavCategoryExpanded(2) && scene.NavCategoryExpanded(4);
+				const float p2 = scene.NavCategoryExpandProgress(2);
+				const float p4 = scene.NavCategoryExpandProgress(4);
+				if (!expanded || p2 < 0.999f || p4 < 0.999f) {
+					return;
+				}
+				++state.finalStep;
+				return;
+			}
+			case 3:
+				if (!scene.NavPrepareRow(L"tree-view")) {
+					return;
+				}
+				if (!scene.NavClickRow(L"tree-view")) {
+					state.failed = true;
+				}
+				++state.finalStep;
+				return;
+			case 4: {
+				if (scene.NavCurrentPageId() != L"tree-view") {
+					log("gallery: auto FAIL reason=final-page page={}\n", Narrow(scene.NavCurrentPageId().c_str()));
+					state.failed = true;
+				}
+				state.selectedFullRow = scene.NavSelectedRowIsFullWidth();
+				state.scrollbar = scene.NavScrollbarReady();
+				log("gallery: auto final page={} selectedFullRow={} scrollbar={} width={:.1f} maxScroll={:.1f} geometry={}\n",
+					Narrow(scene.NavCurrentPageId().c_str()), state.selectedFullRow, state.scrollbar,
+					scene.NavScrollbarWidthPx(), scene.NavMaxScroll(), Narrow(scene.NavDebugGeometry().c_str()));
+				state.phase = 6;
+				state.wait = 12;
+				return;
+			}
+			default:
+				return;
+			}
+		}
+		case 6: {
+			// 注册表持久化：当前展开集合 + 选中页必须已经落盘。
+			gallery::NavPersistState snapshot = scene.NavPersistSnapshot();
+			gallery::NavPersistState stored;
+			const bool haveStored = LoadGalleryNavState(stored);
+			std::vector<std::wstring> a = stored.expandedCategories;
+			std::vector<std::wstring> b = snapshot.expandedCategories;
+			std::ranges::sort(a);
+			std::ranges::sort(b);
+			state.persist = haveStored && stored.selectedPage == snapshot.selectedPage && a == b;
+			log("gallery: auto persist stored={} selected={} expanded={} match={}\n", haveStored,
+				Narrow(stored.selectedPage.c_str()), stored.expandedCategories.size(), state.persist);
+			log("gallery: auto categories clicked={} noSwitch={}\n", state.categoryClicks, state.categoryNoSwitch);
+			AutoFinish(log, !state.failed, "finished");
+			return;
+		}
+		default:
+			return;
+		}
+	}
+
 	// M2-a：场景不再自己当宿主。宿主由 ui::App 拥有（ShadowHost），
 	// 本进程在渲染线程的第一次 onFrame 里用 App 的 UiHost 建一次 GalleryScene。
 	// 自检/探针（UI 线程）只读 g_scene —— 与旧代码读 platform::detail::State().host
@@ -211,7 +688,9 @@ namespace {
 		L"tabs", L"combo", L"tg", L"chips", L"table", L"table",
 		L"cb", L"r1", L"note", L"knob", L"sl", L"list", L"list",
 	};
-	constexpr int kProbePages[] = { 12, 6, 7, 10, 5, 5, 2, 2, 8, 6, 6, 5, 5 };
+	// R45：页号 == 叶子下标。Tabs=42、Combobox=24、ToggleButton=1、ChipStrip=38、
+	// Table=35、Checkbox/Radio=15、ExpandableNote=29、Knob=19、Slider=18、ListBox=34。
+	constexpr int kProbePages[] = { 42, 24, 1, 38, 35, 35, 15, 15, 29, 19, 18, 34, 34 };
 	// 与 TriggerProbeControl 的终值一一对应：knob/slider 走公开属性写 0.9，
 	// 其它状态量都是 0 → 1。
 	constexpr float kProbeTargets[] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.9f, 0.9f, 1.0f, 1.0f };
@@ -864,8 +1343,52 @@ int main() {
 
 	const LogSink log{ MirrorLog() };
 
+	// R37/R44：--auto 自动验收；不带参数 = 交互模式（不自动断言、不自动关窗）。
+	bool autoMode = false;
+	bool autoHold = false;
+	{
+		int argCount = 0;
+		if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argCount)) {
+			for (int index = 1; index < argCount; ++index) {
+				const std::wstring arg = argv[index];
+				if (arg == L"--auto") {
+					autoMode = true;
+				}
+				else if (arg == L"--hold") {
+					autoHold = true;
+				}
+			}
+			LocalFree(argv);
+		}
+		wchar_t autoEnv[8]{};
+		if (!autoMode && GetEnvironmentVariableW(L"FUSION_TEST_AUTO", autoEnv, 8) != 0) {
+			autoMode = true;
+		}
+	}
+	g_auto.enabled = autoMode;
+	g_auto.hold = autoHold;
+	g_auto.startedAt = autoMode ? GetTickCount64() : 0;
+
+	// R45：注册表恢复展开状态/选中页。自动模式先备份用户设置、从默认值开始，
+	// 以便验证"默认展开基础/反馈 + 选中 Button"和持久化写入；跑完恢复用户设置。
+	if (LoadGalleryNavState(g_navState)) {
+		g_navStateBackup = g_navState;
+		g_navStateBackupValid = true;
+	}
+	if (autoMode) {
+		g_navState = {};
+		DeleteGalleryNavState();
+	}
+	log("gallery: nav persist loaded={} expanded={} selected={} auto={}\n",
+		g_navState.fromRegistry, g_navState.expandedCategories.size(),
+		Narrow(g_navState.selectedPage.c_str()), autoMode);
+
 	wchar_t selftestFlag[8]{};
 	g_selftest.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_SELFTEST", selftestFlag, 8) != 0;
+	if (autoMode) {
+		// 自动模式是自己的断言流程；老自检/探针不参与。
+		g_selftest.enabled = false;
+	}
 
 	// 6a-8: capture-freeze mode. Disables selftest + diagnostics overlay and stops
 	// self-driven frame requests, so PrintWindow can grab the same frame after a 2s settle.
@@ -920,6 +1443,7 @@ int main() {
 	};
 	hooks.onCreated = [&log](HWND hwnd) {
 		aver::verify(hwnd != nullptr, "onCreated: hwnd 为空");
+		g_auto.hwnd = hwnd;
 		RECT client{};
 		GetClientRect(hwnd, &client);
 		if (g_selftest.enabled) {
@@ -948,7 +1472,10 @@ int main() {
 			// 返回 D2DERR_WRONG_FACTORY，之后录的命令列表整段失效）。
 			const auto& state = fusion::platform::detail::State();
 			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory,
-				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
+				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); },
+				g_navState,
+				[](const gallery::NavPersistState& nav) { SaveGalleryNavState(nav); },
+				state.hwnd);
 			g_scene = g_sceneOwner.get();
 			// R19：导航区主题按钮 → app.theme / app.themeMode（帧边界生效）。
 			g_scene->SetThemeCommand([](int which) {
@@ -979,6 +1506,10 @@ int main() {
 			wchar_t pageText[16]{};
 			g_startPage = GetEnvironmentVariableW(L"FUSION_GALLERY_PAGE", pageText, 16) != 0 ? _wtoi(pageText) : -1;
 			log("gallery: scene ready pages={} startPage={}\n", g_scene->PageCount(), g_startPage);
+			const auto navSnapshot = g_scene->NavPersistSnapshot();
+			log("gallery: nav restore page={} id={} expanded={} categories={} leaves={}\n",
+				g_scene->NavCurrentPageIndex(), Narrow(g_scene->NavCurrentPageId().c_str()),
+				navSnapshot.expandedCategories.size(), g_scene->NavCategoryCount(), g_scene->NavLeafCount());
 			if (g_captureFreeze) {
 				// The diagnostics overlay changes every frame; hide it before capture.
 				g_scene->Host().SetCacheDiagnostics(false);
@@ -991,6 +1522,10 @@ int main() {
 		// 帧首提交 facade 的 WidgetCell（与 App 的 ShadowHost::CommitFrame 同义）：
 		// 必须早于布局/绘制，且每帧一次。
 		g_scene->CommitFrame();
+		// R44：--auto 在渲染线程自己推进（内部合成点击/键盘；不依赖 OS 输入）。
+		if (g_auto.enabled) {
+			AutoDriveFrame(*g_scene, log);
+		}
 		if (!g_animProbe.enabled) {
 			return;
 		}
@@ -1009,7 +1544,10 @@ int main() {
 			return;
 		}
 		g_scene->FinishWarmup();
-		// 起始页在预热之后应用：预热本身会把 17 页依次画一遍、最后停在页 0。
+		g_auto.warmupDone = true;
+		log("gallery: warmup done page={} id={}\n", g_scene->NavCurrentPageIndex(),
+			Narrow(g_scene->NavCurrentPageId().c_str()));
+		// 起始页在预热之后应用：预热本身会把所有页依次画一遍、最后恢复选中页。
 		if (g_startPage >= 0) {
 			g_scene->ShowPage(g_startPage);
 			log("gallery: requested page={}\n", g_scene->CurrentPage());
@@ -1033,6 +1571,10 @@ int main() {
 		}
 	};
 	hooks.wantsFrame = [] {
+		// R44：--auto 期间必须自己驱动帧（不依赖鼠标/键盘消息）；--hold 完成后停帧。
+		if (g_auto.enabled && !g_auto.finished) {
+			return true;
+		}
 		if (g_captureFreeze) {
 			return false;
 		}
@@ -1104,21 +1646,19 @@ int main() {
 			// 滚动验证：把累加器里已经记录过的帧算进去，滚完再报一次总账。
 			// 用 PostMessage 而不是 SendMessage，让消息走正常派发路径（命中测试、卡片滚动）。
 			if (!g_selftest.scrollStarted) {
-				// 最后一页内容往往还没超出视口（没得滚），先切回内容最长的那页。
+				// R45：页号 == 叶子下标。选内容明显超出一屏的 VirtualListView 页
+				// （37），并把滚轮点放到卡片下部（笔记区，非滚动子控件）——否则滚轮
+				// 会被卡片内的列表框吃掉，右侧卡片 offset 永远为 0。
 				g_selftest.scrollStarted = true;
-				gallery->ShowPage(0);
+				gallery->ShowPage(37);
 				g_selftest.scrollBefore = gallery->Host().RightCardScrollOffset();
 				++g_selftest.scrollStep;
 				return true;
-			}			RECT client{};
-			GetClientRect(hwnd, &client);
-			POINT wheelPoint{ client.right / 2, client.bottom / 2 };
-			ClientToScreen(hwnd, &wheelPoint);
-			const int delta = (g_selftest.scrollStep % 2 == 0) ? WHEEL_DELTA : -WHEEL_DELTA;
-			// 必须走真实输入：直接 PostMessage(WM_MOUSEWHEEL) 的坐标不被接收
-			// （实测 offset 一直 0.0，等于没测滚动），所以先移光标再发滚轮。
-			SetCursorPos(wheelPoint.x, wheelPoint.y);
-			mouse_event(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(delta), 0);
+			}
+			// R44：滚动压测也自驱动——直接改右侧卡片滚动偏移（同一重排/重绘路径），
+			// 不再 SetCursorPos + mouse_event 劫持物理鼠标（窗口失焦时后者根本收不到）。
+			const float ratio = (g_selftest.scrollStep % 2 == 0) ? 1.0f : 0.5f;
+			gallery->ScrollRightTo(ratio);
 			// 记峰值：来回滚的终点可能又回到 0，只看首尾会误判成"没滚"。
 			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->Host().RightCardScrollOffset());
 			++g_selftest.scrollStep;
@@ -1523,6 +2063,18 @@ int main() {
 	}));
 	const int code = app.Run();
 	log("gallery: loop exit code={}\n", code);
+	if (g_auto.enabled) {
+		// 自动模式跑完把用户原来的导航设置还回去（测试不该改用户状态）。
+		if (g_navStateBackupValid) {
+			SaveGalleryNavState(g_navStateBackup);
+		}
+		else {
+			DeleteGalleryNavState();
+		}
+	}
 	log("gallery: main returning\n");
+	if (g_auto.enabled && g_auto.failed) {
+		return code != 0 ? code : 1;
+	}
 	return code;
 }

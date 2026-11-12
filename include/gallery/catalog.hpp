@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // 控件画廊的数据表（v2 第 2 步）：17 页的页头文案 + 每页控件的工厂。
 //
@@ -596,7 +596,187 @@ namespace gallery {
 			}
 		} // namespace detail
 
+		// ------------------------------------------------------------------
+		// R45：左栏分类树模型（9 分类 / 53 叶子）
+		// ------------------------------------------------------------------
+		// 分类 id 与叶子 id 都会写进 HKCU\Software\FusionWindow\Gallery，
+		// 必须稳定、ASCII、不含空格（注册表值用 ';' 分隔）。
+		struct CategorySpec {
+			const wchar_t* id;
+			const wchar_t* name;
+			const wchar_t* icon;      // Segoe Fluent Icons / MDL2 字形
+			int firstLeaf;            // kLeaves 下标
+			int leafCount;
+		};
+
+		struct LeafSpec {
+			const wchar_t* id;        // 页面 id == 叶子 id（验收按此对应）
+			const wchar_t* name;      // 行文本 / 页标题
+			const wchar_t* badge;     // New / Updated / Planned / 空
+			const wchar_t* description;
+			float height;             // 首行控件高度
+			bool focusable;           // 首行可聚焦
+			ComponentPtr (*make)(CatalogDeps&);   // nullptr = 未实现 → planned 占位页
+			const wchar_t* code;      // 页底代码提示
+		};
+
+		inline const CategorySpec kCategories[] = {
+			{ L"cat.basics", L"基础 / 反馈", L"\uE80F", 0, 15 },
+			{ L"cat.selection", L"选择 / 表单", L"\uE713", 15, 11 },
+			{ L"cat.text", L"文本", L"\uE70F", 26, 2 },
+			{ L"cat.container", L"容器 / 布局", L"\uE7C3", 28, 6 },
+			{ L"cat.list", L"列表 / 表格", L"\uE8FD", 34, 5 },
+			{ L"cat.picker", L"选择器 / 日期", L"\uE787", 39, 3 },
+			{ L"cat.navigation", L"导航", L"\uE72A", 42, 4 },
+			{ L"cat.media", L"媒体", L"\uE722", 46, 1 },
+			{ L"cat.overlay", L"弹层", L"\uE8A5", 47, 6 },
+		};
+
+		inline const LeafSpec kLeaves[] = {
+			// 1. 基础 / 反馈（15）
+			{ L"button", L"Button", L"", L"按钮：主/次按钮、图像按钮与输入组合。", 44.0f, true, &detail::MakeBasicInput,
+				L"auto& b = deps.Add<ui::Button>({ .text = L\"Primary\", .primary = true }); b.OnClick(...);" },
+			{ L"toggle-button", L"ToggleButton", L"", L"可切换按下状态的按钮。", 34.0f, false, &detail::MakeStyles,
+				L"ui::ToggleButton t({ .text = L\"Toggle\", .pressed = false }); t.OnInput(...);" },
+			{ L"image-button", L"ImageButton", L"", L"带图标的操作按钮。", 110.0f, false, &detail::MakeMedia,
+				L"ui::ImageButton ib({ .text = L\"播放\" }); ib.OnClick(...);" },
+			{ L"caption-button", L"CaptionButton", L"Planned", L"标题栏三键（最小化/最大化/关闭）。", 26.0f, false, nullptr, L"" },
+			{ L"badge", L"Badge", L"Updated", L"状态徽章：Ready / Modal / New。", 26.0f, false, &detail::MakeStatus,
+				L"deps.Add<ui::Badge>({ .text = L\"Ready\" });" },
+			{ L"avatar", L"Avatar", L"", L"头像：缩写文本占位。", 110.0f, false, &detail::MakeMedia,
+				L"deps.Add<ui::Avatar>({ .initials = L\"FU\" });" },
+			{ L"progress-bar", L"ProgressBar", L"", L"进度条：静态与动画两种。", 36.0f, false, &detail::MakeMotion,
+				L"ui::ProgressBar pb({ .label = L\"Progress\" }); pb.value = 0.42f;" },
+			{ L"spinner", L"Spinner", L"", L"加载指示器。", 36.0f, false, &detail::MakeMotion,
+				L"deps.Add<ui::Spinner>({});" },
+			{ L"label", L"Label", L"", L"表单标签与说明文字。", 34.0f, false, &detail::MakeDesignGuidance,
+				L"ui::TextBlock label({ .text = L\"Label\" });" },
+			{ L"kbd", L"Kbd", L"Planned", L"键盘按键提示。", 26.0f, false, nullptr, L"" },
+			{ L"skeleton", L"Skeleton", L"Planned", L"骨架屏占位。", 26.0f, false, nullptr, L"" },
+			{ L"alert", L"Alert", L"Planned", L"警告条：四语义。", 26.0f, false, nullptr, L"" },
+			{ L"toast", L"Toast", L"Planned", L"轻提示 Toast。", 26.0f, false, nullptr, L"" },
+			{ L"tooltip", L"Tooltip", L"Planned", L"悬浮提示 Tooltip。", 26.0f, false, nullptr, L"" },
+			{ L"empty", L"Empty", L"Planned", L"空状态占位。", 26.0f, false, nullptr, L"" },
+			// 2. 选择 / 表单（11）
+			{ L"checkbox", L"Checkbox", L"", L"复选：开关型状态。", 34.0f, true, &detail::MakeAccessibility,
+				L"ui::Checkbox cb({ .text = L\"Checkbox\", .checked = true }); cb.OnChanged(...);" },
+			{ L"radio-button", L"RadioButton", L"", L"单选组：共享选中值。", 34.0f, true, &detail::MakeAccessibility,
+				L"ui::RadioButton rb({ .text = L\"A\", .value = 0, .group = shared });" },
+			{ L"switch-toggle", L"SwitchToggle", L"", L"开关：空格键也能切。", 44.0f, true, &detail::MakeBasicInput,
+				L"ui::Switch sw({ .text = L\"Switch\", .checked = true }); sw.OnChanged(...);" },
+			{ L"slider", L"Slider", L"", L"滑块：0..1 连续值。", 52.0f, true, &detail::MakeDateTime,
+				L"ui::Slider s({ .label = L\"Slider\", .value = 0.4f }); s.OnInput(...);" },
+			{ L"knob", L"Knob", L"", L"旋钮：拖拽调值。", 52.0f, true, &detail::MakeDateTime,
+				L"ui::Knob k({ .label = L\"Knob\", .value = 0.5f }); k.OnInput(...);" },
+			{ L"color-picker", L"ColorPicker", L"Planned", L"颜色选择：SV 面板 + 色相 + hex。", 26.0f, false, nullptr, L"" },
+			{ L"input", L"Input", L"", L"单行输入框。", 44.0f, true, &detail::MakeBasicInput,
+				L"ui::TextInput in({ .label = L\"Input\", .placeholder = L\"…\" });" },
+			{ L"textarea", L"Textarea", L"", L"多行输入。", 88.0f, true, &detail::MakeScrolling,
+				L"ui::TextInput memo({ .multiline = true });" },
+			{ L"select", L"Select", L"", L"下拉选择。", 140.0f, true, &detail::MakeCollections,
+				L"ui::ComboBox sel({ .items = { L\"A\", L\"B\" } });" },
+			{ L"combobox", L"Combobox", L"", L"可输入的下拉框。", 140.0f, true, &detail::MakeCollections,
+				L"ui::ComboBox combo({ .items = { L\"一\", L\"二\", L\"三\" } });" },
+			{ L"field", L"Field", L"Planned", L"表单字段组合。", 26.0f, false, nullptr, L"" },
+			// 3. 文本（2）
+			{ L"text-block", L"TextBlock", L"", L"文本块：样式/对齐/换行。", 34.0f, false, &detail::MakeDesignGuidance,
+				L"ui::TextBlock t({ .text = L\"TextBlock\" });" },
+			{ L"text-input", L"TextInput", L"", L"文本输入：单行/多行。", 88.0f, true, &detail::MakeScrolling,
+				L"ui::TextInput in({ .label = L\"TextInput\" });" },
+			// 4. 容器 / 布局（6）
+			{ L"card", L"Card", L"Planned", L"卡片容器：五槽位。", 26.0f, false, nullptr, L"" },
+			{ L"expandable-note", L"ExpandableNote", L"", L"可折叠说明。", 44.0f, true, &detail::MakeDialogs,
+				L"ui::ExpandableNote n({ .title = L\"…\", .body = L\"…\" });" },
+			{ L"scroll-area", L"ScrollArea", L"", L"滚动容器：裁剪与滚动条。", 26.0f, false, &detail::MakeLayout,
+				L"ui::ScrollArea area({ .x = 0, .y = 0, .width = 320, .height = 180 });" },
+			{ L"scroll-bar", L"ScrollBar", L"Planned", L"统一滚动条（8DIP 预留，R24/R43）。", 26.0f, false, nullptr, L"" },
+			{ L"split-view", L"SplitView", L"Planned", L"可拖拽分栏。", 26.0f, false, nullptr, L"" },
+			{ L"separator", L"Separator", L"", L"分组分隔线。", 34.0f, false, &detail::MakeDesignGuidance,
+				L"deps.Add<ui::Separator>({ .label = L\"分组\" });" },
+			// 5. 列表 / 表格（5）
+			{ L"list-box", L"ListBox", L"", L"列表：单选与滚动。", 140.0f, true, &detail::MakeCollections,
+				L"ui::ListBox list({ .items = { L\"Alpha\", L\"Beta\" } });" },
+			{ L"table", L"Table", L"", L"表格：表头 + 行。", 140.0f, true, &detail::MakeCollections,
+				L"ui::Table t({ .headers = { L\"名称\" }, .rows = { { L\"值\" } } });" },
+			{ L"tree-view", L"TreeView", L"New", L"树：1 万节点虚拟化、10 层展开、全键盘。", 280.0f, true, &detail::MakeTreeViewPage,
+				L"auto& tree = deps.Add<ui::TreeView>({ .tree = { .rowHeight = 40.0f } }); tree.AddNode(...);" },
+			{ L"virtual-list-view", L"VirtualListView", L"New", L"虚拟滚动：10k/1M 行切换。", 360.0f, true, &detail::MakeVirtualListsPage,
+				L"ui::VirtualScrollView v({}); v.Virtualize(1000000, [](size_t i) { return RowText(i); });" },
+			{ L"chip-strip", L"ChipStrip", L"", L"胶囊标签条。", 340.0f, true, &detail::MakeAllSamples,
+				L"ui::ChipStrip c({ .items = { L\"C++20\", L\"D2D\" } });" },
+			// 6. 选择器 / 日期（3）
+			{ L"date-picker", L"DatePicker", L"Planned", L"日期选择器。", 26.0f, false, nullptr, L"" },
+			{ L"spin-button", L"SpinButton", L"Planned", L"数字步进器。", 26.0f, false, nullptr, L"" },
+			{ L"calendar", L"Calendar", L"Planned", L"日历。", 26.0f, false, nullptr, L"" },
+			// 7. 导航（4）
+			{ L"tabs", L"Tabs", L"Updated", L"标签页。", 42.0f, true, &detail::MakeNavigation,
+				L"ui::Tabs tabs({ .items = { L\"A\", L\"B\" } });" },
+			{ L"menu-bar", L"MenuBar", L"Planned", L"菜单栏。", 26.0f, false, nullptr, L"" },
+			{ L"pagination", L"Pagination", L"Planned", L"分页。", 26.0f, false, nullptr, L"" },
+			{ L"breadcrumb", L"Breadcrumb", L"Planned", L"面包屑。", 26.0f, false, nullptr, L"" },
+			// 8. 媒体（1）
+			{ L"image-frame", L"ImageFrame", L"", L"图片框。", 110.0f, false, &detail::MakeMedia,
+				L"deps.Add<ui::ImageFrame>({});" },
+			// 9. 弹层（6）
+			{ L"popover", L"Popover", L"", L"浮出层。", 44.0f, true, &detail::MakeDialogs,
+				L"ui::Popover p(...); p.Open();" },
+			{ L"dialog", L"Dialog", L"", L"对话框。", 44.0f, true, &detail::MakeDialogs,
+				L"ui::Dialog d(...); d.Open();" },
+			{ L"alert-dialog", L"AlertDialog", L"Planned", L"确认对话框。", 26.0f, false, nullptr, L"" },
+			{ L"dropdown-menu", L"DropdownMenu", L"", L"下拉菜单。", 140.0f, true, &detail::MakeMenus,
+				L"ui::DropdownMenu m(...); m.Open();" },
+			{ L"context-menu", L"ContextMenu", L"", L"右键菜单。", 140.0f, true, &detail::MakeMenus,
+				L"ui::ContextMenu m(...); m.Open();" },
+			{ L"command", L"Command", L"", L"命令面板。", 140.0f, true, &detail::MakeMenus,
+				L"ui::Command c(...); c.Open();" },
+		};
+
+		inline constexpr size_t kCategoryCount = std::size(kCategories);
+		inline constexpr size_t kLeafCount = std::size(kLeaves);
+
+		inline int CategoryIndex(std::wstring_view id) {
+			for (size_t index = 0; index < kCategoryCount; ++index) {
+				if (id == kCategories[index].id) {
+					return static_cast<int>(index);
+				}
+			}
+			return -1;
+		}
+
+		inline const CategorySpec* CategoryAt(int index) {
+			return index >= 0 && static_cast<size_t>(index) < kCategoryCount ? &kCategories[index] : nullptr;
+		}
+
+		inline int LeafIndex(std::wstring_view id) {
+			for (size_t index = 0; index < kLeafCount; ++index) {
+				if (id == kLeaves[index].id) {
+					return static_cast<int>(index);
+				}
+			}
+			return -1;
+		}
+
+		inline const LeafSpec* LeafAt(int index) {
+			return index >= 0 && static_cast<size_t>(index) < kLeafCount ? &kLeaves[index] : nullptr;
+		}
+
+		inline int LeafCategoryIndex(int leaf) {
+			for (size_t index = 0; index < kCategoryCount; ++index) {
+				const CategorySpec& category = kCategories[index];
+				if (leaf >= category.firstLeaf && leaf < category.firstLeaf + category.leafCount) {
+					return static_cast<int>(index);
+				}
+			}
+			return -1;
+		}
+
+		inline const wchar_t* LeafBadge(std::wstring_view id) {
+			const int index = LeafIndex(id);
+			return index < 0 ? L"" : kLeaves[index].badge;
+		}
+
 		// 一页的数据。顺序 = 导航顺序 = 右侧卡片的页序。
+		// 一页 = 一个叶子控件（未实现的叶子 make == nullptr，场景渲染 planned 占位页）。
 		// height / focusable 是该页首行控件的高度 / 可聚焦（其余行在工厂里逐行登记）。
 		struct PageSpec {
 			const wchar_t* id;
@@ -605,63 +785,31 @@ namespace gallery {
 			float height;
 			bool focusable;
 			ComponentPtr (*make)(CatalogDeps&);
+			const wchar_t* code;
 		};
 
-		// 与 WinUI Gallery 的 17 个分类一一对应（文案与 v1 逐字一致）。
-		inline const PageSpec kPages[] = {
-			{ L"home", L"Home", L"全部控件总览：文本、按钮、输入、集合、反馈、排版、媒体。", 34.0f, false, &detail::MakeHome },
-			{ L"design-guidance", L"Design guidance", L"文本与排版：TextBlock / Badge / Separator / Avatar。", 34.0f, false, &detail::MakeDesignGuidance },
-			{ L"accessibility", L"Accessibility", L"键盘可达：Checkbox / RadioButton / Switch / ToggleButton。", 34.0f, true, &detail::MakeAccessibility },
-			{ L"all-samples", L"All samples", L"全部分类：一页看完控件家族的分布。", 340.0f, true, &detail::MakeAllSamples },
-			{ L"basic-input", L"Basic input", L"基础输入：Button / ImageButton / Checkbox / Switch / Slider / TextInput。", 44.0f, true, &detail::MakeBasicInput },
-			{ L"collections", L"Collections", L"集合控件：ListBox / ComboBox / ChipStrip / Tabs / Table。", 140.0f, true, &detail::MakeCollections },
-			{ L"date-time", L"Date & time", L"值选择：Slider / Knob / ComboBox / Switch。", 52.0f, true, &detail::MakeDateTime },
-			{ L"dialogs-flyouts", L"Dialogs & flyouts", L"对话框与浮出层：Button / ToggleButton / ExpandableNote。", 44.0f, true, &detail::MakeDialogs },
-			{ L"layout", L"Layout", L"布局：Separator / ExpandableNote / TextBlock / ImageFrame。", 26.0f, false, &detail::MakeLayout },
-			{ L"media", L"Media", L"媒体：ImageFrame / ImageButton / Avatar / Spinner。", 110.0f, false, &detail::MakeMedia },
-			{ L"menus-toolbars", L"Menus & toolbars", L"菜单工具栏：ListBox / Button / Separator / ChipStrip。", 140.0f, true, &detail::MakeMenus },
-			{ L"motion", L"Motion", L"动效：Spinner / ProgressBar / Switch / Knob。", 36.0f, false, &detail::MakeMotion },
-			{ L"navigation", L"Navigation", L"导航：Tabs / ListBox / Button。", 42.0f, true, &detail::MakeNavigation },
-			{ L"scrolling", L"Scrolling", L"滚动：ExpandableNote / TextInput 多行 / ListBox。", 88.0f, true, &detail::MakeScrolling },
-			{ L"status-info", L"Status & info", L"状态与信息：Badge / ProgressBar / Spinner / Avatar。", 26.0f, false, &detail::MakeStatus },
-			{ L"styles", L"Styles", L"样式：TextBlock / Button / ToggleButton / Switch。", 34.0f, false, &detail::MakeStyles },
-			{ L"system", L"System", L"系统：Slider / Knob / Switch / Checkbox。", 52.0f, true, &detail::MakeSystem },
-			{ L"tree-view", L"Tree view", L"树：1 万节点虚拟化、10 层展开、单选/多选、三态复选、全键盘。", 280.0f, true, &detail::MakeTreeViewPage },
-			{ L"virtual-lists", L"Virtual lists", L"虚拟滚动容器：10k/1M 行切换、loading 骨架、+N more 尾行、滚动条。", 360.0f, true, &detail::MakeVirtualListsPage },
-		};
-
+		// R45：页面表由 53 个叶子生成（页号 == 叶子下标，page id == 叶子 id）。
+		// 未实现的叶子 make == nullptr，场景渲染统一的 planned 占位页。
 		inline const PageSpec* Pages() {
-			return kPages;
+			static const std::vector<PageSpec> pages = [] {
+				std::vector<PageSpec> out;
+				out.reserve(kLeafCount);
+				for (const LeafSpec& leaf : kLeaves) {
+					out.push_back(PageSpec{
+						leaf.id, leaf.name, leaf.description, leaf.height, leaf.focusable, leaf.make, leaf.code });
+				}
+				return out;
+			}();
+			return pages.data();
 		}
 
 		inline size_t PageCount() {
-			return std::size(kPages);
+			return kLeafCount;
 		}
 
-		// 每页底部的代码提示（只用于展示，与 v1 的 CodeForPage 逐字一致）。
+		// 每页底部的代码提示（只用于展示）。
 		inline const wchar_t* Code(size_t page) {
-			switch (page) {
-			case 0: return L"全部控件：TextBlock / Badge / Separator / Button / ToggleButton / ImageButton / Checkbox / RadioButton / Switch / Slider / Knob / ProgressBar / Spinner / TextInput / ComboBox / ListBox / ChipStrip / Tabs / Table / Avatar / ImageFrame / ExpandableNote";
-			case 1: return L"TextBlock(text, factory, format, color); Badge(text, factory, format, accent, textColor); Separator(factory, format, outline, muted, label)";
-			case 2: return L"Checkbox(...) / RadioButton(..., sharedValue, ownValue, onChanged) / Switch(...) / ToggleButton(...)";
-			case 3: return L"ListBox 一行 = 一个分类；点分类切换到对应页面。";
-			case 4: return L"Button(text, factory, format, accent, alt, outline, textColor, onClick, primary)";
-			case 5: return L"ListBox(items, ...) / Tabs(items, ...) / Table(headers, rows, ...)";
-			case 6: return L"Slider(label, ...) / Knob(label, ...) / ComboBox(items, ...)";
-			case 7: return L"ToggleButton(text, ..., onChanged) / ExpandableNote(title, body, ...)";
-			case 8: return L"Separator(factory, format, outline, muted, L\"分组\") / ExpandableNote(...)";
-			case 9: return L"ImageFrame(outline, accent, surface) / Avatar(initials, ...)";
-			case 10: return L"ListBox(items, ...) / Separator(...) / ChipStrip(...)";
-			case 11: return L"Spinner(d2dFactory, accent, track, stroke) / ProgressBar(label, ...)";
-			case 12: return L"Tabs(items, ..., onChanged)";
-			case 13: return L"TextInput(..., multiline=true)";
-			case 14: return L"Badge(text, ...) / Spinner(...) / Avatar(...)";
-			case 15: return L"ToggleButton(...) / Switch(...)";
-			case 16: return L"Slider(...) / Knob(...) / Switch(...)";
-			case 17: return L"ui::TreeView tree = Add<TreeView>({ .tree = { .rowHeight = 28, .checkable = true } }); tree.AddNode(parent, {id, text}); tree.expandAll();";
-			case 18: return L"ui::VirtualScrollView v = Add<VirtualScrollView>({}); v.Virtualize(1000000, [](size_t i){ return L\"Row \" + std::to_wstring(i); }); v.SetLoading(true); v.SetMoreCount(500);";
-			default: return L"";
-			}
+			return page < kLeafCount ? kLeaves[page].code : L"";
 		}
 
 	} // namespace catalog

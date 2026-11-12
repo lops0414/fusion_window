@@ -278,22 +278,38 @@ namespace fusion::ui {
 			return layout;
 		}
 
+		// format 实际解析出的 family（回退链首选不存在时，这里已经不是 spec.families[0]）。
+		inline std::wstring FormatFamilyName(IDWriteTextFormat* format) {
+			if (!format) {
+				return L"Segoe UI";
+			}
+			const UINT32 length = format->GetFontFamilyNameLength();
+			std::wstring family(length + 1, L'\0');
+			if (length > 0) {
+				format->GetFontFamilyName(family.data(), length + 1);
+				family.resize(length);
+				return family;
+			}
+			return L"Segoe UI";
+		}
+
 		inline TextStyle CaptureTextStyle(IDWriteTextFormat* format, ID2D1SolidColorBrush* brush) {
 			TextStyle style;
 			if (format) {
 				UINT32 length = format->GetFontFamilyNameLength();
-				style.fontFamily.resize(length + 1);
+				std::wstring family(length + 1, L'\0');
 				if (length > 0) {
-					format->GetFontFamilyName(style.fontFamily.data(), length + 1);
-					style.fontFamily.resize(length);
+					format->GetFontFamilyName(family.data(), length + 1);
+					family.resize(length);
 				}
 				else {
-					style.fontFamily = L"Segoe UI";
+					family = L"Segoe UI";
 				}
-				style.fontSize = format->GetFontSize();
-				style.weight = format->GetFontWeight();
-				style.style = format->GetFontStyle();
-				style.stretch = format->GetFontStretch();
+				style.font.families = { family };
+				style.font.size = format->GetFontSize();
+				style.font.weight = format->GetFontWeight();
+				style.font.style = format->GetFontStyle();
+				style.font.stretch = format->GetFontStretch();
 				UINT32 localeLength = format->GetLocaleNameLength();
 				style.locale.resize(localeLength + 1);
 				if (localeLength > 0) {
@@ -303,6 +319,7 @@ namespace fusion::ui {
 				else {
 					style.locale = L"en-us";
 				}
+				style.SyncFontToLegacyMirror();
 			}
 			if (brush) {
 				style.color = brush->GetColor();
@@ -316,48 +333,29 @@ namespace fusion::ui {
 			return style;
 		}
 
-		inline ComPtr<IDWriteTextFormat> CreateTextFormat(IDWriteFactory* factory, const TextStyle& style) {
-			if (!factory) {
-				return nullptr;
-			}
-			ComPtr<IDWriteTextFormat> format;
-			if (FAILED(factory->CreateTextFormat(style.fontFamily.c_str(), nullptr, style.weight, style.style, style.stretch, style.fontSize, style.locale.c_str(), &format))) {
-				return nullptr;
-			}
-			switch (style.horizontalAlign) {
-			case HorizontalAlign::Left:
-				format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-				break;
-			case HorizontalAlign::Right:
-				format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-				break;
-			default:
-				format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-				break;
-			}
-			switch (style.verticalAlign) {
-			case VerticalAlign::Top:
-				format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-				break;
-			case VerticalAlign::Bottom:
-				format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_FAR);
-				break;
-			default:
-				format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-				break;
-			}
-			return format;
+		// R16：facade 的 font 属性初值（family/weight/style/stretch/size）。
+		inline FontSpec CaptureFontSpec(IDWriteTextFormat* format) {
+			return CaptureTextStyle(format, static_cast<ID2D1SolidColorBrush*>(nullptr)).font;
 		}
 
 		inline void ApplyTextStyleToLayout(IDWriteTextLayout* layout, const TextStyle& style, const DWRITE_TEXT_RANGE& range) {
 			if (!layout) {
 				return;
 			}
-			layout->SetFontFamilyName(style.fontFamily.c_str(), range);
-			layout->SetFontSize(style.fontSize, range);
-			layout->SetFontWeight(style.weight, range);
-			layout->SetFontStyle(style.style, range);
-			layout->SetFontStretch(style.stretch, range);
+			// R16：字体不再由渲染路径 CreateTextFormat；family/size/weight 全部落到
+			// layout 的 run 区间上（同一段落内混排多字体也走这里）。
+			const std::wstring& family = !style.font.families.empty() ? style.font.families.front() : style.fontFamily;
+			const float size = style.font.size > 0.0f ? style.font.size : style.fontSize;
+			const DWRITE_FONT_WEIGHT weight = style.font.weight != DWRITE_FONT_WEIGHT_NORMAL ? style.font.weight : style.weight;
+			const DWRITE_FONT_STYLE fontStyle = style.font.style != DWRITE_FONT_STYLE_NORMAL ? style.font.style : style.style;
+			const DWRITE_FONT_STRETCH stretch = style.font.stretch != DWRITE_FONT_STRETCH_NORMAL ? style.font.stretch : style.stretch;
+			if (!family.empty()) {
+				layout->SetFontFamilyName(family.c_str(), range);
+			}
+			layout->SetFontSize(size, range);
+			layout->SetFontWeight(weight, range);
+			layout->SetFontStyle(fontStyle, range);
+			layout->SetFontStretch(stretch, range);
 			layout->SetUnderline(style.underline, range);
 			layout->SetStrikethrough(style.strikethrough, range);
 			if (range.startPosition == 0) {
@@ -394,8 +392,10 @@ namespace fusion::ui {
 			float height,
 			const TextStyle* baseStyle,
 			std::span<const StyledTextRange> ranges) {
-			auto effectiveFormat = baseStyle ? CreateTextFormat(factory, *baseStyle) : nullptr;
-			auto layout = CreateTextLayout(factory, effectiveFormat ? effectiveFormat.Get() : fallbackFormat, text, width, height);
+			// R16：这里**不再** CreateTextFormat。fallbackFormat 必须已由
+			// FontRegistry 解析并缓存；style/run 的字体差异全部用 layout 的
+			// SetFontFamilyName/SetFontSize/SetFontWeight 区间设置。
+			auto layout = CreateTextLayout(factory, fallbackFormat, text, width, height);
 			if (!layout) {
 				return nullptr;
 			}

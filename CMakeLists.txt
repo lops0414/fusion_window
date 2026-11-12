@@ -147,6 +147,15 @@ target_link_options(ui_step8_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTSt
 target_compile_options(ui_step8_test PRIVATE "/bigobj")
 set_property(TARGET ui_step8_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# ==================== v2(16/10)：FontRegistry 多字体验收（真实窗口） ====================
+# 混排/两 run/自定义 ttf/回退链/200 控件 x 20 FontSpec 缓存 + 截图；探针见 FUSION_FONT_TRACE。
+add_executable(ui_font_test WIN32 "${FUSION_SRC_DIR}/ui_font_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_font_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_font_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_font_test PRIVATE "/bigobj")
+target_compile_definitions(ui_font_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_font_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== v2 第 9a/10 步：动画 API（animate + UIAnimation 后端） ====================
 # 真实窗口 + 真实消息循环；自检结论全部写数值 trace（R6），探针见 src/animation_test.cpp。
 add_executable(ui_animation_test WIN32 "${FUSION_SRC_DIR}/animation_test.cpp" ${FUSION_HEADERS})

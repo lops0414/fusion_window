@@ -440,6 +440,11 @@ namespace ui {
 		LayerCollection layers;
 		Layer& CreateLayer(LayerOptions options = {});
 
+		// R16：App 拥有的字体注册表。构建控件之前调用
+		//   app.fonts.LoadFontFile(path) / app.fonts.DefaultFont = spec;
+		// 已存在控件保持自己的 spec（只影响之后新建的控件）。
+		ui::FontRegistry fonts;
+
 		// 诊断：所有可见层 draw/present 的实测总和（R15 分层记账）。
 		[[nodiscard]] double SumLayerDrawMs() const {
 			return layerHost_ ? layerHost_->SumDrawMs() : 0.0;
@@ -1028,6 +1033,15 @@ namespace ui {
 			}
 		}
 		widgetContext_.theme = theme_;
+		// R16：字体注册表由 App 拥有；DefaultFont 的 family 跟随当前主题。
+		if (widgetContext_.fonts == nullptr) {
+			FontSpec defaultFont = FontRegistry::BuiltinDefault();
+			if (!theme_.fontFamily.empty()) {
+				defaultFont.families = { theme_.fontFamily, L"Microsoft YaHei", L"Segoe UI Emoji" };
+			}
+			fonts.Initialize(widgetContext_.dwriteFactory, std::move(defaultFont));
+			widgetContext_.fonts = &fonts;
+		}
 		// 属性写后叫醒渲染线程：facade 的 setter 只做一次赋值 + 一次 notify。
 		widgetContext_.requestRedraw = [] {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
@@ -1058,6 +1072,8 @@ namespace ui {
 			root = root_.get();
 			theme = theme_;
 		}
+		// R16：宿主 5 个固定格式从 DefaultFont 派生（同一注册表，缓存命中）。
+		graphics.fonts = widgetContext_.fonts;
 		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
 			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme,
 			showDiagnostics_, layerHost_.get());

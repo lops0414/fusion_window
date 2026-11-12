@@ -362,6 +362,12 @@ namespace gallery {
 			theme.bodyFontSize = 13.0f;
 			theme.captionFontSize = 11.5f;
 			theme.fontFamily = L"Microsoft YaHei UI";
+			// R16：gallery 也走 FontRegistry；默认链与主题字体一致。
+			fusion::ui::FontSpec defaultFont;
+			defaultFont.families = { theme.fontFamily, L"Microsoft YaHei", L"Segoe UI Emoji" };
+			defaultFont.size = theme.bodyFontSize;
+			fonts_.Initialize(dwriteFactory_, std::move(defaultFont));
+			widgetContext_.fonts = &fonts_;
 			widgetContext_.dwriteFactory = dwriteFactory_;
 			widgetContext_.d2dFactory = d2dFactory_;
 			widgetContext_.theme = std::move(theme);
@@ -373,6 +379,7 @@ namespace gallery {
 		// M2-b：页面里 facade 控件（组件所有权在宿主，facade 由本场景持有）。
 		std::vector<std::unique_ptr<ui::WidgetFacade>> pageWidgets_;
 		ui::detail::WidgetContext widgetContext_;
+		fusion::ui::FontRegistry fonts_;
 		std::vector<std::string> pageIds_;
 		// 每页的控件 id（构建一次，之后只切显隐）。pageIds_ 只放当前页的，供自检统计。
 		std::vector<std::vector<std::string>> pageIdsByPage_;

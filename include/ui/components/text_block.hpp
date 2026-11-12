@@ -3,22 +3,26 @@
 // TextBlock：分段文本、对齐、换行。
 
 #include "ui/components/text_layout_cache.hpp"
+#include "ui/detail/font_registry.hpp"
 
 namespace fusion::ui {
 	namespace detail {
 
 		class TextBlock final : public UIComponent {
 		public:
-			TextBlock(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& color, bool dynamicText = false)
+			TextBlock(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& color, bool dynamicText = false, FontRegistry* fonts = nullptr)
 				: text_(std::move(text), [this]() { MarkContentChanged(); }),
 				dwriteFactory_(std::move(dwriteFactory)),
 				format_(std::move(format)),
+				fonts_(fonts),
 				textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), color), [this]() { MarkContentChanged(); })),
 				styledRanges_(MakeStyledRangesProperty({}, [this]() { MarkContentChanged(); })),
+				font_(MakeFontProperty(CaptureFontSpec(format_.Get()), [this]() { ApplyResolvedFont(font_.Get()); })),
 				dynamicText_(dynamicText),
 				text(text_),
 				textStyle(textStyle_),
-				styledRanges(styledRanges_) {
+				styledRanges(styledRanges_),
+				font(font_) {
 			}
 
 			bool IsDynamic() const override {
@@ -202,11 +206,82 @@ namespace fusion::ui {
 				}
 			}
 
-			Property<std::wstring>& text;
-			TextStyleProperty& textStyle;
-			StyledRangesProperty& styledRanges;
+			// R16.4：run 级字体。每个 run 自带 FontSpec/颜色/链接；整段文本按 run 拼接，
+		// 布局时用 SetFontFamilyName/SetFontSize/SetFontWeight 按区间设置（见
+		// text_layout_cache.hpp 的 ApplyTextStyleToLayout）。
+		void SetRuns(std::vector<TextRun> runs) {
+			std::wstring joined;
+			std::vector<StyledTextRange> ranges;
+			ranges.reserve(runs.size());
+			for (const auto& run : runs) {
+				if (run.text.empty()) {
+					continue;
+				}
+				TextStyle style;
+				style.font = run.font;
+				// 每个 run 也按完整 spec 解析一次（缓存命中）；layout 只认真实存在的 family。
+				if (fonts_) {
+					if (FontHandle handle = fonts_->Resolve(run.font); handle) {
+						style.font.families = { FormatFamilyName(handle.Get()) };
+					}
+				}
+				style.color = run.color;
+				style.SyncFontToLegacyMirror();
+				StyledTextRange range;
+				range.start = joined.size();
+				range.length = run.text.size();
+				range.style = style;
+				range.link = run.link ? (run.linkTarget.empty() ? run.text : run.linkTarget) : std::wstring{};
+				joined += run.text;
+				ranges.push_back(std::move(range));
+			}
+			runs_ = std::move(runs);
+			text_ = std::move(joined);
+			styledRanges_ = std::move(ranges);
+		}
+
+		[[nodiscard]] const std::vector<TextRun>& Runs() const {
+			return runs_;
+		}
+
+		Property<std::wstring>& text;
+		TextStyleProperty& textStyle;
+		StyledRangesProperty& styledRanges;
+		FontProperty& font;
 
 		private:
+			// R16：font 属性变了 → 用 Registry 重新解析 format（缓存命中不新建），
+			// 再把**实际解析出的 family**写进 TextStyle。回退链由 format 上的
+			// IDWriteFontFallback 负责；layout 上设置不存在的 family 会退化成方框。
+			void ApplyResolvedFont(const FontSpec& spec) {
+				if (fonts_ && format_) {
+					FontFormatOptions options;
+					options.textAlignment = format_->GetTextAlignment();
+					options.paragraphAlignment = format_->GetParagraphAlignment();
+					options.wrapping = format_->GetWordWrapping();
+					DWRITE_LINE_SPACING_METHOD method = DWRITE_LINE_SPACING_METHOD_DEFAULT;
+					FLOAT spacing = 0.0f;
+					FLOAT baseline = 0.0f;
+					if (SUCCEEDED(format_->GetLineSpacing(&method, &spacing, &baseline))
+						&& method == DWRITE_LINE_SPACING_METHOD_UNIFORM) {
+						options.lineSpacing = spacing;
+					}
+					if (FontHandle handle = fonts_->ResolveFormat(spec, options); handle) {
+						IDWriteTextFormat* raw = handle.Get();
+						raw->AddRef();
+						format_.Attach(raw);   // Attach 先 Release 旧 format
+					}
+				}
+				const std::wstring resolved = FormatFamilyName(format_.Get());
+				textStyle_.Mutate([&spec, &resolved](TextStyle& style) {
+					style.font = spec;
+					if (!resolved.empty()) {
+						style.font.families = { resolved };
+					}
+					style.SyncFontToLegacyMirror();
+				});
+			}
+
 			[[nodiscard]] IDWriteTextLayout* HitLayout() const {
 				if (!format_ || text_.Get().empty()) {
 					return nullptr;
@@ -225,8 +300,11 @@ namespace fusion::ui {
 			Property<std::wstring> text_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
+			FontRegistry* fonts_ = nullptr;
 			TextStyleProperty textStyle_;
 			StyledRangesProperty styledRanges_;
+			FontProperty font_;
+			std::vector<TextRun> runs_;
 			bool dynamicText_ = false;
 			mutable TextLayoutCache layoutCache_;
 			mutable TextLayoutCache measureCache_;

@@ -33,6 +33,9 @@ namespace fusion::ui {
 
 		class TextInput final : public UIComponent {
 		public:
+			// R16.4：整框字体。赋值后走 layout 的 SetFontFamilyName/SetFontSize/
+			// SetFontWeight（styleOverride_ 路径），不新建 TextFormat。
+			FontProperty& font;
 			// 表面样式：四边边框宽度/颜色、四角圆角、四边内边距全部可定制。
 			// 绘制与内容视区都由它推导，控件里不再有硬编码的 RoundedRect/内边距。
 			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; }
@@ -758,7 +761,17 @@ namespace fusion::ui {
 				mutedColor_(mutedColor), selectionColor_(selectionColor), multiline_(multiline),
 				onChanged_(std::move(onChanged)),
 				textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { styleOverride_ = true; InvalidateTextLayoutState(); MarkContentChanged(); })),
-				labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })) {
+				labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })),
+				font(font_),
+				font_(MakeFontProperty(CaptureFontSpec(format_.Get()), [this]() {
+					textStyle_.Mutate([spec = font_.Get()](TextStyle& style) {
+						style.font = spec;
+						style.SyncFontToLegacyMirror();
+					});
+					styleOverride_ = true;
+					InvalidateTextLayoutState();
+					MarkContentChanged();
+				})) {
 				caret_ = text_.size();
 				selectionAnchor_ = caret_;
 			}
@@ -3249,6 +3262,7 @@ namespace fusion::ui {
 			std::function<void(const TextChange&)> onChanged_;
 			TextStyleProperty textStyle_;
 			TextStyleProperty labelStyle_;
+			FontProperty font_;
 			bool styleOverride_ = false;
 			bool labelStyleOverride_ = false;
 			std::vector<StyledTextRange> styledRanges_;

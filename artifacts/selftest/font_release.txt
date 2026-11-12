@@ -1,0 +1,47 @@
+fontfile: path=C:\Users\xiaoy\AppData\Local\Temp\fusion_font_test_custom.ttf loaded=1 family=Consolas
+frame: n=1 cpuMs=0.000 wallMs=0.000
+frame: n=2 cpuMs=21.612 wallMs=32.430
+frame: n=3 cpuMs=0.973 wallMs=0.986
+frame: n=4 cpuMs=1.115 wallMs=1.183
+frame: n=5 cpuMs=0.765 wallMs=0.809
+frame: n=6 cpuMs=0.938 wallMs=0.964
+frame: n=7 cpuMs=0.669 wallMs=0.712
+frame: n=8 cpuMs=0.747 wallMs=0.750
+frame: n=9 cpuMs=0.691 wallMs=0.693
+frame: n=10 cpuMs=0.654 wallMs=0.656
+frame: n=11 cpuMs=0.720 wallMs=0.796
+frame: n=12 cpuMs=1.016 wallMs=1.019
+frame: n=13 cpuMs=0.667 wallMs=0.669
+frame: n=14 cpuMs=0.722 wallMs=0.723
+frame: n=15 cpuMs=0.700 wallMs=0.702
+frame: n=16 cpuMs=0.697 wallMs=0.700
+frame: n=17 cpuMs=1.097 wallMs=1.099
+frame: n=18 cpuMs=0.700 wallMs=0.703
+frame: n=19 cpuMs=0.661 wallMs=0.663
+frame: n=20 cpuMs=0.704 wallMs=0.706
+mixed: text=Hello 世界 🎯 missingGlyphs=0 size=22.0 fallbackChain=Segoe UI
+check: pass=1 same line Hello 世界 🎯 renders with missingGlyphs=0
+runs: run0=(14.0,51.5,119.8,80.5) run1=(119.8,51.5,352.8,80.5) lineHeight0=29.0 lineHeight1=29.0 measured0=(96.0,23.9) measured1=(233.0,29.0) adjacent=1 hit0=0 hit1=1
+check: pass=1 RunRect(0)/RunRect(1) are adjacent, non-empty and cover the laid-out runs
+check: pass=1 HitTestText inside each run bbox returns its run index
+check: pass=1 per-run FontSpec size (22/18) really reaches the layout
+custom: family=Consolas loaded=1 missingGlyphs=0 width=208.9
+check: pass=1 LoadFontFile exposes a family name from the custom collection
+check: pass=1 custom ttf family is referenced by name and renders
+fallback: chain=__NoSuchFontFamily__,Microsoft YaHei segments=1 delta=2 missingGlyphs=0 width=239.8
+check: pass=1 removing the preferred family still renders through the fallback chain (fallbackHits>0)
+check: pass=1 fallback-chain control still has real glyphs and width
+cache: hits=398 misses=24 hitRatio=0.943 fallbackHits=3 missingGlyphs=0
+layout: controls=200 specs=20 totalMs=0.100 totalHeight=3980.0
+check: pass=1 font cache is hit-dominated for 200 controls / 20 specs
+check: pass=1 200 controls share 20 distinct FontSpecs
+shot: path=D:/contribute/fusion_window\artifacts\fonts\font_mixed.png ok=1 client=2160x1640
+check: pass=1 PrintWindow(PW_RENDERFULLCONTENT) screenshot written
+perf: firstCpuMs=0.000 peakCpuMs=1.097 wallPeakMs=1.099 over=0 frames=8..19 exclude=check+PrintWindow
+check: pass=1 frame CPU stays under 3ms budget (over=0)
+failures: 0
+frame: n=21 cpuMs=1.674 wallMs=1.853
+frame: n=22 cpuMs=0.744 wallMs=0.927
+exit: code=0 frames=22 failures=0
+close: ms=140.7 under2s=1 exit=0
+check: pass=1 window close completes in under 2s

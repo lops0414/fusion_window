@@ -3,6 +3,7 @@
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
 #include "ui/core/scene_graph.hpp"
+#include "ui/detail/font_registry.hpp"
 #include "ui/detail/animation_backend.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
@@ -2517,16 +2518,38 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			detail::EnsureSharedBrushPool(graphics_.d2dContext.Get());
 
-			graphics_.dwriteFactory->CreateTextFormat(L"Segoe UI Semibold", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &titleFormat_);
-			graphics_.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"en-us", &buttonFormat_);
-			graphics_.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"en-us", &bodyFormat_);
-			graphics_.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"en-us", &fieldFormat_);
-			graphics_.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", &captionFormat_);
-			if (titleFormat_) titleFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-			if (buttonFormat_) buttonFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-			if (bodyFormat_) bodyFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-			if (fieldFormat_) fieldFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-			if (captionFormat_) captionFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+			// R16：host 的 5 个固定格式不再写死 family；全部由 DefaultFont 派生
+			// （title/body/button/field/caption 只改 size/weight/排版属性）。
+			if (graphics_.fonts == nullptr) {
+				ownedFonts_ = std::make_unique<FontRegistry>(graphics_.dwriteFactory, FontRegistry::BuiltinDefault());
+				graphics_.fonts = ownedFonts_.get();
+			}
+			FontRegistry* fonts = graphics_.fonts;
+			const FontSpec base = fonts->DefaultFont.Get();
+			auto resolve = [&](float size, DWRITE_FONT_WEIGHT weight,
+				DWRITE_TEXT_ALIGNMENT textAlign, DWRITE_PARAGRAPH_ALIGNMENT paragraphAlign) {
+				FontSpec spec = base;
+				spec.size = size;
+				spec.weight = weight;
+				FontFormatOptions options;
+				options.textAlignment = textAlign;
+				options.paragraphAlignment = paragraphAlign;
+				options.wrapping = DWRITE_WORD_WRAPPING_NO_WRAP;
+				FontHandle handle = fonts->ResolveFormat(spec, options);
+				if (!handle) {
+					return Microsoft::WRL::ComPtr<IDWriteTextFormat>{};
+				}
+				IDWriteTextFormat* raw = handle.Get();
+				raw->AddRef();
+				Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+				format.Attach(raw);
+				return format;
+			};
+			titleFormat_ = resolve(20.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+			buttonFormat_ = resolve(13.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+			bodyFormat_ = resolve(13.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+			fieldFormat_ = resolve(13.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+			captionFormat_ = resolve(12.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
 		}
 
 	protected:
@@ -3000,6 +3023,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		ComPtr<IDWriteTextFormat> bodyFormat_;
 		ComPtr<IDWriteTextFormat> fieldFormat_;
 		ComPtr<IDWriteTextFormat> captionFormat_;
+		// graphics_.fonts 为空时自建的注册表（迁移期/无 App 场景）。
+		std::unique_ptr<FontRegistry> ownedFonts_;
 
 		std::vector<std::unique_ptr<UIComponent>> components_;
 		// 帧调度表：组件登记"下一次到点"，宿主只取 multimap::begin()（最小 key）。

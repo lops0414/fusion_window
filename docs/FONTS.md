@@ -1,9 +1,15 @@
 # 字体与文本排版（多字体 / FontRegistry）
 
-> 对应规则 **R16**。实现落点：`include/ui/text_style.hpp`（或并入 `ui_component.hpp`）、
-> 新增 `include/ui/font.hpp`、`include/ui/detail/font_registry.hpp`、`TextBlock`/`TextInput`/富文本 run。
-> 现状：`TextStyle` 只有 `fontFamily`、各处 `CreateTextFormat` 现建、host 固定 5 个格式——
-> **不足以支持多字体**，本文是补法。
+> 对应规则 **R16**。实现落点：`include/ui/font.hpp`（`FontSpec`/`FontHandle`/`FontStats`/
+> `TextRun`）、`include/ui/detail/font_registry.hpp`（`FontRegistry`）、
+> `include/ui/core/ui_component.hpp`（`TextStyle.font`）、`include/ui/components/text_block.hpp`
+> / `text_input.hpp`、`include/ui/widgets.hpp`（facade `font`/`fontSize`/`SetRuns`）、
+> host 的 5 个固定格式（`ui/core/host.hpp`）。
+> 状态：已实现；验收 target `ui_font_test`（真实窗口）。
+>
+> **字体描述只有 `FontSpec`**：`families` 是回退链（首选在前），`weight/style/stretch/size/features`
+> 都在缓存 key 里。`TextStyle` 保留的 `fontFamily`/`fontSize`/`weight/style/stretch` 只是兼容镜像
+> （`SyncLegacyFontMirror`/`SyncFontToLegacyMirror`），渲染路径不再用裸 family 建 format。
 
 ## 1. 缺口（为什么要改）
 
@@ -79,3 +85,43 @@ class FontRegistry {                       // App 拥有
 4. 富文本 run 级字体 + `HitTestText`；
 5. 自定义字体加载与回退统计；
 6. 验收 + 文档更新（本文 + `docs/API_DESIGN.md` 字体一节）。
+
+## 8. 实现与线程契约（16/10）
+
+| 操作 | 允许线程 | 同步 | 最坏阻塞 |
+| --- | --- | --- | --- |
+| `fonts.Resolve(spec)` / `ResolveFormat` | 任意 | `FontRegistry::mutex_` 只保护缓存 map / 自定义集合；命中只查一次 | 一次 map 查找（未命中时一次 `CreateTextFormat`，初始化期） |
+| `fonts.Stats()` / `ResetStats()` | 任意 | 原子 load/store | 一次原子操作 |
+| `fonts.DefaultFont` 读/写 | 任意 | `Property`（R4 无锁路径） | 一次赋值/拷贝 |
+| `fonts.LoadFontFile/LoadFontCollection` | 初始化期（首次 Resolve 前） | 同一把 mutex；`sealed_` 后返回 false | 一次字体文件解析 |
+| `TextBlock::SetRuns()` | 场景构建线程（`Run()` 前） | 无锁；只改 `text_`/`styledRanges_` | O(run 数) |
+| `block.font = spec` / `input.font = spec` | 任意（facade 走 WidgetCell 帧首提交） | inbox seqlock / 帧首 commit | 一次赋值 |
+
+- 缓存 key：`families`（顺序+长度+内容）、`weight/style/stretch/size`、`features`，外加
+  format 的不可变排版属性（text/paragraph alignment、wrapping、lineSpacing）——因为
+  format 一旦进缓存就不能再 `Set*`（多控件共用会互相污染）。
+- 回退：`Resolve` 先按 `families` 顺序找第一个**真实存在**的 family（第 2 个及以后命中计
+  `fallbackHits`），format 上再挂 `IDWriteFontFallback`（整段 Unicode 映射 + 系统 CJK/emoji
+  兜底）；layout 只设置**实际解析出的 family**，不把不存在的首选名写进 `SetFontFamilyName`。
+- `missingGlyphs`：`CountMissingGlyphs` 用 `IDWriteTextLayout::Draw` 遍历 glyph run 统计
+  `.notdef`（glyph 0），是验收口径，不在渲染热路径调用。
+- `FontHandle` 内部 `shared_ptr<IDWriteTextFormat>`：Registry 先销毁也不会悬垂；命中只做
+  引用计数 +1，不创建 format。
+
+## 9. 验收记录（真实窗口 `ui_font_test`）
+
+- `Hello 世界 🎯`：`missingGlyphs=0`；
+- run 级：`Segoe UI 18` 与 `Microsoft YaHei 22 SemiBold` 同段，`RunRect(0/1)` 相邻且
+  `HitTestText` 分别返回 0/1，单 run 排版高度比 29.0/23.9 ≈ 22/18；
+- 自定义字体：系统 `consola.ttf` 复制到**仓库外**临时目录（`%TEMP%`），`LoadFontFile` 后
+  按 family `Consolas` 引用显示，`missingGlyphs=0`；
+- 回退：`{"__NoSuchFontFamily__","Microsoft YaHei",...}` 仍渲染，`fallbackHits` 增长；
+- 200 控件 × 20 `FontSpec`：`cacheHits=398 / cacheMisses=24`（hitRatio≈0.94，含 host 5 个
+  格式的冷启动），200 控件重新排版 `0.08ms`，帧 `over=0`；
+- 截图：`artifacts/fonts/font_mixed.png`（gitignore，不入库）。
+
+## 10. 已知边界
+
+- `TextInput` 的 `font` 走整框 layout 覆盖，首选 family 必须是真实存在的名字；多 family
+  回退链用于 format 层（`TextBlock`）。
+- Canvas 的 CSS 字体串、Frameless 三键的图标字体不在 R16 范围内（各自独立解析路径）。

@@ -28,6 +28,7 @@
 //   Checkbox 32 / Switch 32。
 
 #include "ui/animation.hpp"
+#include "ui/detail/font_registry.hpp"
 #include "ui/components/button.hpp"
 #include "ui/components/checkbox.hpp"
 #include "ui/components/list_box.hpp"
@@ -57,6 +58,13 @@
 
 namespace ui {
 
+	// R16：公开 API 用 ui::FontSpec / ui::FontRegistry（实现类型在 fusion::ui）。
+	using fusion::ui::FontFormatOptions;
+	using fusion::ui::FontHandle;
+	using fusion::ui::FontRegistry;
+	using fusion::ui::FontSpec;
+	using fusion::ui::TextRun;
+
 	// 一次文本变更的有界描述（component 层定义；回调里不携带全文，R23）。
 	using fusion::ui::TextChange;
 
@@ -72,6 +80,9 @@ namespace ui {
 		// WidgetContext 只在 App::Run() 之前的构建阶段被读；Host 建好后不再修改。
 		struct WidgetContext {
 			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+			// R16：App 拥有的字体注册表。所有 facade 的 format 都从这里 Resolve，
+			// 禁止再自己 CreateTextFormat；为空时退化为旧行为（仅迁移期测试）。
+			fusion::ui::FontRegistry* fonts = nullptr;
 			// Spinner 等需要 D2D 几何的控件用；MULTI_THREADED 是因为几何可能在
 			// 渲染线程创建（Spinner::EnsureArc），不能是 SINGLE_THREADED 工厂。
 			Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
@@ -88,34 +99,42 @@ namespace ui {
 			std::function<Layer*(CanvasComponent*, float, float, CanvasMode)> createCanvasLayer;
 		};
 
+		// R16：facade 统一入口——format 全部由 FontRegistry 按 FontSpec 缓存解析。
+		// 迁移期 WidgetContext.fonts 为空时也走临时 Registry（不在渲染路径现建 format）。
 		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> CreateWidgetTextFormat(
-			IDWriteFactory* factory,
-			float fontSize,
-			DWRITE_FONT_WEIGHT weight,
+			const WidgetContext& context,
+			const FontSpec& spec,
 			DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment,
 			DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING,
 			DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP,
-			const wchar_t* fontFamily = L"Segoe UI",
-			bool italic = false) {
+			float lineSpacing = 0.0f) {
+			FontFormatOptions options;
+			options.textAlignment = textAlignment;
+			options.paragraphAlignment = paragraphAlignment;
+			options.wrapping = wrapping;
+			options.lineSpacing = lineSpacing;
+			FontHandle handle;
+			if (context.fonts) {
+				handle = context.fonts->ResolveFormat(spec, options);
+			}
+			else if (context.dwriteFactory) {
+				FontSpec defaultSpec;
+				defaultSpec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+				defaultSpec.size = spec.size;
+				FontRegistry fallbackRegistry(context.dwriteFactory, std::move(defaultSpec));
+				handle = fallbackRegistry.ResolveFormat(spec, options);
+			}
+			if (!handle) {
+				return {};
+			}
+			IDWriteTextFormat* raw = handle.Get();
+			raw->AddRef();
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
-			if (!factory) {
-				return format;
-			}
-			if (FAILED(factory->CreateTextFormat(fontFamily != nullptr && fontFamily[0] != L'\0' ? fontFamily : L"Segoe UI",
-				nullptr, weight, italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-				DWRITE_FONT_STRETCH_NORMAL, fontSize, L"zh-cn", &format))) {
-				return format;
-			}
-			format->SetTextAlignment(textAlignment);
-			format->SetParagraphAlignment(paragraphAlignment);
-			format->SetWordWrapping(wrapping);
+			format.Attach(raw);
 			return format;
 		}
 
-		// 6a'-0：facade 统一走这一个重载——字体族来自 Theme.fontFamily，
-		// 只有 TextBlock 这类确实需要覆盖的控件才显式传 fontFamily。
-		// 控件里不许再出现 L"Segoe UI" 字面量（R33：gallery 的 YaHei 字体
-		// 必须在迁移后逐像素一致）。
+		// 6a'-0：facade 统一走这一个重载——字体族来自 DefaultFont / 兼容参数。
 		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> CreateWidgetTextFormat(
 			const WidgetContext& context,
 			float fontSize,
@@ -124,16 +143,53 @@ namespace ui {
 			DWRITE_TEXT_ALIGNMENT textAlignment = DWRITE_TEXT_ALIGNMENT_LEADING,
 			DWRITE_WORD_WRAPPING wrapping = DWRITE_WORD_WRAPPING_NO_WRAP,
 			const wchar_t* fontFamily = nullptr,
-			bool italic = false) {
-			const wchar_t* family = fontFamily != nullptr && fontFamily[0] != L'\0'
-				? fontFamily
-				: (context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily.c_str());
-			return CreateWidgetTextFormat(context.dwriteFactory.Get(), fontSize, weight,
-				paragraphAlignment, textAlignment, wrapping, family, italic);
+			bool italic = false,
+			float lineSpacing = 0.0f) {
+			FontSpec spec = context.fonts ? context.fonts->DefaultFont.Get() : FontSpec{};
+			if (fontFamily != nullptr && fontFamily[0] != L'\0') {
+				spec.families = { fontFamily };
+			}
+			if (spec.families.empty()) {
+				spec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+			}
+			spec.size = fontSize;
+			spec.weight = weight;
+			spec.style = italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+			return CreateWidgetTextFormat(context, spec, paragraphAlignment, textAlignment, wrapping, lineSpacing);
 		}
 
 		inline float ResolveFontSize(const WidgetContext& context, float requested) {
 			return requested > 0.0f ? requested : context.theme.bodyFontSize;
+		}
+
+		// R16：facade 的字体优先级：
+		//   DefaultFont < Options.font（整体替换）< Options.fontFamily（只换 families[0]）
+		//   < Options.fontSize < bold/italic。
+		inline FontSpec MakeWidgetFontSpec(const WidgetContext& context, const FontSpec& requested,
+			float fontSize, bool bold, bool italic, const std::wstring& family) {
+			FontSpec spec = context.fonts ? context.fonts->DefaultFont.Get() : FontSpec{};
+			if (!requested.families.empty()) {
+				spec = requested;
+			}
+			if (!family.empty()) {
+				spec.families = { family };
+			}
+			if (spec.families.empty()) {
+				spec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+			}
+			if (fontSize > 0.0f) {
+				spec.size = fontSize;
+			}
+			if (!(spec.size > 0.0f)) {
+				spec.size = context.theme.bodyFontSize > 0.0f ? context.theme.bodyFontSize : 13.0f;
+			}
+			if (bold) {
+				spec.weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+			}
+			if (italic) {
+				spec.style = DWRITE_FONT_STYLE_ITALIC;
+			}
+			return spec;
 		}
 
 	} // namespace detail
@@ -713,6 +769,9 @@ namespace ui {
 			bool bold = false;
 			// 5f-2d（R35）：标题要用 caption 字体，不能硬编码 Segoe UI。
 			std::wstring fontFamily;
+			// R16：完整字体 spec（families/weight/style/stretch/size）。非空 families 时
+			// 整体优先于 DefaultFont；fontFamily/fontSize/bold 仍可再覆盖。
+			FontSpec font{};
 			bool italic = false;
 			// 垂直对齐（Top/Center/Bottom）与行距（0 = DWrite 默认）。
 			DWRITE_PARAGRAPH_ALIGNMENT verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
@@ -727,23 +786,18 @@ namespace ui {
 		TextBlock(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  textFormat_([&context, this] {
-				  auto format = detail::CreateWidgetTextFormat(context,
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-					  options_.verticalAlign, DWRITE_TEXT_ALIGNMENT_LEADING,
-					  options_.wrap,
-					  options_.fontFamily.empty() ? nullptr : options_.fontFamily.c_str(),
-					  options_.italic);
-				  if (format && options_.lineSpacing > 0.0f) {
-					  format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, options_.lineSpacing, options_.lineSpacing * 0.8f);
-				  }
-				  return format;
+				  const FontSpec spec = detail::MakeWidgetFontSpec(context, options_.font,
+					  options_.fontSize, options_.bold, options_.italic, options_.fontFamily);
+				  return detail::CreateWidgetTextFormat(context, spec, options_.verticalAlign,
+					  DWRITE_TEXT_ALIGNMENT_LEADING, options_.wrap, options_.lineSpacing);
 			  }()),
 			  widget_(std::make_unique<fusion::ui::detail::TextBlock>(
 				  options_.text,
 				  context.dwriteFactory,
 				  textFormat_,
-				  context.theme.textColor)),
+				  context.theme.textColor,
+				  false,
+				  context.fonts)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  textCell_.Store(value);
@@ -762,6 +816,31 @@ namespace ui {
 						  requestRedraw();
 					  }
 				  }),
+			  // R16.5：textBlock.font = ui::FontSpec{ .families={"Microsoft YaHei"}, .size=16 }；
+			  // 写到帧首 commit，和 text/颜色同一语义。
+			  font([this]() {
+					   const auto* widget = Raw();
+					   return widget ? widget->font.Get() : FontSpec{};
+				   },
+				   [this, requestRedraw = context.requestRedraw](const FontSpec& value) {
+					   fontCell_.Store(value);
+					   if (requestRedraw) {
+						   requestRedraw();
+					   }
+				   }),
+			  // 现有 fontSize 保留：写 font.size（不改 families/weight）。
+			  fontSize([this]() {
+						   const auto* widget = Raw();
+						   return widget ? widget->font.Get().size : 13.0f;
+					   },
+					   [this, requestRedraw = context.requestRedraw](float value) {
+						   FontSpec spec = Raw() ? Raw()->font.Get() : FontSpec{};
+						   spec.size = value;
+						   fontCell_.Store(spec);
+						   if (requestRedraw) {
+							   requestRedraw();
+						   }
+					   }),
 			  textCell_([this](const std::wstring& value) {
 				  if (auto* widget = Raw()) {
 					  widget->text = value;
@@ -774,9 +853,17 @@ namespace ui {
 				  if (auto* widget = Raw()) {
 					  widget->textStyle.Mutate([&value](fusion::ui::TextStyle& style) { style.color = value; });
 				  }
+			  }),
+			  fontCell_([this](const FontSpec& value) {
+				  if (auto* widget = Raw()) {
+					  widget->font = value;
+				  }
 			  }) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 26.0f);
+			// 把构造期解析出的完整 spec（含 features）落到控件属性上。
+			widget_->font = detail::MakeWidgetFontSpec(context, options_.font,
+				options_.fontSize, options_.bold, options_.italic, options_.fontFamily);
 			if (!options_.styledRanges.empty()) {
 				widget_->styledRanges = options_.styledRanges;
 			}
@@ -799,6 +886,16 @@ namespace ui {
 		void CommitFrame() override {
 			textCell_.Commit();
 			accentCell_.Commit();
+			fontCell_.Commit();
+		}
+
+		// R16.4：run 级字体入口（动作，允许括号）。传入后 text 变成 run 文本拼接；
+		// 每个 run 的 family/weight/size/color 都落到 layout 区间上。
+		void SetRuns(std::vector<fusion::ui::TextRun> runs) {
+			if (auto* widget = Raw()) {
+				widget->SetRuns(std::move(runs));
+				RequestLayoutAfterPropertyChange();
+			}
 		}
 
 		// ---- 8b：内容驱动高度（没有显式 preferredHeight 时按排版行数）----
@@ -864,6 +961,8 @@ namespace ui {
 
 		Property<std::wstring> text;
 		Property<D2D1_COLOR_F> accentColor;
+		Property<FontSpec> font;
+		Property<float> fontSize;
 
 	private:
 		fusion::ui::detail::TextBlock* Raw() const {
@@ -875,6 +974,7 @@ namespace ui {
 		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
 		WidgetCell<std::wstring> textCell_;
 		WidgetCell<D2D1_COLOR_F> accentCell_;
+		WidgetCell<FontSpec> fontCell_;
 		Signal<std::wstring, std::size_t> onLinkClicked_;
 	};
 
@@ -961,6 +1061,8 @@ namespace ui {
 			std::wstring placeholder;
 			std::wstring text;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
+			// R16：完整字体 spec（families/weight/style/stretch/size）。
+			FontSpec font{};
 			bool multiline = false;
 		};
 
@@ -972,8 +1074,8 @@ namespace ui {
 				  options_.text,
 				  context.dwriteFactory,
 				  detail::CreateWidgetTextFormat(context,
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+					  detail::MakeWidgetFontSpec(context, options_.font, options_.fontSize, false, false, std::wstring{}),
+					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  context.theme.surfaceColor,
 				  context.theme.outlineColor,
@@ -1005,9 +1107,37 @@ namespace ui {
 						   RequestLayoutAfterPropertyChange();
 					   }
 				   }),
-			  multiline([this] { return options_.multiline; }) {
+			  multiline([this] { return options_.multiline; }),
+			  font([this]() {
+					   const auto* widget = Raw();
+					   return widget ? widget->font.Get() : FontSpec{};
+				   },
+				   [this, requestRedraw = context.requestRedraw](const FontSpec& value) {
+					   fontCell_.Store(value);
+					   if (requestRedraw) {
+						   requestRedraw();
+					   }
+				   }),
+			  fontSize([this]() {
+						   const auto* widget = Raw();
+						   return widget ? widget->font.Get().size : 13.0f;
+					   },
+					   [this, requestRedraw = context.requestRedraw](float value) {
+						   FontSpec spec = Raw() ? Raw()->font.Get() : FontSpec{};
+						   spec.size = value;
+						   fontCell_.Store(spec);
+						   if (requestRedraw) {
+							   requestRedraw();
+						   }
+					   }),
+			  fontCell_([this](const FontSpec& value) {
+				  if (auto* widget = Raw()) {
+					  widget->font = value;
+				  }
+			  }) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options_.multiline ? 132.0f : 60.0f);
+			widget_->font = detail::MakeWidgetFontSpec(context, options_.font, options_.fontSize, false, false, std::wstring{});
 			// 8b：多行输入在任意线程编辑后请求重排（宿主侧原子置位，不阻塞）。
 			widget_->SetLayoutChangedSink([this, requestLayout = context.requestLayout] {
 				if (options_.multiline && requestLayout) {
@@ -1018,6 +1148,10 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			return std::move(widget_);
+		}
+
+		void CommitFrame() override {
+			fontCell_.Commit();
 		}
 
 		// 8b：多行输入按内容算高度（单行走默认 60，不随内容跳变）。
@@ -1044,6 +1178,9 @@ namespace ui {
 		Property<std::wstring> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
 		Property<bool> multiline;
+		// R16.5：input.font = FontSpec{...} / input.fontSize = 16。
+		Property<FontSpec> font;
+		Property<float> fontSize;
 
 	private:
 		fusion::ui::detail::TextInput* Raw() const {
@@ -1053,6 +1190,7 @@ namespace ui {
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::TextInput> widget_;
 		Signal<fusion::ui::TextChange> onTextChanged_;
+		WidgetCell<FontSpec> fontCell_;
 	};
 
 	// ------------------------------------------------------------------

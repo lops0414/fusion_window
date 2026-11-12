@@ -36,7 +36,10 @@ namespace fusion::ui {
 		}
 
 		inline bool TextStyleEqual(const TextStyle& lhs, const TextStyle& rhs) {
-			return lhs.fontFamily == rhs.fontFamily && NearlyEqual(lhs.fontSize, rhs.fontSize, 0.01f) && lhs.weight == rhs.weight && lhs.style == rhs.style && lhs.stretch == rhs.stretch && ColorEqual(lhs.color, rhs.color) && lhs.underline == rhs.underline && lhs.strikethrough == rhs.strikethrough && lhs.horizontalAlign == rhs.horizontalAlign && lhs.verticalAlign == rhs.verticalAlign && lhs.locale == rhs.locale;
+			return FontSpecEqual(lhs.font, rhs.font)
+				&& lhs.weight == rhs.weight && lhs.style == rhs.style && lhs.stretch == rhs.stretch
+				&& NearlyEqual(lhs.fontSize, rhs.fontSize, 0.01f)
+				&& ColorEqual(lhs.color, rhs.color) && lhs.underline == rhs.underline && lhs.strikethrough == rhs.strikethrough && lhs.horizontalAlign == rhs.horizontalAlign && lhs.verticalAlign == rhs.verticalAlign && lhs.locale == rhs.locale;
 		}
 
 		inline bool StyledRangesEqual(std::span<const StyledTextRange> lhs, std::span<const StyledTextRange> rhs) {

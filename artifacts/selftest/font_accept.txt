@@ -1,0 +1,22 @@
+﻿FontRegistry / R16 acceptance (ui_font_test, real window, 2026-11-12)
+criterion=font.release exit=0 frames=22 failures=0 pass=1
+criterion=font.release.mixed missingGlyphs=0 pass=1
+criterion=font.release.runs adjacent=1 hit0=0 hit1=1 pass=1
+criterion=font.release.custom family=Consolas loaded=1 missingGlyphs=0 width=208.9 pass=1
+criterion=font.release.fallback segments=1 delta=2 missingGlyphs=0 pass=1
+criterion=font.release.cache hits=398 misses=24 hitRatio=0.943 pass=1
+criterion=font.release.layout controls=200 specs=20 totalMs=0.100 pass=1
+criterion=font.release.perf peakCpuMs=1.097 wallPeakMs=1.099 over=0 pass=1
+criterion=font.release.close ms=140.7 under2s=1 pass=1
+criterion=font.debug exit=0 frames=22 failures=0 pass=1
+criterion=font.debug.mixed missingGlyphs=0 pass=1
+criterion=font.debug.runs adjacent=1 hit0=0 hit1=1 pass=1
+criterion=font.debug.custom family=Consolas loaded=1 missingGlyphs=0 width=208.9 pass=1
+criterion=font.debug.fallback segments=1 delta=2 missingGlyphs=0 pass=1
+criterion=font.debug.cache hits=398 misses=24 hitRatio=0.943 pass=1
+criterion=font.debug.layout controls=200 specs=20 totalMs=0.499 pass=1
+criterion=font.debug.perf peakCpuMs=1.429 wallPeakMs=1.359 over=0 pass=1
+criterion=font.debug.close ms=108.5 under2s=1 pass=1
+criterion=font.debug.crt blocks=16 bytes=4365 baselineBlocks=23..28 baselineBytes=1984..2032 toleranceBlocks=32 toleranceBytes=8192 pass=1
+criterion=font.regression targets=10 failures=0 closeUnder2s=1 pass=1
+note=custom ttf copied to %TEMP% at runtime; no font file committed

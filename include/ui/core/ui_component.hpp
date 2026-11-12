@@ -44,6 +44,8 @@
 #include "ui/drag_event.hpp"
 // api/1a：Property::OnChanged 返回 ui::Connection / 绑定 ui::LifetimeToken。
 #include "ui/events.hpp"
+// R16：字体值类型。TextStyle 只描述字体 spec，format 由 FontRegistry 缓存。
+#include "ui/font.hpp"
 
 namespace fusion::ui {
 namespace detail {
@@ -170,11 +172,16 @@ namespace fusion::ui {
 		handle_type coroutine_{};
 	};
 
+	class FontRegistry;
+
 	struct GraphicsContext {
 		ComPtr<ID2D1Factory1> d2dFactory;
 		ComPtr<ID2D1Device> d2dDevice;
 		ComPtr<ID2D1DeviceContext> d2dContext;
 		ComPtr<IDWriteFactory> dwriteFactory;
+		// R16：App 拥有的字体注册表；UiHost 的 5 个固定格式也从它派生。
+		// 为空时 UiHost 会自建一个（只用于迁移期测试/无 App 场景）。
+		FontRegistry* fonts = nullptr;
 	};
 
 	struct HostCallbacks {
@@ -255,8 +262,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	};
 
 	struct TextStyle {
+		// R16：唯一字体描述（families 回退链 + weight/style/stretch/size/features）。
+		FontSpec font{ FontSpec{ .families = { L"Segoe UI" }, .size = 13.0f } };
+		// 兼容镜像：旧代码读写 fontFamily/fontSize 等价于读写 font.families[0]/font.size。
+		// 新代码只用 font；CaptureTextStyle 会调用 SyncLegacyFontMirror() 保持一致。
 		std::wstring fontFamily = L"Segoe UI";
 		float fontSize = 13.0f;
+		// 兼容镜像：旧代码直接改 weight/style/stretch（demo 的 StyledTextRange）。
+		// 新代码通过 font 设置；apply 时以这些镜像为准（CaptureTextStyle 从 format 回填）。
 		DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
 		DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL;
 		DWRITE_FONT_STRETCH stretch = DWRITE_FONT_STRETCH_NORMAL;
@@ -266,6 +279,37 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		HorizontalAlign horizontalAlign = HorizontalAlign::Left;
 		VerticalAlign verticalAlign = VerticalAlign::Top;
 		std::wstring locale = L"en-us";
+
+		// font -> 兼容镜像。旧代码写 fontFamily/fontSize 后，调本函数把值收进 font。
+		void SyncLegacyFontMirror() {
+			if (!fontFamily.empty()) {
+				if (font.families.empty()) {
+					font.families.push_back(fontFamily);
+				}
+				else {
+					font.families.front() = fontFamily;
+				}
+			}
+			if (fontSize > 0.0f) {
+				font.size = fontSize;
+			}
+			font.weight = weight;
+			font.style = style;
+			font.stretch = stretch;
+		}
+
+		void SyncFontToLegacyMirror() {
+			fontFamily = font.PrimaryFamily();
+			if (fontFamily.empty()) {
+				fontFamily = L"Segoe UI";
+			}
+			if (font.size > 0.0f) {
+				fontSize = font.size;
+			}
+			weight = font.weight;
+			style = font.style;
+			stretch = font.stretch;
+		}
 	};
 
 	struct StyledTextRun {
@@ -563,8 +607,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	}
 
 	inline bool TextStyleEqualValue(const TextStyle& lhs, const TextStyle& rhs) {
-		return lhs.fontFamily == rhs.fontFamily
-			&& std::fabs(lhs.fontSize - rhs.fontSize) <= 0.01f
+		return FontSpecEqual(lhs.font, rhs.font)
 			&& lhs.weight == rhs.weight
 			&& lhs.style == rhs.style
 			&& lhs.stretch == rhs.stretch
@@ -618,6 +661,18 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	struct RectEqualComparator {
 		bool operator()(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) const {
 			return RectEqualValue(lhs, rhs);
+		}
+	};
+
+	struct FontEqualComparator {
+		bool operator()(const FontSpec& lhs, const FontSpec& rhs) const {
+			return FontSpecEqual(lhs, rhs);
+		}
+	};
+
+	struct FontEqualValue {
+		bool operator()(const FontSpec& lhs, const FontSpec& rhs) const {
+			return FontSpecEqual(lhs, rhs);
 		}
 	};
 
@@ -1081,6 +1136,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	using ColorProperty = Property<D2D1_COLOR_F, ColorEqualComparator>;
 	using TextStyleProperty = Property<TextStyle, TextStyleEqualComparator>;
 	using StyledRangesProperty = Property<std::vector<StyledTextRange>, StyledRangesEqualComparator>;
+	using FontProperty = Property<FontSpec, FontSpecEqualComparator>;
 
 	template <typename Callback>
 	inline ColorProperty MakeColorProperty(const D2D1_COLOR_F& initialValue, Callback&& onDirty) {
@@ -1095,6 +1151,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	template <typename Callback>
 	inline StyledRangesProperty MakeStyledRangesProperty(std::vector<StyledTextRange> initialValue, Callback&& onDirty) {
 		return StyledRangesProperty(std::move(initialValue), std::forward<Callback>(onDirty), StyledRangesEqualComparator{});
+	}
+
+	template <typename Callback>
+	inline FontProperty MakeFontProperty(FontSpec initialValue, Callback&& onDirty) {
+		return FontProperty(std::move(initialValue), std::forward<Callback>(onDirty), FontSpecEqualComparator{});
 	}
 
 	class UIComponent;

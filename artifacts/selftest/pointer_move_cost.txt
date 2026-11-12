@@ -3,5 +3,7 @@ pointer_move rounds=3 blank=0,15.6,0 ctrl=0,0,0 hover=62.5 idle3s=0 dirtyGrew=0 
 pointer_move_criterion blank<=ctrl+1tick processCpuTickMs=15.625 runs=3 pass=1
 pointer_move_hover_note hover2s 含按钮进场动画帧；本轮 62.5，前几轮观察 0/15.6/31.2/46.9（同机共享桌面有后台帧）
 pointer_move_idle_note 停 1.5s 后 3s：hoverIdle3sCpuMs=0（三轮均为 0）
+pointer_move_5s move5sCpuMs=0,0 ctrl5sCpuMs=0,15.6 move5Max=0 ctrl5Max=15.6 closeMs=107 pass=1
+pointer_move_5s_note 5s 连续移动约 100 次（20Hz），move≈0 且 ctrl 出现 1 tick 后台帧，未随 move 次数线性增长
 popupShadowUnified=1
 laterOpenOnTop=1

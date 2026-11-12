@@ -17,3 +17,14 @@
 - Popover / DropdownMenu / ContextMenu / Command / Tooltip / DatePicker / ColorPicker 必须改用同一入口，
   禁止各自再画多层实心/粗描边冒充阴影。
 - 层级：弹层同属 Popup lane，按**打开序号**置顶（后开的在最上）；主题菜单与页面弹层不得互相压错。
+
+## Select ⇄ Popover 一致性 + Popover 高度（2026-11-12 追加）
+- 表面参数（tokens.popover / 1px tokens.border / 圆角 8 / R47 阴影 margin16 offsetY4 alpha .12|.20）
+  两边已逐像素一致：`artifacts/selftest/popup_surface_parity.txt`
+  `select_vs_popover_maxDelta=0`（light/dark 各一次，2/6/12DIP × 四边 × RGB）。
+- "Popover 阴影更重/更硬"的根因不是阴影参数，而是 **Popover 面板高度写死**（`16*2 + 24 + 8 + 20 = 84DIP`），
+  正文第二行被裁在面板底边上：裁断的字形紧贴 1px border，视觉上把底边读成"硬边重阴影"；
+  同时小面板（280DIP 宽）上同样的 16DIP 阴影带相对占比更大。
+- 修法：Popover 高度 = `2×padding + 实测标题高 + 6 + 实测正文高`（DWrite `IDWriteTextLayout` 实测，
+  失败才退化为按字宽估算），`ContentLayout` 与绘制共用同一组矩形；正文最后一行
+  `bottom ≤ panel.bottom − padding`（`popoverContentClipped=0`）。

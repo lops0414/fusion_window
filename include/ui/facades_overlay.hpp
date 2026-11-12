@@ -52,6 +52,7 @@ namespace ui {
 			using fusion::ui::detail::overlay::OverlayStyle;
 			OverlayStyle style;
 			style.tokens = context.tokens;
+			style.dwrite = context.dwriteFactory;
 			const float fontXs = context.tokens.fontXs > 0.0f ? context.tokens.fontXs : 12.0f;
 			const float fontSm = context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f;
 			const float fontBase = context.tokens.fontBase > 0.0f ? context.tokens.fontBase : 16.0f;

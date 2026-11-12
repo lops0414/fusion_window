@@ -114,6 +114,8 @@ namespace fusion::ui::detail::overlay {
 	// 文本格式集合：由 facade 用 WidgetContext 建好（R16 FontRegistry），组件只读。
 	struct OverlayStyle {
 		::ui::ThemeTokens tokens{};
+		// 文本测量用（Popover 面板高度 = 内容实测高 + 2×padding，不许用常量猜）。
+		ComPtr<IDWriteFactory> dwrite;
 		ComPtr<IDWriteTextFormat> title;
 		ComPtr<IDWriteTextFormat> heading;
 		ComPtr<IDWriteTextFormat> body;
@@ -500,6 +502,57 @@ namespace fusion::ui::detail::overlay {
 		bool hoveredTrigger_ = false;
 	};
 
+	// 单行/多行文本的实测高度（DWrite 行高，不是"字号×行数"猜出来的）。
+	// 返回 false = 测量失败（调用方退化为估算，不允许因此裁掉正文）。
+	inline bool MeasureTextBlock(IDWriteFactory* factory, IDWriteTextFormat* format,
+		const std::wstring& text, float maxWidth, float& height, float& lastLineBottom) {
+		height = 0.0f;
+		lastLineBottom = 0.0f;
+		if (factory == nullptr || format == nullptr || text.empty() || maxWidth <= 1.0f) {
+			return false;
+		}
+		ComPtr<IDWriteTextLayout> layout;
+		if (FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
+				format, maxWidth, 100000.0f, &layout)) || !layout) {
+			return false;
+		}
+		DWRITE_TEXT_METRICS metrics{};
+		if (FAILED(layout->GetMetrics(&metrics))) {
+			return false;
+		}
+		if (metrics.height > 0.0f) {
+			height = metrics.height;
+		}
+		// 版面总高即最后一行底边（DWRITE_LINE_METRICS 不带行顶，行高之和 = 版面高）。
+		lastLineBottom = height;
+		return height > 0.0f;
+	}
+
+	// 文本测量失败时的保守估算：CJK 按 1em、其余按 0.55em，行高 1.4em。
+	inline float EstimateTextBlockHeight(const std::wstring& text, float maxWidth, float fontSize) {
+		if (text.empty() || maxWidth <= 1.0f) {
+			return 0.0f;
+		}
+		const float lineHeight = fontSize * 1.4f;
+		float lineWidth = 0.0f;
+		int lines = 1;
+		for (const wchar_t character : text) {
+			const float advance = character > 0x2E80 ? fontSize : fontSize * 0.55f;
+			if (lineWidth + advance > maxWidth && lineWidth > 0.0f) {
+				++lines;
+				lineWidth = 0.0f;
+			}
+			lineWidth += advance;
+		}
+		return lineHeight * static_cast<float>(lines);
+	}
+
+	// R47/R55：Popover 面板的内容内边距（shadcn p-4 = 16DIP）。
+	// 注意它与 Select 列表的 4DIP 内容内缩是两件事：面板表面（tokens.popover /
+	// 1px tokens.border / 圆角 8 / 阴影）由同一个 detail::DrawPopupSurface 绘制。
+	inline constexpr float kPopoverPadding = 16.0f;
+	inline constexpr float kPopoverTitleGap = 6.0f;
+
 	// ------------------------------------------------------------------
 	// Popover：锚点跟随 + placement + 160ms 进出。
 	// ------------------------------------------------------------------
@@ -583,36 +636,121 @@ namespace fusion::ui::detail::overlay {
 			return D2D1::RectF(left, top, left + width, top + height);
 		}
 
-		[[nodiscard]] float DesiredHeight() const {
-			const float padding = 16.0f;
-			float height = padding * 2.0f + 24.0f;
+		// R47/R55：面板内容框。高度来自 DWrite 实测（不是写死的 24/20），
+		// 保证"正文最后一行"完整落在面板内：bottom ≤ surface.bottom − padding。
+		struct ContentLayout {
+			D2D1_RECT_F title{};
+			D2D1_RECT_F description{};
+			bool hasDescription = false;
+		};
+
+		[[nodiscard]] ContentLayout ComputeContentLayout(const D2D1_RECT_F& surface) const {
+			EnsureContentMetrics();
+			ContentLayout layout;
+			const float padding = kPopoverPadding;
+			const float contentWidth = (std::max)(1.0f, width_ - padding * 2.0f);
+			const float titleHeight = title_.empty() ? 0.0f : titleHeight_;
+			layout.title = D2D1::RectF(surface.left + padding, surface.top + padding,
+				surface.left + padding + contentWidth, surface.top + padding + titleHeight);
 			if (!description_.empty()) {
-				height += 8.0f + 20.0f;
+				layout.hasDescription = true;
+				const float top = layout.title.bottom + (title_.empty() ? 0.0f : kPopoverTitleGap);
+				layout.description = D2D1::RectF(surface.left + padding, top,
+					surface.left + padding + contentWidth, top + descriptionHeight_);
 			}
-			return height;
+			return layout;
+		}
+
+		[[nodiscard]] float DesiredHeight() const {
+			EnsureContentMetrics();
+			const float padding = kPopoverPadding;
+			float height = padding * 2.0f + (title_.empty() ? 0.0f : titleHeight_);
+			if (!description_.empty()) {
+				height += (title_.empty() ? 0.0f : kPopoverTitleGap) + descriptionHeight_;
+			}
+			return (std::max)(height, padding * 2.0f);
+		}
+
+		// ---- 几何（测试可读：面板高度/正文 bbox 的取证入口）----
+		[[nodiscard]] float ContentPaddingForTest() const { return kPopoverPadding; }
+		[[nodiscard]] float TitleHeightForTest() const {
+			EnsureContentMetrics();
+			return titleHeight_;
+		}
+		[[nodiscard]] float DescriptionHeightForTest() const {
+			EnsureContentMetrics();
+			return descriptionHeight_;
+		}
+		[[nodiscard]] float DescriptionLastLineBottomForTest() const {
+			EnsureContentMetrics();
+			return descriptionLastLineBottom_;
+		}
+		[[nodiscard]] ContentLayout ContentLayoutForTest() const {
+			return ComputeContentLayout(SurfaceRect());
+		}
+
+		[[nodiscard]] float SurfaceRadius() const override {
+			return ::fusion::ui::detail::kPopupSurfaceRadius;
 		}
 
 	protected:
 		void DrawContent(ID2D1DeviceContext* context, const D2D1_RECT_F& surface, float alpha) override {
-			const float padding = 16.0f;
-			const D2D1_RECT_F titleRect = D2D1::RectF(surface.left + padding, surface.top + padding,
-				surface.right - padding, surface.top + padding + 24.0f);
-			DrawTextLine(context, style_.title.Get(), title_, titleRect, style_.tokens.foreground, alpha);
-			if (!description_.empty()) {
-				const D2D1_RECT_F descriptionRect = D2D1::RectF(surface.left + padding,
-					titleRect.bottom + 6.0f, surface.right - padding, surface.bottom - padding);
-				DrawTextLine(context, style_.bodyWrap.Get(), description_, descriptionRect,
+			const ContentLayout layout = ComputeContentLayout(surface);
+			if (!title_.empty()) {
+				DrawTextLine(context, style_.title.Get(), title_, layout.title,
+					style_.tokens.foreground, alpha);
+			}
+			if (layout.hasDescription) {
+				DrawTextLine(context, style_.bodyWrap.Get(), description_, layout.description,
 					style_.tokens.mutedForeground, alpha);
 			}
 		}
 
 	private:
+		// 文本高度只测一次（文本/宽度在构造后不变）；SurfaceRect 每帧被读多次，
+		// 不允许每帧新建 IDWriteTextLayout（R5/R23：渲染路径零额外分配）。
+		void EnsureContentMetrics() const {
+			if (metricsReady_) {
+				return;
+			}
+			metricsReady_ = true;
+			const float contentWidth = (std::max)(1.0f, width_ - kPopoverPadding * 2.0f);
+			titleHeight_ = 0.0f;
+			descriptionHeight_ = 0.0f;
+			descriptionLastLineBottom_ = 0.0f;
+			if (!title_.empty()) {
+				float lastLineBottom = 0.0f;
+				if (!MeasureTextBlock(style_.dwrite.Get(), style_.title.Get(), title_, contentWidth,
+						titleHeight_, lastLineBottom)) {
+					titleHeight_ = EstimateTextBlockHeight(title_, contentWidth, 16.0f);
+				}
+			}
+			if (!description_.empty()) {
+				float lastLineBottom = 0.0f;
+				if (!MeasureTextBlock(style_.dwrite.Get(), style_.bodyWrap.Get(), description_,
+						contentWidth, descriptionHeight_, lastLineBottom)) {
+					descriptionHeight_ = EstimateTextBlockHeight(description_, contentWidth, 14.0f);
+					descriptionLastLineBottom_ = descriptionHeight_;
+				}
+				else {
+					descriptionLastLineBottom_ = lastLineBottom;
+				}
+			}
+			// 内容高度至少覆盖一行，避免空文本产生零高面板。
+			titleHeight_ = (std::max)(titleHeight_, title_.empty() ? 0.0f : 1.0f);
+			descriptionHeight_ = (std::max)(descriptionHeight_, description_.empty() ? 0.0f : 1.0f);
+		}
+
 		std::wstring title_;
 		std::wstring description_;
 		float width_ = 280.0f;
 		D2D1_RECT_F anchor_{};
 		Placement placement_ = Placement::Bottom;
 		UIComponent* anchorWidget_ = nullptr;
+		mutable bool metricsReady_ = false;
+		mutable float titleHeight_ = 0.0f;
+		mutable float descriptionHeight_ = 0.0f;
+		mutable float descriptionLastLineBottom_ = 0.0f;
 	};
 
 } // namespace fusion::ui::detail::overlay

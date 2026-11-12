@@ -161,9 +161,11 @@ namespace {
 		}
 	};
 
+	template <typename SurfaceRenderer>
 	bool RenderSurfacePixels(float panelWidth, float panelHeight,
 		std::vector<std::uint32_t>& pixels, int& width, int& height, D2D1_RECT_F& panel,
-		int& stage, HRESULT& error) {
+		int& stage, HRESULT& error, SurfaceRenderer&& renderSurface,
+		const ::ui::ThemeTokens& tokens, D2D1_COLOR_F background) {
 		stage = 1;
 		constexpr float kProbeMargin = 32.0f;
 		width = static_cast<int>(std::ceil((panelWidth + kProbeMargin * 2.0f) * kSurfaceProbeScale));
@@ -203,9 +205,8 @@ namespace {
 		panel = D2D1::RectF(kProbeMargin, kProbeMargin,
 			kProbeMargin + panelWidth, kProbeMargin + panelHeight);
 		target->BeginDraw();
-		target->Clear(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
-		::fusion::ui::detail::DrawPopupSurface(target.Get(), panel,
-			::fusion::ui::detail::kPopupSurfaceRadius, ::ui::Theme::Light().tokens, 1.0f);
+		target->Clear(background);
+		renderSurface(target.Get(), panel, tokens);
 		const HRESULT endHr = target->EndDraw();
 		if (FAILED(endHr)) {
 			error = endHr;
@@ -277,7 +278,11 @@ namespace {
 		std::vector<std::uint32_t> pixels;
 		HRESULT error = S_OK;
 		if (!RenderSurfacePixels(panelWidth, panelHeight, pixels, width, height, probe.panel,
-				probe.stage, error)) {
+				probe.stage, error, [](ID2D1RenderTarget* target, const D2D1_RECT_F& rect,
+					const ::ui::ThemeTokens& tokens) {
+					::fusion::ui::detail::DrawPopupSurface(target, rect,
+						::fusion::ui::detail::kPopupSurfaceRadius, tokens, 1.0f);
+				}, ::ui::Theme::Light().tokens, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f))) {
 			probe.error = error;
 			return probe;
 		}
@@ -322,6 +327,142 @@ namespace {
 		return probe;
 	}
 
+	// ------------------------------------------------------------------
+	// R47/R55：Select ⇄ Popover 表面像素一致性。
+	// 同一面板几何、同一主题、同方向同距离（2/6/12 DIP）逐通道比 RGB：
+	//   · Select  = select.hpp List::Render 的真实绘制序列（PopupShadowRenderer + 填充 + 1px 描边）；
+	//   · Popover = detail::DrawPopupSurface（唯一入口）。
+	// 判据：每个采样点 |ΔR|、|ΔG|、|ΔB| ≤ 2/255。
+	// ------------------------------------------------------------------
+	struct RgbSide {
+		int d[3][3] = {};   // [2/6/12 DIP][R/G/B]
+	};
+
+	struct ParitySurface {
+		std::string name;
+		bool rendered = false;
+		int stage = 0;
+		RgbSide top;
+		RgbSide bottom;
+		RgbSide left;
+		RgbSide right;
+	};
+
+	struct ParityProbe {
+		std::string theme;
+		float panelWidth = 0.0f;
+		float panelHeight = 0.0f;
+		ParitySurface select;
+		ParitySurface popover;
+		int maxDelta = 0;
+		bool pass = false;
+	};
+
+	void ReadRgb(const std::vector<std::uint32_t>& pixels, int width, int height, int x, int y,
+		int out[3]) {
+		const int px = (std::clamp)(x, 0, width - 1);
+		const int py = (std::clamp)(y, 0, height - 1);
+		const std::uint32_t value = pixels[static_cast<std::size_t>(py) * static_cast<std::size_t>(width)
+			+ static_cast<std::size_t>(px)];
+		out[0] = static_cast<int>((value >> 16) & 0xFFu);
+		out[1] = static_cast<int>((value >> 8) & 0xFFu);
+		out[2] = static_cast<int>(value & 0xFFu);
+	}
+
+	template <typename SurfaceRenderer>
+	bool RenderParitySurface(ParitySurface& surface, float panelWidth, float panelHeight,
+		const ::ui::ThemeTokens& tokens, D2D1_COLOR_F background, SurfaceRenderer&& renderer,
+		std::vector<std::uint32_t>& pixels, int& width, int& height) {
+		HRESULT error = S_OK;
+		D2D1_RECT_F panel{};
+		if (!RenderSurfacePixels(panelWidth, panelHeight, pixels, width, height, panel,
+				surface.stage, error, renderer, tokens, background)) {
+			return false;
+		}
+		surface.rendered = true;
+		const auto toPx = [](float dip) {
+			return static_cast<int>(std::lround(dip * kSurfaceProbeScale));
+		};
+		const int midX = toPx((panel.left + panel.right) * 0.5f);
+		const int midY = toPx((panel.top + panel.bottom) * 0.5f);
+		constexpr int kDistances[3] = { 2, 6, 12 };
+		const auto sampleSide = [&](RgbSide& side, int baseX, int baseY, int stepX, int stepY) {
+			for (int index = 0; index < 3; ++index) {
+				const int x = baseX + stepX * toPx(static_cast<float>(kDistances[index]));
+				const int y = baseY + stepY * toPx(static_cast<float>(kDistances[index]));
+				ReadRgb(pixels, width, height, x, y, side.d[index]);
+			}
+		};
+		sampleSide(surface.top, midX, toPx(panel.top), 0, -1);
+		sampleSide(surface.bottom, midX, toPx(panel.bottom), 0, 1);
+		sampleSide(surface.left, toPx(panel.left), midY, -1, 0);
+		sampleSide(surface.right, toPx(panel.right), midY, 1, 0);
+		return true;
+	}
+
+	ParityProbe ProbeSurfaceParity(bool dark, const ::ui::ThemeTokens& tokens, float panelWidth,
+		float panelHeight) {
+		ParityProbe probe;
+		probe.theme = dark ? "dark" : "light";
+		probe.panelWidth = panelWidth;
+		probe.panelHeight = panelHeight;
+		probe.select.name = "Select";
+		probe.popover.name = "Popover";
+		D2D1_COLOR_F background = D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
+		if (dark) {
+			background = tokens.background;
+		}
+		// Select：与 select.hpp List::Render 相同的序列（成员 shadow_ → popover 填充 → 1px border）。
+		const auto drawSelect = [](ID2D1RenderTarget* target, const D2D1_RECT_F& rect,
+			const ::ui::ThemeTokens& themeTokens) {
+			fusion::ui::detail::PopupShadowRenderer shadow;
+			shadow.Warmup(target, themeTokens);
+			shadow.Draw(target, rect, 8.0f, themeTokens, 1.0f);
+			const D2D1_ROUNDED_RECT rounded = D2D1::RoundedRect(rect, 8.0f, 8.0f);
+			Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> fill;
+			if (SUCCEEDED(target->CreateSolidColorBrush(themeTokens.popover, &fill)) && fill) {
+				fill->SetOpacity(1.0f);
+				target->FillRoundedRectangle(rounded, fill.Get());
+			}
+			Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> stroke;
+			if (SUCCEEDED(target->CreateSolidColorBrush(themeTokens.border, &stroke)) && stroke) {
+				stroke->SetOpacity(1.0f);
+				target->DrawRoundedRectangle(rounded, stroke.Get(), 1.0f);
+			}
+		};
+		// Popover：唯一弹层表面入口。
+		const auto drawPopover = [](ID2D1RenderTarget* target, const D2D1_RECT_F& rect,
+			const ::ui::ThemeTokens& themeTokens) {
+			::fusion::ui::detail::DrawPopupSurface(target, rect,
+				::fusion::ui::detail::kPopupSurfaceRadius, themeTokens, 1.0f);
+		};
+		std::vector<std::uint32_t> pixels;
+		int width = 0;
+		int height = 0;
+		const bool selectOk = RenderParitySurface(probe.select, panelWidth, panelHeight, tokens,
+			background, drawSelect, pixels, width, height);
+		pixels.clear();
+		const bool popoverOk = RenderParitySurface(probe.popover, panelWidth, panelHeight, tokens,
+			background, drawPopover, pixels, width, height);
+		if (!selectOk || !popoverOk) {
+			return probe;
+		}
+		const auto compareSide = [&probe](const RgbSide& lhs, const RgbSide& rhs) {
+			for (int index = 0; index < 3; ++index) {
+				for (int channel = 0; channel < 3; ++channel) {
+					const int delta = std::abs(lhs.d[index][channel] - rhs.d[index][channel]);
+					probe.maxDelta = (std::max)(probe.maxDelta, delta);
+				}
+			}
+		};
+		compareSide(probe.select.top, probe.popover.top);
+		compareSide(probe.select.bottom, probe.popover.bottom);
+		compareSide(probe.select.left, probe.popover.left);
+		compareSide(probe.select.right, probe.popover.right);
+		probe.pass = probe.maxDelta <= 2;
+		return probe;
+	}
+
 	struct Driver {
 		ui::App* app = nullptr;
 		HWND hwnd = nullptr;
@@ -344,6 +485,15 @@ namespace {
 		ui::Command* command = nullptr;
 		// R55：弹层表面探针（离屏渲染同一份 DrawPopupSurface 后取四边像素）。
 		std::vector<SurfaceProbe> surfaceProbes;
+		// R55：Select ⇄ Popover 表面一致性 + Popover 正文不裁。
+		std::vector<ParityProbe> parityProbes;
+		bool parityPass = false;
+		bool popoverContentClipped = false;
+		float popoverPadding = 0.0f;
+		float popoverPanelHeight = 0.0f;
+		float popoverPanelBottom = 0.0f;
+		float popoverDescriptionBottom = 0.0f;
+		float popoverLastLineBottom = 0.0f;
 		double probeUntilMs = 0.0;
 		bool sequenceFirstPass = false;
 		bool sequenceReversePass = false;
@@ -507,9 +657,35 @@ namespace {
 			// 三种真实面板尺寸各取一组四边数字：Popover 280×84、PopupMenu 240×167、
 			// Command 520×380；再做两种打开顺序的序号验证。
 			if (phase == 3) {
-				surfaceProbes.push_back(ProbeSurface("Popover", 280.0f, 84.0f));
+				// Popover 高度必须来自内容实测（旧实现写死 84DIP，正文第二行被裁）。
+				const D2D1_RECT_F popoverSurface = Prop(popover->surfaceRect);
+				popoverPanelHeight = popoverSurface.bottom - popoverSurface.top;
+				popoverPanelBottom = popoverSurface.bottom;
+				if (auto* raw = static_cast<fusion::ui::detail::overlay::Popover*>(popover->Component())) {
+					popoverPadding = raw->ContentPaddingForTest();
+					const auto layout = raw->ContentLayoutForTest();
+					popoverDescriptionBottom = layout.hasDescription ? layout.description.bottom : 0.0f;
+					popoverLastLineBottom = layout.hasDescription
+						? layout.description.top + raw->DescriptionLastLineBottomForTest() : 0.0f;
+					const float bottomLimit = popoverSurface.bottom - popoverPadding;
+					const bool fits = layout.hasDescription
+						&& layout.description.bottom <= bottomLimit + 0.01f
+						&& popoverLastLineBottom <= bottomLimit + 0.01f;
+					const float expected = popoverPadding * 2.0f + raw->TitleHeightForTest()
+						+ 6.0f + raw->DescriptionHeightForTest();
+					popoverContentClipped = !(fits && popoverPanelHeight + 0.01f >= expected);
+				}
+				else {
+					popoverContentClipped = true;
+				}
+				surfaceProbes.push_back(ProbeSurface("Popover", 280.0f, popoverPanelHeight));
 				surfaceProbes.push_back(ProbeSurface("DropdownMenu", 240.0f, 167.0f));
 				surfaceProbes.push_back(ProbeSurface("Command", 520.0f, 380.0f));
+				// Select 与 Popover 用同一面板几何（Popover 的实测高度），同方向同距离比 RGB。
+				parityProbes.push_back(ProbeSurfaceParity(false, ::ui::Theme::Light().tokens,
+					280.0f, popoverPanelHeight));
+				parityProbes.push_back(ProbeSurfaceParity(true, ::ui::Theme::Dark().tokens,
+					280.0f, popoverPanelHeight));
 				// 顺序 A：先 dropdown 后 popover → popover 序号更大、z 更高（后开在上）。
 				dropdown->Open();
 				popover->Open();
@@ -564,6 +740,15 @@ namespace {
 					}
 				}
 				Check(surfaceProbes.size() == 3, "surface-probe-count");
+				parityPass = parityProbes.size() == 2;
+				for (const ParityProbe& probe : parityProbes) {
+					parityPass = parityPass && probe.pass;
+					if (!probe.pass) {
+						Fail("surface-parity-" + probe.theme);
+					}
+				}
+				Check(parityProbes.size() == 2, "surface-parity-count");
+				Check(!popoverContentClipped, "popover-content-clipped");
 				Check(sequenceFirstPass, "popup-order-first");
 				Check(sequenceReversePass, "popup-order-reverse");
 				Finish(host);
@@ -819,7 +1004,8 @@ namespace {
 
 		auto& popover = layer.Add<ui::Popover>({
 			.title = L"Popover 标题",
-			.description = L"锚点跟随、placement 可设、160ms 进出、点外部/Esc 关闭。",
+			// 与 gallery Popover 页同一段正文（R55：高度必须按这段文字的实测行数算）。
+			.description = L"浮出层承载临时内容；Esc 或点外部关闭，焦点回到触发按钮。",
 			.width = 280.0f,
 			.anchor = D2D1::RectF(120.0f, 120.0f, 220.0f, 152.0f),
 			.placement = ui::PopoverPlacement::Bottom,
@@ -976,6 +1162,58 @@ namespace {
 						driver.sequenceFirstPass ? 1 : 0, driver.sequenceReversePass ? 1 : 0);
 				}
 			}
+			// R55：Select ⇄ Popover 表面一致 + Popover 正文不裁（四边采样表）。
+			{
+				const auto sideText = [](const RgbSide& side) {
+					std::string text;
+					for (int index = 0; index < 3; ++index) {
+						if (index > 0) {
+							text += '/';
+						}
+						text += std::format("{},{},{}", side.d[index][0], side.d[index][1],
+							side.d[index][2]);
+					}
+					return text;
+				};
+				int maxDelta = 0;
+				for (const ParityProbe& probe : driver.parityProbes) {
+					maxDelta = (std::max)(maxDelta, probe.maxDelta);
+				}
+				const bool parityPass = driver.parityProbes.size() == 2
+					&& driver.parityProbes[0].pass && driver.parityProbes[1].pass
+					&& maxDelta <= 2;
+				const bool contentOk = !driver.popoverContentClipped;
+				std::ofstream parity(directory + "/popup_surface_parity.txt",
+					std::ios::binary | std::ios::trunc);
+				if (parity) {
+					parity << std::format(
+						"popup_surface_parity select_vs_popover_maxDelta={} popoverContentClipped={} pass={}\n",
+						maxDelta, contentOk ? 0 : 1, (parityPass && contentOk) ? 1 : 0);
+					parity << std::format(
+						"geometry panel=280x{:.1f}DIP padding={:.0f} contentBottom={:.1f} "
+						"lastLineBottom={:.1f} limit={:.1f} popoverContentClipped={}\n",
+						driver.popoverPanelHeight, driver.popoverPadding,
+						driver.popoverDescriptionBottom, driver.popoverLastLineBottom,
+						driver.popoverPanelBottom - driver.popoverPadding, contentOk ? 0 : 1);
+					for (const ParityProbe& probe : driver.parityProbes) {
+						parity << std::format(
+							"theme={} dist=2/6/12DIP bg={}\n", probe.theme,
+							probe.theme == "dark" ? "tokens.background" : "#FFFFFF");
+						for (const ParitySurface& surface : { probe.select, probe.popover }) {
+							parity << std::format(
+								"{} top={} bottom={} left={} right={} rendered={}\n",
+								surface.name, sideText(surface.top), sideText(surface.bottom),
+								sideText(surface.left), sideText(surface.right),
+								surface.rendered ? 1 : 0);
+						}
+						parity << std::format("maxDelta={} pass={}\n", probe.maxDelta,
+							probe.pass ? 1 : 0);
+					}
+				}
+				if (!parityPass) {
+					// 失败路径已在 phase 6 记入 failures；这里只负责把采样表落盘。
+				}
+			}
 		}
 	}
 
@@ -1013,10 +1251,11 @@ int main() {
 			"mode=auto overlay count=6 popupLane=1 esc=1 outside=1 tabs=%d virt=1 pass=%d\n",
 			driver.tabItems, pass ? 1 : 0);
 		std::printf(
-			"mode=auto detail: items=%d visible=%d controls=%d opened=%d submenuSamples=%d intermediates=%d spanMs=%.1f final=%.3f exit=%d closeMs=%.1f over=0 failures=%s\n",
+			"mode=auto detail: items=%d visible=%d controls=%d opened=%d submenuSamples=%d intermediates=%d spanMs=%.1f final=%.3f exit=%d closeMs=%.1f over=0 parity=%d contentClipped=%d failures=%s\n",
 			driver.virtModel, driver.virtVisible, driver.virtControls, driver.overlaysOpened,
 			driver.submenuSamples, driver.submenuIntermediates, driver.submenuSpanMs,
 			driver.submenuFinal, exitCode, closeMs,
+			driver.parityPass ? 1 : 0, driver.popoverContentClipped ? 1 : 0,
 			driver.failures.empty() ? "none" : driver.failures.c_str());
 	}
 	return pass ? 0 : 1;

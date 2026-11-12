@@ -719,6 +719,8 @@
   3. 行高 40DIP、左 padding 12；分类行无 Badge；叶子 Badge 高度 20、圆角 4、`ring` 描边；
   4. 展开状态/选中项持久化到 `HKCU\Software\FusionWindow\Gallery`，默认展开"基础/反馈"选中 Button；
   5. 左栏 = TreeView（R25 Row）+ 统一 ScrollBar（R24/R36，8DIP 预留，右侧悬浮不压文本）；
+     左栏容器**任何状态都不得有边框/圆角卡片/焦点环**（含键盘聚焦时）；键盘焦点只靠选中行 `accent` 体现，
+     `navBorder=0` 必须对 idle / hover / focus 三种状态都成立；
   6. 键盘 ↑↓/←→/Enter/Home/End；53 条目全可达，未实现页显示 `Planned` 占位；
   7. **主题切换位置**：放在右页标题行右上角的 ghost 图标按钮（32×32，sun/moon），点开 DropdownMenu
      选择 Light/Dark/System/Brand（带 check）；**不要**塞在左栏底部（会被窗口高度截断）。

@@ -307,3 +307,11 @@ target_link_options(ui_tree_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainC
 target_compile_options(ui_tree_view_test PRIVATE "/bigobj")
 target_compile_definitions(ui_tree_view_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_tree_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== R21 stage 2: VirtualList / ListBox / Table / VirtualScrollView acceptance ====
+add_executable(ui_virtual_list_test WIN32 "${FUSION_SRC_DIR}/virtual_list_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_virtual_list_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
+target_link_options(ui_virtual_list_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_virtual_list_test PRIVATE "/bigobj")
+target_compile_definitions(ui_virtual_list_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_virtual_list_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

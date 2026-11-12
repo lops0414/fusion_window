@@ -1,0 +1,10 @@
+memory: rows=1000000 deltaBytes=0
+virt=ListBox rows=100000 visible=8 overscan=4 p50=17.00 p99=18.10 drop=0.0000 over=0 rebuilds=1 pass=1
+virt=Table rows=100000 visible=7 overscan=4 p50=16.70 p99=18.00 drop=0.0000 over=0 rebuilds=1 pass=1
+virt=VirtualScrollView rows=1000000 visible=10 overscan=4 p50=17.20 p99=18.20 drop=0.0000 over=0 rebuilds=1 pass=1
+ensure: shrinkRows=10000 selectionClamped=1
+lazy: loadingRow=1 moreRow=1 moreText=+500 more scrollStable=1 loadMoreFired=1
+shot: ok=1
+close: ms=211.9 under2s=1 exit=0
+crt: config=debug note=lazy-pools authoritative=exit-leak-report pass=1
+failures=0 exit=0 pass=1

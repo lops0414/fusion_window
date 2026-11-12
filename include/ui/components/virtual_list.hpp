@@ -145,6 +145,22 @@ namespace fusion::ui::detail {
 			RowView* view = nullptr;
 		};
 
+		// 行装饰：懒加载占位（loading 行）与"+N more"尾行（R21：空态/增量加载不跳 scrollY）。
+		struct RowDecor {
+			bool loading = false;
+			size_t moreCount = 0;
+		};
+
+		// 滚动条只读量：范围由 TotalHeight 提供（控件层据此画 thumb / 拖拽）。
+		struct ScrollMetrics {
+			float viewport = 0.0f;
+			float contentExtent = 0.0f;
+			float offset = 0.0f;
+			float maxOffset = 0.0f;
+			float pageSize = 1.0f;
+			float normalized = 0.0f;
+		};
+
 		struct Stats {
 			size_t rows = 0;
 			size_t visible = 0;
@@ -386,6 +402,27 @@ namespace fusion::ui::detail {
 			lastViewport_ = viewport;
 		}
 
+		void SetRowDecorProvider(std::function<RowDecor(size_t)> provider) {
+			decorProvider_ = std::move(provider);
+		}
+
+		[[nodiscard]] RowDecor RowDecoration(size_t row) const {
+			return decorProvider_ ? decorProvider_(row) : RowDecor{};
+		}
+
+		// 滚动条量：contentExtent = TotalHeight，offset 用当前（已夹紧的）scrollY。
+		[[nodiscard]] ScrollMetrics ScrollbarMetrics(float viewportHeight) const {
+			ScrollMetrics metrics;
+			metrics.viewport = (std::max)(viewportHeight, 1.0f);
+			metrics.contentExtent = TotalHeight();
+			metrics.maxOffset = MaxScrollY(metrics.viewport);
+			metrics.offset = (std::clamp)(scrollY_, 0.0f, metrics.maxOffset);
+			metrics.pageSize = metrics.contentExtent > 0.01f
+				? (std::clamp)(metrics.viewport / metrics.contentExtent, 0.05f, 1.0f) : 1.0f;
+			metrics.normalized = metrics.maxOffset > 0.01f ? metrics.offset / metrics.maxOffset : 0.0f;
+			return metrics;
+		}
+
 		[[nodiscard]] Stats StatsNow() const {
 			Stats stats;
 			stats.rows = rowCount_;
@@ -462,6 +499,7 @@ namespace fusion::ui::detail {
 		bool variableMode_ = false;
 		float estimate_ = 24.0f;
 		std::function<float(size_t)> provider_;
+		std::function<RowDecor(size_t)> decorProvider_;
 		std::vector<double> heights_;
 		std::vector<uint8_t> measured_;
 		size_t measuredCount_ = 0;

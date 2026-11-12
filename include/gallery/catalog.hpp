@@ -24,6 +24,8 @@
 
 #include "ui/native_ui.hpp"
 #include "ui/widgets.hpp"
+#include "ui/components/tree_view_facade.hpp"
+#include "ui/components/virtual_list_view.hpp"
 
 namespace gallery {
 	namespace catalog {
@@ -496,6 +498,102 @@ namespace gallery {
 				deps.AddRow(L"table", 100.0f, false, deps.Add<ui::Table>({ .headers = {L"系统项", L"值"}, .rows = {{L"DPI", L"192"}, {L"主题", L"Light"}} }));
 				return first.ReleaseComponent();
 			}
+
+			// R17.2 / R21 阶段 2：1 万节点 TreeView（10 层展开、三态复选、全键盘）。
+			inline ComponentPtr MakeTreeViewPage(CatalogDeps& deps) {
+				auto note = deps.note;
+				deps.firstRowId = L"tree";
+				auto& tree = deps.Add<ui::TreeView>(ui::TreeView::Options{
+					.tree = { .rowHeight = 28.0f, .indent = 16.0f, .checkable = true, .multiSelect = true },
+					.preferredHeight = 280.0f });
+				int nextId = 0;
+				for (int root = 0; root < 10; ++root) {
+					const std::wstring rootId = L"g" + std::to_wstring(nextId++);
+					tree.AddNode(L"", ui::TreeNode{ .id = rootId, .text = L"根 " + rootId, .hasChildren = true });
+					for (int l1 = 0; l1 < 10; ++l1) {
+						const std::wstring l1Id = L"g" + std::to_wstring(nextId++);
+						tree.AddNode(rootId, ui::TreeNode{ .id = l1Id, .text = L"分组 " + l1Id, .hasChildren = true });
+						for (int l2 = 0; l2 < 10; ++l2) {
+							const std::wstring l2Id = L"g" + std::to_wstring(nextId++);
+							tree.AddNode(l1Id, ui::TreeNode{ .id = l2Id, .text = L"节点 " + l2Id, .hasChildren = true });
+							for (int l3 = 0; l3 < 10; ++l3) {
+								const std::wstring l3Id = L"g" + std::to_wstring(nextId++);
+								tree.AddNode(l2Id, ui::TreeNode{ .id = l3Id, .text = L"叶子 " + l3Id, .hasChildren = false });
+							}
+						}
+					}
+				}
+				tree.selectedId = L"g1";
+				tree.OnSelectionChanged([note](std::wstring_view id) { note(L"tree " + std::wstring(id)); });
+				{
+					auto& expandAll = deps.Add<ui::Button>({ .text = L"展开 10 层（11110 节点）" });
+					expandAll.OnClick([&tree]() { tree.expandAll(); });
+					deps.AddRow(L"tree-expand", 40.0f, true, expandAll);
+				}
+				{
+					auto& collapseAll = deps.Add<ui::Button>({ .text = L"折叠全部" });
+					collapseAll.OnClick([&tree]() { tree.collapseAll(); });
+					deps.AddRow(L"tree-collapse", 40.0f, true, collapseAll);
+				}
+				deps.AddRow(L"tree-status", 26.0f, false,
+					deps.Add<ui::TextBlock>({ .text = L"TreeView：10000+ 节点虚拟化；↑↓←→ / Enter / Space / Home / End 全键盘。", .fontSize = 12.0f }));
+				return tree.ReleaseComponent();
+			}
+
+			// R21 阶段 2：VirtualScrollView（ScrollView::Virtualize 落点）。
+			inline ComponentPtr MakeVirtualListsPage(CatalogDeps& deps) {
+				auto note = deps.note;
+				deps.firstRowId = L"vlist";
+				auto& list = deps.Add<ui::VirtualScrollView>(ui::VirtualListView::Options{
+					.list = { .rowHeight = 28.0f, .showScrollbar = true, .preferredHeight = 360.0f } });
+				list.Virtualize(10000, [](size_t row) {
+					return L"Row " + std::to_wstring(row) + L"  ·  10k 模式";
+				});
+				list.selectedId = L"row:0";
+				list.OnSelectionChanged([note](std::wstring_view id) { note(L"vlist " + std::wstring(id)); });
+				auto* listPtr = &list;
+				auto& status = deps.Add<ui::TextBlock>({ .text = L"VirtualScrollView：10000 行（生成式，不逐行存储）", .fontSize = 12.0f });
+				auto* statusPtr = &status;
+				auto updateStatus = [listPtr, statusPtr]() {
+					const auto metrics = listPtr->MetricsNow();
+					statusPtr->text = L"VirtualScrollView：" + std::to_wstring(metrics.rows) + L" 行 / 可见 "
+						+ std::to_wstring(metrics.visible) + L" / 池 " + std::to_wstring(metrics.poolSize)
+						+ L" / extent " + std::to_wstring(static_cast<long long>(metrics.contentExtent));
+				};
+				{
+					auto& rows10k = deps.Add<ui::Button>({ .text = L"10 000 行" });
+					rows10k.OnClick([listPtr, updateStatus]() {
+						listPtr->Virtualize(10000, [](size_t row) { return L"Row " + std::to_wstring(row) + L"  ·  10k 模式"; });
+						updateStatus();
+					});
+					deps.AddRow(L"vlist-10k", 40.0f, true, rows10k);
+				}
+				{
+					auto& rows1m = deps.Add<ui::Button>({ .text = L"1 000 000 行" });
+					rows1m.OnClick([listPtr, updateStatus]() {
+						listPtr->Virtualize(1000000, [](size_t row) { return L"Row " + std::to_wstring(row) + L"  ·  1M 模式"; });
+						updateStatus();
+					});
+					deps.AddRow(L"vlist-1m", 40.0f, true, rows1m);
+				}
+				{
+					auto& more = deps.Add<ui::Button>({ .text = L"懒加载占位（loading + N more）" });
+					more.OnClick([listPtr, updateStatus]() {
+						const bool loading = !listPtr->Loading();
+						listPtr->SetLoading(loading);
+						listPtr->SetMoreCount(loading ? 500 : 0);
+						updateStatus();
+					});
+					deps.AddRow(L"vlist-more", 40.0f, true, more);
+				}
+				for (int i = 0; i < 5; ++i) {
+					deps.AddRow((L"vlist-note" + std::to_wstring(i)).c_str(), 44.0f, false,
+						deps.Add<ui::TextBlock>({ .text = L"虚拟滚动说明：行控件复用池 = 可见行 + overscan 4；滚动帧只 re-bind，不新建/销毁；"
+            L"100 万行与 1 万行的帧成本相同（与总行数无关）。", .fontSize = 12.0f }));
+				}
+				deps.AddRow(L"vlist-status", 26.0f, false, status);
+				return list.ReleaseComponent();
+			}
 		} // namespace detail
 
 		// 一页的数据。顺序 = 导航顺序 = 右侧卡片的页序。
@@ -528,6 +626,8 @@ namespace gallery {
 			{ L"status-info", L"Status & info", L"状态与信息：Badge / ProgressBar / Spinner / Avatar。", 26.0f, false, &detail::MakeStatus },
 			{ L"styles", L"Styles", L"样式：TextBlock / Button / ToggleButton / Switch。", 34.0f, false, &detail::MakeStyles },
 			{ L"system", L"System", L"系统：Slider / Knob / Switch / Checkbox。", 52.0f, true, &detail::MakeSystem },
+			{ L"tree-view", L"Tree view", L"树：1 万节点虚拟化、10 层展开、单选/多选、三态复选、全键盘。", 280.0f, true, &detail::MakeTreeViewPage },
+			{ L"virtual-lists", L"Virtual lists", L"虚拟滚动容器：10k/1M 行切换、loading 骨架、+N more 尾行、滚动条。", 360.0f, true, &detail::MakeVirtualListsPage },
 		};
 
 		inline const PageSpec* Pages() {
@@ -558,6 +658,8 @@ namespace gallery {
 			case 14: return L"Badge(text, ...) / Spinner(...) / Avatar(...)";
 			case 15: return L"ToggleButton(...) / Switch(...)";
 			case 16: return L"Slider(...) / Knob(...) / Switch(...)";
+			case 17: return L"ui::TreeView tree = Add<TreeView>({ .tree = { .rowHeight = 28, .checkable = true } }); tree.AddNode(parent, {id, text}); tree.expandAll();";
+			case 18: return L"ui::VirtualScrollView v = Add<VirtualScrollView>({}); v.Virtualize(1000000, [](size_t i){ return L\"Row \" + std::to_wstring(i); }); v.SetLoading(true); v.SetMoreCount(500);";
 			default: return L"";
 			}
 		}

@@ -3,13 +3,13 @@ treeA: nodes=1000 depth=9
 check: pass=1 TreeA has 1000 nodes
 check: pass=1 TreeB has 10116 nodes (10 levels)
 treeB: nodes=10116
-frame: n=2 cpuMs=4.104 wallMs=8.695
-frame: n=3 cpuMs=0.689 wallMs=0.689
-frame: n=4 cpuMs=0.459 wallMs=0.547
-frame: n=5 cpuMs=0.564 wallMs=0.620
-frame: n=6 cpuMs=0.608 wallMs=0.707
-frame: n=7 cpuMs=0.521 wallMs=0.601
-frame: n=8 cpuMs=0.389 wallMs=0.399
+frame: n=2 cpuMs=6.673 wallMs=11.101
+frame: n=3 cpuMs=0.546 wallMs=0.547
+frame: n=4 cpuMs=0.978 wallMs=1.040
+frame: n=5 cpuMs=0.419 wallMs=0.513
+frame: n=6 cpuMs=0.480 wallMs=0.637
+frame: n=7 cpuMs=0.432 wallMs=0.470
+frame: n=8 cpuMs=0.422 wallMs=0.423
 check: pass=1 collapsed tree shows only the root row
 expand3: rows=15 expected=15 depth=0
 expand3: rows=15 expected=15
@@ -36,8 +36,8 @@ collapse: parentRows=1 collapsed=1 secondRowHit=
 collapse: parentRows=1 collapsed=1 secondRowHidden=1
 check: pass=1 collapsing a parent hides the whole subtree
 check: pass=1 row below the collapsed parent does not hit a stale id
-anim: property=height from=0 to=1 samples=7 span=155.0ms reduced=0 stallRetries=0
-anim: property=height from=0 to=1 samples=7 span=155.0ms retries=0
+anim: property=height from=0 to=1 samples=7 span=152.8ms reduced=0 stallRetries=0
+anim: property=height from=0 to=1 samples=7 span=152.8ms retries=0
 check: pass=1 expand animation has >=3 intermediate values
 check: pass=1 expand animation intermediate values are strictly monotonic
 check: pass=1 expand animation duration is within 90-180ms
@@ -58,7 +58,7 @@ check: pass=1 removing a subtree shrinks the node count
 multi: ctrlRow=5 shiftRow=8 size=4
 multi: size=4 ids=a31
 check: pass=1 ctrl/shift selection keeps a multi-selection set
-scrollAnim: samples=11 span=224.8ms
+scrollAnim: samples=11 span=227.6ms
 check: pass=1 ScrollToIndex animation has >=3 intermediate values
 check: pass=1 ScrollToIndex animation duration is within 150-250ms
 multi: afterScrollStable=1 size=4
@@ -77,44 +77,44 @@ check: pass=1 Ctrl+End keeps the last row visible
 treeB: expandedRows=10116 nodes=10116
 treeB: rows=10116 nodes=10116 depth10=1
 check: pass=1 fully expanded TreeView row count equals node count
-virt=TreeView rows=10116 visible=9 peakVisible=10 overscan=4 pool=18 p50=17.30 p99=18.20 drop=0.0000 over=0 rebuilds=2 rawP50=17.289 rawP99=18.185 min=16.00 max=18.36
-virt=TreeView rows=10116 visible=9 overscan=4 p50=17.30 p99=18.20 drop=0.0000 over=0 rebuilds=2 pass=1
+virt=TreeView rows=10116 visible=9 peakVisible=10 overscan=4 pool=18 p50=17.00 p99=18.00 drop=0.0000 over=0 rebuilds=2 rawP50=17.047 rawP99=18.044 min=15.83 max=18.25
+virt=TreeView rows=10116 visible=9 overscan=4 p50=17.00 p99=18.00 drop=0.0000 over=0 rebuilds=2 pass=1
 check: pass=1 TreeView 10k scroll p50 <= platform cadence bound (17.5ms)
 check: pass=1 TreeView 10k scroll p99 <= 20ms
 check: pass=1 TreeView 10k scroll dropRate < 1%
 check: pass=1 TreeView 10k scroll keeps frame CPU under 3ms (over=0)
 check: pass=1 TreeView row pool <= visible + 2*overscan
-virt=VirtualList rows=100000 visible=5 peakVisible=5 overscan=4 pool=13 p50=17.20 p99=18.10 drop=0.0000 over=0 rebuilds=0
-virt=VirtualList rows=100000 visible=5 overscan=4 p50=17.20 p99=18.10 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=VirtualList rows=100000 visible=4 peakVisible=5 overscan=4 pool=13 p50=17.20 p99=18.20 drop=0.0000 over=0 rebuilds=0
+virt=VirtualList rows=100000 visible=4 overscan=4 p50=17.20 p99=18.20 drop=0.0000 over=0 rebuilds=0 pass=1
 check: pass=1 100k rows scroll p50 <= platform cadence bound (17.5ms)
 check: pass=1 100k rows scroll p99 <= 20ms
 check: pass=1 100k rows scroll dropRate < 1%
 check: pass=1 100k rows scroll over=0
 check: pass=1 100k rows reuse pool <= visible + 8
-memory: rows=1000000 privateBefore=89563136 privateAfter=89563136 delta=0
+memory: rows=1000000 privateBefore=88068096 privateAfter=88068096 delta=0
 memory: rows=1000000 deltaBytes=0
 check: pass=1 1M rows fixed height adds only constant memory (<=256KB)
-virt=VirtualList rows=1000000 visible=4 peakVisible=5 overscan=4 pool=13 p50=17.40 p99=18.20 drop=0.0000 over=0 rebuilds=0
-virt=VirtualList rows=1000000 visible=4 overscan=4 p50=17.40 p99=18.20 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=VirtualList rows=1000000 visible=5 peakVisible=5 overscan=4 pool=13 p50=17.30 p99=18.10 drop=0.0000 over=0 rebuilds=0
+virt=VirtualList rows=1000000 visible=5 overscan=4 p50=17.30 p99=18.10 drop=0.0000 over=0 rebuilds=0 pass=1
 check: pass=1 1M rows scroll p50 <= platform cadence bound (17.5ms)
 check: pass=1 1M rows scroll p99 <= 20ms
 check: pass=1 1M rows scroll dropRate < 1%
 check: pass=1 1M rows scroll over=0
 check: pass=1 1M rows reuse pool <= visible + 8
-virt=VirtualListVariable rows=10000 visible=3 peakVisible=4 overscan=4 pool=12 p50=17.30 p99=18.30 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0
-virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.30 p99=18.30 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
+virt=VirtualListVariable rows=10000 visible=3 peakVisible=4 overscan=4 pool=12 p50=17.10 p99=18.10 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0
+virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.10 p99=18.10 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
 check: pass=1 10k variable-height rows p99 <= 25ms
 check: pass=1 variable-height measurement cache hit rate > 95%
 check: pass=1 variable-height scroll over=0
 shot: path=D:/contribute/fusion_window\artifacts\tree_view\tree_view.png ok=1
 shot: ok=1
-perf: peakCpuMs=1.166 wallPeakMs=1.432 over=0
+perf: peakCpuMs=1.121 wallPeakMs=1.232 over=0
 check: pass=1 PrintWindow(PW_RENDERFULLCONTENT) screenshot written
-exit: code=0 frames=1888 failures=0
-close: ms=45.3 under2s=1 exit=0
-close: ms=45.3 under2s=1 exit=0
+exit: code=0 frames=1901 failures=0
+close: ms=49.0 under2s=1 exit=0
+close: ms=49.0 under2s=1 exit=0
 check: pass=1 window close completes in under 2s
-crt: config=debug allocDeltaBlocks=1212 note=lazy-pools authoritative=exit-leak-report
-crt: config=debug allocDeltaBlocks=1212 baselineBlocks=23..28 exitReportBlocks=16 pass=1
+crt: config=debug allocDeltaBlocks=1213 note=lazy-pools authoritative=exit-leak-report
+crt: config=debug allocDeltaBlocks=1213 baselineBlocks=23..28 exitReportBlocks=16 pass=1
 check: pass=1 Debug CRT snapshot delta stays within the documented lazy-pool bound
 failures=0 exit=0 pass=1

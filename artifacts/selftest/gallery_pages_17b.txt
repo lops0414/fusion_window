@@ -1,0 +1,8 @@
+﻿page=17 component=TreeView nodes=11110 depth=4 widgets=7 pages=19 screenshot=artifacts/gallery/tree_view_page.png pass=1
+page=18 component=VirtualScrollView rows=10000/1000000 widgets=13 pages=19 screenshot=artifacts/gallery/virtual_lists_page.png pass=1
+gallery: selftest summary pages=19 navItems=19 failures=0
+gallery: draw firstMs=0.87 peakMs=1.91 wallPeakMs=1.92 budgetMs=3.00 over=0
+gallery: selftest PASS
+virt=ListBox rows=100000 visible=9 overscan=4 p50=17.10 p99=18.00 drop=0.0000 over=0 rebuilds=2 pass=1
+virt=Table rows=100000 visible=6 overscan=4 p50=17.20 p99=18.10 drop=0.0000 over=0 rebuilds=1 pass=1
+virt=VirtualScrollView rows=1000000 visible=10 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=1 pass=1

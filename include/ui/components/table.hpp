@@ -1,15 +1,24 @@
-#pragma once
+﻿#pragma once
 
 // Table：只读表格，列头 + 行，交替底色（Radix Table 的视觉）。
+//
+// R21：行区间/滚动/复用池走 VirtualList（固定行高 30，列头单独固定）。
+// 百万行也只实现可见窗口；悬停动画前 64 行保留逐行槽（兼容画廊探针），
+// 其余走 2 槽交叉淡入，槽数不随 rows 增长。
 
 #include "ui/components/toggle_button.hpp"
+#include "ui/components/virtual_list.hpp"
 #include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
 
-		class Table final : public UIComponent {
+		class TableRowView;
+
+		class Table final : public UIComponent, public VirtualList {
 		public:
+			static constexpr size_t kRowSlotLimit = 64;
+
 			Table(std::vector<std::wstring> headers,
 				std::vector<std::vector<std::wstring>> rows,
 				ComPtr<IDWriteFactory> dwriteFactory,
@@ -26,23 +35,21 @@ namespace fusion::ui {
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })) {
-				// 表面：旧硬编码是 RoundedRect(bounds_, 6, 6) 填充 + 1px outline 描边。
-				// 表格没有表面级内边距（单元格留白是逐列文本沟槽，见 Render）。
 				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+				SetFixedRowHeight(kRowHeight);
+				SetRowCount(rows_.size());
 			}
 
-			// 行悬停要做逐帧补间，所以必须常驻动态层。
-			// 留在静态段里的话，补间期间 WantsFrameTick() 为真会让
-			// SegmentNeedsRebuild() 每帧成立——等于每帧重录整段静态命令列表
-			// （就是 docs/PERF_PITFALLS.md 里进度条闪烁那一类坑）。
-			// 动态层的代价只是每帧重放一条单控件命令列表，可以忽略。
 			bool IsDynamic() const override { return true; }
 
-			// 每行一个 0..1 的悬停权重。槽只在"行号变化"那一次被 Animate：
-			// 补间期间不再标脏，靠 IsAnimating() 要帧，Render 直接读插值。
+			// 行悬停要做逐帧补间，所以必须常驻动态层。
 			void OnAttachAnimations() override {
-				for (size_t index = 0; index < rows_.size(); ++index) {
+				const size_t slotRows = (std::min)(rows_.size(), kRowSlotLimit);
+				for (size_t index = 0; index < slotRows; ++index) {
 					RegisterAnimationSlot(RowHoverKey(index), 0.0f);
+				}
+				for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
+					RegisterAnimationSlot(HoverSlotKey(slot), 0.0f);
 				}
 			}
 
@@ -56,108 +63,202 @@ namespace fusion::ui {
 					return;
 				}
 				const float width = (bounds_.right - bounds_.left) / static_cast<float>(headers_.size());
-				// 表面：填充走 SurfaceStyle（旧硬编码 r=6）；边框在末尾统一描。
 				SurfaceStyle frame = surface_;
 				SyncSurfaceColor(frame, outlineColor_);
 				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, surfaceColor_));
 				context->FillRectangle(D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + kRowHeight),
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.28f));
 				for (size_t column = 0; column < headers_.size(); ++column) {
-					// 单元格左右留白（10 / 6）是逐列文本沟槽，不是表面内边距，保持硬编码。
 					const D2D1_RECT_F cell = D2D1::RectF(bounds_.left + width * static_cast<float>(column) + 10.0f, bounds_.top,
 						bounds_.left + width * static_cast<float>(column + 1) - 6.0f, bounds_.top + kRowHeight);
 					TextStyle style = mutedStyle_.Get();
 					style.verticalAlign = VerticalAlign::Center;
-					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color),
-						headers_[column], cell, &style);
+					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(),
+						PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color), headers_[column], cell, &style);
 				}
-				for (size_t row = 0; row < rows_.size(); ++row) {
-					const float top = bounds_.top + kRowHeight * static_cast<float>(row + 1);
-					if (top + kRowHeight > bounds_.bottom) {
-						break;
+				const D2D1_RECT_F content = ContentViewport();
+				context->PushAxisAlignedClip(content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+				const auto window = BindWindow((std::max)(1.0f, content.bottom - content.top));
+				for (const WindowRow& row : window) {
+					if (row.row >= rows_.size()) {
+						continue;
 					}
-					// 行底色 alpha：奇偶交错底 0.10 / 0，悬停时补间到 0.18。
-					// 偶数行从 0 直接补到 0.18，奇数行从 0.10 补到 0.18——
-					// 两条都从"当前底色"出发，悬停进入/退出都不会有跳变。
-					const float hover = (std::clamp)(AnimationSlotValue(RowHoverKey(row), 0.0f), 0.0f, 1.0f);
-					const float baseAlpha = row % 2 == 1 ? 0.10f : 0.0f;
-					const float rowAlpha = baseAlpha + (0.18f - baseAlpha) * hover;
-					if (rowAlpha > 0.002f) {
-						context->FillRectangle(D2D1::RectF(bounds_.left, top, bounds_.right, top + kRowHeight),
-							PrepareSharedBrush(context, SharedBrushSlot::Primary, outlineColor_, rowAlpha));
+					const float top = content.top + row.top - ScrollY();
+					if (top + kRowHeight <= content.top || top >= content.bottom) {
+						continue;
 					}
-					for (size_t column = 0; column < rows_[row].size() && column < headers_.size(); ++column) {
-						const D2D1_RECT_F cell = D2D1::RectF(bounds_.left + width * static_cast<float>(column) + 10.0f, top,
-							bounds_.left + width * static_cast<float>(column + 1) - 6.0f, top + kRowHeight);
-						TextStyle style = textStyle_.Get();
-						style.verticalAlign = VerticalAlign::Center;
-						DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color),
-							rows_[row][column], cell, &style);
-					}
-					context->DrawLine(D2D1::Point2F(bounds_.left, top + kRowHeight - 0.5f), D2D1::Point2F(bounds_.right, top + kRowHeight - 0.5f),
-						PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f), 1.0f);
+					RenderRowView(context, row.row, D2D1::RectF(bounds_.left, top, bounds_.right, top + kRowHeight));
 				}
-				// 边框最后画：四边一致走一条圆角描边，与旧 DrawRoundedRectangle 外观一致。
+				context->PopAxisAlignedClip();
 				DrawSurfaceBorder(context, bounds_, frame,
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 			}
 
-			// 鼠标离开表格（或离开窗口）时清掉行悬停。
-			// 不调基类：Table 的悬停观感全部由按行补间表达，基类 hoverAnimation_
-			// 在这里没有视觉消费者，调了只会白跑一条 0.16s 的动画。
+			// 行绘制（RowView 转发）。
+			void RenderRowView(ID2D1DeviceContext* context, size_t row, const D2D1_RECT_F& rowRect) {
+				if (row >= rows_.size()) {
+					return;
+				}
+				const float width = (bounds_.right - bounds_.left) / static_cast<float>((std::max)(1.0, static_cast<double>(headers_.size())));
+				const float hover = HoverAlpha(row);
+				const float baseAlpha = row % 2 == 1 ? 0.10f : 0.0f;
+				const float rowAlpha = baseAlpha + (0.18f - baseAlpha) * hover;
+				if (rowAlpha > 0.002f) {
+					context->FillRectangle(rowRect,
+						PrepareSharedBrush(context, SharedBrushSlot::Primary, outlineColor_, rowAlpha));
+				}
+				auto* textBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyle_.Get().color);
+				for (size_t column = 0; column < rows_[row].size() && column < headers_.size(); ++column) {
+					const D2D1_RECT_F cell = D2D1::RectF(bounds_.left + width * static_cast<float>(column) + 10.0f, rowRect.top,
+						bounds_.left + width * static_cast<float>(column + 1) - 6.0f, rowRect.bottom);
+					if (format_ && dwriteFactory_ && textBrush != nullptr && column < 64) {
+						// R16 精神：单元格 layout 按 (row, column) 缓存，滚动只重放。
+						if (layoutCache_.size() > 512) {
+							layoutCache_.clear();
+						}
+						ComPtr<IDWriteTextLayout>& layout = layoutCache_[row * 64 + column];
+						if (!layout) {
+							const float cellWidth = (std::max)(16.0f, (cell.right - cell.left));
+							if (FAILED(dwriteFactory_->CreateTextLayout(rows_[row][column].c_str(),
+								static_cast<UINT32>(rows_[row][column].size()), format_.Get(), cellWidth, kRowHeight, &layout))) {
+								layout.Reset();
+							}
+						}
+						if (layout) {
+							context->DrawTextLayout(D2D1::Point2F(cell.left, cell.top), layout.Get(), textBrush);
+							continue;
+						}
+					}
+					TextStyle style = textStyle_.Get();
+					style.verticalAlign = VerticalAlign::Center;
+					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(), textBrush, rows_[row][column], cell, &style);
+				}
+				context->DrawLine(D2D1::Point2F(bounds_.left, rowRect.bottom - 0.5f),
+					D2D1::Point2F(bounds_.right, rowRect.bottom - 0.5f),
+					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 0.5f), 1.0f);
+			}
+
 			void OnHover(bool hovered) override {
 				if (!hovered) {
 					UpdateHoverRow(-1);
 				}
 			}
 
-			// 行级悬停只能从指针位置来：OnPointerMove 只发给按下捕获的控件，
-			// 宿主对鼠标移动的目标调用的是 CursorAt(point)（见 host.hpp 的 WM_MOUSEMOVE）。
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
-				const_cast<Table*>(this)->UpdateHoverRow(RowAt(point));
+				const_cast<Table*>(this)->UpdateHoverRow(const_cast<Table*>(this)->RowAt(point));
 				return CursorKind::Arrow;
 			}
 
+			// 行悬停公开入口（探针用；宿主鼠标移动走 CursorAt）。
+			void HoverAt(D2D1_POINT_2F point) {
+				UpdateHoverRow(RowAt(point));
+			}
+
+			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
+				if (!ContainsPoint(point)) {
+					return false;
+				}
+				const float previous = ScrollY();
+				SetScrollY(ScrollY() + (delta > 0 ? -3.0f * kRowHeight : 3.0f * kRowHeight));
+				const bool changed = std::fabs(ScrollY() - previous) > 0.05f;
+				if (changed) {
+					MarkContentChanged();
+				}
+				return changed;
+			}
+
+			// 逐边/逐角定制入口。
+			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
+			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+			[[nodiscard]] D2D1_RECT_F ContentViewport() const {
+				D2D1_RECT_F content = SurfaceViewport(bounds_, surface_);
+				content.top = (std::min)(content.bottom, content.top + kRowHeight);
+				return content;
+			}
+			[[nodiscard]] Stats ListStats() const { return StatsNow(); }
+			[[nodiscard]] size_t RowCountForTest() const { return rows_.size(); }
+			[[nodiscard]] int HoverRowForTest() const { return hoverRow_; }
+			[[nodiscard]] size_t RowFromPointForTest(D2D1_POINT_2F point) {
+				const int row = RowAt(point);
+				return row < 0 ? kNoVirtualRow : static_cast<size_t>(row);
+			}
+			[[nodiscard]] float RowTopForTest(size_t row) {
+				return ContentViewport().top + static_cast<float>(VirtualList::RowTop(row)) - ScrollY();
+			}
+
+		protected:
+			std::unique_ptr<RowView> CreateRowView() override;
+
 		private:
 			static constexpr float kRowHeight = 30.0f;
+			static constexpr size_t kCrossfadeSlots = 2;
 
-			// 指针落在哪一行；表头、表格外、以及被底部裁掉的行都返回 -1。
-			// 裁剪条件必须和 Render 的循环一致，否则会画不到却能点到。
-			int RowAt(D2D1_POINT_2F point) const {
+			[[nodiscard]] static std::wstring HoverSlotKey(size_t slot) {
+				return L"tableHoverFade" + std::to_wstring(slot);
+			}
+
+			int RowAt(D2D1_POINT_2F point) {
 				if (!ContainsPoint(point)) {
 					return -1;
 				}
 				const D2D1_POINT_2F local = LocalPoint(point);
-				if (local.y < bounds_.top + kRowHeight) {
+				const D2D1_RECT_F content = ContentViewport();
+				if (local.y < content.top || local.y > content.bottom) {
 					return -1;
 				}
-				const int row = static_cast<int>((local.y - bounds_.top - kRowHeight) / kRowHeight);
-				if (row < 0 || static_cast<size_t>(row) >= rows_.size()) {
-					return -1;
+				const auto window = BindWindow((std::max)(1.0f, content.bottom - content.top));
+				const float contentY = local.y - content.top + ScrollY();
+				for (const WindowRow& row : window) {
+					if (contentY >= row.top && contentY < row.top + kRowHeight) {
+						return row.row < rows_.size() ? static_cast<int>(row.row) : -1;
+					}
 				}
-				if (bounds_.top + kRowHeight * static_cast<float>(row + 2) > bounds_.bottom + 0.01f) {
-					return -1;
-				}
-				return row;
+				return -1;
 			}
 
-			// 只有行号真的变了才启动补间并标脏；补间过程中不会再进这里。
+			float HoverAlpha(size_t row) const {
+				if (row < kRowSlotLimit) {
+					return (std::clamp)(AnimationSlotValue(RowHoverKey(row), 0.0f), 0.0f, 1.0f);
+				}
+				float alpha = 0.0f;
+				for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
+					if (hoverFadeRow_[slot] == row) {
+						alpha = (std::max)(alpha, AnimationSlotValue(HoverSlotKey(slot), 0.0f));
+					}
+				}
+				return (std::clamp)(alpha, 0.0f, 1.0f);
+			}
+
 			void UpdateHoverRow(int row) {
 				if (row == hoverRow_) {
 					return;
 				}
 				const int previous = hoverRow_;
 				hoverRow_ = row;
-				if (previous >= 0) {
+				if (previous >= 0 && static_cast<size_t>(previous) < kRowSlotLimit) {
 					AnimateSlot(RowHoverKey(static_cast<size_t>(previous)), 0.0f, 0.16, 0.3, 0.3);
 				}
-				if (row >= 0) {
-					AnimateSlot(RowHoverKey(static_cast<size_t>(row)), 1.0f, 0.16, 0.3, 0.3);
+				if (previous >= 0 && static_cast<size_t>(previous) >= kRowSlotLimit
+					&& hoverFadeRow_[hoverActiveSlot_] == static_cast<size_t>(previous)) {
+					AnimateSlot(HoverSlotKey(hoverActiveSlot_), 0.0f, 0.16);
 				}
+				if (row >= 0) {
+					if (static_cast<size_t>(row) < kRowSlotLimit) {
+						AnimateSlot(RowHoverKey(static_cast<size_t>(row)), 1.0f, 0.16, 0.3, 0.3);
+					}
+					else {
+						const size_t next = 1 - hoverActiveSlot_;
+						hoverFadeRow_[next] = static_cast<size_t>(row);
+						hoverActiveSlot_ = next;
+						AnimateSlot(HoverSlotKey(next), 1.0f, 0.16);
+					}
+				}
+				MarkCacheDirty();
 			}
 
 			std::vector<std::wstring> headers_;
 			std::vector<std::vector<std::wstring>> rows_;
+			mutable std::unordered_map<size_t, ComPtr<IDWriteTextLayout>> layoutCache_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
 			ColorProperty surfaceColor_;
@@ -165,18 +266,39 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;
 			int hoverRow_ = -1;
-			// 外表样式（旧硬编码：r=6、1px 边框、无表面内边距）。公开入口见 SetSurfaceStyle。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 6.0f,
 				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
-
-		public:
-			// 逐边/逐角定制入口：外表边框不再硬编码。
-			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
-			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
-			// 内容视区 = 外框 - 四边边框 - 内边距（表格默认无表面内边距）。
-			// 单元格栅格仍按 bounds_ + 每列固定留白算，不改行命中契约。
-			[[nodiscard]] D2D1_RECT_F ContentViewport() const { return SurfaceViewport(bounds_, surface_); }
+			size_t hoverFadeRow_[kCrossfadeSlots]{ kNoVirtualRow, kNoVirtualRow };
+			size_t hoverActiveSlot_ = 0;
 		};
+
+		class TableRowView final : public RowView {
+		public:
+			explicit TableRowView(Table* owner)
+				: owner_(owner) {
+			}
+
+			void Bind(size_t row, float rowHeight) override {
+				MarkBound(row, rowHeight);
+			}
+
+			void Unbind() override {
+				MarkUnbound();
+			}
+
+			void Render(ID2D1DeviceContext* context, const D2D1_RECT_F& rowRect) override {
+				if (owner_ != nullptr) {
+					owner_->RenderRowView(context, BoundRow(), rowRect);
+				}
+			}
+
+		private:
+			Table* owner_ = nullptr;
+		};
+
+		inline std::unique_ptr<RowView> Table::CreateRowView() {
+			return std::make_unique<TableRowView>(this);
+		}
 
 	} // namespace detail
 } // namespace fusion::ui

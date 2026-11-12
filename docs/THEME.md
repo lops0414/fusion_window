@@ -237,7 +237,7 @@ token 同步：
 
 | 项目 | 结果 |
 | --- | --- |
-| 点击 → 生效 | dark `0.057ms`、brand `0.050ms`（Debug 0.12/0.09ms，均 <100ms） |
+| 点击 → 生效 | dark `0.044ms`、brand `0.081ms`（Debug 0.12/0.09ms，均 <100ms） |
 | 切换帧 over | `0`（cpuMs dark 0.737 / brand 0.712） |
 | 布局重排 | `HitIndexRebuilds` 切换帧 delta = 0（纯颜色不重排） |
 | 颜色命令重录 | 每帧 `cacheRebuilds=1`、`segmentRebuilds=0`（命令列表烘焙颜色，切换后必须重录一次；不是布局） |
@@ -245,7 +245,7 @@ token 同步：
 | 半帧混色 | 三张截图的 root/侧栏/按钮同属一套主题，无"旧底新字"组合 |
 | 子树作用域 | 侧栏在 Light/Dark/brand 三次切换中都保持 `#09090B`，子树外 root 随全局变化 |
 | 对比度 | Light 19.90 / 16.97；Dark 19.06 / 16.97（正文/背景、按钮文字/按钮底） |
-| 关窗 | gallery 118ms、demo 105ms、window test 105ms，均 exit=0 |
+| 关窗 | gallery 109ms、demo 115ms、window test 105–116ms，均 exit=0 |
 | 去硬编码 | `grep -E '#[0-9A-Fa-f]{6}|Segoe UI' include/ui/components include/ui/facades.hpp include/ui/widgets.hpp` → 0 命中 |
 
 证据：`artifacts/selftest/ui_theme_window_accept.txt`、`ui_theme_apps.txt`、

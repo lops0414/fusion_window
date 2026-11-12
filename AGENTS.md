@@ -721,7 +721,7 @@
   4. **像素对拍**：任取一控件滚动条与 gallery 滚动条，在相同内容/滚动位置/主题下裁剪对比，
      `diff_px=0`（抗锯齿掩码除外）；hover 态、淡入中间态、双条右下角也要一致；
   5. **删除旧类**：迁移完成后 `git grep -n "class ScrollBar" -- include/ui/components` 只能命中
-     `scrollbar_unified.hpp`；`scroll_bar.hpp` 不得再定义类；
+     `scroll_bar.hpp`；其它滚动条头文件不得再定义类；
   6. **主题/DPI**：两者在同一 `ThemeTokens` 与 DPI 下取色、尺寸完全一致，禁止一个读 tokens、另一个写死。
 - **验收**：
   a) `git grep -n "class ScrollBar"` 只有 1 处；

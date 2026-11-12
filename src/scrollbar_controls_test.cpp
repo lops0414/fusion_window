@@ -56,6 +56,7 @@ namespace {
 	double g_lastCpuMs = 0.0;
 	double g_lastWallMs = 0.0;
 	double g_closeRequestedMs = -1.0;
+double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 	double g_closeMs = -1.0;
 	int g_overFrames = 0;
 	::ui::App* g_app = nullptr;
@@ -541,7 +542,6 @@ namespace {
 		case 0: {
 			// 打开弹层（combo）并等展开动画完成，几何才是最终值。
 			if (g_phaseFrame == 0) {
-				ParkCursor();
 				if (p.openPopup) {
 					p.openPopup();
 				}
@@ -642,8 +642,7 @@ namespace {
 				const D2D1_RECT_F reserved = p.contentRect();
 				r.hoverStable = std::fabs((reserved.right - reserved.left) - g_reserveBefore) <= 0.01f;
 				Expect(r.hoverStable, "{}: ContentRect stable during hover (8 DIP, no 12)", p.name);
-				ParkCursor();
-				done = true;
+					done = true;
 			}
 			break;
 		}
@@ -1258,7 +1257,6 @@ int main(int argc, char** argv) {
 			Log("frame: n={} cpuMs={:.3f} wallMs={:.3f}", g_frame, g_lastCpuMs, g_lastWallMs);
 		}
 		if (g_auto && g_frame == 2) {
-			ParkCursor();
 		}
 		if (g_finished || !g_auto || !g_probesReady) {
 			return;
@@ -1312,6 +1310,22 @@ int main(int argc, char** argv) {
 			break;
 		default:
 			break;
+		}
+		// R44：自动模式必须自驱动帧——不能等 OS 鼠标移动才继续；超 60s 判失败并关窗。
+		if (!g_finished) {
+			if (g_autoStartMs <= 0.0) {
+				g_autoStartMs = now;
+			}
+			else if (now - g_autoStartMs > 60000.0) {
+				++g_failures;
+				Log("scrollbar: AUTO TIMEOUT step={} elapsedMs={:.0f}", step, now - g_autoStartMs);
+				g_finished = true;
+				if (g_app != nullptr) {
+					g_closeRequestedMs = NowMs();
+					g_app->close();
+				}
+			}
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		}
 	};
 

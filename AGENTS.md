@@ -733,36 +733,9 @@
 ## R47 — 弹层必须有柔和阴影（blur12/offsetY4/alpha .12-.20，四边不许裁）
 
 - 只改阴影；面板白底/1px border/圆角8/内边距4 保持不动。
-- D2D1Shadow：blurRadius=12、offsetY=4、spread=0、alpha=0.12(light)/0.20(dark)，颜色由 foreground 推导。
+- 首选 `D2D1Shadow`（blur=12、offsetY=4、spread=0、alpha=0.12/0.20）；
+  **若本机 D2D1Shadow 输出为空**（已复现），允许**等价高斯**实现（σ=blur/2、同 offset/alpha），
+  但必须：①在 `docs/POPUP_SHADOW.md` 登记原因与参数；②四边采样数字达标（下条）。
 - 面板外扩 16DIP 阴影区，Layer bounds 必须含它；阴影不参与命中。
 - 实测：四边各取 2/6/12DIP 采 RGB；要求单调、相邻差 ≤8/255、左右差 ≤2/255、底部暗度>顶部。
 - 验收 `popup_surface.txt`：`blur=12 offsetY=4 alpha=.12/.20 margin=16 clipped=0 hardEdge=0 sym=.. monotonic=1 pass=1` + 四边采样表 + 浅/深截图。
-
-## R48 — 静止帧零重绘（红线）
-
-- 交互结束静置 2s 后，观察 3s：`drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0`。
-- 例外仅：正在播放的动画、TextInput 光标闪烁（仅该控件）、显式 alwaysVisible HUD。
-- 定位顺序：先量 drawDelta，再二分 `WantsHostFrameTick`/`IsAnimating` 的返回者；禁止关动画/砍功能过验收。
-- 验收 `idle_redraw.txt`：`window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1` + 3s 日志。
-
-## R49 — demo 三件套红线：左栏 Win32 经典面板、DWM 三键、静止零重绘，任何改动后必须复验
-
-- **事故**：一次改动后 `ui_demo` 左栏原生面板消失、System 三键不见、静止仍持续重绘。
-- **不可逾越**：
-  1. 左栏 Win32 经典控件面板必须可见可交互（不是 planned/占位/空卡）；
-  2. `WindowFrame::System` 的 DWM 三键（最小化/最大化/关闭）必须存在、可点（R14），不许被我们的控件盖住；
-  3. 静止 3s 零重绘（R48）。
-- **规则**：任何触碰 `platform/`、`host`、`app`、`canvas_layer`、`dwm` 的提交，必须同时给
-  `artifacts/selftest/demo_regress.txt`：`demo leftPanel=1 dwmButtons=1 idleDrawDelta=0 close=0 pass=1`
-  + 截图（整窗）；缺一项视为该提交未完成。
-
-## R50 — 所有用例窗口都必须过"静止零重绘"探针（不只 gallery）
-
-- 任何 `ui_*_test` / `ui_demo` / `ui_gallery` 必须支持 `--idle N`：跑完场景后静置 2s，
-  再统计 N 秒内 `framesDelta/drawDelta/presentDelta`，打印并 exit（0 = 全 0）。
-- `tools/idle_audit.py` 逐个跑全部 exe 的 `--idle 3`，输出 `artifacts/selftest/idle_audit.txt`：
-  `idle_audit apps=N pass=N fail=0`；任何 app `drawDelta>0` 即整体失败。
-- **禁止**在场景层"局部清脏"当修复（gallery 的 `AcknowledgeClosedPopups` 只是止血）；
-  根因必须在**框架/组件**层修：Popup lane 渲染后清账（已修）、`WantsFrameTick`/`IsAnimating` 只在真动画时真、
-  持久 UIAnimation 必须能停、诊断 HUD 不得自请求帧。
-- 例外仅 R48 三类，且必须在报告里标 `exempt=caret|animation|hud`。

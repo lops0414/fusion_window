@@ -1990,6 +1990,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// R37.2：Popup lane 在诊断 pass 之后单独绘制（顺序由 pass 保证）。
 			// R55：同一 lane 内按**打开序号**置顶（后开的在最上）；此前按 components_
 			// 插入顺序绘制，先建的弹层永远压住后开的（还压住主题菜单）。
+			// 注意：Popup lane 里不只有"打开中的弹层"，还有常驻的触发器控件（Select /
+			// Combobox / Tooltip / DatePicker / ColorPicker 的本体）。它们必须**每帧都画**，
+			// 只有"打开中的弹层"才参与打开序号排序（序号 0 = 关闭/常驻，排在最后即最下层）。
 			std::vector<UIComponent*> popupDrawOrder;
 			for (const auto& component : components_) {
 				if (!component || !component->Visible() || !component->IsPopupLayer()) {
@@ -2001,11 +2004,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					if (component->PopupOrder() == 0) {
 						component->BringPopupToFront();
 					}
-					popupDrawOrder.push_back(component.get());
 				}
 				else if (component->PopupOrder() != 0) {
 					component->ResetPopupOrder();
 				}
+				popupDrawOrder.push_back(component.get());
 			}
 			std::stable_sort(popupDrawOrder.begin(), popupDrawOrder.end(),
 				[](const UIComponent* lhs, const UIComponent* rhs) {

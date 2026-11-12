@@ -573,15 +573,14 @@
 - 验收：内容右/下 ≤ ContentRect（像素扫边）；最后一列/行完整可见；`bounds−ContentRect` ∈ {0,8,16}；
   `scrollbar_reserve_<control>.txt`：`reserve=<c> band=8 lastColVisible=1 hoverStable=1 pass=1`。
 
-## R36 — 滚动条提升到独立 ScrollBar Lane（不参与内容裁剪/重录）
+## R36 — 滚动条提升到独立 ScrollBar Lane
 
-- 每窗口一条 **ScrollBar Lane**（`Layer`，`z=内容+1`，Popup 之下）；条只属于该 Lane，内容层不画条。
-- 尺寸固定 8DIP（R43）：hover 只改透明度（0.62→0.74），**不改宽**、不触发内容布局/重折行。
-- 条 hover/press/thumb 动画只重绘 Lane；内容层 `rebuilds`/静态段为 0（滚动本身除外）。
+- 每窗口一条 Lane（`Layer`，`z=内容+1`，Popup 之下）；条只属于该 Lane。
+- 尺寸固定 8DIP（R43）：hover 只改透明度，不改宽、不触发内容重排。
+- 条动画只重绘 Lane；内容层 `rebuilds`/静态段为 0（滚动本身除外）。
 - 命中：预留带内先命中 Lane（`SizeWE/NS`），带外 1px 命中内容行。
-- 生命周期：`scrollbar lane detach → layer release` → 再销毁内容；不可见不 Present；无条不建 Lane。
-- 验收：`scrollbar_layer.txt`：`lane=1 z=content+1 hoverRebuilds=0 thumbDragRebuilds=.. over=0 pass=1`
-  + Layer 日志、带内/带外命中 row id。设计见 `docs/SCROLLBAR_LAYER.md`。
+- 生命周期 `scrollbar lane detach → layer release`；无条不建 Lane。
+- 验收 `scrollbar_layer.txt`：`lane=1 z=content+1 hoverRebuilds=0 over=0 pass=1` + 命中 row id。
 
 ## R37 — 测试程序默认必须**可手动操作**；自动跑测试必须显式开关（`--auto` / `FUSION_TEST_AUTO=1`）
 
@@ -756,3 +755,14 @@
 - **规则**：任何触碰 `platform/`、`host`、`app`、`canvas_layer`、`dwm` 的提交，必须同时给
   `artifacts/selftest/demo_regress.txt`：`demo leftPanel=1 dwmButtons=1 idleDrawDelta=0 close=0 pass=1`
   + 截图（整窗）；缺一项视为该提交未完成。
+
+## R50 — 所有用例窗口都必须过"静止零重绘"探针（不只 gallery）
+
+- 任何 `ui_*_test` / `ui_demo` / `ui_gallery` 必须支持 `--idle N`：跑完场景后静置 2s，
+  再统计 N 秒内 `framesDelta/drawDelta/presentDelta`，打印并 exit（0 = 全 0）。
+- `tools/idle_audit.py` 逐个跑全部 exe 的 `--idle 3`，输出 `artifacts/selftest/idle_audit.txt`：
+  `idle_audit apps=N pass=N fail=0`；任何 app `drawDelta>0` 即整体失败。
+- **禁止**在场景层"局部清脏"当修复（gallery 的 `AcknowledgeClosedPopups` 只是止血）；
+  根因必须在**框架/组件**层修：Popup lane 渲染后清账（已修）、`WantsFrameTick`/`IsAnimating` 只在真动画时真、
+  持久 UIAnimation 必须能停、诊断 HUD 不得自请求帧。
+- 例外仅 R48 三类，且必须在报告里标 `exempt=caret|animation|hud`。

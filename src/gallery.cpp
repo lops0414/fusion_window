@@ -311,26 +311,58 @@ namespace {
 	struct IdleProbeState {
 		bool enabled = false;
 		bool started = false;
-		bool observing = false;
 		bool done = false;
+		bool failed = false;
 		ULONGLONG startedAt = 0;
-		size_t baseRendered = 0;
-		size_t lastRendered = 0;
 		uint64_t baseHitRebuilds = 0;
-		uint64_t hitRebuilds = 0;
-		int draws = 0;
-		int dirtyTicks = 0;
+		size_t lastRendered = 0;
 		int ticks = 0;
-		// 滚动/动画没有修死：滚动段 draw>0，停止后再回 0。
-		int stage = 0;             // 0 观察静止 / 1 滚动中 / 2 滚动后冷却 / 3 最终静止
+		// 分段采样：settle → 静止 → hover 后静止 → 滚动 → 滚动后 → 切页 → 切页后。
+		int stage = 0;
 		ULONGLONG stageStart = 0;
-		size_t scrollBase = 0;
+		int stageDraws = 0;
+		int stageDirtyTicks = 0;
+		std::string lastDetail = "none";
+		int idleDraws = 0;
+		int idleDirtyTicks = 0;
+		uint64_t idleRebuilds = 0;
+		std::string idleDetail = "none";
+		int hoverDraws = 0;
+		std::string hoverDetail = "none";
 		int scrollDraws = 0;
-		size_t finalBase = 0;
-		int finalDraws = 0;
-		int finalDirtyTicks = 0;
+		int afterScrollDraws = 0;
+		std::string afterScrollDetail = "none";
+		int pageSwitchDraws = 0;
+		int afterSwitchDraws = 0;
+		std::string afterSwitchDetail = "none";
+		float savedContentHeight = 0.0f;
+		int frameLogs = 0;
+		// 外部核验（R48）：CPU 时间 / HUD dirty 值 / RequestRedraw 次数。
+		ULONGLONG idleCpuStart = 0;
+		ULONGLONG idleCpuEnd = 0;
+		ULONGLONG hoverCpuStart = 0;
+		ULONGLONG hoverCpuEnd = 0;
+		int idleDirtyBefore = 0;
+		int idleDirtyAfter = 0;
+		uint64_t idleRequestsStart = 0;
+		uint64_t idleRequestsEnd = 0;
 	};
 	IdleProbeState g_idleProbe;
+	std::atomic<uint64_t> g_requestRedrawCount{ 0 };
+
+	// R48 外部核验：进程 CPU 时间（内核+用户），用于证明"自报 drawDelta=0"不是假的。
+	ULONGLONG ProcessCpuMs() {
+		FILETIME creation{}, exit{}, kernel{}, user{};
+		if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) {
+			return 0;
+		}
+		ULARGE_INTEGER k{}, u{};
+		k.LowPart = kernel.dwLowDateTime;
+		k.HighPart = kernel.dwHighDateTime;
+		u.LowPart = user.dwLowDateTime;
+		u.HighPart = user.dwHighDateTime;
+		return (k.QuadPart + u.QuadPart) / 10000ULL;
+	}
 
 	void WriteGalleryNavArtifact(const std::string& line) {
 		// 函数内静态对象 + 返回地址（R2：不 new 流对象、不就地 ofstream）。
@@ -384,6 +416,19 @@ namespace {
 		}
 	}
 
+	// R53：53 个叶子的真实页面覆盖率（Planned == 0 才 pass）。
+	void WriteGalleryPagesArtifact(const std::string& line) {
+		static std::ofstream stream = [] {
+			std::error_code ec;
+			std::filesystem::create_directories("artifacts/selftest", ec);
+			return std::ofstream("artifacts/selftest/gallery_pages.txt", std::ios::binary | std::ios::trunc);
+		}();
+		if (stream.is_open()) {
+			stream << line << '\n';
+			stream.flush();
+		}
+	}
+
 	// R48：静止 3s 零重绘的验收行。
 	void WriteIdleRedrawArtifact(const std::string& line) {
 		static std::ofstream stream = [] {
@@ -408,6 +453,34 @@ namespace {
 		return out;
 	}
 
+	// R53：从 catalog 现场统计"真实页 / planned / Badge 种类"。
+	// 断言不能写死 badge==3：Planned 清零后 Badge 种类自然只剩 New/Updated，
+	// 但"种类数"必须与 catalog 实际出现的种类一致（漏一种也算失败）。
+	struct GalleryCatalogCounts {
+		int real = 0;
+		int planned = 0;
+		int badgeKinds = 0;
+	};
+
+	GalleryCatalogCounts CountGalleryCatalog() {
+		GalleryCatalogCounts counts;
+		std::vector<std::wstring> badges;
+		for (const auto& leaf : gallery::catalog::kLeaves) {
+			if (leaf.make != nullptr) {
+				++counts.real;
+			}
+			else {
+				++counts.planned;
+			}
+			const std::wstring badge = leaf.badge != nullptr ? std::wstring(leaf.badge) : std::wstring{};
+			if (!badge.empty() && std::find(badges.begin(), badges.end(), badge) == badges.end()) {
+				badges.push_back(badge);
+			}
+		}
+		counts.badgeKinds = static_cast<int>(badges.size());
+		return counts;
+	}
+
 	void AutoFinish(const LogSink& log, bool ok, const char* reason) {
 		auto& state = g_auto;
 		if (state.finished) {
@@ -430,8 +503,12 @@ namespace {
 			&& state.dividerPx == 1 && state.dividerColor
 			&& state.dividerTop == 16 && state.dividerBottom == 16
 			&& state.dividerGapLeft == 16 && state.dividerGapRight == 16;
+		const auto catalogCounts = CountGalleryCatalog();
+		const bool badgeCoverage = state.badgeKinds == catalogCounts.badgeKinds && catalogCounts.badgeKinds >= 2;
+		const bool plannedZero = catalogCounts.planned == 0;
 		const bool pass = ok && !state.failed && leafSwitch && state.categoryNoSwitch && state.persist
-			&& state.scrollbar && expandAnim && state.chevrons == 9 && state.badgeKinds == 3
+			&& state.scrollbar && expandAnim && state.chevrons == 9
+			&& badgeCoverage && plannedZero
 			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
 			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat
 			&& state.navBorderFocus == 0 && splitOk;
@@ -442,6 +519,12 @@ namespace {
 			state.selectedFullRow ? 1 : 0, state.categoryNoSwitch ? 1 : 0, state.leafSwitchOk,
 			state.persist ? 1 : 0, state.scrollbar ? 1 : 0, pass ? 1 : 0);
 		WriteGalleryNavArtifact(line);
+		// R53：53/53 真实页面（planned 只统计 make == nullptr 的叶子）。
+		const int totalPages = static_cast<int>(gallery::catalog::kLeafCount);
+		WriteGalleryPagesArtifact(std::format(
+			"gallery_pages total={} real={} planned={} pass={}",
+			totalPages, catalogCounts.real, catalogCounts.planned,
+			(catalogCounts.planned == 0 && pass) ? 1 : 0));
 		// R45 v2 验收行（字段顺序是硬口径；navBorder=0 表示左栏没有画出任何边框）。
 		WriteGalleryNavV2Artifact(std::format(
 			"gallery_nav_v2 searchBox={} filter={}/53 noLeafIcon={} themeSelect={} navBorder={} navBorderFocus={} autoExit={} pass={}",
@@ -523,7 +606,9 @@ namespace {
 			const std::wstring selected = scene.NavSelectedLeafId();
 			const std::wstring page = scene.NavCurrentPageId();
 			const bool defaults = defaultExpanded && selected == L"button" && page == L"button";
-			const bool shape = state.chevrons == 9 && state.badgeKinds == 3
+			const bool shape = state.chevrons == 9
+				&& state.badgeKinds == CountGalleryCatalog().badgeKinds
+				&& CountGalleryCatalog().badgeKinds >= 2
 				&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f;
 			log("gallery: auto init categories={} leaves={} defaultExpanded={} selected={} page={} chevron={} rowH={} badgeKinds={} geometry={}\n",
 				scene.NavCategoryCount(), scene.NavLeafCount(), defaultExpanded, Narrow(selected.c_str()),
@@ -1684,6 +1769,12 @@ int main() {
 	g_navFocusShot = GetEnvironmentVariableW(L"FUSION_GALLERY_NAV_FOCUS", navFocusFlag, 8) != 0;
 	wchar_t idleProbeFlag[8]{};
 	g_idleProbe.enabled = GetEnvironmentVariableW(L"FUSION_GALLERY_IDLE_PROBE", idleProbeFlag, 8) != 0;
+	if (g_idleProbe.enabled) {
+		// 静止验收固定在 Button 页：Spinner/ProgressBar 页有"正在播放的动画"（R48 例外），
+		// 不能拿它证明静止零重绘。页面选择是测试夹具，不是场景层清脏。
+		g_navState.selectedPage = L"button";
+		g_navState.fromRegistry = true;
+	}
 
 	// 逐帧动画探针：只在变量存在时开启。置位发生在任何线程启动之前，
 	// 渲染线程读它是无锁且安全的；关闭时钩子里只多一次 bool 判断。
@@ -1759,7 +1850,10 @@ int main() {
 			// 返回 D2DERR_WRONG_FACTORY，之后录的命令列表整段失效）。
 			const auto& state = fusion::platform::detail::State();
 			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory,
-				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); },
+				[] {
+					g_requestRedrawCount.fetch_add(1, std::memory_order_relaxed);
+					fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+				},
 				g_navState,
 				[](const gallery::NavPersistState& nav) { SaveGalleryNavState(nav); },
 				state.hwnd);
@@ -1837,12 +1931,29 @@ int main() {
 		if (g_idleProbe.enabled) {
 			static ULONGLONG lastCulpritLogAt = 0;
 			const ULONGLONG now = GetTickCount64();
+			if (g_idleProbe.frameLogs < 10) {
+				++g_idleProbe.frameLogs;
+				std::string owners;
+				for (void* owner : ::ui::AnimationRuntime::Instance().ActiveOwnersForTest()) {
+					if (!owners.empty()) {
+						owners += ",";
+					}
+					owners += g_scene->DescribeAnimationOwner(owner);
+				}
+				log("idle-frame#{:02d} renders={} rebuilds={} detail={} dirty={} culprits={} animActive={} animOwners={} uiaStoryboards={} uiaStatus={} uiaSbStatus={}\n",
+					g_idleProbe.frameLogs, host.RenderedFrameCount(), host.LastFrameRebuildCountForTest(),
+					Narrow(host.FrameRebuildDetail().c_str()),
+					Narrow(g_scene->IdleDirtyCulprits().c_str()), Narrow(g_scene->IdleFrameCulprits().c_str()),
+					::ui::AnimationRuntime::Instance().ActiveCount(), owners,
+					host.ActiveStoryboardsForTest(), host.AnimationManagerStatusForTest(), host.StoryboardStatusForTest());
+			}
 			if (now - lastCulpritLogAt >= 200) {
 				lastCulpritLogAt = now;
-				log("idle-render: renders={} rebuilds={} needsRedraw={} dirty={} culprits={}\n",
+				log("idle-render: renders={} rebuilds={} needsRedraw={} dirty={} culprits={} uiaStoryboards={}\n",
 					host.RenderedFrameCount(), host.LastFrameRebuildCountForTest(),
 					host.NeedsRedraw() ? 1 : 0,
-					Narrow(g_scene->IdleDirtyCulprits().c_str()), Narrow(g_scene->IdleFrameCulprits().c_str()));
+					Narrow(g_scene->IdleDirtyCulprits().c_str()), Narrow(g_scene->IdleFrameCulprits().c_str()),
+					host.ActiveStoryboardsForTest());
 			}
 		}
 		// R44：--auto 在渲染线程自己推进（内部合成点击/键盘；不依赖 OS 输入）。
@@ -1996,87 +2107,201 @@ int main() {
 			}
 			auto& host = g_scene->Host();
 			const ULONGLONG now = GetTickCount64();
+			const size_t rendered = host.RenderedFrameCount();
 			if (!g_idleProbe.started) {
 				g_idleProbe.started = true;
 				g_idleProbe.startedAt = now;
+				g_idleProbe.lastRendered = rendered;
 				log("idle: settle start settleMs=2000 rendered={} hitRebuilds={}\n",
-					host.RenderedFrameCount(), host.HitIndexRebuilds());
+					rendered, host.HitIndexRebuilds());
 				return true;
 			}
 			const ULONGLONG elapsed = now - g_idleProbe.startedAt;
-			if (!g_idleProbe.observing) {
-				if (elapsed < 2000) {
+			const int delta = static_cast<int>(rendered - g_idleProbe.lastRendered);
+			g_idleProbe.lastRendered = rendered;
+
+			const auto observeTick = [&](int stage) {
+				if (delta > 0) {
+					g_idleProbe.stageDraws += delta;
+					++g_idleProbe.stageDirtyTicks;
+					g_idleProbe.lastDetail = Narrow(g_scene->IdleFrameCulprits().c_str());
+				}
+				return now - g_idleProbe.stageStart >= 3000;
+			};
+			auto beginObserve = [&](int nextStage) {
+				g_idleProbe.stage = nextStage;
+				g_idleProbe.stageStart = now;
+				g_idleProbe.stageDraws = 0;
+				g_idleProbe.stageDirtyTicks = 0;
+				g_idleProbe.lastDetail = "none";
+				log("idle: observe start stage={} rendered={}\n", nextStage, rendered);
+			};
+			auto beginSpan = [&](int nextStage, const char* what) {
+				g_idleProbe.stage = nextStage;
+				g_idleProbe.stageStart = now;
+				g_idleProbe.stageDraws = 0;
+				g_idleProbe.stageDirtyTicks = 0;
+				log("idle: {} start rendered={}\n", what, rendered);
+			};
+
+			if (g_idleProbe.stage == 0) {
+				if (elapsed < 3000) {
 					return true;
 				}
-				g_idleProbe.observing = true;
-				g_idleProbe.baseRendered = host.RenderedFrameCount();
-				g_idleProbe.lastRendered = g_idleProbe.baseRendered;
 				g_idleProbe.baseHitRebuilds = host.HitIndexRebuilds();
 				g_idleProbe.ticks = 0;
-				g_idleProbe.draws = 0;
-				g_idleProbe.dirtyTicks = 0;
-				log("idle: observe start observeMs=3000 rendered={} hitRebuilds={}\n",
-					g_idleProbe.baseRendered, g_idleProbe.baseHitRebuilds);
-				return true;
-			}
-			const size_t rendered = host.RenderedFrameCount();
-			const uint64_t hitRebuilds = host.HitIndexRebuilds();
-			++g_idleProbe.ticks;
-			const int delta = static_cast<int>(rendered - g_idleProbe.lastRendered);
-			if (delta > 0) {
-				g_idleProbe.draws += delta;
-				++g_idleProbe.dirtyTicks;
-			}
-			g_idleProbe.lastRendered = rendered;
-			g_idleProbe.hitRebuilds = hitRebuilds;
-			log("idle: ms={} rendered={} drawDelta={} totalDraws={} hitRebuilds={} dirtyTicks={}\n",
-				elapsed - 2000, rendered, delta, g_idleProbe.draws, hitRebuilds, g_idleProbe.dirtyTicks);
-			if (g_idleProbe.stage == 0) {
-				if (elapsed >= 5000) {
-					const uint64_t rebuildDelta = hitRebuilds - g_idleProbe.baseHitRebuilds;
-					const bool idlePass = g_idleProbe.draws == 0 && g_idleProbe.dirtyTicks == 0
-						&& rebuildDelta == 0;
-					WriteIdleRedrawArtifact(std::format(
-						"idle_redraw window=3s drawDelta={} presentDelta={} rebuildsDelta={} dirtyFrames={} pass={}",
-						g_idleProbe.draws, g_idleProbe.draws, rebuildDelta,
-						g_idleProbe.dirtyTicks, idlePass ? 1 : 0));
-					log("gallery: idle probe done samples={} drawDelta={} presentDelta={} rebuildsDelta={} dirtyFrames={} pass={}\n",
-						g_idleProbe.ticks, g_idleProbe.draws, g_idleProbe.draws, rebuildDelta,
-						g_idleProbe.dirtyTicks, idlePass ? 1 : 0);
-					// 反向验证：滚动/动画没有被修死。F10 = 右卡滚到 50%，
-					// 与滚轮共用 ScrollArea::ApplyScrollOffset + ScrollBar reveal 动画。
-					g_idleProbe.stage = 1;
-					g_idleProbe.stageStart = now;
-					g_idleProbe.scrollBase = rendered;
-					g_idleProbe.scrollDraws = 0;
-					PostMessageW(hwnd, WM_KEYDOWN, VK_F10, 0);
-					log("idle: scroll test start (F10 -> 50%%) rendered={}\n", rendered);
-				}
+				g_idleProbe.idleCpuStart = ProcessCpuMs();
+				g_idleProbe.idleDirtyBefore = host.LastFrameRebuildCountForTest();
+				g_idleProbe.idleRequestsStart = g_requestRedrawCount.load(std::memory_order_relaxed);
+				beginObserve(1);
 			}
 			else if (g_idleProbe.stage == 1) {
-				if (now - g_idleProbe.stageStart >= 1500) {
-					g_idleProbe.scrollDraws = static_cast<int>(rendered - g_idleProbe.scrollBase);
-					log("gallery: idle scroll active drawDelta={} span=1500ms pass={}\n",
-						g_idleProbe.scrollDraws, g_idleProbe.scrollDraws > 0 ? 1 : 0);
+				++g_idleProbe.ticks;
+				if (observeTick(1)) {
+					const uint64_t rebuildDelta = host.HitIndexRebuilds() - g_idleProbe.baseHitRebuilds;
+					g_idleProbe.idleDraws = g_idleProbe.stageDraws;
+					g_idleProbe.idleDirtyTicks = g_idleProbe.stageDirtyTicks;
+					g_idleProbe.idleRebuilds = rebuildDelta;
+					g_idleProbe.idleDetail = g_idleProbe.stageDraws == 0 ? "none" : g_idleProbe.lastDetail;
+					g_idleProbe.idleCpuEnd = ProcessCpuMs();
+					g_idleProbe.idleDirtyAfter = host.LastFrameRebuildCountForTest();
+					g_idleProbe.idleRequestsEnd = g_requestRedrawCount.load(std::memory_order_relaxed);
+					log("idle: idle observe done samples={} drawDelta={} rebuildsDelta={} dirtyTicks={} detail={}\n",
+						g_idleProbe.ticks, g_idleProbe.idleDraws, rebuildDelta, g_idleProbe.idleDirtyTicks, g_idleProbe.idleDetail);
+					g_idleProbe.savedContentHeight = g_scene->RightCardContentHeightForTest();
+					g_scene->SetRightCardContentHeightForTest(g_scene->RightCardContentHeightForTest() + 1200.0f);
+					if (auto* firstButton = g_scene->FindPageComponent(0, L"b1"); firstButton != nullptr) {
+						firstButton->OnHover(true);
+						firstButton->MarkDirtyFrom("GalleryScene.IdleProbeHover");
+					}
+					g_scene->HoverRightCardForTest(true);
 					g_idleProbe.stage = 2;
 					g_idleProbe.stageStart = now;
+					log("idle: hover inject (button + overflow card) rendered={}\n", rendered);
 				}
 			}
 			else if (g_idleProbe.stage == 2) {
-				// 等 reveal 淡出（150+800+200ms）跑完，再验"停止后回 0"。
-				if (now - g_idleProbe.stageStart >= 2000) {
+				if (now - g_idleProbe.stageStart >= 100) {
+					if (auto* firstButton = g_scene->FindPageComponent(0, L"b1"); firstButton != nullptr) {
+						firstButton->OnHover(false);
+						firstButton->MarkDirtyFrom("GalleryScene.IdleProbeUnhover");
+					}
+					g_scene->HoverRightCardForTest(false);
 					g_idleProbe.stage = 3;
 					g_idleProbe.stageStart = now;
-					g_idleProbe.finalBase = rendered;
-					g_idleProbe.finalDraws = 0;
-					log("idle: after-scroll settle start rendered={}\n", rendered);
+					log("idle: hover leave, wait fade 1500ms rendered={}\n", rendered);
 				}
 			}
 			else if (g_idleProbe.stage == 3) {
-				g_idleProbe.finalDraws = static_cast<int>(rendered - g_idleProbe.finalBase);
-				if (now - g_idleProbe.stageStart >= 3000) {
-					log("gallery: idle after scroll drawDelta={} span=3000ms pass={}\n",
-						g_idleProbe.finalDraws, g_idleProbe.finalDraws == 0 ? 1 : 0);
+				if (now - g_idleProbe.stageStart >= 1500) {
+					g_idleProbe.hoverCpuStart = ProcessCpuMs();
+					beginObserve(4);
+				}
+			}
+			else if (g_idleProbe.stage == 4) {
+				if (observeTick(4)) {
+					g_idleProbe.hoverDraws = g_idleProbe.stageDraws;
+					g_idleProbe.hoverDetail = g_idleProbe.stageDraws == 0 ? "none" : g_idleProbe.lastDetail;
+					g_idleProbe.hoverCpuEnd = ProcessCpuMs();
+					log("idle: hover observe done drawDelta={} detail={}\n",
+						g_idleProbe.hoverDraws, g_idleProbe.hoverDetail);
+					g_scene->ScrollRightCardForTest(0.0f);
+					g_scene->ScrollRightCardForTest(0.6f);
+					beginSpan(5, "scroll test");
+				}
+			}
+			else if (g_idleProbe.stage == 5) {
+				if (delta > 0) {
+					g_idleProbe.stageDraws += delta;
+				}
+				if (now - g_idleProbe.stageStart >= 1500) {
+					g_idleProbe.scrollDraws = g_idleProbe.stageDraws;
+					log("idle: scroll active drawDelta={} span=1500ms pass={}\n",
+						g_idleProbe.scrollDraws, g_idleProbe.scrollDraws > 0 ? 1 : 0);
+					g_idleProbe.stage = 6;
+					g_idleProbe.stageStart = now;
+				}
+			}
+			else if (g_idleProbe.stage == 6) {
+				if (now - g_idleProbe.stageStart >= 2000) {
+					beginObserve(7);
+				}
+			}
+			else if (g_idleProbe.stage == 7) {
+				if (observeTick(7)) {
+					g_idleProbe.afterScrollDraws = g_idleProbe.stageDraws;
+					g_idleProbe.afterScrollDetail = g_idleProbe.stageDraws == 0 ? "none" : g_idleProbe.lastDetail;
+					log("idle: after scroll done drawDelta={} detail={}\n",
+						g_idleProbe.afterScrollDraws, g_idleProbe.afterScrollDetail);
+					PostMessageW(hwnd, kWmGalleryPage, 1, 0);
+					beginSpan(8, "page switch");
+				}
+			}
+			else if (g_idleProbe.stage == 8) {
+				if (delta > 0) {
+					g_idleProbe.stageDraws += delta;
+				}
+				if (now - g_idleProbe.stageStart >= 1500) {
+					g_idleProbe.pageSwitchDraws = g_idleProbe.stageDraws;
+					log("idle: page switch active drawDelta={} span=1500ms pass={}\n",
+						g_idleProbe.pageSwitchDraws, g_idleProbe.pageSwitchDraws > 0 ? 1 : 0);
+					g_idleProbe.stage = 9;
+					g_idleProbe.stageStart = now;
+				}
+			}
+			else if (g_idleProbe.stage == 9) {
+				if (now - g_idleProbe.stageStart >= 2000) {
+					beginObserve(10);
+				}
+			}
+			else if (g_idleProbe.stage == 10) {
+				if (observeTick(10)) {
+					g_idleProbe.afterSwitchDraws = g_idleProbe.stageDraws;
+					g_idleProbe.afterSwitchDetail = g_idleProbe.stageDraws == 0 ? "none" : g_idleProbe.lastDetail;
+					const uint64_t rebuildDelta = g_idleProbe.idleRebuilds;
+					const bool idlePass = g_idleProbe.idleDraws == 0 && g_idleProbe.idleDirtyTicks == 0
+						&& g_idleProbe.idleDetail == "none" && rebuildDelta == 0;
+					const int idleCpuDelta = static_cast<int>(g_idleProbe.idleCpuEnd - g_idleProbe.idleCpuStart);
+					const int hoverCpuDelta = static_cast<int>(g_idleProbe.hoverCpuEnd - g_idleProbe.hoverCpuStart);
+					const uint64_t idleRequestDelta = g_idleProbe.idleRequestsEnd - g_idleProbe.idleRequestsStart;
+					const bool externalPass = idleCpuDelta <= 30
+						&& g_idleProbe.idleDirtyBefore == g_idleProbe.idleDirtyAfter
+						&& idleRequestDelta == 0;
+					const bool hoverPass = g_idleProbe.hoverDraws == 0 && g_idleProbe.hoverDetail == "none"
+						&& hoverCpuDelta <= 30;
+					const bool scrollPass = g_idleProbe.scrollDraws > 0;
+					const bool afterScrollPass = g_idleProbe.afterScrollDraws == 0 && g_idleProbe.afterScrollDetail == "none";
+					const bool switchPass = g_idleProbe.pageSwitchDraws > 0;
+					const bool afterSwitchPass = g_idleProbe.afterSwitchDraws == 0 && g_idleProbe.afterSwitchDetail == "none";
+					WriteIdleRedrawArtifact(std::format(
+						"idle_redraw window=3s drawDelta={} presentDelta={} rebuildsDelta={} dirtyFrames={} detail={} pass={}",
+						g_idleProbe.idleDraws, g_idleProbe.idleDraws, rebuildDelta,
+						g_idleProbe.idleDirtyTicks, g_idleProbe.idleDetail, idlePass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_hover window=3s drawDelta={} detail={} hoverIdleDrawDelta={} hoverDetail={} hoverCpuDeltaMs={} pass={}",
+						g_idleProbe.hoverDraws, g_idleProbe.hoverDetail,
+						g_idleProbe.hoverDraws, g_idleProbe.hoverDetail, hoverCpuDelta, hoverPass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_external cpuDeltaMs={} dirtyBefore={} dirtyAfter={} redrawRequests={} pass={}",
+						idleCpuDelta, g_idleProbe.idleDirtyBefore, g_idleProbe.idleDirtyAfter, idleRequestDelta,
+						externalPass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_scroll drawDelta={} span=1500ms pass={}",
+						g_idleProbe.scrollDraws, scrollPass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_after_scroll drawDelta={} span=3000ms detail={} pass={}",
+						g_idleProbe.afterScrollDraws, g_idleProbe.afterScrollDetail, afterScrollPass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_page_switch drawDelta={} span=1500ms pass={}",
+						g_idleProbe.pageSwitchDraws, switchPass ? 1 : 0));
+					WriteIdleRedrawArtifact(std::format(
+						"idle_after_page_switch drawDelta={} span=3000ms detail={} pass={}",
+						g_idleProbe.afterSwitchDraws, g_idleProbe.afterSwitchDetail, afterSwitchPass ? 1 : 0));
+					g_idleProbe.failed = !(idlePass && externalPass && hoverPass && scrollPass && afterScrollPass && switchPass && afterSwitchPass);
+					log("gallery: idle probe done idle({}) hover({}) scroll({}) afterScroll({}) switch({}) afterSwitch({}) failed={}\n",
+						g_idleProbe.idleDraws, g_idleProbe.hoverDraws, g_idleProbe.scrollDraws,
+						g_idleProbe.afterScrollDraws, g_idleProbe.pageSwitchDraws,
+						g_idleProbe.afterSwitchDraws, g_idleProbe.failed ? 1 : 0);
 					g_idleProbe.done = true;
 					KillTimer(hwnd, kIdleProbeTimer);
 					PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -2535,6 +2760,9 @@ int main() {
 	}
 	log("gallery: main returning\n");
 	if (g_auto.enabled && g_auto.failed) {
+		return code != 0 ? code : 1;
+	}
+	if (g_idleProbe.enabled && g_idleProbe.failed) {
 		return code != 0 ? code : 1;
 	}
 	return code;

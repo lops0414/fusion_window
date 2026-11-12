@@ -222,7 +222,7 @@ namespace fusion::ui {
 			void TouchReveal() {
 				revealUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
 				UpdateRevealAnimation(VisibleTarget());
-				MarkContentChanged();
+				MarkContentChangedFrom("ScrollBar.TouchReveal");
 			}
 			// R38：指针进入/离开宿主（整个控件，不只是条带）。进入即淡入；离开后
 			// 保留 TouchReveal 的 800ms，再由 Render 里的 200ms 淡出。
@@ -238,7 +238,7 @@ namespace fusion::ui {
 					TouchReveal();
 				}
 				UpdateRevealAnimation(VisibleTarget());
-				MarkContentChanged();
+				MarkContentChangedFrom("ScrollBar.SetHostHovered");
 			}
 			[[nodiscard]] bool HostHovered() const { return hostHovered_; }
 			// R38：焦点进入宿主也淡入（键盘 PageUp/Down 前先拿到焦点）。
@@ -282,9 +282,16 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return false; }
 			bool SupportsCachedRendering() const override { return false; }
 			bool WantsFrameTick() const override {
-				// 淡出最后一帧：RevealOpacity>0.01 时也要继续 tick，否则 800ms 保持到期后
-				// 没人再触发 200ms 淡出（条会卡在 1）。
-				return IsAnimating() || RevealActive() || dragging_ || RevealOpacity() > 0.01f;
+				// R48：只有"还在动的动画 / 拖动"才允许每帧出帧。
+				// 旧实现把 RevealActive() 与 RevealOpacity()>0.01f 无条件算进来：
+				// 指针停在宿主上（hostHovered_ 常真）或条只是"可见但静止"时，
+				// 每帧都会命中这里 → 内容层整张卡片按 #5 重录，静止窗口 60fps 空转。
+				if (IsAnimating() || dragging_) {
+					return true;
+				}
+				// 还会自己淡出的条（滚轮/键盘 reveal、结束后 800ms 保持）要继续跑到
+				// 淡出完成；被 hover/焦点/alwaysVisible 钉住的条不淡出，静止后停帧。
+				return RevealOpacity() > 0.01f && !RevealPinned();
 			}
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				// R33/R36：预留带内命中滚动条 → 尺寸光标；band 外恢复箭头。
@@ -350,7 +357,7 @@ namespace fusion::ui {
 				}
 				UpdateHoverAnimation(hovered ? 1.0f : 0.0f);
 				UpdateRevealAnimation(VisibleTarget());
-				MarkContentChanged();
+				MarkContentChangedFrom("ScrollBar.OnHover");
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -482,6 +489,11 @@ namespace fusion::ui {
 			}
 			[[nodiscard]] bool RevealActive() const {
 				return revealUntil_ > std::chrono::steady_clock::now();
+			}
+			// 条处于"本来就该一直可见"的钉住状态：指针在宿主上、焦点在宿主里、
+			// 或显式常驻。这些状态下 reveal 完成后不会再淡出，不需要每帧 tick。
+			[[nodiscard]] bool RevealPinned() const {
+				return alwaysVisible_ || hostHovered_ || focused_;
 			}
 			void UpdateRevealAnimation(bool visible) {
 				const float target = visible ? 1.0f : 0.0f;

@@ -1354,6 +1354,14 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					host->frameRequest_();
 				}
 			});
+			// R48：无限动画（Skeleton shimmer 等）只在 owner 可见且在视口内时才允许
+			// 驱动宿主出帧；隐藏页/滚出视区的控件不能把窗口钉在 60fps。
+			animationEngine_->SetOwnerVisibilityPredicate([](const void* owner, const void* context) {
+				const auto* component = static_cast<const UIComponent*>(owner);
+				const auto* host = static_cast<const UiHost*>(context);
+				return component != nullptr && host != nullptr && component->VisibleInHierarchy()
+					&& host->ComponentPaintsInViewport(*component);
+			}, this);
 			InitializeResources();
 			// 诊断浮层是场景里的一个浮动组件：命中测试走 HitIndex/Pick，
 			// 补间走 UIAnimation，展开只重画它自己（动态层），不碰静态段。
@@ -1370,6 +1378,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				// 兜底：正常路径由平台先调 Shutdown()（可能推迟析构，见 P0-2）。
 				// 停表 + 句柄变 finished，不派发用户回调（析构期回调最易 UAF）。
 				(void)animationEngine_->Unbind();
+				animationEngine_->SetOwnerVisibilityPredicate(nullptr, nullptr);
 				animationEngine_ = nullptr;
 			}
 		}
@@ -1381,6 +1390,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				return !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
 			}
 			const bool safe = animationEngine_->Unbind();
+			animationEngine_->SetOwnerVisibilityPredicate(nullptr, nullptr);
 			animationEngine_ = nullptr;
 			return safe;
 		}
@@ -1841,6 +1851,19 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		// 有没有正在跑的补间（Windows UIAnimation 的统一时钟）。有就按帧间隔排队。
 		bool HasRunningAnimations() const {
 			return animationSystem_.HasRunningAnimations();
+		}
+
+		// 诊断：UIAnimation manager 状态（0=idle 1=busy 2=abandoned）。
+		[[nodiscard]] int AnimationManagerStatusForTest() const {
+			return animationSystem_.ManagerStatusForTest();
+		}
+
+		[[nodiscard]] int ActiveStoryboardsForTest() const {
+			return animationSystem_.ActiveStoryboardsForTest();
+		}
+
+		[[nodiscard]] std::string StoryboardStatusForTest() const {
+			return animationSystem_.StoryboardStatusForTest();
 		}
 
 		D2D1_RECT_F VisibleUiBounds() const {
@@ -3083,7 +3106,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				// 否则一个滚出屏幕的 Spinner/进度条就能让整个窗口永远 60fps 空转。
 				// 它用的都是时间驱动的值（GetTickCount64 / UIAnimation 时钟），
 				// 重新滚进视区时下一帧就能算到当前值，不会"停住"。
-				if (component && component->Visible()
+				if (component && component->VisibleInHierarchy()
 					&& ComponentPaintsInViewport(*component)
 					&& component->WantsFrameTick()) {
 					return true;
@@ -3095,7 +3118,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		bool HasDirtyComponents() const {
 			for (const auto& component : components_) {
 				// 看不见的组件不参与"要重画吗"：它脏着也要等滚回来再画。
-				if (component && component->Visible()
+				if (component && component->VisibleInHierarchy()
 					&& ComponentPaintsInViewport(*component)
 					&& component->NeedsRedraw()) {
 					return true;

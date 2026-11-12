@@ -245,7 +245,29 @@ namespace ui {
 		bool Unbind();
 
 		[[nodiscard]] bool HasActive() const {
-			return active_.load(std::memory_order_acquire) > 0;
+			if (active_.load(std::memory_order_acquire) == 0) {
+				return false;
+			}
+			// R48：隐藏页/滚出视区的控件上的无限动画不能把整个窗口钉在 60fps。
+			// 宿主注入"这个 owner 现在是否可见且在视口内"的判定；没注入时保持旧语义。
+			if (ownerVisibility_ == nullptr) {
+				return true;
+			}
+			for (const Track& track : tracks_) {
+				if (track.finished) {
+					continue;
+				}
+				if (track.owner == nullptr || ownerVisibility_(track.owner, ownerContext_)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		using OwnerVisibilityPredicate = bool (*)(const void* owner, const void* context);
+		void SetOwnerVisibilityPredicate(OwnerVisibilityPredicate predicate, const void* context) {
+			ownerVisibility_ = predicate;
+			ownerContext_ = context;
 		}
 
 		// ---- 任意线程 ----
@@ -569,6 +591,8 @@ namespace ui {
 		std::atomic<uint32_t> nextReserved_{ 0 };
 		std::atomic<uint32_t> nextTransient_{ kReservedSlots };
 		std::vector<Track> tracks_{};
+		OwnerVisibilityPredicate ownerVisibility_ = nullptr;
+		const void* ownerContext_ = nullptr;
 
 		// P0-B1：持久墓碑表；tombstoneCount_ 让"没有墓碑"的常见路径只花一次 load。
 		std::array<Tombstone, kMaxTombstones> tombstones_{};

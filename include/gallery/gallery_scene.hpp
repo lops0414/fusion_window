@@ -245,7 +245,7 @@ namespace gallery {
 	// 当前项右侧 \uE73E check、R46 上下翻转）。
 	class ThemeMenu final : public fusion::ui::detail::overlay::OverlayBase {
 	public:
-		static constexpr float kWidth = 168.0f;
+		static constexpr float kWidth = 240.0f;
 		static constexpr float kRowHeight = 32.0f;
 		static constexpr float kPadding = 4.0f;
 
@@ -321,6 +321,7 @@ namespace gallery {
 			highlight_ = selected_;
 			hovered_ = -1;
 			pressed_ = -1;
+			keyboardHighlight_ = false;
 		}
 
 		int FocusItemCount() const override { return ItemCount(); }
@@ -350,9 +351,11 @@ namespace gallery {
 		void OnOverlayKey(WPARAM key, const KeyModifiers&) override {
 			if (key == VK_DOWN) {
 				highlight_ = (highlight_ + 1) % ItemCount();
+				keyboardHighlight_ = true;
 			}
 			else if (key == VK_UP) {
 				highlight_ = (highlight_ + ItemCount() - 1) % ItemCount();
+				keyboardHighlight_ = true;
 			}
 			else if (key == VK_RETURN && highlight_ >= 0 && highlight_ < ItemCount()) {
 				Activate(highlight_);
@@ -368,19 +371,24 @@ namespace gallery {
 			const float hover = (std::clamp)(HoverAlpha(), 0.0f, 1.0f);
 			TextStyle labelStyle = gd::CaptureTextStyle(style_.body.Get(), tokens.foreground);
 			labelStyle.verticalAlign = VerticalAlign::Center;
-			TextStyle checkStyle = gd::CaptureTextStyle(iconFormat_.Get(), tokens.foreground);
+			// 与 ui::Select 的候选行同源：h32、px8、圆角4、hover accent、选中右侧 check（primary）。
+			TextStyle checkStyle = gd::CaptureTextStyle(iconFormat_.Get(), tokens.primary);
 			checkStyle.horizontalAlign = HorizontalAlign::Center;
 			checkStyle.verticalAlign = VerticalAlign::Center;
 			for (int index = 0; index < ItemCount(); ++index) {
 				const D2D1_RECT_F row = ItemRect(index);
-				const bool hot = index == hovered_ || (Focused() && index == highlight_);
-				if (hot) {
-					prims::FillRounded(context, row, 4.0f, tokens.accent, alpha * (index == hovered_ ? hover : 1.0f));
+				// Select 的选中行不铺底：只有指针 hover 的行才填 accent（0.9 × alpha）。
+				if ((index == hovered_ && hover > 0.001f)
+					|| (keyboardHighlight_ && Focused() && index == highlight_)) {
+					const float fillAlpha = alpha * 0.9f * (index == hovered_ ? hover : 1.0f);
+					const D2D1_RECT_F fill = D2D1::RectF(row.left + 1.0f, row.top + 1.0f,
+						row.right - 1.0f, row.bottom - 1.0f);
+					prims::FillRounded(context, fill, 4.0f, tokens.accent, fillAlpha);
 				}
 				const D2D1_RECT_F textRect = D2D1::RectF(row.left + 8.0f, row.top, row.right - 28.0f, row.bottom);
 				prims::DrawText(context, dwriteFactory_.Get(), style_.body.Get(), textRect, labels_[static_cast<size_t>(index)], labelStyle);
 				if (index == selected_) {
-					const D2D1_RECT_F checkRect = D2D1::RectF(row.right - 24.0f, row.top, row.right - 6.0f, row.bottom);
+					const D2D1_RECT_F checkRect = D2D1::RectF(row.right - 28.0f, row.top, row.right - 8.0f, row.bottom);
 					prims::DrawText(context, dwriteFactory_.Get(), iconFormat_.Get(), checkRect, L"\uE73E", checkStyle);
 				}
 			}
@@ -421,6 +429,7 @@ namespace gallery {
 		int highlight_ = 0;
 		int hovered_ = -1;
 		int pressed_ = -1;
+		bool keyboardHighlight_ = false;
 	};
 
 	// R45 #8：左右两栏之间唯一的 1px 竖分隔线。
@@ -523,6 +532,9 @@ namespace gallery {
 			// 主题按钮锚在当前页标题行右端（每帧按标题真实几何重算，窗口任意高度都不截断）。
 			UpdateSplitLayout();
 			UpdateThemeButtonLayout();
+			UpdatePagePopupBounds();
+			UpdatePageStageBounds();
+			UpdatePageHooks();
 			// R45 v2：搜索框焦点/按键在帧首落一次（窗口线程只写原子，不碰控件）。
 			if (navSearchComponent_ != nullptr) {
 				searchFocused_.store(host_.FocusedComponent() == navSearchComponent_, std::memory_order_relaxed);
@@ -889,16 +901,109 @@ namespace gallery {
 				}
 				out += label;
 			};
-			add("nav.card", leftCard_);
-			add("page.card", rightCard_);
+			// 卡片额外带出滚动条状态：静止时 card 还在 tick，到底是 reveal 未结束、
+			// 指针钉住、还是拖动。没有它只能看到 "page.card" 一个名字。
+			auto addCard = [&out](const char* name, const gd::ScrollArea* card) {
+				if (card == nullptr || !card->Visible() || !card->WantsFrameTick()) {
+					return;
+				}
+				if (!out.empty()) {
+					out += L",";
+				}
+				std::wstring label;
+				for (const char* p = name; p != nullptr && *p != '\0'; ++p) {
+					label.push_back(static_cast<wchar_t>(*p));
+				}
+				auto& bar = const_cast<gd::ScrollArea*>(card)->scrollbarForTest();
+				label += L"[anim=" + std::to_wstring(card->IsAnimating() ? 1 : 0)
+					+ L" opacity=" + std::to_wstring(bar.OpacityForTest())
+					+ L" hold=" + std::to_wstring(bar.RevealHoldActiveForTest() ? 1 : 0)
+					+ L" host=" + std::to_wstring(bar.HostHoveredForTest() ? 1 : 0)
+					+ L" drag=" + std::to_wstring(bar.DraggingForTest() ? 1 : 0) + L"]";
+				out += label;
+			};
 			add("nav.tree", navTree_);
 			add("nav.search", navSearchComponent_);
 			add("theme.button", themeButton_);
 			add("theme.menu", themeMenu_);
+			addCard("nav.card", leftCard_);
+			addCard("page.card", rightCard_);
 			for (const auto& [id, component] : pageComponentById_) {
 				add(id.c_str(), component);
 			}
 			return out.empty() ? std::wstring(L"none") : out;
+		}
+
+		// R48 验收夹具（内部注入，不碰物理指针/R44）：
+		// 让右卡进入 overflow、模拟指针停在卡片上/离开，以及滚动到指定比例。
+		void SetRightCardContentHeightForTest(float contentHeight) {
+			if (rightCard_ == nullptr) {
+				return;
+			}
+			rightCard_->RefreshContentMetrics(contentHeight);
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+		[[nodiscard]] float RightCardContentHeightForTest() const {
+			return rightCard_ != nullptr ? rightCard_->ContentHeight() : 0.0f;
+		}
+		// 诊断：把 AnimationRuntime 的 owner 指针映射回场景 id（"?" = 不认识的宿主）。
+		[[nodiscard]] std::string DescribeAnimationOwner(const void* owner) const {
+			if (owner == nullptr) {
+				return "global";
+			}
+			if (owner == leftCard_) {
+				return "nav.card";
+			}
+			if (owner == rightCard_) {
+				return "page.card";
+			}
+			if (owner == navTree_) {
+				return "nav.tree";
+			}
+			if (owner == navSearchComponent_) {
+				return "nav.search";
+			}
+			if (owner == themeButton_) {
+				return "theme.button";
+			}
+			for (const auto& [id, component] : pageComponentById_) {
+				if (component == owner) {
+					const auto* c = static_cast<const UIComponent*>(owner);
+					return id + " hidden=" + std::to_string(c->OwnerHidden() ? 1 : 0)
+						+ " vis=" + std::to_string(c->Visible() ? 1 : 0)
+						+ " hier=" + std::to_string(c->VisibleInHierarchy() ? 1 : 0);
+				}
+			}
+			return "?";
+		}
+		void HoverRightCardForTest(bool hovered) {
+			if (rightCard_ == nullptr) {
+				return;
+			}
+			// 与宿主指针路径一致：进入时 CursorAt 会置 hostHovered，离开时 OnHover(false)。
+			if (hovered) {
+				const D2D1_RECT_F area = rightCard_->Bounds();
+				rightCard_->CursorAt(D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f));
+				rightCard_->OnHover(true);
+			}
+			else {
+				rightCard_->OnHover(false);
+			}
+			rightCard_->MarkDirtyFrom("GalleryScene.HoverRightCardForTest");
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+		void ScrollRightCardForTest(float ratio) {
+			if (rightCard_ == nullptr) {
+				return;
+			}
+			rightCard_->ApplyScrollOffset((std::clamp)(ratio, 0.0f, 1.0f) * rightCard_->MaxScrollOffset());
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
 		}
 		// R48 定位：列出"脏了"（NeedsRedraw）的控件 id。
 		std::wstring IdleDirtyCulprits() const {
@@ -1084,11 +1189,20 @@ namespace gallery {
 			}
 			if (currentPage_ == index) {
 				pageIds_ = pageIdsByPage_[page];
+				pendingShowPage_ = index;
 				return;
 			}
 			if (currentPage_ >= 0) {
+				// 离开本页：隐藏控件；"离开本页"钩子（关闭默认展开的弹层）留到帧首执行。
+				pendingHidePage_ = currentPage_;
 				for (const auto& id : pageIdsByPage_[static_cast<size_t>(currentPage_)]) {
 					host_.SetSceneComponentVisible(id, false);
+				}
+				// 切页时把上一页仍打开的弹层全部收掉（否则会压在新页上）。
+				for (auto* popup : pagePopups_[static_cast<size_t>(currentPage_)]) {
+					if (popup != nullptr) {
+						popup->Close();
+					}
 				}
 			}
 			currentPage_ = index;
@@ -1099,6 +1213,9 @@ namespace gallery {
 			// 切页要重置滚动进度：每页内容高度不同，沿用上一页的偏移会让新页
 			// 整块滚出视区（用户视角就是"切过去什么都没有"）。
 			host_.ResetRightCardScroll();
+			// "进入本页"钩子（例如 ColorPicker 默认展开面板）在帧首执行：
+			// Open() 会走焦点桥/动画，必须在渲染线程、布局之后。
+			pendingShowPage_ = index;
 		}
 
 		// 预热：第一帧呈现之前，把每一页都真画一遍，让各页控件都留下命令列表缓存。
@@ -1120,10 +1237,12 @@ namespace gallery {
 		}
 
 		void FinishWarmup() {
-			// 预热把所有页都画了一遍、最后停在页 0；恢复注册表里的选中页。
-			ShowPage(navInitialPage_);
+			// 预热把所有页都画了一遍，最后恢复注册表里的选中页。
+			// 先置 warmupFinished_ 再 ShowPage：这样"进入本页"钩子（如 ColorPicker
+			// 默认展开面板）会在预热结束后真的执行一次，而不是被预热帧吞掉。
 			warmupPage_ = PageCount();
 			warmupFinished_ = true;
+			ShowPage(navInitialPage_);
 		}
 
 	private:
@@ -1148,7 +1267,132 @@ namespace gallery {
 			};
 			// M2-b：页面里的 facade 控件用它建（字体/工厂/主题/唤醒）。
 			deps.widgetContext = widgetContext_;
+			// R53：弹层页面把真实弹层组件放进 Popup lane（gallery 没有 App 容器，
+			// facade 的 popupLane 在这里没有落点）。
+			deps.addPopup = [this](const wchar_t* id, catalog::ComponentPtr component) {
+				AddPagePopup(id, std::move(component));
+			};
+			deps.addStage = [this](const wchar_t* id, catalog::ComponentPtr component, float y, float height) {
+				AddPageStage(id, std::move(component), y, height);
+			};
+			deps.addPageHooks = [this](std::function<void()> show, std::function<void()> hide) {
+				AddPageHooks(std::move(show), std::move(hide));
+			};
 			return deps;
+		}
+
+		// 弹层页面的面板：真实 Lane::Popup 组件，bounds 每帧对齐整个客户区。
+		// 页面隐藏时随 pageIdsByPage_ 一起 SetSceneComponentVisible(false)。
+		void AddPagePopup(const wchar_t* id, catalog::ComponentPtr component) {
+			if (!component || buildingPage_ < 0 || static_cast<size_t>(buildingPage_) >= pageIdsByPage_.size()) {
+				return;
+			}
+			const size_t page = static_cast<size_t>(buildingPage_);
+			component->SetOwnerHidden(true);
+			component->bounds = OverlayViewport();
+			UIComponent* raw = component.get();
+			std::string key = "gallery.page.popup." + std::to_string(pageSeq_++) + "." + ToAscii(id);
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::Popup, false);
+			pageIdsByPage_[page].push_back(key);
+			pageComponentById_[std::to_string(buildingPage_) + "." + ToAscii(id)] = raw;
+			if (auto* overlay = dynamic_cast<fusion::ui::detail::overlay::OverlayBase*>(raw)) {
+				pagePopups_[page].push_back(overlay);
+			}
+		}
+
+		// 固定舞台：选择器类控件（本体 40DIP + 弹层）放 Popup lane，bounds 每帧锚到
+		// 右页内容原点 + (y, height)。弹层因此不被卡片裁剪、命中走 modal 路径。
+		void AddPageStage(const wchar_t* id, catalog::ComponentPtr component, float y, float height) {
+			if (!component || buildingPage_ < 0 || static_cast<size_t>(buildingPage_) >= pageIdsByPage_.size()) {
+				return;
+			}
+			const size_t page = static_cast<size_t>(buildingPage_);
+			component->bounds = StageBounds(y, height);
+			// 舞台控件在 Popup lane，但 z 必须高于页内行（行 z=1）：否则命中索引
+			// 先命中覆盖在上面的代码提示 TextBlock，选择器/取色器就"点不开"。
+			component->zIndex = 2100;
+			UIComponent* raw = component.get();
+			std::string key = "gallery.page.stage." + std::to_string(pageSeq_++) + "." + ToAscii(id);
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::Popup, false);
+			pageIdsByPage_[page].push_back(key);
+			pageComponentById_[std::to_string(buildingPage_) + "." + ToAscii(id)] = raw;
+			pageStages_[page].push_back(PageStage{ raw, y, height });
+		}
+
+		// 页面显隐钩子：切到本页后执行 show，离开本页前执行 hide。
+		// 用于"弹层默认展开"的演示页（ColorPicker 面板直接可见）；回调捕获的是
+		// facade 对象（随 pageWidgets_ 一起活到场景销毁），不是临时栈对象。
+		void AddPageHooks(std::function<void()> show, std::function<void()> hide) {
+			if (buildingPage_ < 0 || static_cast<size_t>(buildingPage_) >= pageShowHooks_.size()) {
+				return;
+			}
+			const size_t page = static_cast<size_t>(buildingPage_);
+			if (show) {
+				pageShowHooks_[page].push_back(std::move(show));
+			}
+			if (hide) {
+				pageHideHooks_[page].push_back(std::move(hide));
+			}
+		}
+
+		void RunPageHooks(std::vector<std::function<void()>>& hooks) {
+			for (auto& hook : hooks) {
+				if (hook) {
+					hook();
+				}
+			}
+		}
+
+		[[nodiscard]] D2D1_RECT_F StageBounds(float y, float height) const {
+			if (rightCard_ == nullptr) {
+				return D2D1::RectF(0.0f, y, 960.0f, y + height);
+			}
+			const D2D1_RECT_F card = rightCard_->Bounds();
+			const float left = card.left + 24.0f;
+			const float right = (std::max)(left + 1.0f, card.right - 24.0f);
+			const float top = card.top + 22.0f + y;
+			return D2D1::RectF(left, top, right, top + height);
+		}
+
+		void UpdatePageHooks() {
+			if (WarmupPending()) {
+				pendingHidePage_ = -1;
+				pendingShowPage_ = -1;
+				return;
+			}
+			if (pendingHidePage_ >= 0 && static_cast<size_t>(pendingHidePage_) < pageHideHooks_.size()) {
+				RunPageHooks(pageHideHooks_[static_cast<size_t>(pendingHidePage_)]);
+			}
+			pendingHidePage_ = -1;
+			if (pendingShowPage_ >= 0 && static_cast<size_t>(pendingShowPage_) < pageShowHooks_.size()) {
+				RunPageHooks(pageShowHooks_[static_cast<size_t>(pendingShowPage_)]);
+			}
+			pendingShowPage_ = -1;
+		}
+
+		void UpdatePageStageBounds() {
+			if (currentPage_ < 0 || static_cast<size_t>(currentPage_) >= pageStages_.size()) {
+				return;
+			}
+			for (const PageStage& stage : pageStages_[static_cast<size_t>(currentPage_)]) {
+				if (stage.component == nullptr) {
+					continue;
+				}
+				const D2D1_RECT_F desired = StageBounds(stage.y, stage.height);
+				if (!SameRect(stage.component->Bounds(), desired)) {
+					stage.component->bounds = desired;
+				}
+			}
+		}
+
+		// 客户区（= 右卡视口外扩 24，与主题菜单一致）：弹层不被卡片裁剪。
+		[[nodiscard]] D2D1_RECT_F OverlayViewport() const {
+			if (rightCard_ == nullptr) {
+				return D2D1::RectF(0.0f, 0.0f, 960.0f, 680.0f);
+			}
+			const D2D1_RECT_F card = rightCard_->Bounds();
+			return D2D1::RectF(card.left - 24.0f, card.top - 24.0f,
+				card.right + 24.0f, card.bottom + 24.0f);
 		}
 
 		// 一个页面的控件：标题 / 摘要 / 分类内容 / 代码提示。
@@ -1197,6 +1441,10 @@ namespace gallery {
 				pageWidgets_.push_back(std::move(widget));
 			}
 			deps.facades.clear();
+			for (auto& owner : deps.owners) {
+				pageOwners_.push_back(std::move(owner));
+			}
+			deps.owners.clear();
 			AddPage(L"code", std::make_unique<gd::TextBlock>(catalog::Code(static_cast<size_t>(index)), dwriteFactory_, captionFormat_, mutedTextColor_), 54.0f, false);
 			buildingPage_ = -1;
 		}
@@ -1343,6 +1591,10 @@ namespace gallery {
 			navDeps.rows.clear();
 
 			pageIdsByPage_.resize(static_cast<size_t>(PageCount()));
+			pagePopups_.resize(static_cast<size_t>(PageCount()));
+			pageStages_.resize(static_cast<size_t>(PageCount()));
+			pageShowHooks_.resize(static_cast<size_t>(PageCount()));
+			pageHideHooks_.resize(static_cast<size_t>(PageCount()));
 			pageTitleByPage_.assign(static_cast<size_t>(PageCount()), nullptr);
 			pageBuilt_.assign(static_cast<size_t>(PageCount()), false);
 			ShowPage(navInitialPage_);
@@ -1357,6 +1609,18 @@ namespace gallery {
 			}
 			pageIds_.clear();
 			pageComponentById_.clear();
+			for (auto& popups : pagePopups_) {
+				popups.clear();
+			}
+			for (auto& stages : pageStages_) {
+				stages.clear();
+			}
+			for (auto& hooks : pageShowHooks_) {
+				hooks.clear();
+			}
+			for (auto& hooks : pageHideHooks_) {
+				hooks.clear();
+			}
 			pageTitleByPage_.assign(pageTitleByPage_.size(), nullptr);
 			pageBuilt_.assign(pageBuilt_.size(), false);
 			currentPage_ = -1;
@@ -1736,6 +2000,18 @@ namespace gallery {
 
 		// 每帧按"当前页标题行的真实 bounds"重算按钮位置（标题 40 高，按钮 32 高，垂直居中），
 		// 右缘内缩 16；再按右卡视口决定显隐（标题滚出视口时按钮一起消失，不画到卡片外）。
+		void UpdatePagePopupBounds() {
+			if (currentPage_ < 0 || static_cast<size_t>(currentPage_) >= pagePopups_.size()) {
+				return;
+			}
+			const D2D1_RECT_F viewport = OverlayViewport();
+			for (auto* popup : pagePopups_[static_cast<size_t>(currentPage_)]) {
+				if (popup != nullptr && !SameRect(popup->Bounds(), viewport)) {
+					popup->bounds = viewport;
+				}
+			}
+		}
+
 		void UpdateThemeButtonLayout() {
 			if (!themeButton_ || !themeMenu_ || rightCard_ == nullptr) {
 				return;
@@ -1936,6 +2212,22 @@ namespace gallery {
 		std::function<void()> requestRedraw_;
 		// M2-b：页面里 facade 控件（组件所有权在宿主，facade 由本场景持有）。
 		std::vector<std::unique_ptr<ui::WidgetFacade>> pageWidgets_;
+		// 页面工厂持有的非 facade 宿主（SplitView 分隔条宿主）；组件活着时它必须活着。
+		std::vector<std::unique_ptr<catalog::PageOwnerBase>> pageOwners_;
+		// 每页的弹层组件（Popup lane）；切页/销毁时逐个 Close。
+		std::vector<std::vector<fusion::ui::detail::overlay::OverlayBase*>> pagePopups_;
+		// 每页的固定舞台控件（选择器类：本体小、弹层大）。
+		struct PageStage {
+			UIComponent* component = nullptr;
+			float y = 0.0f;
+			float height = 40.0f;
+		};
+		std::vector<std::vector<PageStage>> pageStages_;
+		// 每页的显隐钩子（进入本页 / 离开本页）。
+		std::vector<std::vector<std::function<void()>>> pageShowHooks_;
+		std::vector<std::vector<std::function<void()>>> pageHideHooks_;
+		int pendingShowPage_ = -1;
+		int pendingHidePage_ = -1;
 		ui::detail::WidgetContext widgetContext_;
 		fusion::ui::FontRegistry fonts_;
 		std::vector<std::string> pageIds_;

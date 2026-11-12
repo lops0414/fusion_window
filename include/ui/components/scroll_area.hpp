@@ -19,10 +19,10 @@ namespace fusion::ui {
 		public:
 			ScrollArea(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& outlineColor,
 				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& mutedAccentColor)
-				: fillColor_(MakeColorProperty(fillColor, [this]() { MarkContentChanged(); })),
-				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				contentHeight_(0.0f, [this]() { MarkCacheDirty(); }),
-				scrollOffset_(0.0f, [this]() { MarkCacheDirty(); }),
+				: fillColor_(MakeColorProperty(fillColor, [this]() { MarkContentChangedFrom("ScrollArea.fillColor"); })),
+				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChangedFrom("ScrollArea.outlineColor"); })),
+				contentHeight_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollArea.contentHeight"); }),
+				scrollOffset_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollArea.scrollOffset"); }),
 				contentHeight(contentHeight_),
 				scrollOffset(scrollOffset_) {
 				(void)accentColor;
@@ -48,10 +48,18 @@ namespace fusion::ui {
 			}
 
 			void RefreshContentMetrics(float contentHeight) {
-				contentHeight_ = (std::max)(contentHeight, 0.0f);
+				const float clamped = (std::max)(contentHeight, 0.0f);
+				// R48：内容高度没变（含布局测量的亚像素抖动）就不要走 ContentScrolled/MarkCacheDirty——
+				// 那会每次布局都重置滚动条 reveal（800ms 保持）并标脏，卡片于是每帧都是脏的。
+				// 1px 容差：布局在"留/不留滚动条"边界附近会来回测出差 0.x px 的高度，
+				// 用 0.05 容差时它会每帧翻转一次，把 60fps 空转伪装成"有动画"。
+				if (NearlyEqual(contentHeight_, clamped, 1.0f)) {
+					return;
+				}
+				contentHeight_ = clamped;
 				// 内容高度变了：保持滚动位置合法，并让条在 800ms 内保持可见（R24）。
 				ApplyScrollOffset(scrollOffset_);
-				MarkCacheDirty();
+				MarkCacheDirtyFrom("ScrollArea.RefreshContentMetrics");
 			}
 
 			float ScrollOffset() const {
@@ -59,9 +67,16 @@ namespace fusion::ui {
 			}
 
 			void ApplyScrollOffset(float offset) {
-				scrollOffset_ = (std::clamp)(offset, 0.0f, MaxScrollOffset());
+				const float clamped = (std::clamp)(offset, 0.0f, MaxScrollOffset());
+				// R48：偏移没变就是一次空滚（布局/属性回写很常见）。这里必须早返回：
+				// 无条件 ContentScrolled() 会每帧 TouchReveal → 滚动条永远在淡入 →
+				// ScrollArea::WantsFrameTick 恒真 → 静止时每帧重录卡片（detail=card#5）。
+				if (NearlyEqual(scrollOffset_, clamped, 0.05f)) {
+					return;
+				}
+				scrollOffset_ = clamped;
 				scrollbar_.ContentScrolled();
-				MarkCacheDirty();
+				MarkCacheDirtyFrom("ScrollArea.ApplyScrollOffset");
 			}
 
 			float MaxScrollOffset() const {

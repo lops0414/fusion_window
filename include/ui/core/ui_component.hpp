@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <cwctype>
 #include <exception>
@@ -57,6 +59,39 @@ namespace detail {
 
 		inline void BumpGeometryEpoch() {
 			g_geometryEpoch.fetch_add(1, std::memory_order_release);
+		}
+
+		// ---- 临时诊断（R48 定位用，默认零开销）----
+		// 设 FUSION_DIRTY_ORIGIN=<文件路径> 后，每次 MarkDirty/MarkContentChanged/MarkCacheDirty
+		// 都把"谁在哪条路径上标的脏"写一行：时间戳 + 控件 this + scene debug id + 原因标签。
+		// 关闭时只多一次 static bool 判断；正式路径不受影响。
+		inline bool DirtyOriginTraceEnabled() {
+			static const bool enabled = [] {
+				const char* path = std::getenv("FUSION_DIRTY_ORIGIN");
+				return path != nullptr && *path != '\0';
+			}();
+			return enabled;
+		}
+
+		inline void WriteDirtyOriginLog(const void* self, const std::string& debugId, const char* source) {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				const char* path = std::getenv("FUSION_DIRTY_ORIGIN");
+				if (path != nullptr && *path != '\0') {
+					file.open(path, std::ios::binary | std::ios::trunc);
+				}
+				return file;
+			}();
+			if (!stream.is_open()) {
+				return;
+			}
+			static std::mutex mutex;
+			std::scoped_lock lock(mutex);
+			stream << "dirty-origin ms=" << GetTickCount64()
+				<< " self=" << self
+				<< " id=" << (debugId.empty() ? "?" : debugId.c_str())
+				<< " source=" << (source != nullptr ? source : "?") << '\n';
+			stream.flush();
 		}
 
 		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/animation.hpp）：
@@ -439,7 +474,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return;
 			}
 			storyboard->AddTransition(animation.Variable(), transition.Get());
-			storyboard->Schedule(NowSeconds());
+			if (SUCCEEDED(storyboard->Schedule(NowSeconds()))) {
+				TrackStoryboard(storyboard.Get());
+			}
 		}
 
 		void AnimateLinear(UIAnimation& animation, float target, double duration = 0.16) {
@@ -460,7 +497,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return;
 			}
 			storyboard->AddTransition(animation.Variable(), transition.Get());
-			storyboard->Schedule(NowSeconds());
+			if (SUCCEEDED(storyboard->Schedule(NowSeconds()))) {
+				TrackStoryboard(storyboard.Get());
+			}
 		}
 
 		void Update() {
@@ -488,19 +527,87 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			if (manager_) {
 				manager_->Update(now);
 			}
+			PruneStoryboards();
 		}
 
 		bool HasRunningAnimations() const {
+			// R48：**不要**用 UIAnimationManager::GetStatus 或 storyboard 表来决定是否出帧。
+			// 本机实测静止时 manager 恒 BUSY、12 条 storyboard 的 GetStatus 一直失败/不终态，
+			// 而没有任何组件 IsAnimating —— 宿主于是 60fps 空转。
+			// 真正的"还要不要帧"由组件自己的 WantsFrameTick()/IsAnimating()（UIAnimationSystem
+			// 的变量都在组件里）和 AnimationRuntime 的 owner 可见性判定回答；这里只保留
+			// 诊断计数，不再作为出帧依据。
+			return false;
+		}
+
+		[[nodiscard]] int ActiveStoryboardsForTest() const {
+			return static_cast<int>(storyboards_.size());
+		}
+
+		// 诊断：按状态统计（b/s/c/f = building/scheduled/cancelled/finished）。
+		[[nodiscard]] std::string StoryboardStatusForTest() const {
+			int building = 0;
+			int scheduled = 0;
+			int cancelled = 0;
+			int finished = 0;
+			for (const auto& storyboard : storyboards_) {
+				if (!storyboard) {
+					continue;
+				}
+				UI_ANIMATION_STORYBOARD_STATUS status = UI_ANIMATION_STORYBOARD_BUILDING;
+				if (FAILED(storyboard->GetStatus(&status))) {
+					continue;
+				}
+				switch (status) {
+				case UI_ANIMATION_STORYBOARD_BUILDING: ++building; break;
+				case UI_ANIMATION_STORYBOARD_SCHEDULED: ++scheduled; break;
+				case UI_ANIMATION_STORYBOARD_CANCELLED: ++cancelled; break;
+				case UI_ANIMATION_STORYBOARD_FINISHED: ++finished; break;
+				default: break;
+				}
+			}
+			return "b" + std::to_string(building) + "/s" + std::to_string(scheduled)
+				+ "/c" + std::to_string(cancelled) + "/f" + std::to_string(finished);
+		}
+
+		// 诊断：0=IDLE 1=BUSY 2=ABANDONED（-1=拿不到）。
+		int ManagerStatusForTest() const {
 			if (!manager_) {
-				return false;
+				return -1;
 			}
 			UI_ANIMATION_MANAGER_STATUS status = UI_ANIMATION_MANAGER_IDLE;
-			return SUCCEEDED(manager_->GetStatus(&status)) && status != UI_ANIMATION_MANAGER_IDLE;
+			return SUCCEEDED(manager_->GetStatus(&status)) ? static_cast<int>(status) : -1;
 		}
 
 	private:
+		void TrackStoryboard(IUIAnimationStoryboard* storyboard) {
+			if (storyboard) {
+				storyboards_.push_back(storyboard);
+			}
+		}
+		// R48：只把"还没到终态"的 storyboard 留在表里。UIAnimationManager::GetStatus
+		// 在本机会长期停在 BUSY（静止时没有任何 IsAnimating 组件），不能拿它决定
+		// 要不要出帧；storyboard 自己的 GetStatus 才是真的。
+		void PruneStoryboards() {
+			std::erase_if(storyboards_, [](const ComPtr<IUIAnimationStoryboard>& storyboard) {
+				if (!storyboard) {
+					return true;
+				}
+				UI_ANIMATION_STORYBOARD_STATUS status = UI_ANIMATION_STORYBOARD_BUILDING;
+				if (FAILED(storyboard->GetStatus(&status))) {
+					// 已完成/未调度的 storyboard 上 GetStatus 会返回失败（UI_E_STORYBOARD_NOT_SCHEDULED）。
+					// 真正还在跑的动画由组件的 IsAnimating()/WantsFrameTick() 自报，不靠这里；
+					// 继续把失败项留在表里会让宿主永远以为有动画。
+					return true;
+				}
+				return status == UI_ANIMATION_STORYBOARD_FINISHED
+					|| status == UI_ANIMATION_STORYBOARD_CANCELLED;
+			});
+		}
+
 		bool initialized_ = false;
 		bool coInitialized_ = false;
+		std::vector<ComPtr<IUIAnimationStoryboard>> storyboards_;
 		ComPtr<IUIAnimationManager> manager_;
 		ComPtr<IUIAnimationTransitionLibrary> library_;
 	};
@@ -1312,6 +1419,23 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return visible_ && !ownerHidden_;
 		}
 
+		// R48：整棵父链都可见才算真的可见。画廊隐藏整页时只给页根 SetOwnerHidden，
+		// 页内子控件（如 Skeleton）自身 visible_ 仍为 true；无限动画的 owner 判定
+		// 必须看父链，否则隐藏页的 shimmer 会把窗口钉在 60fps。
+		bool VisibleInHierarchy() const {
+			if (!Visible()) {
+				return false;
+			}
+			const UIComponent* ancestor = Parent();
+			for (int depth = 0; ancestor != nullptr && depth < 64; ++depth) {
+				if (!ancestor->Visible()) {
+					return false;
+				}
+				ancestor = ancestor->Parent();
+			}
+			return true;
+		}
+
 		// 宿主级隐藏：切页、切标签页用。不受布局影响。
 		void SetOwnerHidden(bool hidden) {
 			if (ownerHidden_ == hidden) {
@@ -1528,6 +1652,13 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		void MarkDirty() {
+			TraceDirtyOrigin("MarkDirty");
+			dirty_ = true;
+		}
+
+		// 带原因标签的版本（诊断用）：调用方明确知道自己是哪条路径。
+		void MarkDirtyFrom(const char* source) {
+			TraceDirtyOrigin(source);
 			dirty_ = true;
 		}
 
@@ -1561,6 +1692,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		void MarkContentChanged() {
+			TraceDirtyOrigin("MarkContentChanged");
+			contentChanged_ = true;
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		void MarkContentChangedFrom(const char* source) {
+			TraceDirtyOrigin(source);
 			contentChanged_ = true;
 			cacheDirty_ = true;
 			dirty_ = true;
@@ -1884,6 +2023,13 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 		void MarkCacheDirty() {
+			TraceDirtyOrigin("MarkCacheDirty");
+			cacheDirty_ = true;
+			dirty_ = true;
+		}
+
+		void MarkCacheDirtyFrom(const char* source) {
+			TraceDirtyOrigin(source);
 			cacheDirty_ = true;
 			dirty_ = true;
 		}
@@ -2099,6 +2245,13 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 	private:
+		void TraceDirtyOrigin(const char* source) const {
+			if (!detail::DirtyOriginTraceEnabled()) {
+				return;
+			}
+			detail::WriteDirtyOriginLog(this, debugId_, source);
+		}
+
 		void RebuildRenderCache(ID2D1DeviceContext* context) {
 			ComPtr<ID2D1Image> previousTarget;
 			context->GetTarget(&previousTarget);

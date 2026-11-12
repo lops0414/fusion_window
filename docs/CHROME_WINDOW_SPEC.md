@@ -107,3 +107,17 @@ ui::App app({ .title = L"ChromeWindow Demo", .size = { 960, 600 } }, hooks);
 - `| ui::ChromeWindow` → `frameless=false / extendIntoClientArea=true / customCaption=false` + 重新下发 frame style；
 - `| ui::FramelessWindow` → `frameless=true / customCaption=true / extendIntoClientArea=true`；
 - 若某属性（如 `noRedirectionBitmap`）必须在 CreateWindow 前确定，靠**默认 true** 解决，不要求用户写。
+
+## 8. 建窗时机（必须精确）
+
+```
+ui::App app(config, hooks);                       // 不建窗
+auto& form = app.Root(ui::Column{...})            // 只建场景容器
+             | ui::ChromeWindow;                  // ★ 表达式求值时：写 frame → EnsureWindow() → 包 band
+form.Add<ui::TextBlock>({...});
+return app.Run();                                 // 仅消息循环，不再建窗
+```
+
+- `operator|` 内顺序固定：`verify(!WindowCreated)` → `ApplyChromeFrame(mode)` → `EnsureWindow()` → `WrapWithChrome(content)`；
+- **`Run()` 不负责建窗**；没有装饰器时才由 `Root()/WindowHandle()/Run()` 首次需要时建窗（老行为）；
+- `WindowHandle()` 在装饰器之前调用 → 窗口已按默认原生 caption 建好，之后 `|` 必须 `aver::verify` 失败并说明双行原因。

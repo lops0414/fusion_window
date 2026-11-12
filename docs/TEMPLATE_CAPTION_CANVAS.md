@@ -8,8 +8,10 @@
     同 DPI 下 `ui::App` 默认 System caption 完全相同（`iconLeft = frame + padded`，
     192dpi 时可见左边 15px / 标题 54px），`MenuBar.bandActive=false`（不画、不命中、不要帧）；
   - **菜单态**：`File / Edit / View` 从 band 左端 `x=0` 贴左，图标+标题整体淡出；
-- 指针进入 band（`y∈[0,captionH]`，`x∈[0,三键左界]`）→ 150ms 交叉淡入淡出；
-  指针离开 band → 回标题态；**关弹层但指针仍在 band 内 → 保持菜单态**；
+- 指针进入**菜单栏矩形**（`y∈[0,captionH]`，`x∈[0,menuRight)`）→ 150ms 交叉淡入淡出；
+  从菜单区移入 `[menuRight, 三键左界)` 的空白段 = 离开 band → 回标题态（`bandActive=0`、
+  不请求帧）；空白段仍可拖（`HTCAPTION`），但**不切菜单态**；
+  **关弹层但指针仍在菜单区 / 弹层内 → 保持菜单态**；
 - 三键仍由 DWM 画、系统处理点击（模板不画三键）；band 视觉/命中右端止于 `CaptionButtonBounds().left`；
 - 内容区只有一个 Canvas，从 `captionH` 开始、默认**静态**（R48）；
 - 默认窗口 960×600 DIP（1280×800 的 0.75 倍），建窗后居中，不最大化。
@@ -114,6 +116,25 @@ titleLeftPx = iconLeftPx + iconPx + frame + border;            // 192dpi: 13+32+
 > `artifacts/selftest/template_icon_probe.ps1` 同时截 `ui_menu_test` 与模板，输出
 > `template_icon.txt` + `artifacts/template/caption_vs_reference.png`（上=原生，下=模板）。
 
+### 2c) 激活区域 = 菜单栏矩形，不是整条 caption
+
+`menuRect = RectF(0, 0, min(kMenuHitRight, buttonsLeft), captionDip)`。
+`ObservePointer` 的 `inBand` 必须是 `menuRect`，**不能**用 `buttonsLeft`：
+
+```cpp
+const LONG menuRightPx = static_cast<LONG>(
+    min(kMenuHitRight, static_cast<float>(buttonsLeft) / scale) * scale);
+const bool inBand = pt.y >= 0 && pt.y < captionPx
+    && pt.x >= 0 && pt.x < menuRightPx;   // ← 不是 buttonsLeft
+```
+
+- `[menuRight, buttonsLeft)` 是空白段：平台仍返回 `HTCAPTION`（整条带可拖），
+  但 app 不置 `bandActive`、不画菜单、不请求帧；指针从菜单区进入空白段
+  按“离开 band”处理 → 回标题态；
+- 弹层打开时，指针在 `inPopupZone`（band 下方、`x<menuRight`）仍由
+  `popupHoldsBand` 保持菜单态；
+- `captionContentRect` 继续 = `menuRect`，不要又扩回三键。
+
 ### 3) 双态驱动（R47）
 
 band 在 System 扩展帧下是**非客户区**：真实指针移动只来 `WM_NCMOUSEMOVE` /
@@ -131,7 +152,7 @@ if (msg == WM_NCMOUSEMOVE || msg == WM_NCMOUSELEAVE || msg == WM_MOUSEMOVE) {
 指针位置存原子，帧首 `onFrame` 落成 MenuBar 状态：
 
 ```cpp
-bool wanted = inBand || (inPopupZone && menu.active);
+bool wanted = inBand || (inPopupZone && menu.active);   // inBand 已夹到 menuRight
 if (forceTitle) wanted = false;
 
 menu.bandActive = wanted;                  // false→true 150ms 淡入；true→false 淡出
@@ -217,7 +238,7 @@ band 背景不归 Canvas 画（由 DWM caption 透出），所以不需要 `clea
 8. **Canvas 盖住 band / 原点错**：见 2.5。两条都必须遵守：
    `ctx.canvas->bounds.top = captionH`（每帧确认）+ 命令用内容本地坐标。
 9. **Esc 回标题**：MenuBar 的键盘 Esc 会 `DeactivateBand`；模板消费 Esc 并走
-   “点击同一项关闭”，指针仍在 band 内时保持菜单态（R47）。
+   “点击同一项关闭”，指针仍在菜单区内时保持菜单态（R47）。
 10. **静止空转**：`MenuBar` 只有在 band 激活时才可能有帧；标题态下
     `bandActive=false` 会同时关闭 `WantsFrameTick`。不要每帧无条件写
     `bandActive`/`opacity`（只在值变化时写，避免制造脏帧）。
@@ -227,6 +248,10 @@ band 背景不归 Canvas 画（由 DWM caption 透出），所以不需要 `clea
     `DWMWA_EXTENDED_FRAME_BOUNDS` 抓，不能信 `PrintWindow` 的 x（+11px 原点偏移）。
 12. **Row.padding 不能当左边距**：`Row.padding` 同时缩上下，28DIP band 里放
     16DIP 图标会把图标挤歪。用 `Spacer` 宽度 + `Row.padding=0`。
+13. **空白段也切菜单态**：`inBand` 若用 `buttonsLeft`，会把
+    `[menuRight, buttonsLeft)` 的空白段算进 band（用户 2026-11-13 判不合格）。
+    必须用 `menuRect.right`/`menuRightPx`；空白段仍是 `HTCAPTION`（可拖），
+    但不画菜单、`bandActive=0`、不请求帧。
 
 ## 四、验收（2026-11-12，200% DPI，HEAD 构建）
 
@@ -242,10 +267,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/templ
 | 项 | 值 |
 | --- | --- |
 | 标题态 / 菜单态 band 像素差 | `4.64`（判据 >2） |
-| 菜单态 vs Esc 后（指针仍在 band） | `0.00` → 仍菜单态 |
+| 菜单态 vs Esc 后（指针仍在菜单区） | `0.00` → 仍菜单态 |
 | 标题态 vs 三键→客户区之后 | `0.00` → 回标题态 |
 | 菜单态 vs 弹层打开 | `3.28`（弹层可见） |
-| band_state 采样 | 23 行，中间值 16 个（0<a<1），终值 `titleAlpha=1.0000 / menuAlpha=0.0000` |
+| band 激活区域 | `menuRight=480 < buttonsLeft=1642`；空白段悬停 = `title`，菜单区 = `menu`，`blankBandActive=0` |
+| 空白段静止 | 悬停 `menuRight..buttonsLeft` 空白段 3s CPU `0ms`（不请求帧） |
+| band_state 采样 | 47 行，中间值 34 个（0<a<1），终值 `titleAlpha=1.0000 / menuAlpha=0.0000` |
 | DWM 三键 | 可见 glyph 74px；命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE = 8/9/20` |
 | 应用图标 | 真实 HICON（`WM_GETICON` 非空）；`iconLeft=15`、`refIconLeft=15`、`delta=0`；`iconSize=32x26` 与参照一致 |
 | 标题左边界 | `titleLeft=54`、`refTitleLeft=54`、`delta=0`（参照 `ui_menu_test`，同 192dpi） |
@@ -262,6 +289,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/templ
 
 ```text
 template caption=1 dualState=1 titleAlphaEnd=0/1 menuEnd=0/1 dwmButtons=1 rows=1 noRedirect=1 win=960x600 close=0 pass=1
+bandRegion=menuOnly
+```
+
+`artifacts/selftest/template_band_region.txt`（空白段 vs 菜单区）：
+
+```text
+band_region menuRight=480 buttonsLeft=1642 blankHoverState=title menuHoverState=menu blankBandActive=0 pass=1
+# diff: blankVsTitle=0.00 blankVsMenu=4.64 menuRegionVsMenu=0.00 menuRegionVsTitle=4.64
+# blankX=1637 menuX=626 bandY=291 blankIdle3sMs=0
 ```
 
 `artifacts/selftest/template_icon.txt`（图标/左边界像素，参照 `ui_menu_test`）：
@@ -278,16 +314,18 @@ template_icon ref=ui_menu_test dpi=192 iconLeft=15 refIconLeft=15 deltaPx=0 icon
   同一 DPI、都从 `DWMWA_EXTENDED_FRAME_BOUNDS` 左边开始，图标左边界/标题起点对齐；
 - `ref_menu_caption.png` / `template_caption.png`：对照图上下两半的原始裁剪；
 - `band_1_title.png`：标题态（HICON 图标 + 标题，右上三键可见）；
-- `band_2_menu.png`：指针进 band 的菜单态（图标/标题消失，File/Edit/View 贴左）；
+- `band_2_menu.png`：指针进**菜单区**的菜单态（图标/标题消失，File/Edit/View 贴左）；
 - `band_3_popup.png`：点开 File 的弹层；
-- `band_4_esc_band.png`：Esc 关闭后指针仍在 band（仍菜单态，与 2 几乎逐像素一致）；
-- `band_5_buttons_to_client.png`：指针移到三键再下移进客户区后的标题态（过渡播完）。
+- `band_4_esc_band.png`：Esc 关闭后指针仍在菜单区（仍菜单态，与 2 几乎逐像素一致）；
+- `band_5_buttons_to_client.png`：指针移到三键再下移进客户区后的标题态（过渡播完）；
+- `band_6_blank_no_menu.png`：指针在 `menuRight..buttonsLeft` 空白段 → **标题态**（图标+标题在、菜单不在）；
+- `band_7_menu_region.png`：指针在 File/Edit/View 上 → **菜单态**。
 
 复现：本机探针 `artifacts/selftest/template_band_probe.ps1` 与
 `artifacts/selftest/template_icon_probe.ps1`（R12：证据脚本放本地 `artifacts/selftest`；
 可用 `-Exe`/`-OutDir`/`-OutTxt` 指向 Debug 构建，输出 `template_caption_debug.txt` /
-`template_icon_debug.txt`）。数值 trace 由 `FUSION_TEMPLATE_BAND_TRACE=<path>`
-开关驱动，行格式：
+`template_icon_debug.txt` / `template_band_region_debug.txt`）。数值 trace 由
+`FUSION_TEMPLATE_BAND_TRACE=<path>` 开关驱动，行格式：
 
 ```text
 band_state t=<ms> inBand=0/1 bandActive=0/1 menuAlpha=0.0000 titleAlpha=1.0000
@@ -301,10 +339,10 @@ icon_geom dpi=192 iconPx=32 iconLeftPx=13 titleLeftPx=51 bounds=(12.0,0.0)-(28.0
 
 | 规则 | 落点 |
 | --- | --- |
-| R7 二合一 / 整条带可拖 / 菜单命中带 | System + extend；band 一行；`captionContentRect` 只标菜单；平台整条带 `HTCAPTION` |
+| R7 二合一 / 整条带可拖 / 菜单命中带 | System + extend；band 一行；`captionContentRect` 只标菜单；平台整条带 `HTCAPTION`；app 只在 `menuRect` 内激活菜单 |
 | R14 三键优先 | `ButtonsLeftDip()` 用 `DWMWA_CAPTION_BUTTON_BOUNDS`；菜单右端夹到三键左界 |
 | R46 图标+标题整体同 alpha | 两者都写 `1 - menuAlpha`，同一个 slot |
-| R47 双态 / 关弹层保持菜单态 | `bandActive` + 指针几何；Esc 走“点同一项关闭” |
+| R47 双态 / 关弹层保持菜单态 | `bandActive` + `menuRect` 指针几何；空白段=离开 band；Esc 走“点同一项关闭” |
 | R48 静止零重绘 | 标题态 `bandActive=false`；不设 popupLane；只写变化值 |
 | R51 NC 消息转发 | `windowProc` 只观察，不吞 NC 消息 |
 | R52 带高/图标/默认尺寸 | `StandardCaptionHeight(hwnd)`；真实 HICON（`SM_CXSMICON`）+ 原生 `frame+padded` 左边界；960×600、居中；`noRedirect=true` |

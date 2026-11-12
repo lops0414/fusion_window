@@ -1,0 +1,4 @@
+﻿band_region menuRight=480 buttonsLeft=1642 blankHoverState=title menuHoverState=menu blankBandActive=0 pass=1
+# shots: blank=D:\contribute\fusion_window\artifacts\template\debug\band_6_blank_no_menu.png menu=D:\contribute\fusion_window\artifacts\template\debug\band_7_menu_region.png
+# diff: blankVsTitle=0.00 blankVsMenu=4.64 menuRegionVsMenu=0.00 menuRegionVsTitle=4.64
+# blankX=1637 menuX=626 bandY=291 blankIdle3sMs=0

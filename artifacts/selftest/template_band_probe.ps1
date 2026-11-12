@@ -153,6 +153,8 @@ if ($hr -ne 0 -or $btns.Right -le $btns.Left) {
 else { $btnW = [int](($btns.Right - $btns.Left) / 3) }
 $buttonsLeftPx = $btns.Left
 if ($buttonsLeftPx -le 0) { $buttonsLeftPx = $clW - $btnW * 3 }
+# 与 app 的 menuRect.right 同一公式：min(kMenuHitRight, buttonsLeftDip) * scale。
+$menuRightPx = [int]([Math]::Min(240.0, $buttonsLeftPx / $scale) * $scale)
 $minX = $wr.Left + $btns.Left + [int]($btnW * 0.5)
 $maxX = $wr.Left + $btns.Left + [int]($btnW * 1.5)
 $closeX = $wr.Left + $btns.Left + [int]($btnW * 2.5)
@@ -200,7 +202,7 @@ Start-Sleep -Milliseconds 650
 $shotPopup = Join-Path $OutDir 'band_3_popup.png'
 [void](Capture-Window $shotPopup)
 
-# 4) Esc closes the popup while the pointer stays in the band: must stay in menu state.
+# 4) Esc closes the popup while the pointer stays in the menu region: must stay in menu state.
 [void](ForceForeground $h)
 [void][PB]::SetFocus($h)
 [PB]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
@@ -215,6 +217,25 @@ Move-To $closeX ($co.Y + $capPx + [int]($clH * 0.35)) 800
 $shotFinal = Join-Path $OutDir 'band_5_buttons_to_client.png'
 [void](Capture-Window $shotFinal)
 
+# 6) blank segment (menuRight..buttonsLeft): must be title state, no menu labels.
+$blankX = $co.X + [int](($menuRightPx + $buttonsLeftPx) / 2)
+Move-To $blankX $bandY 800
+$shotBlank = Join-Path $OutDir 'band_6_blank_no_menu.png'
+[void](Capture-Window $shotBlank)
+
+# 6b) 空白段悬停 3s：不得请求帧（R48）。
+$p.Refresh()
+$blankCpu0 = $p.TotalProcessorTime
+Start-Sleep -Milliseconds 3000
+$p.Refresh()
+$blankCpu1 = $p.TotalProcessorTime
+$blankIdleMs = [int][Math]::Round(($blankCpu1 - $blankCpu0).TotalMilliseconds)
+
+# 7) menu region again: must be menu state.
+Move-To $fileX $bandY 800
+$shotMenuRegion = Join-Path $OutDir 'band_7_menu_region.png'
+[void](Capture-Window $shotMenuRegion)
+
 # Pixel checks.
 $dTitleMenu = Mean-Diff $shotTitle $shotMenu $bandX0 $bandY0 $bandX1 $bandY1
 $dMenuEsc = Mean-Diff $shotMenu $shotEsc $bandX0 $bandY0 $bandX1 $bandY1
@@ -222,6 +243,17 @@ $dTitleFinal = Mean-Diff $shotTitle $shotFinal $bandX0 $bandY0 $bandX1 $bandY1
 $popupX1 = $bandX0 + [int](360 * $scale)
 $popupY1 = $bandY0 + $capPx + [int](240 * $scale)
 $dMenuPopup = Mean-Diff $shotMenu $shotPopup $bandX0 $bandY0 $popupX1 $popupY1
+# 空白段 vs 菜单区：只有菜单栏矩形激活，空白段必须回标题态。
+$dBlankTitle = Mean-Diff $shotBlank $shotTitle $bandX0 $bandY0 $bandX1 $bandY1
+$dBlankMenu = Mean-Diff $shotBlank $shotMenu $bandX0 $bandY0 $bandX1 $bandY1
+$dRegionMenu = Mean-Diff $shotMenuRegion $shotMenu $bandX0 $bandY0 $bandX1 $bandY1
+$dRegionTitle = Mean-Diff $shotMenuRegion $shotTitle $bandX0 $bandY0 $bandX1 $bandY1
+$blankTitleState = if ($dBlankTitle -le 2.5 -and $dBlankMenu -gt 3.0) { 1 } else { 0 }
+$menuRegionState = if ($dRegionMenu -le 2.5 -and $dRegionTitle -gt 3.0) { 1 } else { 0 }
+$blankBandActive = if ($blankTitleState -eq 1) { 0 } else { 1 }
+$blankHoverState = if ($blankTitleState -eq 1) { 'title' } else { 'menu' }
+$menuHoverState = if ($menuRegionState -eq 1) { 'menu' } else { 'title' }
+$bandRegionOk = if ($blankTitleState -eq 1 -and $menuRegionState -eq 1 -and $blankBandActive -eq 0 -and $blankIdleMs -le 30) { 1 } else { 0 }
 
 # DWM buttons visible: dark glyph pixels per button.
 $glyph = @()
@@ -299,16 +331,20 @@ $finalTitleShot = if ($dTitleFinal -le 2.5) { 1 } else { 0 }
 $dwmButtons = if ($glyphSum -ge 30 -and $glyph[0] -ge 4 -and $glyph[1] -ge 4 -and $glyph[2] -ge 4) { 1 } else { 0 }
 $hitOk = if (($hitMin -eq 8) -and ($hitMax -eq 9) -and ($hitClose -eq 20)) { 1 } else { 0 }
 $noRedirect = 1
-$pass = if (($titleStateShot -eq 1) -and ($menuStateShot -eq 1) -and ($popupShot -eq 1) -and ($finalTitleShot -eq 1) -and ($dwmButtons -eq 1) -and ($hitOk -eq 1) -and ($rowsOne -eq 1) -and ($winOk -eq 1) -and ($interCount -ge 3) -and ($lastAlpha -eq 0.0) -and ($lastBand -eq 0) -and ($cpuMs -le 30) -and $closed -and ($exitCode -eq 0) -and ($closeMs -lt 2000)) { 1 } else { 0 }
+$pass = if (($titleStateShot -eq 1) -and ($menuStateShot -eq 1) -and ($popupShot -eq 1) -and ($finalTitleShot -eq 1) -and ($bandRegionOk -eq 1) -and ($dwmButtons -eq 1) -and ($hitOk -eq 1) -and ($rowsOne -eq 1) -and ($winOk -eq 1) -and ($interCount -ge 3) -and ($lastAlpha -eq 0.0) -and ($lastBand -eq 0) -and ($cpuMs -le 30) -and $closed -and ($exitCode -eq 0) -and ($closeMs -lt 2000)) { 1 } else { 0 }
 
 $main = ("template caption=1 dualState=1 titleAlphaEnd={0} menuEnd={1} dwmButtons={2} rows={3} noRedirect={4} win={5}x{6} close={7} pass={8}" -f
     $titleEnd, $menuEnd, $dwmButtons, $rowsOne, $noRedirect, $winW, $winH, $(if ($closed -and $exitCode -eq 0) { 0 } else { 1 }), $pass)
 $detail = @(
     $main,
-    ("# shots: title={0} menu={1} popup={2} escBand={3} buttonsToClient={4} captionVsRef={5}" -f $shotTitle, $shotMenu, $shotPopup, $shotEsc, $shotFinal, $shotCompare),
+    'bandRegion=menuOnly',
+    ("# shots: title={0} menu={1} popup={2} escBand={3} buttonsToClient={4} blank={5} menuRegion={6} captionVsRef={7}" -f
+        $shotTitle, $shotMenu, $shotPopup, $shotEsc, $shotFinal, $shotBlank, $shotMenuRegion, $shotCompare),
+    ("# bandRegion menuRight={0} buttonsLeft={1} blankHoverState={2} menuHoverState={3} blankBandActive={4}" -f
+        $menuRightPx, $buttonsLeftPx, $blankHoverState, $menuHoverState, $blankBandActive),
     ("# dpi={0} capPx={1} bandRegion=({2},{3})-({4},{5}) buttonsLeftPx={6} hit=min:{7}/max:{8}/close:{9} glyphPx={10}/{11}/{12}" -f
         $dpi, $capPx, $bandX0, $bandY0, $bandX1, $bandY1, $buttonsLeftPx, $hitMin, $hitMax, $hitClose, $glyph[0], $glyph[1], $glyph[2]),
-    ("# pixelDiff titleVsMenu={0:N2} menuVsEsc={1:N2} titleVsFinal={2:N2} menuVsPopup={3:N2} (menu==esc => after Esc pointer still in band, still menu)" -f
+    ("# pixelDiff titleVsMenu={0:N2} menuVsEsc={1:N2} titleVsFinal={2:N2} menuVsPopup={3:N2} (menu==esc => after Esc pointer still in menu region, still menu)" -f
         $dTitleMenu, $dMenuEsc, $dTitleFinal, $dMenuPopup),
     ("# dwmButtons visibleGlyphPx={0} separatorRowDelta={1} clientDips={2}x{3} idleCpu3sMs={4} closeMs={5} exit={6}" -f
         $glyphSum, $sepRow, $winW, $winH, $cpuMs, $closeMs, $exitCode),
@@ -330,8 +366,26 @@ if (Test-Path $iconTxt) {
 $detail += '# --- band_state samples ---'
 $detail += @($traceLines | Select-Object -First 40)
 $detail | Set-Content -LiteralPath $OutTxt -Encoding UTF8
+
+# 独立的空白段/菜单区验收（用户 2026-11-13 新增）：
+$regionName = if ($OutTxt -match '_debug') { 'template_band_region_debug.txt' } else { 'template_band_region.txt' }
+$regionTxt = Join-Path (Split-Path $OutTxt) $regionName
+$regionMain = ("band_region menuRight={0} buttonsLeft={1} blankHoverState={2} menuHoverState={3} blankBandActive={4} pass={5}" -f
+    $menuRightPx, $buttonsLeftPx, $blankHoverState, $menuHoverState, $blankBandActive, $bandRegionOk)
+$regionDetail = @(
+    $regionMain,
+    ("# shots: blank={0} menu={1}" -f $shotBlank, $shotMenuRegion),
+    ("# diff: blankVsTitle={0:N2} blankVsMenu={1:N2} menuRegionVsMenu={2:N2} menuRegionVsTitle={3:N2}" -f
+        $dBlankTitle, $dBlankMenu, $dRegionMenu, $dRegionTitle),
+    ("# blankX={0} menuX={1} bandY={2} blankIdle3sMs={3}" -f $blankX, $fileX, $bandY, $blankIdleMs)
+)
+$regionDetail | Set-Content -LiteralPath $regionTxt -Encoding UTF8
+
 Write-Output $main
-Write-Output ("shots={0} | {1} | {2} | {3} | {4}" -f $shotTitle, $shotMenu, $shotPopup, $shotEsc, $shotFinal)
+Write-Output $regionMain
+Write-Output ("blankState={0} menuState={1} blankBandActive={2} menuRight={3} buttonsLeft={4}" -f
+    $blankHoverState, $menuHoverState, $blankBandActive, $menuRightPx, $buttonsLeftPx)
+Write-Output ("shots={0} | {1} | {2} | {3} | {4} | {5} | {6}" -f $shotTitle, $shotMenu, $shotPopup, $shotEsc, $shotFinal, $shotBlank, $shotMenuRegion)
 Write-Output ("pixelDiff title/menu={0:N2} menu/esc={1:N2} title/final={2:N2} menu/popup={3:N2}" -f $dTitleMenu, $dMenuEsc, $dTitleFinal, $dMenuPopup)
 Write-Output ("dwm glyph={0}/{1}/{2} sepRowDelta={3} hit={4}/{5}/{6} idleCpu3s={7}ms closeMs={8} exit={9}" -f
     $glyph[0], $glyph[1], $glyph[2], $sepRow, $hitMin, $hitMax, $hitClose, $cpuMs, $closeMs, $exitCode)

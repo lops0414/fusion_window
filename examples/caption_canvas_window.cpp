@@ -9,8 +9,9 @@
 //       标题态：真实 HICON 应用图标（SM_CXSMICON）+ 标题，位置由系统度量推导，
 //               与同 DPI 的 System 原生 caption 一致（非字体 glyph、不写死 8/12）；
 //       菜单态：File/Edit/View 从 band 左端 x=0 贴左，图标+标题整体淡出；
-//   · 指针进入 band（y∈[0,captionH]，x∈[0,三键左界]）→ 交叉淡入淡出 150ms；
-//     指针离开 band → 回标题态；关弹层但指针仍在 band 内 → 保持菜单态；
+//   · 指针进入**菜单栏矩形**（y∈[0,captionH]，x∈[0,menuRight)）→ 交叉淡入淡出 150ms；
+//     menuRight..三键之间的空白段不激活菜单，指针进空白段 = 离开 band → 回标题态；
+//     关弹层但指针仍在菜单区 → 保持菜单态；
 //     Esc 只关弹层（指针在带内仍菜单态）；窗口失焦才强制回标题态。
 //   · 三键仍由 DWM 画、系统处理点击；band 视觉右端止于 CaptionButtonBounds().left；
 //   · 内容区只有 y∈[captionH, clientH] 的 Canvas（默认静态，R48）。
@@ -298,7 +299,10 @@ namespace {
 		const float scale = dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
 		const LONG menuRightPx = static_cast<LONG>(
 			(std::min)(kMenuHitRight, static_cast<float>(buttonsLeft) / scale) * scale);
-		const bool inBand = pt.y >= 0 && pt.y < captionPx && pt.x >= 0 && pt.x < buttonsLeft;
+		// 只有菜单栏矩形（= captionContentRect = menuRect）才激活菜单态；
+		// [menuRight, buttonsLeft) 的空白段仍是 HTCAPTION（可拖），但不画菜单、
+		// 不置 bandActive、不请求帧。指针从菜单区移到空白段按“离开 band”处理。
+		const bool inBand = pt.y >= 0 && pt.y < captionPx && pt.x >= 0 && pt.x < menuRightPx;
 		const bool inPopupZone = pt.y >= captionPx && pt.x >= 0 && pt.x < menuRightPx
 			&& pt.y < captionPx + static_cast<LONG>(kPopupZoneHeight * scale);
 		// 指针真的离开 band（也没进弹层区）才解除 Esc/失焦闩锁。

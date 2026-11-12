@@ -284,24 +284,16 @@
 - 验收：50%→30% `ratio=0.30±0.005`；min 夹紧；双击动画中间值 ≥3；键盘；嵌套独立；8DIP 命中；
   5s `p99≤20ms/over=0`；`split_accept.txt`；双配置 exit=0、关窗 <2s。细节见 `docs/SPLIT_VIEW.md`。
 
-## R23 — **所有控件必须有过渡与动画**（状态变化禁止瞬变）
+## R23 — 所有控件必须有过渡与动画（禁止瞬变）
 
-- **适用范围**：所有新增控件（P0/P1/P2）与原有控件补齐；动效 token / 逐控件矩阵见 `docs/MOTION.md`（唯一规范）。
-- **动效 token**：`motionHover 100ms EaseOut`、`motionPress 70ms`、`motionFocus 90ms`、`motionFast 120ms`、
-  `motionBase 160ms`、`motionPopover 160ms`、`motionExit 120ms`、`motionPage 220ms`、`motionShimmer 1200ms`；
-  一律走 `AnimateSlot`/`transition`/`ui::animate`（UIAnimation 后端），**禁止 `std::this_thread` 或每帧手写插值**。
-- **硬件要求（逐控件矩阵见文档）**：hover/press/focus/选中/展开/弹层/错误/加载/删除态**都必须有过渡**；
-  唯一允许瞬时的是 `reduced-motion` 开启时（直接跳终值）。
-- **中断与反向**：动画中途状态反转必须从**当前进度**反向（`AnimateSlot` 语义），不许跳回起点。
-- **布局 vs 视觉**：hover/press/focus 只改视觉、不动布局；展开/收起是布局动画，必须走 R21 的行区间/高度模型。
-- **命中同步**：几何动画命中同帧跟随（R15）；纯颜色动画不得重建命中索引。
-- **性能**：单控件动画 ≤0.05ms/帧；同屏 100 个动画控件 `over=0`（R1）。
-- **可观测**：每个新增控件必须给 `artifacts/selftest/motion_<control>.txt`：
-  `motion=<control> property=opacity from=0 to=1 samples=5 span=98ms reduced=0 pass=1`。
-- **验收（每控件）**：≥3 个中间值、时长 token ±20%、终值精确；hover 中途移出从当前值回落；`reduced-motion` 无中间帧；
-  几何动画 50% 时点新位置命中；100 个同屏动画 `over=0`；双配置 exit=0、关窗 <2s。
-- **顺序**：先 `ui::MotionTokens` + `App.reducedMotion`；新控件实现时同步接入；原 22 个控件逐项补齐并出 trace；
-  `ui_gallery` 增 "Motion" 页。
+- 动效 token（`docs/MOTION.md` 唯一规范）：hover 100ms、press 70ms、focus 90ms、fast 120ms、base 160ms、
+  popover 160ms、exit 120ms、page 220ms、shimmer 1200ms；一律走 `AnimateSlot`/`transition`/`ui::animate`，
+  禁止 `std::this_thread`/每帧手写插值。
+- hover/press/focus/选中/展开/弹层/错误/加载/删除态都必须有过渡（reduced-motion 例外，直接跳终值）；
+  中断反向从当前进度；hover/press/focus 只改视觉不动布局；几何动画命中同帧跟随（R15）。
+- 性能：单控件 ≤0.05ms/帧；同屏 100 动画控件 `over=0`。
+- 每控件交 `motion_<control>.txt`：`samples≥3`、时长 token ±20%、终值精确、hover 中途移出可回落。
+- 验收：≥3 中间值；100 动画 `over=0`；双配置 exit=0、关窗 <2s；`ui_gallery` 有 Motion 页。
 
 ## R24 — 所有可滚动控件统一使用 `ui::ScrollBar`（禁止自绘/自算）
 

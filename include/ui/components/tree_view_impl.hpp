@@ -1364,9 +1364,9 @@ namespace fusion::ui::detail {
 		std::vector<D2D1_RECT_F> rects;
 		const NodeRecord& record = nodes_[node];
 		float x = rowRect.left + 6.0f + static_cast<float>(record.depth) * options_.indent;
-		if (!record.children.empty() || record.hasChildrenFlag) {
-			x += 16.0f;
-		}
+		// R28：箭头槽位**始终**保留（叶子行也留 16DIP），否则可勾选的叶子行文本会
+		// 从复选框底下开始画（"b504" 的 5 被复选框压住）。
+		x += 16.0f;
 		if (options_.checkable) {
 			x += 24.0f;
 		}

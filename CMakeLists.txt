@@ -392,3 +392,11 @@ target_link_options(ui_input_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTSt
 target_compile_options(ui_input_test PRIVATE "/bigobj")
 target_compile_definitions(ui_input_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_input_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== R52：标题+菜单 band + DWM 三键 + Canvas 内容 模板示例 ====================
+# 单文件、可复制：examples/caption_canvas_window.cpp。复制文件后只需照抄这一行 target。
+add_executable(ui_caption_canvas WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/caption_canvas_window.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_caption_canvas PRIVATE fusion_ui)
+target_link_options(ui_caption_canvas PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_caption_canvas PRIVATE "/bigobj")
+set_property(TARGET ui_caption_canvas PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

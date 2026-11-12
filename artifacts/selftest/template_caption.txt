@@ -1,0 +1,1 @@
+﻿template caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=0 close=0 pass=0 rows=1 filedAtX=245 titleX=26 captionH=28 contentTop=28 win=960x600 closeMs=309 cpu3sMs=219

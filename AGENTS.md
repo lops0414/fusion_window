@@ -747,11 +747,9 @@
   `thumbWidth=10 trackOpacity=0.14/0.18/0.22 thumbOpacity=0.62/0.74/0.84 radius=full source=DrawRadixScrollbar galleryDiff=0 pass=1`
   + 控件条 vs gallery 条裁剪对比图（light/dark、静止/hover），`diff_px=0`（抗锯齿掩码除外）。
 
-## R42 — 滚动条外观**只认源码函数**，不允许"照着截图重画"
+## R42 — 滚动条外观只认源码函数，禁止照截图重画
 
-- `RenderStandardScrollbar`/`DrawRadixScrollbar` 是**唯一绘制实现**；任何控件/主题/DPI 下都调用它。
-- 禁止：自写 thumb/track 渐变、自定圆角、自定透明度、用"看起来像"的常量替代；禁止只截图比对不查源码。
-- 代码检查：`git grep -n "DrawRadixScrollbar"` 至少 1 处调用；`scroll_bar.hpp` 内不得出现第二套
-  `FillRoundedRectangle` 的 thumb/track 绘制（除调用该函数外的其它自绘）。
-- 记录：`artifacts/selftest/scrollbar_single_draw.txt`：
-  `scrollbar_single_draw impl=DrawRadixScrollbar callers=N duplicatePaint=0 pass=1`。
+- `RenderStandardScrollbar`/`DrawRadixScrollbar` 是唯一绘制实现，控件/主题/DPI 都调用它。
+- 禁止自写 thumb/track、自定圆角/透明度；`scroll_bar.hpp` 内不得有第二套 thumb/track 绘制。
+- 检查：`git grep -n "DrawRadixScrollbar"` 至少 1 处调用；`git grep -n "FillRoundedRectangle" scroll_bar.hpp`
+  只允许出现在调用该函数之外为零。

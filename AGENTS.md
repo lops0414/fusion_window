@@ -745,6 +745,8 @@
 - 非 demo 窗口：交互结束静置 2s 后，观察 3s：`drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0`。
 - 例外：正在播放的动画、TextInput 光标闪烁（仅该控件）、显式 alwaysVisible HUD、**ui_demo（进度条常驻动画）**。
 - 定位：先量 drawDelta，再二分 `WantsHostFrameTick`/`IsAnimating`；禁止关动画/砍功能过验收。
+- **hover 结束不许残留 tick**：hover/press/focus 槽到终值必须停；鼠标移开 1.5s 后 3s 内 `drawDelta=0`；
+  `SetHostHovered`/`OnHover` 必须幂等，禁止每帧重复 reveal；`dirty redraws==0` 时一个字都不画。
 - 验收 `idle_redraw.txt`：`window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1` + 3s 日志。
 
 ## R49 — demo 两条红线：左栏 Win32 经典面板、DWM 三键

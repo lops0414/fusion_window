@@ -741,7 +741,7 @@
   3. 所有控件/gallery/测试只 `#include "ui/components/scroll_bar.hpp"`，禁止 include 其它滚动条头；
   4. 验收：
      a) `git ls-files include/ui/components | grep -i scrollbar` 只能出现 `scroll_bar.hpp`；
-     b) `git grep -n "scrollbar_unified"` 返回空；
+     b) `git grep -n "scrollbar_unified" -- include src` 返回空（文档/规则里的历史说明可保留）；
      c) `git grep -n "class ScrollBar" -- include/ui/components` 只有 1 处；
      d) `git grep -n "scroll_bar.hpp"` 覆盖所有可滚动控件 + gallery + 测试；
      e) `artifacts/selftest/scrollbar_single_file.txt`：

@@ -330,6 +330,8 @@ namespace fusion::platform {
 			// ui::TitleBar 鐨勬帶浠讹紝骞跺湪鎸変笅鏃惰嚜宸辨崟鑾?閲婃斁锛屼繚璇佹渶鐭矾寰勬槸
 			// down 鈫?up 鈫?鎺т欢 OnClick锛堢獥鍙ｅ姩浣滀粛鐢?app.minimize()/close() 鎵ц锛夈€?
 			bool ncButtonHovered = false;
+			// R47：平台合成的 NC move 回放给宿主时抑制 band 输入（伪造坐标不是真实指针）。
+			bool suppressHostBandInput = false;
 			bool ncButtonPressed = false;
 			// R13锛欰pp 鍥炬爣鎸変笅鍙疆浣嶏紝寮瑰嚭绯荤粺鑿滃崟鏀惧埌鎶捣鏃跺仛銆傛寜涓嬫椂灏?TrackPopupMenu
 			// 浼氭妸杩欐鐐瑰嚮鐨?WM_NCLBUTTONUP 鐏岃繘鑿滃崟寰幆锛岃彍鍗曞彲鑳借鑷繁鐨勬姮璧风珛鍒婚€変腑
@@ -1349,7 +1351,7 @@ namespace fusion::platform {
 		// 淡出会卡在高亮（实测 800ms 仍是 #C42B1C）。补一条落在 caption band
 		// 中间空白处的默认 NC move，让 DWM 把淡出播完；坐标必须避开窗口边框
 		// （y 取 band 中线）和 App 图标（x 取客户区中线），否则 DWM 不认。
-		inline void DriveDwmCaptionLeave(HWND hwnd) {
+		inline void DriveDwmCaptionLeave(WindowState& state, HWND hwnd) {
 			if (hwnd == nullptr) {
 				return;
 			}
@@ -1364,7 +1366,12 @@ namespace fusion::platform {
 			// 走完整的默认 NC 处理路径（本窗口过程 → DwmDefWindowProc 应答
 			// HTCAPTION → DefWindowProc 的 hot-track）。这是唯一能驱动 DWM
 			// 清掉三键 hot 并播完淡出的路径；直接调 DefWindowProc 不够。
+			// R47：这条消息是**平台合成**的，不能当成"指针还在 band 里"告诉宿主，
+			// 否则 band 会被推回菜单态，标题/菜单交叉淡入淡出停在中间态。
+			const bool previousSuppress = state.suppressHostBandInput;
+			state.suppressHostBandInput = true;
 			SendMessageW(hwnd, WM_NCMOUSEMOVE, 0, bandPoint);
+			state.suppressHostBandInput = previousSuppress;
 		}
 
 		inline LRESULT CALLBACK UiWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1464,7 +1471,7 @@ namespace fusion::platform {
 				// 合成一条落在 caption band 的默认 NC move：DWM 的三键 hot 只有经过
 				// DefWindowProc 的 NC tracking 才会清（实测 NCLEAVE/SWP_FRAMECHANGED/RDW 单独都不行）。
 				// band 修正后这条路径在"连续下移"时才会真正执行（此前被假 caption 条清掉 hover）。
-				DriveDwmCaptionLeave(hwnd);
+				DriveDwmCaptionLeave(state, hwnd);
 				RedrawWindow(hwnd, nullptr, nullptr,
 					RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
 				if (std::ostream* stream = NcTrace()) {
@@ -1808,7 +1815,11 @@ namespace fusion::platform {
 				}
 				if (hit == HTCAPTION) {
 					if (pt.y >= 0 && static_cast<float>(pt.y) < static_cast<float>(CaptionBandHeightPx(state, dpi))) {
-						QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+						// R47：平台合成的 NC move 只用来驱动 DWM，不是真实指针位置；
+						// 回放给宿主会把 band 误判成"指针在带内"，交叉淡入淡出停在中间态。
+						if (!state.suppressHostBandInput) {
+							QueueHostInput(state, hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+						}
 						if (state.frame.customCaption) {
 							return 0;
 						}
@@ -1999,7 +2010,7 @@ namespace fusion::platform {
 				// user32/DWM 不一定能自己收尾，统一补一条 band 的默认
 				// NC move，保证淡出开始并播完。
 				if (!state.frame.customCaption && state.ncButtonHovered) {
-					DriveDwmCaptionLeave(hwnd);
+					DriveDwmCaptionLeave(state, hwnd);
 				}
 				state.ncButtonHovered = false;
 				if (std::ostream* stream = NcTrace()) {

@@ -1,0 +1,1 @@
+page=6 component=Button bbox_delta=0 color_delta=0 radius_delta=n/a text_baseline_delta=n/a diff_px=0 pass=1

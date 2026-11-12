@@ -8,8 +8,12 @@
 //
 // 外观：竖宽 10 DIP（hover 12）、thumb 最小 24、圆角 full、
 //       track=muted 30%、thumb=muted-foreground 45%/hover 65%（取 ThemeTokens，不写死）。
-// 显示：内容溢出才显示；淡入 150ms / 淡出 200ms（R23），滚动后保持可见 800ms。
-// 交互：thumb 拖动跟手、点 track 翻页（≈PageDown）、Shift+点跳转、命中外扩 2px（R15）。
+// 显示：内容溢出才显示（淡入 150ms），不溢出淡出 200ms（R23）；滚动后额外保持可见 800ms。
+// 交互：thumb 拖动 1:1 跟手（R34：指针绝对位置 − 抓取偏移）、点 track 翻一页（=viewport 高）、
+//       Shift+点跳转、命中外扩 2px（R15）。
+// overlay：`overlay=true`（默认）时条浮在内容上、内容宽度不扣；此时**轨道区点击穿透到内容**
+//       （只有 thumb 可拖），控件据此把行点击交给内容；`overlay=false` 时控件把内容宽度扣
+//       10 DIP，轨道区由滚动条独占（点轨道翻页）。路由由控件完成（见 ListBox/Table/VirtualListView）。
 //
 // 线程契约：只在渲染/输入线程使用（与所有控件一致）；无锁、无跨线程投递。
 
@@ -36,10 +40,10 @@ namespace fusion::ui {
 		[[nodiscard]] virtual float ViewportHeight() const = 0;
 		[[nodiscard]] virtual float ScrollY() const = 0;
 		virtual void SetScrollY(float value) = 0;
-		// 点轨道翻页：direction = +1（向下）/ -1（向上）。
+		// 点轨道翻页：direction = +1（向下）/ -1（向上）。翻页步长 = 一整个视口
+		// （R24 验收：点轨道后位置差 = viewport 高度 ±1px）。
 		virtual void OnScrollbarPage(int direction) {
-			const float page = (std::max)(1.0f, ViewportHeight() * 0.9f);
-			SetScrollY(ScrollY() + static_cast<float>(direction) * page);
+			SetScrollY(ScrollY() + static_cast<float>(direction) * (std::max)(1.0f, ViewportHeight()));
 		}
 		// 内容自己滚了（滚轮/键盘）：滚动条据此延长"保持可见 800ms"。
 		virtual void OnScrollbarReveal() {}
@@ -94,6 +98,8 @@ namespace fusion::ui {
 			[[nodiscard]] float EffectiveWidth() const {
 				return options_.thickness + 2.0f * HoverProgress();
 			}
+			// R35：内容必须预留的条宽（固定 10 DIP；hover 12 只影响绘制，不影响布局）。
+			[[nodiscard]] float ReserveExtent() const { return options_.thickness; }
 			[[nodiscard]] D2D1_RECT_F TrackRect() const {
 				const float width = EffectiveWidth();
 				const float right = bounds_.right - 1.0f;
@@ -105,12 +111,14 @@ namespace fusion::ui {
 			}
 			[[nodiscard]] float ThumbLength() const {
 				if (content_ == nullptr) {
-					return options_.minThumb;
+					return (std::min)(options_.minThumb, TrackLength());
 				}
 				const float content = (std::max)(1.0f, content_->ContentHeight());
 				const float viewport = (std::max)(1.0f, content_->ViewportHeight());
 				const float track = TrackLength();
-				return (std::clamp)(track * (viewport / content), options_.minThumb, track);
+				// 轨道可能比 minThumb 还短（嵌入式小列表）：先夹上界，避免 clamp(lo>hi) 未定义。
+				const float minimum = (std::min)(options_.minThumb, track);
+				return (std::clamp)(track * (viewport / content), minimum, track);
 			}
 			[[nodiscard]] D2D1_RECT_F ThumbRect() const {
 				const D2D1_RECT_F track = TrackRect();
@@ -168,7 +176,7 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return false; }
 			bool SupportsCachedRendering() const override { return false; }
-			bool WantsFrameTick() const override { return IsAnimating() || RevealActive(); }
+			bool WantsFrameTick() const override { return IsAnimating() || RevealActive() || dragging_; }
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				return HitBar(point) ? CursorKind::Arrow : CursorKind::Arrow;
 			}
@@ -177,11 +185,12 @@ namespace fusion::ui {
 				if (context == nullptr || content_ == nullptr) {
 					return;
 				}
+				// R24：内容溢出即显示（淡入 150ms）；不溢出淡出 200ms。滚动后额外保持 800ms。
 				const bool overflow = Overflow();
-				const bool hovered = hovered_ || dragging_;
-				const bool revealWanted = overflow && (hovered || RevealActive());
+				const bool revealWanted = overflow || dragging_ || RevealActive();
+				UpdateRevealAnimation(revealWanted);
 				const float opacity = RevealOpacity();
-				if (!overflow && opacity <= 0.01f) {
+				if (opacity <= 0.01f) {
 					return;
 				}
 				const D2D1_RECT_F track = TrackRect();
@@ -196,7 +205,6 @@ namespace fusion::ui {
 				context->FillRoundedRectangle(
 					D2D1::RoundedRect(thumb, (thumb.right - thumb.left) * 0.5f, (thumb.right - thumb.left) * 0.5f),
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens.mutedForeground, thumbAlpha));
-				UpdateRevealAnimation(revealWanted);
 			}
 
 			void OnHover(bool hovered) override {
@@ -217,13 +225,14 @@ namespace fusion::ui {
 				UIComponent::OnPointerDown(point);
 				TouchReveal();
 				const D2D1_RECT_F thumb = ThumbRect();
-				if (local.y >= thumb.top && local.y <= thumb.bottom) {
+				if (local.y >= thumb.top - 2.0f && local.y <= thumb.bottom + 2.0f) {
+					// R34：记抓取偏移，拖动时用"指针绝对位置 − 抓取偏移"定位 thumb。
 					dragging_ = true;
 					dragOffset_ = local.y - thumb.top;
-					dragStartContentY_ = content_->ScrollY();
+					hovered_ = true;
 					return;
 				}
-				// 点轨道：Shift+点跳转，否则翻一页。
+				// 点轨道：Shift+点跳转，否则翻一页（步长 = viewport 高度）。
 				const D2D1_RECT_F track = TrackRect();
 				if (shiftHeld_) {
 					const float ratio = (local.y - track.top) / TrackLength();
@@ -243,9 +252,10 @@ namespace fusion::ui {
 					TouchReveal();
 					const float travel = ThumbTravel();
 					if (travel > 1.0f) {
-						const float thumbTop = TrackRect().top + dragOffset_;
-						const float ratio = (std::clamp)((local.y - thumbTop) / travel, -1.0f, 1.0f);
-						content_->SetScrollY(dragStartContentY_ + ratio * MaxScroll());
+						const D2D1_RECT_F track = TrackRect();
+						const float desiredTop = local.y - dragOffset_;
+						const float ratio = (std::clamp)((desiredTop - track.top) / travel, 0.0f, 1.0f);
+						content_->SetScrollY(ratio * MaxScroll());
 						onScroll_.Emit(Normalized());
 					}
 					MarkContentChanged();
@@ -282,7 +292,11 @@ namespace fusion::ui {
 			[[nodiscard]] float TrackLengthForTest() const { return TrackLength(); }
 			[[nodiscard]] float OpacityForTest() const { return RevealOpacity(); }
 			[[nodiscard]] bool DraggingForTest() const { return dragging_; }
+			[[nodiscard]] bool HoveredForTest() const { return hovered_; }
 			[[nodiscard]] float WidthForTest() const { return EffectiveWidth(); }
+			[[nodiscard]] float MaxScrollForTest() const { return MaxScroll(); }
+			[[nodiscard]] float NormalizedForTest() const { return Normalized(); }
+			[[nodiscard]] float ThumbOpacityForTest() const { return 0.45f + 0.20f * HoverProgress(); }
 
 		private:
 			[[nodiscard]] float MaxScroll() const {
@@ -318,7 +332,6 @@ namespace fusion::ui {
 			bool dragging_ = false;
 			bool shiftHeld_ = false;
 			float dragOffset_ = 0.0f;
-			float dragStartContentY_ = 0.0f;
 			std::chrono::steady_clock::time_point revealUntil_{};
 			::ui::Signal<float> onScroll_;
 		};

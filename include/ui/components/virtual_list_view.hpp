@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // R21：通用虚拟列表（滚动容器）——`VirtualScrollView` / `VirtualListView`。
 //
@@ -13,6 +13,7 @@
 // 滚动条范围来自 VirtualList::TotalHeight()。
 // R23：hover/选中 2 槽交叉淡入（100/120ms）；loading 骨架 160ms 淡入。
 
+#include "ui/components/scrollbar_unified.hpp"
 #include "ui/components/text_layout_cache.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/ui_component.hpp"
@@ -50,6 +51,8 @@ namespace fusion::ui {
 				float rowHeight = 28.0f;
 				float indent = 12.0f;
 				bool showScrollbar = true;
+				// R35：默认预留条宽（内容右侧扣 10 DIP）；显式 overlay=true 才浮层覆盖。
+				bool overlay = false;
 			};
 
 			VirtualListView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory, ::ui::ThemeTokens tokens)
@@ -61,12 +64,17 @@ namespace fusion::ui {
 				options_.rowHeight = (std::clamp)(options_.rowHeight, 16.0f, 64.0f);
 				SetFixedRowHeight(options_.rowHeight);
 				SetRowCount(0);
+				// R24：VirtualScrollView 自己不再画/算滚动条；内容量走 ScrollContent 适配器
+				// （本控件既有公开 `ContentHeight()` 表示视口像素高，为兼容 R21 测试保留，
+				//   不能直接改语义，因此用适配器实现 ScrollableContent 契约）。
+				scrollbar_.Bind(&scrollContent_);
 			}
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			bool SupportsCachedRendering() const override { return false; }
 			bool WantsFrameTick() const override { return IsAnimating(); }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
 
 			void OnAttachAnimations() override {
 				for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
@@ -74,7 +82,8 @@ namespace fusion::ui {
 					RegisterAnimationSlot(SelectSlotKey(slot), 0.0f);
 				}
 				RegisterAnimationSlot(L"loadingReveal", 0.0f);
-				RegisterAnimationSlot(L"scrollbarVisibility", 0.0f);
+				// R24：统一滚动条接同一个动画系统（150/200ms 淡入淡出、hover 90ms）。
+				scrollbar_.AttachAnimationSystem(animator_);
 			}
 
 			// ---- 数据 ----
@@ -224,12 +233,8 @@ namespace fusion::ui {
 				if (area.right <= area.left || area.bottom <= area.top) {
 					return;
 				}
-				UpdateScrollbarAnimation(ShouldRevealScrollbar());
 				context->PushAxisAlignedClip(area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-				D2D1_RECT_F rowArea = area;
-				if (options_.showScrollbar) {
-					rowArea.right -= kScrollbarWidth;
-				}
+				const D2D1_RECT_F rowArea = RowArea();
 				const auto window = BindWindow((std::max)(1.0f, rowArea.bottom - rowArea.top));
 				const float reveal = AnimationSlotValue(L"loadingReveal", loading_ ? 1.0f : 0.0f);
 				for (const WindowRow& row : window) {
@@ -246,7 +251,11 @@ namespace fusion::ui {
 					}
 				}
 				context->PopAxisAlignedClip();
-				DrawScrollbar(context, area);
+				// R24：唯一滚动条实现（滑块/轨道/拖动/翻页/淡入淡出全在 UnifiedScrollBar）。
+				if (options_.showScrollbar) {
+					scrollbar_.bounds = ScrollbarBounds();
+					scrollbar_.Render(context);
+				}
 				DrawFocusRing(context, area);
 			}
 
@@ -261,38 +270,41 @@ namespace fusion::ui {
 
 			void OnHover(bool hovered) override {
 				UIComponent::OnHover(hovered);
-				if (!hovered) {
+				if (!hovered && !scrollbar_.DraggingForTest()) {
 					SetHoverRow(kNoVirtualRow);
-					scrollBarHovered_ = false;
+					scrollbar_.OnHover(false);
 				}
 			}
 
 			void OnPointerMove(D2D1_POINT_2F point) override {
-				if (draggingScroll_) {
-					const auto metrics = ScrollbarMetrics(ContentHeight());
-					const float travel = (std::max)(1.0f, metrics.viewport - ThumbExtent(metrics));
-					const float ratio = (point.y - dragOriginY_) / travel;
-					SetScrollY(dragOriginScrollY_ + ratio * metrics.maxOffset);
+				scrollbar_.bounds = ScrollbarBounds();
+				if (scrollbar_.DraggingForTest()) {
+					scrollbar_.OnPointerMove(point);
 					MarkContentChanged();
 					return;
 				}
 				const D2D1_POINT_2F local = LocalPoint(point);
-				SetHoverRow(HitTestRowLocal(local));
-				scrollBarHovered_ = HitScrollbar(local);
-				if (scrollBarHovered_) {
-					TouchScrollbarReveal();
+				const bool overBar = options_.showScrollbar && scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
+				if (overBar) {
+					scrollbar_.OnHover(true);
+					scrollbar_.OnPointerMove(point);
+					SetHoverRow(kNoVirtualRow);
+					MarkContentChanged();
+					return;
 				}
-				UpdateScrollbarAnimation(ShouldRevealScrollbar());
+				scrollbar_.OnHover(false);
+				SetHoverRow(HitTestRowLocal(local));
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
 				UIComponent::OnPointerDown(point);
+				scrollbar_.bounds = ScrollbarBounds();
 				const D2D1_POINT_2F local = LocalPoint(point);
-				if (HitScrollbar(local)) {
-					draggingScroll_ = true;
-					dragOriginY_ = local.y;
-					dragOriginScrollY_ = ScrollY();
-					TouchScrollbarReveal();
+				// R24：overlay=true 时轨道区穿透到行（只有 滑块 可拖）；overlay=false 时轨道翻页。
+				const bool overBar = options_.showScrollbar && scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
+				if (overBar && (scrollbar_.HitThumb(local) || !options_.overlay)) {
+					scrollbar_.OnPointerDown(point);
+					CapturePointer(ActivePointerId());
 					MarkContentChanged();
 					return;
 				}
@@ -303,11 +315,11 @@ namespace fusion::ui {
 			}
 
 			void OnPointerUp(D2D1_POINT_2F point) override {
-				if (draggingScroll_) {
-					draggingScroll_ = false;
-					MarkContentChanged();
-				}
+				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.OnPointerUp(point);
+				ReleasePointer(ActivePointerId());
 				UIComponent::OnPointerUp(point);
+				MarkContentChanged();
 			}
 
 			bool OnMouseWheel(int delta, D2D1_POINT_2F point) override {
@@ -318,7 +330,7 @@ namespace fusion::ui {
 				ScrollBy(delta > 0 ? -3.0f * options_.rowHeight : 3.0f * options_.rowHeight);
 				const bool changed = std::fabs(ScrollY() - previous) > 0.05f;
 				if (changed) {
-					TouchScrollbarReveal();
+					scrollbar_.ContentScrolled();
 					MarkContentChanged();
 				}
 				return changed;
@@ -564,76 +576,62 @@ namespace fusion::ui {
 				onSelectionChanged_.Emit(copy);
 			}
 
-			bool ShouldRevealScrollbar() const {
-				return TotalRows() > 0 && (scrollBarHovered_ || draggingScroll_ || ScrollRevealActive() || ScrollbarMetrics(ContentHeight()).maxOffset > 0.01f);
+			// R24：行绘制区域（overlay 默认不挤压；overlay=false 扣 10 DIP）。
+			[[nodiscard]] D2D1_RECT_F RowArea() const {
+				D2D1_RECT_F area = ContentRect();
+				if (options_.showScrollbar && !options_.overlay && ScrollbarOverflow()) {
+					area.right = (std::max)(area.left + 1.0f, area.right - scrollbar_.ReserveExtent());
+				}
+				return area;
+			}
+			[[nodiscard]] bool ScrollbarOverflow() const {
+				return TotalHeight() > ViewportContentHeight() + 0.5f;
 			}
 
-			bool ScrollRevealActive() const {
-				return scrollRevealUntil_ > std::chrono::steady_clock::now();
+			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top + 1.0f, bounds_.right, bounds_.bottom - 1.0f);
 			}
 
-			void TouchScrollbarReveal() const {
-				scrollRevealUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(650);
-			}
+			// ScrollableContent 适配器：契约里的 ContentHeight = 内容总高，而本控件既有的
+			// `ContentHeight()` 是视口像素高（R21 测试依赖），因此不直接在类上实现接口。
+			class ScrollContent final : public ScrollableContent {
+			public:
+				explicit ScrollContent(VirtualListView* owner) : owner_(owner) {}
+				[[nodiscard]] float ContentHeight() const override { return owner_->TotalHeight(); }
+				[[nodiscard]] float ViewportHeight() const override { return owner_->ViewportContentHeight(); }
+				[[nodiscard]] float ScrollY() const override { return owner_->VirtualList::ScrollY(); }
+				void SetScrollY(float value) override {
+					owner_->scrollAnimActive_ = false;
+					owner_->VirtualList::SetScrollY(value);
+					owner_->MarkContentChanged();
+				}
+				void OnScrollbarPage(int direction) override {
+					owner_->scrollAnimActive_ = false;
+					owner_->VirtualList::SetScrollY(owner_->VirtualList::ScrollY()
+						+ static_cast<float>(direction) * ViewportHeight());
+					owner_->scrollbar_.ContentScrolled();
+					owner_->MarkContentChanged();
+				}
+				void OnScrollbarReveal() override { owner_->scrollbar_.ContentScrolled(); }
 
-			float ScrollbarOpacity() const {
-				return AnimationSlotValue(L"scrollbarVisibility", 0.0f);
-			}
+			private:
+				VirtualListView* owner_ = nullptr;
+			};
 
-			void UpdateScrollbarAnimation(bool visible) {
-				if (visible == scrollbarVisibleTarget_) {
+			[[nodiscard]] float ViewportContentHeight() const {
+				return (std::max)(1.0f, bounds_.bottom - bounds_.top - 2.0f);
+			}
+			[[nodiscard]] bool ScrollbarOverlay() const { return options_.overlay; }
+			void SetScrollbarOverlay(bool overlay) {
+				if (options_.overlay == overlay) {
 					return;
 				}
-				scrollbarVisibleTarget_ = visible;
-				AnimateSlotLinear(L"scrollbarVisibility", visible ? 1.0f : 0.0f, 0.16);
+				options_.overlay = overlay;
+				MarkContentChanged();
 			}
-
-			[[nodiscard]] float ThumbExtent(const ScrollMetrics& metrics) const {
-				const float viewport = (std::max)(metrics.viewport, 1.0f);
-				return (std::max)(20.0f, viewport * metrics.pageSize);
-			}
-
-			[[nodiscard]] D2D1_RECT_F ScrollbarTrackRect() const {
-				const D2D1_RECT_F area = ContentRect();
-				return D2D1::RectF(area.right - kScrollbarWidth, area.top + 2.0f, area.right, area.bottom - 2.0f);
-			}
-
-			[[nodiscard]] D2D1_RECT_F ScrollbarThumbRect() const {
-				const auto metrics = ScrollbarMetrics(ContentHeight());
-				const D2D1_RECT_F track = ScrollbarTrackRect();
-				const float extent = ThumbExtent(metrics);
-				const float travel = (std::max)(1.0f, (track.bottom - track.top) - extent);
-				const float top = track.top + metrics.normalized * travel;
-				return D2D1::RectF(track.left + 1.0f, top, track.right - 1.0f, top + extent);
-			}
-
-			[[nodiscard]] bool HitScrollbar(D2D1_POINT_2F local) const {
-				const auto metrics = ScrollbarMetrics(ContentHeight());
-				if (metrics.maxOffset <= 0.01f) {
-					return false;
-				}
-				const D2D1_RECT_F track = ScrollbarTrackRect();
-				return local.x >= track.left - 4.0f && local.x <= track.right + 4.0f
-					&& local.y >= track.top && local.y <= track.bottom;
-			}
-
-			void DrawScrollbar(ID2D1DeviceContext* context, const D2D1_RECT_F& area) {
-				const auto metrics = ScrollbarMetrics(ContentHeight());
-				if (!options_.showScrollbar || metrics.maxOffset <= 0.01f) {
-					return;
-				}
-				const float opacity = ScrollbarOpacity();
-				if (opacity <= 0.01f && !scrollBarHovered_ && !draggingScroll_) {
-					return;
-				}
-				const D2D1_RECT_F track = ScrollbarTrackRect();
-				context->FillRoundedRectangle(D2D1::RoundedRect(track, 4.0f, 4.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.muted, 0.45f * opacity));
-				context->FillRoundedRectangle(D2D1::RoundedRect(ScrollbarThumbRect(), 4.0f, 4.0f),
-					PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens_.mutedForeground,
-						(scrollBarHovered_ || draggingScroll_ ? 0.85f : 0.6f) * opacity));
-				(void)area;
-			}
+			[[nodiscard]] float RowAreaWidthForTest() const { return RowArea().right - RowArea().left; }
+			[[nodiscard]] UnifiedScrollBar& scrollbarForTest() { return scrollbar_; }
+			[[nodiscard]] ScrollableContent& scrollContentForTest() { return scrollContent_; }
 
 			void DrawFocusRing(ID2D1DeviceContext* context, const D2D1_RECT_F& area) {
 				const float progress = FocusProgress();
@@ -733,17 +731,15 @@ namespace fusion::ui {
 			size_t hoverActiveSlot_ = 0;
 			size_t selectActiveSlot_ = 0;
 			mutable std::unordered_map<size_t, AutoTextLayout> rowLayouts_;
-			bool scrollBarHovered_ = false;
-			bool draggingScroll_ = false;
-			float dragOriginY_ = 0.0f;
-			float dragOriginScrollY_ = 0.0f;
-			bool scrollbarVisibleTarget_ = false;
-			mutable std::chrono::steady_clock::time_point scrollRevealUntil_{};
 			float scrollAnimFrom_ = 0.0f;
 			float scrollAnimTo_ = 0.0f;
 			int scrollAnimSlot_ = -1;
 			bool scrollAnimActive_ = false;
 			std::array<bool, 2> scrollSlotFree_{ true, true };
+			// R24：内容量适配器 + 唯一滚动条实现（成员声明顺序：先内容后条）。
+			ScrollContent scrollContent_{ this };
+			UnifiedScrollBar scrollbar_{};
+			static constexpr float kScrollbarThickness = 10.0f;
 			::ui::Signal<std::wstring_view> onSelectionChanged_;
 			::ui::Signal<> onLoadMore_;
 		};

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // Table：只读表格，列头 + 行，交替底色（Radix Table 的视觉）。
 //
@@ -6,6 +6,7 @@
 // 百万行也只实现可见窗口；悬停动画前 64 行保留逐行槽（兼容画廊探针），
 // 其余走 2 槽交叉淡入，槽数不随 rows 增长。
 
+#include "ui/components/scrollbar_unified.hpp"
 #include "ui/components/toggle_button.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/surface_style.hpp"
@@ -15,9 +16,10 @@ namespace fusion::ui {
 
 		class TableRowView;
 
-		class Table final : public UIComponent, public VirtualList {
+		class Table final : public UIComponent, public VirtualList, public ScrollableContent {
 		public:
 			static constexpr size_t kRowSlotLimit = 64;
+			static constexpr float kScrollbarThickness = 10.0f;
 
 			Table(std::vector<std::wstring> headers,
 				std::vector<std::vector<std::wstring>> rows,
@@ -38,9 +40,12 @@ namespace fusion::ui {
 				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 				SetFixedRowHeight(kRowHeight);
 				SetRowCount(rows_.size());
+				scrollbar_.Bind(this);
 			}
 
 			bool IsDynamic() const override { return true; }
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
+			bool WantsFrameTick() const override { return IsAnimating(); }
 
 			// 行悬停要做逐帧补间，所以必须常驻动态层。
 			void OnAttachAnimations() override {
@@ -51,6 +56,8 @@ namespace fusion::ui {
 				for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
 					RegisterAnimationSlot(HoverSlotKey(slot), 0.0f);
 				}
+				// R24：统一滚动条接到同一个动画系统（淡入/淡出、hover 90ms）。
+				scrollbar_.AttachAnimationSystem(animator_);
 			}
 
 			// 探针/诊断按名字取槽值（与 ChipStrip::SelectionKey 同一套约定）。
@@ -76,7 +83,7 @@ namespace fusion::ui {
 					DrawStyledText(context, dwriteFactory_.Get(), format_.Get(),
 						PrepareSharedBrush(context, SharedBrushSlot::Tertiary, style.color), headers_[column], cell, &style);
 				}
-				const D2D1_RECT_F content = ContentViewport();
+				const D2D1_RECT_F content = RowArea();
 				context->PushAxisAlignedClip(content, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 				const auto window = BindWindow((std::max)(1.0f, content.bottom - content.top));
 				for (const WindowRow& row : window) {
@@ -87,9 +94,12 @@ namespace fusion::ui {
 					if (top + kRowHeight <= content.top || top >= content.bottom) {
 						continue;
 					}
-					RenderRowView(context, row.row, D2D1::RectF(bounds_.left, top, bounds_.right, top + kRowHeight));
+					RenderRowView(context, row.row, D2D1::RectF(content.left, top, content.right, top + kRowHeight));
 				}
 				context->PopAxisAlignedClip();
+				// R24：唯一滚动条实现（滑块/轨道/淡入淡出全在 UnifiedScrollBar）。
+				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.Render(context);
 				DrawSurfaceBorder(context, bounds_, frame,
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
 			}
@@ -99,7 +109,7 @@ namespace fusion::ui {
 				if (row >= rows_.size()) {
 					return;
 				}
-				const float width = (bounds_.right - bounds_.left) / static_cast<float>((std::max)(1.0, static_cast<double>(headers_.size())));
+				const float width = (rowRect.right - rowRect.left) / static_cast<float>((std::max)(1.0, static_cast<double>(headers_.size())));
 				const float hover = HoverAlpha(row);
 				const float baseAlpha = row % 2 == 1 ? 0.10f : 0.0f;
 				const float rowAlpha = baseAlpha + (0.18f - baseAlpha) * hover;
@@ -109,8 +119,8 @@ namespace fusion::ui {
 				}
 				auto* textBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, textStyle_.Get().color);
 				for (size_t column = 0; column < rows_[row].size() && column < headers_.size(); ++column) {
-					const D2D1_RECT_F cell = D2D1::RectF(bounds_.left + width * static_cast<float>(column) + 10.0f, rowRect.top,
-						bounds_.left + width * static_cast<float>(column + 1) - 6.0f, rowRect.bottom);
+					const D2D1_RECT_F cell = D2D1::RectF(rowRect.left + width * static_cast<float>(column) + 10.0f, rowRect.top,
+						rowRect.left + width * static_cast<float>(column + 1) - 6.0f, rowRect.bottom);
 					if (format_ && dwriteFactory_ && textBrush != nullptr && column < 64) {
 						// R16 精神：单元格 layout 按 (row, column) 缓存，滚动只重放。
 						if (layoutCache_.size() > 512) {
@@ -139,13 +149,66 @@ namespace fusion::ui {
 			}
 
 			void OnHover(bool hovered) override {
-				if (!hovered) {
+				UIComponent::OnHover(hovered);
+				if (!hovered && !scrollbar_.DraggingForTest()) {
+					scrollbar_.OnHover(false);
 					UpdateHoverRow(-1);
 				}
 			}
 
+			void OnPointerDown(D2D1_POINT_2F point) override {
+				UIComponent::OnPointerDown(point);
+				scrollbar_.bounds = ScrollbarBounds();
+				const D2D1_POINT_2F local = LocalPoint(point);
+				// R24：overlay=true 时轨道区穿透（只有 滑块 可拖）；overlay=false 时轨道可翻页。
+				const bool overBar = scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
+				if (overBar && (scrollbar_.HitThumb(local) || !overlay_)) {
+					scrollbar_.OnPointerDown(point);
+					CapturePointer(ActivePointerId());
+					MarkCacheDirty();
+				}
+			}
+
+			void OnPointerUp(D2D1_POINT_2F point) override {
+				scrollbar_.bounds = ScrollbarBounds();
+				scrollbar_.OnPointerUp(point);
+				ReleasePointer(ActivePointerId());
+				UIComponent::OnPointerUp(point);
+				MarkCacheDirty();
+			}
+
+			void OnPointerMove(D2D1_POINT_2F point) override {
+				scrollbar_.bounds = ScrollbarBounds();
+				if (scrollbar_.DraggingForTest()) {
+					scrollbar_.OnPointerMove(point);
+					MarkCacheDirty();
+					return;
+				}
+				const D2D1_POINT_2F local = LocalPoint(point);
+				const bool overBar = scrollbar_.VisibleForTest() && scrollbar_.HitBar(local);
+				if (overBar) {
+					scrollbar_.OnHover(true);
+					scrollbar_.OnPointerMove(point);
+					UpdateHoverRow(-1);
+					return;
+				}
+				scrollbar_.OnHover(false);
+				UpdateHoverRow(RowAt(point));
+			}
+
+			CursorKind Cursor() const override { return CursorKind::Arrow; }
+
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
-				const_cast<Table*>(this)->UpdateHoverRow(const_cast<Table*>(this)->RowAt(point));
+				auto* self = const_cast<Table*>(this);
+				self->scrollbar_.bounds = self->ScrollbarBounds();
+				const D2D1_POINT_2F local = LocalPoint(point);
+				const bool overBar = self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local);
+				self->scrollbar_.OnHover(overBar);
+				if (overBar) {
+					self->UpdateHoverRow(-1);
+					return CursorKind::Arrow;
+				}
+				self->UpdateHoverRow(self->RowAt(point));
 				return CursorKind::Arrow;
 			}
 
@@ -162,10 +225,54 @@ namespace fusion::ui {
 				SetScrollY(ScrollY() + (delta > 0 ? -3.0f * kRowHeight : 3.0f * kRowHeight));
 				const bool changed = std::fabs(ScrollY() - previous) > 0.05f;
 				if (changed) {
+					scrollbar_.ContentScrolled();
 					MarkContentChanged();
 				}
 				return changed;
 			}
+
+			// ---- R24 ScrollableContent ----
+			[[nodiscard]] float ContentHeight() const override { return TotalHeight(); }
+			[[nodiscard]] float ViewportHeight() const override {
+				const D2D1_RECT_F content = ContentViewport();
+				return (std::max)(1.0f, content.bottom - content.top);
+			}
+			[[nodiscard]] float ScrollY() const override { return VirtualList::ScrollY(); }
+			void SetScrollY(float value) override {
+				VirtualList::SetScrollY(value);
+				MarkCacheDirty();
+			}
+			void OnScrollbarPage(int direction) override {
+				VirtualList::SetScrollY(ScrollY() + static_cast<float>(direction) * ViewportHeight());
+				scrollbar_.ContentScrolled();
+				MarkCacheDirty();
+			}
+			void OnScrollbarReveal() override { scrollbar_.ContentScrolled(); }
+
+			// ---- R24 探针 ----
+			[[nodiscard]] bool ScrollbarOverlay() const { return overlay_; }
+			void SetScrollbarOverlay(bool overlay) {
+				if (overlay_ == overlay) {
+					return;
+				}
+				overlay_ = overlay;
+				MarkContentChanged();
+			}
+			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const {
+				return D2D1::RectF(bounds_.right - 13.0f, bounds_.top + 1.0f, bounds_.right, bounds_.bottom - 1.0f);
+			}
+			[[nodiscard]] D2D1_RECT_F RowArea() const {
+				D2D1_RECT_F area = ContentViewport();
+				if (!overlay_ && NeedsScrollBarForLayout()) {
+					area.right = (std::max)(area.left + 1.0f, area.right - scrollbar_.ReserveExtent());
+				}
+				return area;
+			}
+			[[nodiscard]] bool NeedsScrollBarForLayout() const {
+				return TotalHeight() > ViewportHeight() + 0.5f;
+			}
+			[[nodiscard]] float RowAreaWidthForTest() const { return RowArea().right - RowArea().left; }
+			[[nodiscard]] UnifiedScrollBar& scrollbarForTest() { return scrollbar_; }
 
 			// 逐边/逐角定制入口。
 			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
@@ -266,8 +373,11 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;
 			int hoverRow_ = -1;
+			bool overlay_ = false;   // R35：默认预留条宽
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 6.0f,
 				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			// R24：唯一滚动条实现。
+			UnifiedScrollBar scrollbar_{};
 			size_t hoverFadeRow_[kCrossfadeSlots]{ kNoVirtualRow, kNoVirtualRow };
 			size_t hoverActiveSlot_ = 0;
 		};

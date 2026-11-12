@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 
 // TreeView 实现（由 ui/components/tree_view.hpp 末尾包含；不要单独 include）。
-// 拆文件只为控制单头体积；所有函数 inline，header-only 语义不变。
+// R25：每节点独立进度槽（无固定槽上限）、可组合 Row、复选可点；
+// R24：滚动条统一由 detail::UnifiedScrollBar 管理（不自绘 thumb）。
 
 namespace fusion::ui::detail {
 
@@ -13,8 +14,8 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// 构造 / 动画槽
 	// ------------------------------------------------------------------
-
-	inline TreeView::TreeView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory, ::ui::ThemeTokens tokens)
+	inline TreeView::TreeView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory,
+		ComPtr<IDWriteTextFormat> iconFormat, ::ui::ThemeTokens tokens)
 		: selectedId(std::wstring{}, [this]() { MarkContentChanged(); }),
 		  selectedIds(std::vector<std::wstring>{}, [this]() { MarkContentChanged(); }),
 		  checkedIds(std::vector<std::wstring>{}, [this]() { MarkContentChanged(); }),
@@ -22,17 +23,15 @@ namespace fusion::ui::detail {
 		  options_(options),
 		  format_(std::move(format)),
 		  dwriteFactory_(std::move(dwriteFactory)),
+		  iconFormat_(std::move(iconFormat)),
 		  tokens_(tokens) {
 		options_.rowHeight = (std::clamp)(options_.rowHeight, 16.0f, 64.0f);
 		options_.indent = (std::clamp)(options_.indent, 8.0f, 48.0f);
 		SetFixedRowHeight(options_.rowHeight);
+		scrollbar_.Bind(this);
 	}
 
 	inline void TreeView::OnAttachAnimations() {
-		// 固定槽：展开/收起 8、悬停 2、选中 2、滚动 2 —— 都不随节点数增长（R21）。
-		for (size_t slot = 0; slot < kExpandSlots; ++slot) {
-			RegisterAnimationSlot(ExpandSlotKey(slot), 0.0f);
-		}
 		for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
 			RegisterAnimationSlot(HoverSlotKey(slot), 0.0f);
 			RegisterAnimationSlot(SelectionSlotKey(slot), 0.0f);
@@ -40,7 +39,6 @@ namespace fusion::ui::detail {
 		}
 	}
 
-	// 行控件：只把绘制转发给 owner（数据/动画 owner 都在 TreeView 上，re-bind 不重建）。
 	inline void TreeRowView::Render(ID2D1DeviceContext* context, const D2D1_RECT_F& rowRect) {
 		if (owner_ != nullptr) {
 			owner_->RenderRowView(context, BoundRow(), rowRect);
@@ -50,13 +48,11 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// 数据结构（R4：帧边界合并）
 	// ------------------------------------------------------------------
-
 	inline void TreeView::AddNode(std::wstring_view parentId, TreeNode node) {
 		if (node.id.empty()) {
 			structureOpsDropped_.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		// 构造期（Run 之前）：单线程，同步生效，避免 1 万节点 O(n²) 队列拷贝。
 		if (!frameStarted_.load(std::memory_order_acquire)) {
 			(void)InsertNodeNow(parentId, std::move(node), false, 0);
 			return;
@@ -107,7 +103,6 @@ namespace fusion::ui::detail {
 				parent = found->second;
 			}
 			else {
-				// 未知父 id：用户输入错误，按根节点接纳并计数（R3：不断言用户输入）。
 				structureOpsDropped_.fetch_add(1, std::memory_order_relaxed);
 			}
 		}
@@ -169,7 +164,6 @@ namespace fusion::ui::detail {
 				keepChecked.push_back(node.id);
 			}
 		}
-
 		struct Snapshot {
 			std::wstring id;
 			std::wstring text;
@@ -193,13 +187,14 @@ namespace fusion::ui::detail {
 			snapshot.checked = nodes_[index].checked;
 			snapshots.push_back(std::move(snapshot));
 		}
-
 		nodes_.clear();
 		indexById_.clear();
 		roots_.clear();
 		flat_.clear();
 		flatPos_.clear();
 		layoutCache_.clear();
+		rowSpecs_.clear();
+		expandAnimations_.clear();
 		for (const Snapshot& snapshot : snapshots) {
 			TreeNode node;
 			node.id = snapshot.id;
@@ -207,7 +202,6 @@ namespace fusion::ui::detail {
 			node.hasChildren = snapshot.hasChildren;
 			(void)InsertNodeNow(snapshot.parentId, std::move(node), snapshot.expanded, snapshot.checked);
 		}
-
 		selectedSet_.clear();
 		for (const std::wstring& selected : keepSelected) {
 			const size_t node = FindNode(selected);
@@ -217,8 +211,6 @@ namespace fusion::ui::detail {
 		}
 		anchorNode_ = FindNode(previousAnchor);
 		RebuildFlat();
-
-		// 选中节点被删：回落到父节点（父不存在则空），不崩。
 		std::wstring nextSelected = previousSelected;
 		if (FindNode(nextSelected) == kNoVirtualRow) {
 			nextSelected = FindNode(parentId) != kNoVirtualRow ? parentId : std::wstring{};
@@ -240,13 +232,13 @@ namespace fusion::ui::detail {
 		roots_.clear();
 		flat_.clear();
 		flatPos_.clear();
-		layoutCache_.clear();
 		selectedSet_.clear();
 		anchorNode_ = kNoVirtualRow;
 		currentRow_ = 0;
 		flatDirty_ = false;
 		CancelAllExpandAnimations();
 		layoutCache_.clear();
+		rowSpecs_.clear();
 		SetRowCount(0);
 		SetScrollY(0.0f);
 		lastPublishedSelectedId_.clear();
@@ -280,7 +272,7 @@ namespace fusion::ui::detail {
 
 	inline void TreeView::ApplyPendingStructureChanges() {
 		if (!frameStarted_.load(std::memory_order_acquire)) {
-			return;   // 构造期已同步生效
+			return;
 		}
 		ProcessQueuedOps();
 		if (flatDirty_) {
@@ -328,7 +320,6 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// 外部 Property → 内部状态（帧边界同步）
 	// ------------------------------------------------------------------
-
 	inline void TreeView::EnsureFrameState() {
 		ApplyPendingStructureChanges();
 		if (flatDirty_) {
@@ -361,7 +352,6 @@ namespace fusion::ui::detail {
 		selectedIds = lastPublishedSelectedIds_;
 		checkedIds = lastPublishedCheckedIds_;
 		if (emit) {
-			// 回调里可能改树：传出**局部副本**的 view，回调期间一定有效（R23/R4 不持锁）。
 			const std::wstring copy = lastPublishedSelectedId_;
 			onSelectionChanged_.Emit(copy);
 		}
@@ -450,7 +440,6 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// 选择 / 键盘
 	// ------------------------------------------------------------------
-
 	inline size_t TreeView::FindNode(std::wstring_view id) const {
 		if (id.empty()) {
 			return kNoVirtualRow;
@@ -491,7 +480,6 @@ namespace fusion::ui::detail {
 			return nodes_[anchorNode_].id;
 		}
 		if (!selectedSet_.empty()) {
-			// 按 flat 顺序取第一个，保证确定性（unordered_set 迭代顺序不稳定）。
 			for (const size_t node : flat_) {
 				if (selectedSet_.contains(node)) {
 					return nodes_[node].id;
@@ -573,9 +561,11 @@ namespace fusion::ui::detail {
 	}
 
 	inline void TreeView::EnsureRowVisible(size_t row) {
-		if (row < flat_.size()) {
-			VirtualList::EnsureVisible(row, ViewportHeight());
+		if (row >= flat_.size()) {
+			return;
 		}
+		VirtualList::EnsureVisible(row, ViewportHeight());
+		scrollbar_.ContentScrolled();
 	}
 
 	inline void TreeView::OnKeyDown(WPARAM key, const KeyModifiers& modifiers) {
@@ -587,12 +577,8 @@ namespace fusion::ui::detail {
 		const size_t current = CurrentFlatRow();
 		const size_t node = flat_[current];
 		switch (key) {
-		case VK_UP:
-			MoveCurrent(-1, modifiers.shift);
-			break;
-		case VK_DOWN:
-			MoveCurrent(1, modifiers.shift);
-			break;
+		case VK_UP: MoveCurrent(-1, modifiers.shift); break;
+		case VK_DOWN: MoveCurrent(1, modifiers.shift); break;
 		case VK_LEFT:
 			if (nodes_[node].expanded && !nodes_[node].collapsing && !nodes_[node].children.empty()) {
 				collapse(nodes_[node].id);
@@ -612,12 +598,8 @@ namespace fusion::ui::detail {
 				}
 			}
 			break;
-		case VK_HOME:
-			selectRow(0, KeyModifiers{});
-			break;
-		case VK_END:
-			selectRow(flat_.size() - 1, KeyModifiers{});
-			break;
+		case VK_HOME: selectRow(0, KeyModifiers{}); break;
+		case VK_END: selectRow(flat_.size() - 1, KeyModifiers{}); break;
 		case VK_PRIOR: {
 			const size_t page = (std::max)(1.0f, static_cast<float>(VisibleRowCountForTest()));
 			MoveCurrent(-static_cast<int>(page), modifiers.shift);
@@ -660,13 +642,13 @@ namespace fusion::ui::detail {
 	}
 
 	// ------------------------------------------------------------------
-	// 指针 / 滚轮
+	// 指针 / 滚轮（R24：ScrollBar 优先）
 	// ------------------------------------------------------------------
-
 	inline void TreeView::OnHover(bool hovered) {
 		UIComponent::OnHover(hovered);
 		if (!hovered) {
 			SetHoverRow(kNoVirtualRow);
+			scrollbar_.OnHover(false);
 		}
 	}
 
@@ -675,7 +657,16 @@ namespace fusion::ui::detail {
 		if (!Enabled() || !Visible()) {
 			return;
 		}
+		scrollbar_.bounds = ScrollbarBounds();
 		const D2D1_POINT_2F local = LocalPoint(point);
+		if (scrollbar_.VisibleForTest() && scrollbar_.HitBar(local)) {
+			scrollbar_.OnHover(true);
+			scrollbar_.OnPointerMove(point);
+			SetHoverRow(kNoVirtualRow);
+			MarkContentChanged();
+			return;
+		}
+		scrollbar_.OnHover(false);
 		SetHoverRow(HitTestRowLocal(local));
 	}
 
@@ -685,12 +676,42 @@ namespace fusion::ui::detail {
 			return;
 		}
 		EnsureFrameState();
+		scrollbar_.bounds = ScrollbarBounds();
 		const D2D1_POINT_2F local = LocalPoint(point);
+		if (scrollbar_.VisibleForTest() && scrollbar_.HitBar(local)) {
+			scrollbar_.OnPointerDown(point);
+			CapturePointer(ActivePointerId());
+			MarkContentChanged();
+			return;
+		}
 		const size_t row = HitTestRowLocal(local);
 		if (row == kNoVirtualRow) {
 			return;
 		}
 		const size_t node = flat_[row];
+		if (RowHitCheckbox(row, local)) {
+			toggleCheck(nodes_[node].id);
+			return;
+		}
+		const RowSpec& spec = SpecForNode(node);
+		const D2D1_RECT_F area = ContentRect();
+		const RowGeometry geometry = GeometryForRow(row);
+		const D2D1_RECT_F rowRect = D2D1::RectF(area.left, area.top + geometry.top, area.right,
+			area.top + (std::max)(geometry.top + 1.0f, geometry.visibleBottom));
+		const std::vector<D2D1_RECT_F> partRects = LayoutRowParts(node, spec, rowRect);
+		for (size_t index = 0; index < spec.parts.size() && index < partRects.size(); ++index) {
+			const RowPart& part = spec.parts[index];
+			if (part.kind != RowPart::Kind::Custom || !part.onClick) {
+				continue;
+			}
+			const D2D1_RECT_F& rect = partRects[index];
+			if (local.x >= rect.left && local.x <= rect.right && local.y >= rect.top && local.y <= rect.bottom) {
+				part.onClick();
+				rowInlineClickId_ = part.id;
+				MarkContentChanged();
+				return;
+			}
+		}
 		const double now = tree_now_ms();
 		const bool doubleClick = node == lastClickNode_ && lastClickMs_ >= 0.0 && (now - lastClickMs_) < 450.0;
 		lastClickNode_ = node;
@@ -704,6 +725,9 @@ namespace fusion::ui::detail {
 	}
 
 	inline void TreeView::OnPointerUp(D2D1_POINT_2F point) {
+		scrollbar_.bounds = ScrollbarBounds();
+		scrollbar_.OnPointerUp(point);
+		ReleasePointer(ActivePointerId());
 		UIComponent::OnPointerUp(point);
 	}
 
@@ -717,14 +741,23 @@ namespace fusion::ui::detail {
 		VirtualList::ScrollBy(delta > 0 ? -step : step);
 		const bool changed = std::fabs(ScrollY() - before) > 0.01f;
 		if (changed) {
+			scrollbar_.ContentScrolled();
 			MarkContentChanged();
 		}
 		return changed;
 	}
 
 	// ------------------------------------------------------------------
-	// 展开/收起动画（AnimateSlot，130ms ∈ 90–180ms）
+	// 展开/收起动画（每节点一个槽，R25/R26）
 	// ------------------------------------------------------------------
+	inline std::wstring TreeView::ExpandSlotKeyForNode(size_t node) const {
+		return L"treeExpandNode" + std::to_wstring(node);
+	}
+
+	inline const TreeView::ExpandAnimation* TreeView::FindActiveExpand(size_t node) const {
+		const auto found = expandAnimations_.find(node);
+		return found == expandAnimations_.end() ? nullptr : &found->second;
+	}
 
 	inline size_t TreeView::SubtreeRowCount(size_t flatRow) const {
 		if (flatRow >= flat_.size()) {
@@ -738,43 +771,20 @@ namespace fusion::ui::detail {
 		return end - flatRow - 1;
 	}
 
-	inline const TreeView::ExpandAnimation* TreeView::FindActiveExpand(size_t node) const {
-		for (const ExpandAnimation& animation : expandAnimations_) {
-			if (animation.busy && animation.node == node && !animation.retiring) {
-				return &animation;
-			}
+	inline float TreeView::ExpandProgressByNode(size_t node) const {
+		if (node >= nodes_.size()) {
+			return 0.0f;
 		}
-		return nullptr;
+		const auto found = expandAnimations_.find(node);
+		if (found != expandAnimations_.end()) {
+			return (std::clamp)(AnimationSlotValue(found->second.key, found->second.target), 0.0f, 1.0f);
+		}
+		return nodes_[node].expanded && !nodes_[node].collapsing ? 1.0f : 0.0f;
 	}
 
-	inline float TreeView::ExpandProgressPercentage(const ExpandAnimation& animation) const {
-		const float value = AnimationSlotValue(ExpandSlotKey(&animation - expandAnimations_.data()), 0.0f);
-		return (std::clamp)(animation.expanding ? value : 1.0f - value, 0.0f, 1.0f);
-	}
-
-	inline bool TreeView::AnimationConflicts(size_t node) const {
-		if (node >= flatPos_.size() || flatPos_[node] == kNoVirtualRow) {
-			return false;
-		}
-		const size_t target = flatPos_[node];
-		for (const ExpandAnimation& animation : expandAnimations_) {
-			if (!animation.busy || animation.retiring || animation.node == kNoVirtualRow) {
-				continue;
-			}
-			const size_t active = flatPos_[animation.node];
-			if (active == kNoVirtualRow) {
-				continue;
-			}
-			const size_t activeEnd = active + 1 + animation.subtreeRows;
-			if (target >= active && target < activeEnd) {
-				return true;
-			}
-			const size_t targetEnd = target + 1 + SubtreeRowCount(target);
-			if (active >= target && active < targetEnd) {
-				return true;
-			}
-		}
-		return false;
+	inline float TreeView::ExpandProgress(std::wstring_view id) const {
+		const size_t node = FindNode(id);
+		return node == kNoVirtualRow ? 0.0f : ExpandProgressByNode(node);
 	}
 
 	inline void TreeView::StartExpandAnimation(size_t node, bool expanding) {
@@ -783,14 +793,29 @@ namespace fusion::ui::detail {
 		}
 		NodeRecord& record = nodes_[node];
 		if (record.children.empty() && !record.hasChildrenFlag) {
-			return;   // 叶子：无展开
+			return;
+		}
+		const float target = expanding ? 1.0f : 0.0f;
+		const auto existing = expandAnimations_.find(node);
+		if (existing != expandAnimations_.end()) {
+			existing->second.target = target;
+			record.collapsing = !expanding;
+			if (expanding) {
+				record.expanded = true;
+				record.collapsing = false;
+				flatDirty_ = true;
+				RebuildFlat();
+			}
+			AnimateSlot(existing->second.key, target, 0.13);
+			MarkContentChanged();
+			return;
 		}
 		if (expanding) {
 			if (record.expanded && !record.collapsing) {
 				return;
 			}
-			record.collapsing = false;
 			record.expanded = true;
+			record.collapsing = false;
 			flatDirty_ = true;
 			RebuildFlat();
 		}
@@ -800,60 +825,16 @@ namespace fusion::ui::detail {
 			}
 			record.collapsing = true;
 		}
-		if (flatPos_[node] == kNoVirtualRow) {
-			// 不可见（祖先折叠）：直接落终态，不做动画。
-			record.expanded = expanding;
-			record.collapsing = false;
-			flatDirty_ = true;
-			RebuildFlat();
-			if (!expanding) {
-				// 选中/焦点在子树内：回落到本节点
-				ApplySelectionById(record.id, true);
-			}
-			MarkContentChanged();
-			return;
-		}
-		for (ExpandAnimation& animation : expandAnimations_) {
-			if (animation.busy && animation.node == node && !animation.retiring) {
-				// 反向：p = expanding ? v : 1-v 在反转点连续，无需重置槽。
-				animation.expanding = expanding;
-				MarkContentChanged();
-				return;
-			}
-		}
-		if (AnimationConflicts(node)) {
-			record.expanded = expanding;
-			record.collapsing = false;
-			flatDirty_ = true;
-			RebuildFlat();
-			MarkContentChanged();
-			return;
-		}
-		const size_t subtreeRows = SubtreeRowCount(flatPos_[node]);
-		int slot = -1;
-		for (size_t index = 0; index < kExpandSlots; ++index) {
-			if (!expandAnimations_[index].busy) {
-				slot = static_cast<int>(index);
-				break;
-			}
-		}
-		if (slot < 0) {
-			// 8 个槽都在跑：直接落终态（结构正确，只是没有动画）。
-			record.expanded = expanding;
-			record.collapsing = false;
-			flatDirty_ = true;
-			RebuildFlat();
-			MarkContentChanged();
-			return;
-		}
-		ExpandAnimation& animation = expandAnimations_[static_cast<size_t>(slot)];
+		ExpandAnimation animation;
 		animation.node = node;
-		animation.subtreeRows = subtreeRows;
-		animation.subtreeHeight = static_cast<float>(subtreeRows) * RowHeightForRow(0);
-		animation.busy = true;
-		animation.expanding = expanding;
-		animation.retiring = false;
-		AnimateSlot(ExpandSlotKey(static_cast<size_t>(slot)), 1.0f, 0.13);
+		animation.key = ExpandSlotKeyForNode(node);
+		animation.target = target;
+		const size_t flatRow = flatPos_[node];
+		animation.subtreeRows = flatRow == kNoVirtualRow ? 0 : SubtreeRowCount(flatRow);
+		animation.subtreeHeight = static_cast<float>(animation.subtreeRows) * RowHeightForRow(0);
+		RegisterAnimationSlot(animation.key, expanding ? 0.0f : 1.0f);
+		expandAnimations_[node] = animation;
+		AnimateSlot(animation.key, target, 0.13);
 		MarkContentChanged();
 	}
 
@@ -862,8 +843,7 @@ namespace fusion::ui::detail {
 			return;
 		}
 		NodeRecord& record = nodes_[animation.node];
-		const std::wstring nodeId = record.id;
-		if (animation.expanding) {
+		if (animation.target >= 0.5f) {
 			record.expanded = true;
 			record.collapsing = false;
 		}
@@ -872,9 +852,8 @@ namespace fusion::ui::detail {
 			record.collapsing = false;
 			flatDirty_ = true;
 			RebuildFlat();
-			// R21：折叠后隐藏焦点回落父节点（这里回落到被折叠节点本身）。
-			if (CurrentSelectionId().empty() || (anchorNode_ != kNoVirtualRow && flatPos_[anchorNode_] == kNoVirtualRow)) {
-				ApplySelectionById(nodeId, true);
+			if (anchorNode_ != kNoVirtualRow && flatPos_[anchorNode_] == kNoVirtualRow) {
+				ApplySelectionById(record.id, true);
 			}
 			else if (!selectedSet_.empty()) {
 				for (auto it = selectedSet_.begin(); it != selectedSet_.end();) {
@@ -892,36 +871,21 @@ namespace fusion::ui::detail {
 
 	inline void TreeView::UpdateAnimations() {
 		bool animating = false;
-		for (size_t slot = 0; slot < kExpandSlots; ++slot) {
-			ExpandAnimation& animation = expandAnimations_[slot];
-			if (!animation.busy) {
+		for (auto it = expandAnimations_.begin(); it != expandAnimations_.end();) {
+			ExpandAnimation& animation = it->second;
+			if (animation.node >= nodes_.size()) {
+				it = expandAnimations_.erase(it);
 				continue;
 			}
-			const float value = AnimationSlotValue(ExpandSlotKey(slot), 0.0f);
-			if (animation.retiring || animation.node >= nodes_.size()) {
-				// 退休：槽从 1 悄悄回到 0，视觉上已经是终态；回到 0 才允许复用。
-				if (value <= 0.01f) {
-					animation = ExpandAnimation{};
-				}
-				else {
-					if (!animation.retiring) {
-						animation.retiring = true;
-						AnimateSlot(ExpandSlotKey(slot), 0.0f, 0.13);
-					}
-					animating = true;
-				}
-				continue;
-			}
-			const float progress = animation.expanding ? value : 1.0f - value;
-			const bool finished = animation.expanding ? progress >= 0.999f : progress <= 0.001f;
+			const float value = AnimationSlotValue(animation.key, animation.target);
+			const bool finished = animation.target >= 0.5f ? value >= 0.999f : value <= 0.001f;
 			if (finished) {
 				FinalizeExpandAnimation(animation);
-				animation.retiring = true;
-				AnimateSlot(ExpandSlotKey(slot), 0.0f, 0.13);
-				animating = true;
+				it = expandAnimations_.erase(it);
 			}
 			else {
 				animating = true;
+				++it;
 			}
 		}
 		if (scrollAnimActive_ && scrollAnimSlot_ >= 0) {
@@ -955,15 +919,7 @@ namespace fusion::ui::detail {
 	}
 
 	inline void TreeView::CancelAllExpandAnimations() {
-		for (size_t slot = 0; slot < kExpandSlots; ++slot) {
-			if (!expandAnimations_[slot].busy) {
-				continue;
-			}
-			AnimateSlot(ExpandSlotKey(slot), 0.0f, 0.10);
-			expandAnimations_[slot] = ExpandAnimation{};
-			expandAnimations_[slot].busy = true;
-			expandAnimations_[slot].retiring = true;
-		}
+		expandAnimations_.clear();
 	}
 
 	inline void TreeView::expand(std::wstring_view id) {
@@ -1013,7 +969,6 @@ namespace fusion::ui::detail {
 		}
 		flatDirty_ = true;
 		RebuildFlat();
-		// 隐藏的焦点回落到根
 		if (anchorNode_ != kNoVirtualRow && flatPos_[anchorNode_] == kNoVirtualRow) {
 			ApplySelectionById(roots_.empty() ? std::wstring{} : nodes_[roots_.front()].id, true);
 		}
@@ -1039,31 +994,14 @@ namespace fusion::ui::detail {
 		}
 		const ExpandAnimation* animation = FindActiveExpand(node);
 		if (animation != nullptr) {
-			return animation->expanding;
+			return animation->target >= 0.5f;
 		}
 		return nodes_[node].expanded && !nodes_[node].collapsing;
-	}
-
-	inline float TreeView::ExpandProgressByNode(size_t node) const {
-		if (node >= nodes_.size()) {
-			return 0.0f;
-		}
-		const ExpandAnimation* animation = FindActiveExpand(node);
-		if (animation != nullptr) {
-			return ExpandProgressPercentage(*animation);
-		}
-		return nodes_[node].expanded && !nodes_[node].collapsing ? 1.0f : 0.0f;
-	}
-
-	inline float TreeView::ExpandProgress(std::wstring_view id) const {
-		const size_t node = FindNode(id);
-		return node == kNoVirtualRow ? 0.0f : ExpandProgressByNode(node);
 	}
 
 	// ------------------------------------------------------------------
 	// 悬停/选中交叉淡入淡出
 	// ------------------------------------------------------------------
-
 	inline float TreeView::HoverAlpha(size_t row) const {
 		float alpha = 0.0f;
 		for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
@@ -1079,7 +1017,7 @@ namespace fusion::ui::detail {
 		if (row < flat_.size() && selectedSet_.contains(flat_[row])) {
 			const size_t activeRow = selectRow_[selectActiveSlot_];
 			if (activeRow != row) {
-				alpha = 1.0f;   // 多选里的非当前行：满高亮
+				alpha = 1.0f;
 			}
 		}
 		for (size_t slot = 0; slot < kCrossfadeSlots; ++slot) {
@@ -1116,9 +1054,8 @@ namespace fusion::ui::detail {
 	}
 
 	// ------------------------------------------------------------------
-	// 滚动（R21：ScrollToIndex 带动画 150–250ms）
+	// 滚动动画（ScrollToIndex 150–250ms）
 	// ------------------------------------------------------------------
-
 	inline void TreeView::scrollToRowAnimated(size_t row, bool alignTop) {
 		EnsureFrameState();
 		if (row >= flat_.size()) {
@@ -1139,12 +1076,11 @@ namespace fusion::ui::detail {
 				target = bottom - viewport;
 			}
 			else {
-				return;   // 已可见
+				return;
 			}
 		}
 		target = (std::clamp)(target, 0.0f, MaxScrollY(viewport));
 		if (scrollAnimActive_) {
-			// 新请求立刻结束上一个动画，再从当前偏移开始（不跳）。
 			SetScrollY(scrollAnimTo_);
 			scrollAnimActive_ = false;
 			scrollAnimRetiring_ = false;
@@ -1180,7 +1116,6 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// 复选（三态）
 	// ------------------------------------------------------------------
-
 	inline void TreeView::SetSubtreeChecked(size_t node, uint8_t state) {
 		if (node >= nodes_.size()) {
 			return;
@@ -1214,7 +1149,6 @@ namespace fusion::ui::detail {
 	}
 
 	inline void TreeView::RefreshAllCheckedStates() {
-		// 父节点索引一定小于子节点（AddNode 要求父先存在；删除重建保持顺序），逆序即可后序。
 		for (size_t index = nodes_.size(); index-- > 0;) {
 			NodeRecord& node = nodes_[index];
 			if (node.children.empty()) {
@@ -1246,32 +1180,31 @@ namespace fusion::ui::detail {
 		RefreshAllCheckedStates();
 		PublishSelectionState(false);
 		MarkContentChanged();
+		++checkedCallbacks_;
+		const std::wstring copy = nodes_[node].id;
+		onCheckedChanged_.Emit(copy, next == 1);
 	}
 
 	// ------------------------------------------------------------------
 	// 几何（滚动 + 展开动画 + 命中同帧）
 	// ------------------------------------------------------------------
-
 	inline TreeView::RowGeometry TreeView::GeometryForRow(size_t row) const {
 		RowGeometry geometry;
 		geometry.top = static_cast<float>(VirtualList::RowTop(row)) - ScrollY();
 		const float height = RowHeightForRow(row);
 		geometry.visibleBottom = geometry.top + height;
 		geometry.clipped = false;
-		for (const ExpandAnimation& animation : expandAnimations_) {
-			if (!animation.busy || animation.retiring) {
+		for (const auto& [node, animation] : expandAnimations_) {
+			if (node >= flatPos_.size()) {
 				continue;
 			}
-			if (animation.node >= flatPos_.size()) {
-				continue;
-			}
-			const size_t parentRow = flatPos_[animation.node];
+			const size_t parentRow = flatPos_[node];
 			if (parentRow == kNoVirtualRow) {
 				continue;
 			}
+			const float progress = (std::clamp)(AnimationSlotValue(animation.key, animation.target), 0.0f, 1.0f);
 			const size_t childStart = parentRow + 1;
 			const size_t childEnd = childStart + animation.subtreeRows;
-			const float progress = ExpandProgressPercentage(animation);
 			if (row >= childStart && row < childEnd) {
 				const float parentBottom = static_cast<float>(VirtualList::RowTop(parentRow)) - ScrollY()
 					+ RowHeightForRow(parentRow);
@@ -1306,6 +1239,10 @@ namespace fusion::ui::detail {
 	inline size_t TreeView::HitTestRowLocal(D2D1_POINT_2F local) {
 		const D2D1_RECT_F area = ContentRect();
 		if (local.x < area.left || local.x > area.right || local.y < area.top || local.y > area.bottom) {
+			return kNoVirtualRow;
+		}
+		scrollbar_.bounds = ScrollbarBounds();
+		if (scrollbar_.VisibleForTest() && scrollbar_.HitBar(local)) {
 			return kNoVirtualRow;
 		}
 		const float contentY = local.y - area.top;
@@ -1354,9 +1291,138 @@ namespace fusion::ui::detail {
 	}
 
 	// ------------------------------------------------------------------
+	// 行内容（R25：可组合 Row）
+	// ------------------------------------------------------------------
+	inline IDWriteTextLayout* TreeView::TextLayoutFor(size_t node, size_t part, const std::wstring& text,
+		float width, float height) {
+		if (!dwriteFactory_ || !format_) {
+			return nullptr;
+		}
+		const std::uint64_t key = (static_cast<std::uint64_t>(node) << 20)
+			^ (static_cast<std::uint64_t>(part) << 12)
+			^ static_cast<std::uint64_t>(width * 4.0f);
+		const auto found = textLayouts_.find(key);
+		if (found != textLayouts_.end()) {
+			return found->second.Get();
+		}
+		if (textLayouts_.size() > 512) {
+			textLayouts_.clear();
+		}
+		ComPtr<IDWriteTextLayout> layout;
+		if (FAILED(dwriteFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
+			format_.Get(), width, height, &layout)) || !layout) {
+			return nullptr;
+		}
+		layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+		DWRITE_TRIMMING trimming{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+		ComPtr<IDWriteInlineObject> ellipsis;
+		if (SUCCEEDED(dwriteFactory_->CreateEllipsisTrimmingSign(format_.Get(), &ellipsis)) && ellipsis) {
+			layout->SetTrimming(&trimming, ellipsis.Get());
+		}
+		const auto inserted = textLayouts_.emplace(key, std::move(layout));
+		return inserted.first->second.Get();
+	}
+
+	inline D2D1_RECT_F TreeView::ScrollbarBounds() const {
+		return D2D1::RectF(bounds_.right - 14.0f, bounds_.top + 1.0f, bounds_.right - 1.0f, bounds_.bottom - 1.0f);
+	}
+
+	inline D2D1_RECT_F TreeView::RowCheckboxRect(size_t row) const {
+		const D2D1_RECT_F area = ContentRect();
+		const size_t nodeIndex = row < flat_.size() ? flat_[row] : kNoVirtualRow;
+		if (nodeIndex == kNoVirtualRow) {
+			return D2D1::RectF();
+		}
+		const RowGeometry geometry = GeometryForRow(row);
+		const float x = area.left + 6.0f + static_cast<float>(nodes_[nodeIndex].depth) * options_.indent + 16.0f;
+		const float centerY = area.top + geometry.top + RowHeightForRow(row) * 0.5f;
+		return D2D1::RectF(x, centerY - 10.0f, x + 20.0f, centerY + 10.0f);
+	}
+
+	inline bool TreeView::RowHitCheckbox(size_t row, D2D1_POINT_2F local) const {
+		if (!options_.checkable) {
+			return false;
+		}
+		const D2D1_RECT_F box = RowCheckboxRect(row);
+		return local.x >= box.left && local.x <= box.right && local.y >= box.top && local.y <= box.bottom;
+	}
+
+	inline const RowSpec& TreeView::SpecForNode(size_t node) {
+		static RowSpec defaultSpec;
+		if (rowFactory_) {
+			rowSpecs_[node] = rowFactory_(TreeNode{ .id = nodes_[node].id, .text = nodes_[node].text,
+				.hasChildren = !nodes_[node].children.empty() || nodes_[node].hasChildrenFlag });
+			return rowSpecs_[node];
+		}
+		defaultSpec.parts.clear();
+		defaultSpec.parts.push_back(RowPart{ .kind = RowPart::Kind::Text, .text = nodes_[node].text });
+		return defaultSpec;
+	}
+
+	inline std::vector<D2D1_RECT_F> TreeView::LayoutRowParts(size_t node, const RowSpec& spec,
+		const D2D1_RECT_F& rowRect) const {
+		std::vector<D2D1_RECT_F> rects;
+		const NodeRecord& record = nodes_[node];
+		float x = rowRect.left + 6.0f + static_cast<float>(record.depth) * options_.indent;
+		if (!record.children.empty() || record.hasChildrenFlag) {
+			x += 16.0f;
+		}
+		if (options_.checkable) {
+			x += 24.0f;
+		}
+		const float right = rowRect.right - 8.0f;
+		const float gap = spec.gap;
+		float fixed = 0.0f;
+		for (const RowPart& part : spec.parts) {
+			if (part.kind == RowPart::Kind::Text) {
+				continue;
+			}
+			float width = part.width;
+			if (width <= 0.0f) {
+				switch (part.kind) {
+				case RowPart::Kind::Icon: width = 20.0f; break;
+				case RowPart::Kind::Badge: width = static_cast<float>(part.text.size()) * 7.0f + 16.0f; break;
+				case RowPart::Kind::Checkbox: width = 20.0f; break;
+				case RowPart::Kind::Custom: width = 72.0f; break;
+				default: width = 0.0f; break;
+				}
+			}
+			fixed += width;
+		}
+		if (spec.parts.size() > 1) {
+			fixed += gap * static_cast<float>(spec.parts.size() - 1);
+		}
+		const float remaining = (std::max)(0.0f, right - x - fixed);
+		size_t textCount = 0;
+		for (const RowPart& part : spec.parts) {
+			if (part.kind == RowPart::Kind::Text) {
+				++textCount;
+			}
+		}
+		const float textWidth = textCount > 0 ? remaining / static_cast<float>(textCount) : 0.0f;
+		for (const RowPart& part : spec.parts) {
+			float width = part.width;
+			if (part.kind == RowPart::Kind::Text) {
+				width = textWidth;
+			}
+			else if (width <= 0.0f) {
+				switch (part.kind) {
+				case RowPart::Kind::Icon: width = 20.0f; break;
+				case RowPart::Kind::Badge: width = static_cast<float>(part.text.size()) * 7.0f + 16.0f; break;
+				case RowPart::Kind::Checkbox: width = 20.0f; break;
+				case RowPart::Kind::Custom: width = 72.0f; break;
+				default: width = 0.0f; break;
+				}
+			}
+			rects.push_back(D2D1::RectF(x, rowRect.top, x + width, rowRect.bottom));
+			x += width + gap;
+		}
+		return rects;
+	}
+
+	// ------------------------------------------------------------------
 	// 绘制
 	// ------------------------------------------------------------------
-
 	inline void TreeView::DrawRowBackground(ID2D1DeviceContext* context, const D2D1_RECT_F& rowRect, size_t row) {
 		const D2D1_RECT_F background = D2D1::RectF(
 			rowRect.left + 2.0f, rowRect.top + 1.0f,
@@ -1414,14 +1480,12 @@ namespace fusion::ui::detail {
 				const float size = 3.5f;
 				const float progress = ExpandProgressByNode(nodeIndex);
 				if (progress >= 0.5f) {
-					// ▾
 					context->DrawLine(D2D1::Point2F(centerX - size, centerY - size * 0.6f),
 						D2D1::Point2F(centerX, centerY + size * 0.6f), brush, 1.2f);
 					context->DrawLine(D2D1::Point2F(centerX, centerY + size * 0.6f),
 						D2D1::Point2F(centerX + size, centerY - size * 0.6f), brush, 1.2f);
 				}
 				else {
-					// ▸
 					context->DrawLine(D2D1::Point2F(centerX - size * 0.5f, centerY - size),
 						D2D1::Point2F(centerX + size * 0.5f, centerY), brush, 1.2f);
 					context->DrawLine(D2D1::Point2F(centerX + size * 0.5f, centerY),
@@ -1429,9 +1493,9 @@ namespace fusion::ui::detail {
 				}
 			}
 		}
-		float cursorX = x0 + 16.0f;
 		if (options_.checkable) {
-			const D2D1_RECT_F box = D2D1::RectF(cursorX, centerY - 7.0f, cursorX + 14.0f, centerY + 7.0f);
+			const D2D1_RECT_F hit = RowCheckboxRect(row);
+			const D2D1_RECT_F box = D2D1::RectF(hit.left + 2.0f, hit.top + 2.0f, hit.right - 2.0f, hit.bottom - 2.0f);
 			if (node.checked == 1) {
 				auto* fillBrush = PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.primary, 1.0f);
 				if (fillBrush != nullptr) {
@@ -1462,32 +1526,68 @@ namespace fusion::ui::detail {
 					context->DrawRoundedRectangle(D2D1::RoundedRect(box, 3.0f, 3.0f), borderBrush, 1.0f);
 				}
 			}
-			cursorX += 20.0f;
 		}
-		const float textRight = rowRect.right - 8.0f;
-		if (cursorX < textRight && !node.text.empty()) {
-			auto* textBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, tokens_.foreground, 1.0f);
-			if (textBrush != nullptr) {
-				ComPtr<IDWriteTextLayout>& layout = layoutCache_[nodeIndex];
-				if (!layout && dwriteFactory_ && format_) {
-					const float width = (std::max)(32.0f, bounds_.right - bounds_.left);
-					if (FAILED(dwriteFactory_->CreateTextLayout(node.text.c_str(),
-						static_cast<UINT32>(node.text.size()), format_.Get(), width,
-						RowHeightForRow(0), &layout))) {
-						layout.Reset();
+		const RowSpec& spec = SpecForNode(nodeIndex);
+		const std::vector<D2D1_RECT_F> rects = LayoutRowParts(nodeIndex, spec, rowRect);
+		for (size_t index = 0; index < spec.parts.size() && index < rects.size(); ++index) {
+			const RowPart& part = spec.parts[index];
+			const D2D1_RECT_F& rect = rects[index];
+			const D2D1_COLOR_F color = part.hasColor ? part.color
+				: (part.kind == RowPart::Kind::Icon ? tokens_.mutedForeground : tokens_.foreground);
+			switch (part.kind) {
+			case RowPart::Kind::Text: {
+				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, color, 1.0f);
+				if (brush != nullptr && !part.text.empty()) {
+					// R28：文本槽宽 = 行宽 − 所有槽位；CharacterEllipsis，不硬裁。
+					IDWriteTextLayout* layout = TextLayoutFor(nodeIndex, index, part.text,
+						(std::max)(1.0f, rect.right - rect.left), (std::max)(1.0f, rect.bottom - rect.top));
+					if (layout != nullptr) {
+						context->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush);
+					}
+					else {
+						context->DrawTextW(part.text.c_str(), static_cast<UINT32>(part.text.size()), format_.Get(),
+							rect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 					}
 				}
-				if (layout) {
-					context->DrawTextLayout(D2D1::Point2F(cursorX, rowRect.top), layout.Get(), textBrush);
+				break;
+			}
+			case RowPart::Kind::Icon: {
+				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, color, 0.9f);
+				IDWriteTextFormat* iconFormat = iconFormat_ ? iconFormat_.Get() : format_.Get();
+				if (brush != nullptr && iconFormat != nullptr && !part.text.empty()) {
+					context->DrawTextW(part.text.c_str(), static_cast<UINT32>(part.text.size()), iconFormat,
+						rect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 				}
-				else {
-					const D2D1_RECT_F textRect = D2D1::RectF(cursorX, rowRect.top, textRight, rowRect.bottom);
-					context->DrawTextW(node.text.c_str(), static_cast<UINT32>(node.text.size()), format_.Get(),
-						textRect, textBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+				break;
+			}
+			case RowPart::Kind::Badge: {
+				const D2D1_RECT_F badge = D2D1::RectF(rect.left, centerY - 10.0f,
+					(rect.right) > rect.left + 8.0f ? rect.right : rect.left + 8.0f, centerY + 10.0f);
+				context->FillRoundedRectangle(D2D1::RoundedRect(badge, 10.0f, 10.0f),
+					PrepareSharedBrush(context, SharedBrushSlot::Primary, tokens_.secondary, 1.0f));
+				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, color, 1.0f);
+				if (brush != nullptr && !part.text.empty()) {
+					const D2D1_RECT_F textRect = D2D1::RectF(badge.left + 6.0f, badge.top, badge.right - 4.0f, badge.bottom);
+					context->DrawTextW(part.text.c_str(), static_cast<UINT32>(part.text.size()), format_.Get(),
+						textRect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 				}
-				if (layoutCache_.size() > 256) {
-					layoutCache_.clear();
+				break;
+			}
+			case RowPart::Kind::Checkbox: {
+				const D2D1_RECT_F box = D2D1::RectF(rect.left + 2.0f, centerY - 8.0f, rect.left + 18.0f, centerY + 8.0f);
+				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, tokens_.input, 1.0f);
+				if (brush != nullptr) {
+					context->DrawRoundedRectangle(D2D1::RoundedRect(box, 3.0f, 3.0f), brush, 1.0f);
 				}
+				break;
+			}
+			case RowPart::Kind::Custom: {
+				const bool hot = hoverRow_[hoverActiveSlot_] == row;
+				if (part.drawCustom) {
+					part.drawCustom(context, rect, hot);
+				}
+				break;
+			}
 			}
 		}
 	}
@@ -1516,15 +1616,14 @@ namespace fusion::ui::detail {
 				continue;
 			}
 			const D2D1_RECT_F rowRect = D2D1::RectF(area.left, area.top + geometry.top, area.right, area.top + geometry.visibleBottom);
-			if (geometry.clipped) {
-				context->PushAxisAlignedClip(rowRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-			}
+			// R28：每行绘制都裁剪到行 bounds，元素/文本不越行。
+			context->PushAxisAlignedClip(rowRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			row.view->Render(context, rowRect);
-			if (geometry.clipped) {
-				context->PopAxisAlignedClip();
-			}
+			context->PopAxisAlignedClip();
 		}
 		context->PopAxisAlignedClip();
+		scrollbar_.bounds = ScrollbarBounds();
+		scrollbar_.Render(context);
 		DrawFocusRing(context, area);
 	}
 

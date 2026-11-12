@@ -23,6 +23,7 @@
 //   | Render / 命中 / 键盘         | 渲染线程        | 普通成员                         | O(可见行)            |
 //   | OnSelectionChanged          | 选择变化线程    | Signal 快照 + 令牌复查            | 0（不持锁）          |
 
+#include "ui/components/scrollbar_unified.hpp"
 #include "ui/components/text_layout_cache.hpp"
 #include "ui/components/virtual_list.hpp"
 #include "ui/core/ui_component.hpp"
@@ -47,11 +48,43 @@
 namespace fusion::ui {
 
 	// R17.2：树节点（id 唯一；text 是显示文本；hasChildren 允许"懒加载"占位箭头）。
+
 	struct TreeNode {
 		std::wstring id;
 		std::wstring text;
 		bool hasChildren = false;
 	};
+
+	// R25：TreeView 行是可组合的（文本 / 图标 / Badge / 复选框 / 行内自定义控件）。
+	struct RowPart {
+		enum class Kind {
+			Text,
+			Icon,
+			Badge,
+			Checkbox,
+			Custom,
+		};
+
+		Kind kind = Kind::Text;
+		std::wstring text;
+		// 文本/Badge 的字体（空 = 控件默认字体）；颜色可选。
+		FontSpec font{};
+		bool hasColor = false;
+		D2D1_COLOR_F color{};
+		// 固定宽（DIP）：Icon/Badge/Custom 用它排版；Text 用剩余宽度。
+		float width = 0.0f;
+		// Custom 部件：命中 id（trace 用）+ 绘制/点击回调（行内控件）。
+		std::wstring id;
+		std::function<void(ID2D1DeviceContext*, const D2D1_RECT_F&, bool hovered)> drawCustom;
+		std::function<void()> onClick;
+	};
+
+	struct RowSpec {
+		std::vector<RowPart> parts;
+		float gap = 8.0f;
+	};
+
+	using RowFactoryFn = std::function<RowSpec(const TreeNode&)>;
 
 	namespace detail {
 
@@ -156,7 +189,7 @@ namespace fusion::ui {
 			TreeView* owner_ = nullptr;
 		};
 
-		class TreeView final : public UIComponent, public VirtualList {
+		class TreeView final : public UIComponent, public VirtualList, public ScrollableContent {
 		public:
 			struct Options {
 				float rowHeight = 28.0f;   // shadcn 紧凑行；M2 接 ThemeTokens 几何 token
@@ -178,7 +211,7 @@ namespace fusion::ui {
 				TreeNode node;
 			};
 
-			TreeView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory, ::ui::ThemeTokens tokens);
+			TreeView(Options options, ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> iconFormat, ::ui::ThemeTokens tokens);
 			~TreeView() override = default;
 
 			TreeView(const TreeView&) = delete;
@@ -206,13 +239,22 @@ namespace fusion::ui {
 			[[nodiscard]] ::ui::Connection OnSelectionChanged(std::function<void(std::wstring_view)> callback) {
 				return onSelectionChanged_.Connect(std::move(callback));
 			}
+			[[nodiscard]] ::ui::Connection OnCheckedChanged(std::function<void(std::wstring_view, bool)> callback) {
+				return onCheckedChanged_.Connect(std::move(callback));
+			}
+			// R25：行工厂（文本/图标/Badge/复选框/行内控件）。
+			void RowFactory(RowFactoryFn factory) {
+				rowFactory_ = std::move(factory);
+				rowSpecs_.clear();
+				MarkContentChanged();
+			}
 			void toggleCheck(std::wstring_view id);
 
 			// ---- 键盘/指针 ----
 			bool IsFocusable() const override { return true; }
 			bool IsDynamic() const override { return true; }
 			bool SupportsCachedRendering() const override { return false; }
-			bool WantsFrameTick() const override { return IsAnimating() || scrollAnimActive_ || scrollAnimRetiring_; }
+			bool WantsFrameTick() const override { return IsAnimating() || scrollAnimActive_ || scrollAnimRetiring_ || scrollbar_.WantsFrameTick(); }
 			void Render(ID2D1DeviceContext* context) override;
 			void OnHover(bool hovered) override;
 			void OnPointerDown(D2D1_POINT_2F point) override;
@@ -251,6 +293,36 @@ namespace fusion::ui {
 			// 行绘制（TreeRowView 转发；公开以便行控件复用池调用）。
 			void RenderRowView(ID2D1DeviceContext* context, size_t row, const D2D1_RECT_F& rowRect);
 
+			// ---- R24 ScrollableContent（滚动条只驱动这些）----
+			[[nodiscard]] float ContentHeight() const override {
+				return TotalHeight();
+			}
+			[[nodiscard]] float ViewportHeight() const override {
+				return (std::max)(1.0f, bounds_.bottom - bounds_.top - 2.0f);
+			}
+			[[nodiscard]] float ScrollY() const override {
+				return VirtualList::ScrollY();
+			}
+			void SetScrollY(float value) override {
+				VirtualList::SetScrollY(value);
+				MarkContentChanged();
+			}
+			void OnScrollbarPage(int direction) override {
+				const float page = (std::max)(1.0f, ViewportHeight() * 0.9f);
+				VirtualList::SetScrollY(VirtualList::ScrollY() + static_cast<float>(direction) * page);
+				MarkContentChanged();
+			}
+			void OnScrollbarReveal() override {
+				scrollbar_.ContentScrolled();
+			}
+
+			// 测试/诊断探针
+			[[nodiscard]] UnifiedScrollBar& scrollbarForTest() { return scrollbar_; }
+			[[nodiscard]] size_t ExpandAnimationCount() const { return expandAnimations_.size(); }
+			[[nodiscard]] size_t CheckedCallbackCount() const { return checkedCallbacks_; }
+			[[nodiscard]] D2D1_RECT_F CheckboxRectForTest(size_t row) { return RowCheckboxRect(row); }
+			[[nodiscard]] std::wstring RowInlineClickId() const { return rowInlineClickId_; }
+
 			// 公共状态
 			Property<std::wstring> selectedId;
 			Property<std::vector<std::wstring>> selectedIds;
@@ -262,6 +334,7 @@ namespace fusion::ui {
 				return std::make_unique<TreeRowView>(this);
 			}
 			void OnAttachAnimations() override;
+			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsFrameTick(); }
 
 		private:
 			struct NodeRecord {
@@ -276,15 +349,14 @@ namespace fusion::ui {
 				uint8_t checked = 0;   // 0 空 / 1 勾 / 2 半勾
 			};
 
-			// 展开/收起动画：固定 8 槽（不随节点数增长）。槽值 v 从 0→1，
-			// 进度 p = expanding ? v : 1-v —— 所以"反向"从当前进度继续，不需要重置槽。
+			// 展开/收起动画：**每个节点独立进度槽**（key 按节点生成、按需 Register，
+			// 没有固定槽数上限 —— R25/R26）。槽值 = 进度 p（0 收起 / 1 展开）。
 			struct ExpandAnimation {
 				size_t node = kNoVirtualRow;
 				size_t subtreeRows = 0;
 				float subtreeHeight = 0.0f;
-				bool busy = false;
-				bool expanding = true;
-				bool retiring = false;
+				float target = 1.0f;
+				std::wstring key;
 			};
 
 			struct RowGeometry {
@@ -293,7 +365,6 @@ namespace fusion::ui {
 				bool clipped = false;
 			};
 
-			static constexpr size_t kExpandSlots = 8;
 			static constexpr size_t kCrossfadeSlots = 2;
 
 			// ---- 结构 ----
@@ -322,10 +393,6 @@ namespace fusion::ui {
 			[[nodiscard]] D2D1_RECT_F ContentRect() const {
 				return D2D1::RectF(bounds_.left + 1.0f, bounds_.top + 1.0f, bounds_.right - 1.0f, bounds_.bottom - 1.0f);
 			}
-			[[nodiscard]] float ViewportHeight() const {
-				return (std::max)(1.0f, bounds_.bottom - bounds_.top - 2.0f);
-			}
-
 			// ---- 结构操作（帧线程）----
 			void ProcessQueuedOps();
 			size_t InsertNodeNow(std::wstring_view parentId, TreeNode node, bool expanded, uint8_t checked);
@@ -346,13 +413,18 @@ namespace fusion::ui {
 				return L"treeScroll" + std::to_wstring(slot);
 			}
 			[[nodiscard]] size_t SubtreeRowCount(size_t flatRow) const;
-			[[nodiscard]] bool AnimationConflicts(size_t node) const;
 			void StartExpandAnimation(size_t node, bool expanding);
 			void UpdateAnimations();
 			void FinalizeExpandAnimation(ExpandAnimation& animation);
 			void CancelAllExpandAnimations();
-			[[nodiscard]] float ExpandProgressPercentage(const ExpandAnimation& animation) const;
 			[[nodiscard]] const ExpandAnimation* FindActiveExpand(size_t node) const;
+			[[nodiscard]] bool RowHitCheckbox(size_t row, D2D1_POINT_2F local) const;
+			[[nodiscard]] D2D1_RECT_F RowCheckboxRect(size_t row) const;
+			[[nodiscard]] IDWriteTextLayout* TextLayoutFor(size_t node, size_t part, const std::wstring& text, float width, float height);
+			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const;
+			[[nodiscard]] std::vector<D2D1_RECT_F> LayoutRowParts(size_t node, const RowSpec& spec, const D2D1_RECT_F& rowRect) const;
+			[[nodiscard]] const RowSpec& SpecForNode(size_t node);
+			[[nodiscard]] std::wstring ExpandSlotKeyForNode(size_t node) const;
 			[[nodiscard]] float HoverAlpha(size_t row) const;
 			[[nodiscard]] float SelectionAlpha(size_t row) const;
 
@@ -403,7 +475,8 @@ namespace fusion::ui {
 			size_t hoverActiveSlot_ = 0;
 			size_t selectActiveSlot_ = 0;
 
-			std::array<ExpandAnimation, kExpandSlots> expandAnimations_{};
+			// 节点 → 动画进度槽（可增长；1000 节点随机展开 20 个也各有一个槽）。
+			std::unordered_map<size_t, ExpandAnimation> expandAnimations_;
 
 			// ScrollToIndex 动画（2 槽交替；150–250ms；用完的槽先退休回 0 再复用）。
 			float scrollAnimFrom_ = 0.0f;
@@ -418,7 +491,15 @@ namespace fusion::ui {
 			double lastClickMs_ = -1.0;
 
 			::ui::Signal<std::wstring_view> onSelectionChanged_;
+			::ui::Signal<std::wstring_view, bool> onCheckedChanged_;
+			RowFactoryFn rowFactory_;
+			std::unordered_map<size_t, RowSpec> rowSpecs_;
+			ComPtr<IDWriteTextFormat> iconFormat_;
+			mutable std::unordered_map<std::uint64_t, ComPtr<IDWriteTextLayout>> textLayouts_;
+			UnifiedScrollBar scrollbar_;
+			size_t checkedCallbacks_ = 0;
 			int lastKey_ = 0;
+			std::wstring rowInlineClickId_;
 		};
 
 	} // namespace detail

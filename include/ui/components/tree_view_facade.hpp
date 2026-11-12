@@ -73,6 +73,7 @@ namespace ui {
 				  },
 				  MakeTextFormat(context),
 				  context.dwriteFactory,
+				  MakeIconFormat(context),
 				  context.tokens)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options_.preferredHeight > 0.0f ? options_.preferredHeight : 320.0f);
@@ -157,6 +158,16 @@ namespace ui {
 		::ui::Connection OnSelectionChanged(std::function<void(std::wstring_view)> callback) {
 			auto* widget = Raw();
 			return widget != nullptr ? widget->OnSelectionChanged(std::move(callback)) : ::ui::Connection{};
+		}
+		::ui::Connection OnCheckedChanged(std::function<void(std::wstring_view, bool)> callback) {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->OnCheckedChanged(std::move(callback)) : ::ui::Connection{};
+		}
+		// R25：行内容可组合（文本/图标/Badge/复选框/行内控件）。
+		void RowFactory(fusion::ui::RowFactoryFn factory) {
+			if (auto* widget = Raw()) {
+				widget->RowFactory(std::move(factory));
+			}
 		}
 
 		// ---- 只读观测（测试/诊断）----
@@ -274,12 +285,61 @@ namespace ui {
 				}
 			});
 
+		// R24/R25 观测
+		[[nodiscard]] bool scrollbarVisible() {
+			auto* widget = Raw();
+			return widget != nullptr && widget->scrollbarForTest().VisibleForTest();
+		}
+		[[nodiscard]] float scrollbarThumbPx() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->scrollbarForTest().ThumbLengthForTest() : 0.0f;
+		}
+		[[nodiscard]] float scrollbarTrackPx() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->scrollbarForTest().TrackLengthForTest() : 0.0f;
+		}
+		[[nodiscard]] float scrollbarOpacity() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->scrollbarForTest().OpacityForTest() : 0.0f;
+		}
+		[[nodiscard]] float scrollbarWidthPx() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->scrollbarForTest().WidthForTest() : 0.0f;
+		}
+		[[nodiscard]] size_t ExpandAnimationCount() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->ExpandAnimationCount() : 0;
+		}
+		[[nodiscard]] size_t CheckedCallbackCount() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->CheckedCallbackCount() : 0;
+		}
+		[[nodiscard]] D2D1_RECT_F CheckboxRect(std::size_t row) {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->CheckboxRectForTest(row) : D2D1::RectF();
+		}
+		[[nodiscard]] std::wstring RowInlineClickId() const {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->RowInlineClickId() : std::wstring{};
+		}
+		[[nodiscard]] fusion::ui::detail::UnifiedScrollBar& scrollbar() {
+			return Raw()->scrollbarForTest();
+		}
+
 	private:
 		fusion::ui::detail::TreeView* Raw() {
 			return static_cast<fusion::ui::detail::TreeView*>(component_);
 		}
 		[[nodiscard]] const fusion::ui::detail::TreeView* Raw() const {
 			return static_cast<const fusion::ui::detail::TreeView*>(component_);
+		}
+
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeIconFormat(const detail::WidgetContext& context) {
+			fusion::ui::FontSpec spec;
+			spec.families = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets", L"Segoe UI" };
+			spec.size = context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f;
+			return detail::CreateWidgetTextFormat(context, spec,
+				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 
 		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFormat(const detail::WidgetContext& context) {

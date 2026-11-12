@@ -698,7 +698,7 @@
 
 ## R45 — `ui_gallery` 左侧必须是**分类树**（WinUI Gallery 形态）
 
-- **结构**：9 分类 + 53 叶子（`docs/GALLERY_NAV.md`）；分类行 = 可旋转 chevron（收起 ▸/展开 ▾）+ 文本；
+- **结构**：9 分类 + 54 叶子（`docs/GALLERY_NAV.md`）；分类行 = 可旋转 chevron（收起 ▸/展开 ▾）+ 文本；
   叶子行 = 缩进 24DIP + 文本 + 右侧 Badge 槽（`New` / `Updated` / `Planned`，可空）。
 - **行为**：
   1. 点分类行**只**展开/折叠（150–250ms 高度动画 + chevron 旋转同步，R23），**右页不变**；
@@ -709,14 +709,14 @@
   5. 左栏 = TreeView（R25 Row）+ 统一 ScrollBar（R24/R36，8DIP 预留，右侧悬浮不压文本）；
      左栏容器**任何状态都不得有边框/圆角卡片/焦点环**（含键盘聚焦时）；键盘焦点只靠选中行 `accent` 体现，
      `navBorder=0` 必须对 idle / hover / focus 三种状态都成立；
-  6. 键盘 ↑↓/←→/Enter/Home/End；53 条目全可达，未实现页显示 `Planned` 占位；
+  6. 键盘 ↑↓/←→/Enter/Home/End；54 条目全可达，未实现页显示 `Planned` 占位；
   7. **主题切换位置**：放在右页标题行右上角的 ghost 图标按钮（32×32，sun/moon），点开 DropdownMenu
      选择 Light/Dark/System/Brand（带 check）；**不要**塞在左栏底部（会被窗口高度截断）。
   8. **左右两栏都不得有边框/圆角卡片/阴影**：右页也不许包成卡片；两栏之间只用**一根 1px 竖线**分隔
      （`tokens.border`，从内容区顶部到底部，左边距/右边距各 16DIP 留白；不随主题变粗）。
 - **验收**：`artifacts/selftest/gallery_nav.txt`：
-  `gallery_nav categories=9 leaves=53 chevron=1 rowH=40 badge=3 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=53/53 persist=1 scrollbar=1 pass=1`
-  + 展开中间值 ≥3、分类点击后右页 id 不变、53 叶子逐个 page id 正确、截图对比 WinUI 形态。
+  `gallery_nav categories=9 leaves=54 chevron=1 rowH=40 badge=3 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=54/54 persist=1 scrollbar=1 pass=1`
+  + 展开中间值 ≥3、分类点击后右页 id 不变、54 叶子逐个 page id 正确、截图对比 WinUI 形态。
 
 ## R46 — 所有弹层必须按可用空间自适应方向（下方不够就往上弹），禁止固定向下
 

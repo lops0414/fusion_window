@@ -15,7 +15,7 @@
 #include "ui/components/list_box.hpp"
 #include "ui/components/scroll_area.hpp"
 #include "ui/components/scroll_bar.hpp"
-#include "ui/components/scrollbar_lane.hpp"
+#include "ui/components/scroll_lane.hpp"
 #include "ui/components/table.hpp"
 #include "ui/components/virtual_list_view.hpp"
 #include "ui/widgets.hpp"

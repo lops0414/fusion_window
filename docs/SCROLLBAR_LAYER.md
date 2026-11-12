@@ -4,7 +4,7 @@
 > **提升到独立 Layer**，不和内容画在同一层——避免条的动画污染内容静态段/命令列表缓存，
 > 也避免反复为条算裁剪。
 >
-> 实现：`include/ui/components/scrollbar_lane.hpp` 的 `ui::ScrollBarLane`
+> 实现：`include/ui/components/scroll_lane.hpp` 的 `ui::ScrollBarLane`
 > （`ScrollBarLane(host, {.z=1,.vertical=true})` + `SetHostBounds/Attach/Detach`）。
 
 ## 1. 分层
@@ -77,7 +77,7 @@ visible=false → scrollbar lane detach → layer release → swapchain release 
 
 ## 7. 实现清单
 
-1. `ScrollBarLane`（`include/ui/components/scrollbar_lane.hpp`）：运行期 `LayerHost` 记录（swapchain +
+1. `ScrollBarLane`（`include/ui/components/scroll_lane.hpp`）：运行期 `LayerHost` 记录（swapchain +
    DComp visual）、`z=content+1`、`Attach/Detach/SetHostBounds/SetHostVisible`；
 2. 条绑定：`ScrollBar::BindLane/UnbindLane`；绑定后内容层 `Render` 直接返回（`RenderInLane` 只给 Lane 用）；
    `ScrollBar::WantsHostFrameTick()` 在绑定后返回 false，宿主不再为条动画重录内容（R36）；

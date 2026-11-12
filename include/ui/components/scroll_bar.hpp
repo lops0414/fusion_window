@@ -38,7 +38,7 @@
 
 namespace fusion::ui {
 
-	class ScrollBarLane;   // R36：独立层（include/ui/components/scrollbar_lane.hpp）
+	class ScrollBarLane;   // R36：独立层（include/ui/components/scroll_lane.hpp）
 
 	// R43：滚动条几何唯一来源是 `ScrollbarState` 的默认值（禁止 10/12 DIP、禁止 hover 加宽）。
 	inline constexpr float kScrollbarThickness = 8.0f;        // baseThickness == hoverThickness

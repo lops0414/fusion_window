@@ -1,0 +1,9 @@
+﻿template_icon ref=ui_menu_test dpi=192 iconLeft=15 refIconLeft=15 deltaPx=0 iconSize=32x26 refIconSize=32x26 titleLeft=54 refTitleLeft=54 deltaPx=0 hicon=1 pass=1
+# bbox: template icon=(15,15)-(46,40) titleLeft=54 | reference icon=(15,16)-(46,41) titleLeft=54
+# shot: D:\contribute\fusion_window\artifacts\template\debug\caption_vs_reference.png
+# shots: reference=D:\contribute\fusion_window\artifacts\template\debug\ref_menu_caption.png template=D:\contribute\fusion_window\artifacts\template\debug\template_caption.png
+# maximized: visible iconLeft=13 titleLeft=52; clientRelative iconLeft=13 titleLeft=52; restored clientRelative=13/52; pass=1 (app-side FUSION_TEMPLATE_MAXIMIZED=1, script never resizes/maximizes)
+# close: exit=0 closeMs=83 idleCpu3sMs=0 (external TotalProcessorTime sample)
+# hicon: WM_GETICON(ICON_SMALL)=non-null; icon is drawn as HICON bitmap, not a font glyph (iconSize matches reference)
+# hit: WM_NCHITTEST at icon center (605,291) = 3 (HTSYSMENU=3), sysmenu=1
+# note: measurement uses DWMWA_EXTENDED_FRAME_BOUNDS screen pixels; PrintWindow on an extended-frame window starts at WindowRect and would read +11px @192dpi

@@ -6,7 +6,8 @@
 // 形态（R7/R35/R46/R47/R52）：
 //   · WindowFrame::System + extendIntoClientArea：客户区从窗口顶端 y=0 开始；
 //   · 一条 band（高 = StandardCaptionHeight）同时承载两种外观：
-//       标题态：应用图标 16DIP + 标题（x=26 起），MenuBar 不画、不命中；
+//       标题态：真实 HICON 应用图标（SM_CXSMICON）+ 标题，位置由系统度量推导，
+//               与同 DPI 的 System 原生 caption 一致（非字体 glyph、不写死 8/12）；
 //       菜单态：File/Edit/View 从 band 左端 x=0 贴左，图标+标题整体淡出；
 //   · 指针进入 band（y∈[0,captionH]，x∈[0,三键左界]）→ 交叉淡入淡出 150ms；
 //     指针离开 band → 回标题态；关弹层但指针仍在 band 内 → 保持菜单态；
@@ -23,6 +24,7 @@
 // ============================================================================
 #include "ui/app.hpp"
 #include "ui/canvas.hpp"
+#include "ui/components/caption_button.hpp"
 #include "ui/menu_bar.hpp"
 #include "ui/widgets.hpp"
 #include "utils/console.hpp"
@@ -39,15 +41,86 @@
 
 namespace {
 	constexpr wchar_t kAppTitle[] = L"Caption Canvas";
-	constexpr wchar_t kIconGlyph[] = L"\uE7C3";   // Fluent Icons/MDL2 的 Page 图标
-	constexpr float kIconSize = 16.0f;            // 应用图标 16DIP（R52）
-	constexpr float kIconInset = 2.0f;            // 图标左内边距
-	constexpr float kTitleGap = 8.0f;             // 图标右缘 → 标题左缘（2+16+8 = 26）
 	constexpr float kContentWidth = 960.0f;       // 内容区目标宽（DIP）= 1280 的 0.75
 	constexpr float kContentHeight = 600.0f;      // 内容区目标高（DIP）= 800 的 0.75
 	constexpr float kMenuHitRight = 240.0f;       // captionContentRect / MenuBar 命中带右端
 	constexpr float kPopupZoneHeight = 360.0f;    // 指针进弹层后保持菜单态的最大纵向范围
 	constexpr int kMenuCommandExit = 1003;
+
+	// 应用图标：优先 exe 资源（RT_GROUP_ICON #1），没有就系统 IDI_APPLICATION。
+	// 不画字体 glyph：系统原生 caption 用的是 HICON，模板也必须用 HICON（R13）。
+	struct LoadedIcon {
+		HICON handle = nullptr;
+		bool owned = false;   // LoadImage 返回的是私有图标，需要 DestroyIcon；共享图标不能销毁。
+		~LoadedIcon() {
+			if (owned && handle != nullptr) {
+				DestroyIcon(handle);
+			}
+		}
+	};
+
+	LoadedIcon LoadApplicationIcon(UINT dpi) {
+		LoadedIcon loaded;
+		HINSTANCE instance = GetModuleHandleW(nullptr);
+		const int pixels = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+		// 1) 按目标 DPI 从 exe 的图标资源加载（有资源时得到清晰的小图标）。
+		loaded.handle = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1),
+			IMAGE_ICON, pixels, pixels, LR_DEFAULTCOLOR));
+		if (loaded.handle != nullptr) {
+			loaded.owned = true;
+			return loaded;
+		}
+		// 2) 资源存在但不支持 LoadImage 的尺寸时，退回 LoadIcon。
+		loaded.handle = LoadIconW(instance, MAKEINTRESOURCEW(1));
+		if (loaded.handle != nullptr) {
+			return loaded;
+		}
+		// 3) 本 exe 没有图标资源：用系统应用程序图标兜底（仍是真的 HICON）。
+		loaded.handle = LoadIconW(nullptr, IDI_APPLICATION);
+		return loaded;
+	}
+
+	// 原生 System caption 的图标/标题几何（全部由系统度量推导，不写死 8/12）。
+	// 基准：同一 DPI 下 build\Release\ui_menu_test.exe（默认 ui::App，System 原生 caption）。
+	// 192 DPI 实测（截取 DWMWA_EXTENDED_FRAME_BOUNDS 的屏幕像素）：
+	//   · 客户端原点比窗口可见左边右 2px；原生图标内容左边 = 15px（可见左边），
+	//     即客户端内 iconLeft = 13px = SM_CXSIZEFRAME(5) + SM_CXPADDEDBORDER(8)；
+	//     （96 DPI 下同一公式 = 4 + 4 = 8px，正是经典 Win32 caption 的左边距。）
+	//   · 标题首个墨迹 = 54px（可见左边），客户端内标题框 = 51px =
+	//     iconLeft + SM_CXSMICON(32) + SM_CXSIZEFRAME(5) + SM_CXBORDER(1)，再由字体
+	//     自身 1px 左 bearing 落到 54。
+	// 注意：PrintWindow 在扩展帧窗口上会把位图原点放在 WindowRect（比可见左边多 11px），
+	// 直接用它的 x 会得到 26/65 的假数字；验收必须用 EXTENDED_FRAME_BOUNDS 的屏幕像素。
+	struct CaptionMetrics {
+		UINT dpi = USER_DEFAULT_SCREEN_DPI;
+		float scale = 1.0f;
+		int iconPixels = 0;
+		int iconLeftPixels = 0;
+		int titleLeftPixels = 0;
+		[[nodiscard]] float IconSizeDip() const { return static_cast<float>(iconPixels) / scale; }
+		[[nodiscard]] float IconLeftDip() const { return static_cast<float>(iconLeftPixels) / scale; }
+		[[nodiscard]] float TitleLeftDip() const { return static_cast<float>(titleLeftPixels) / scale; }
+		[[nodiscard]] float TitleGapDip() const {
+			return static_cast<float>(titleLeftPixels - iconLeftPixels - iconPixels) / scale;
+		}
+	};
+
+	CaptionMetrics MeasureCaption(HWND hwnd) {
+		CaptionMetrics metrics;
+		metrics.dpi = GetDpiForWindow(hwnd);
+		if (metrics.dpi == 0) {
+			metrics.dpi = USER_DEFAULT_SCREEN_DPI;
+		}
+		metrics.scale = static_cast<float>(metrics.dpi) / 96.0f;
+		const int padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, metrics.dpi);
+		const int frame = GetSystemMetricsForDpi(SM_CXSIZEFRAME, metrics.dpi);
+		const int border = (std::max)(1, GetSystemMetricsForDpi(SM_CXBORDER, metrics.dpi));
+		metrics.iconPixels = (std::max)(1, GetSystemMetricsForDpi(SM_CXSMICON, metrics.dpi));
+		// 经典 Win32 caption：图标左边距 = 尺寸边框 + 额外边框（Win11 192dpi = 13px）。
+		metrics.iconLeftPixels = frame + padded;
+		metrics.titleLeftPixels = metrics.iconLeftPixels + metrics.iconPixels + frame + border;
+		return metrics;
+	}
 
 	std::vector<ui::MenuBar::Item> MenuItems() {
 		using Item = ui::MenuBar::Item;
@@ -153,11 +226,14 @@ namespace {
 	struct TemplateState {
 		ui::App* app = nullptr;
 		HWND hwnd = nullptr;
-		ui::TextBlock* icon = nullptr;
+		ui::detail::CaptionIconWidget* icon = nullptr;
 		ui::TextBlock* title = nullptr;
+		ui::Spacer* iconLead = nullptr;
+		ui::Spacer* titleGap = nullptr;
 		ui::MenuBar* menu = nullptr;
 		ui::Canvas* canvas = nullptr;
 		std::wstring captionFace;
+		CaptionMetrics metrics{};
 		// 图标命中区（物理像素，UI 线程读）。
 		std::atomic<float> iconLeftPx{ 0.0f }, iconRightPx{ 0.0f };
 		std::atomic<float> iconTopPx{ 0.0f }, iconBottomPx{ 0.0f };
@@ -249,12 +325,39 @@ namespace {
 		const float buttonsLeft = ButtonsLeftDip(state.hwnd, width);
 		const float menuRight = (std::min)(kMenuHitRight, buttonsLeft);
 		const D2D1_RECT_F menuRect = D2D1::RectF(0.0f, 0.0f, menuRight, caption);
-		// 图标不走布局读数：直接用常量算命中区（band 顶在客户区 y=0）。
-		const float iconTop = (caption - kIconSize) * 0.5f;
-		state.iconLeftPx.store(kIconInset * scale, std::memory_order_release);
-		state.iconRightPx.store((kIconInset + kIconSize) * scale, std::memory_order_release);
-		state.iconTopPx.store(iconTop * scale, std::memory_order_release);
-		state.iconBottomPx.store((iconTop + kIconSize) * scale, std::memory_order_release);
+		// 图标/标题几何：与 System 原生 caption 同一套系统度量（见 MeasureCaption）。
+		// 命中区直接用同一组物理像素，避免布局取整与像素测量对不上。
+		const CaptionMetrics metrics = MeasureCaption(state.hwnd);
+		if (metrics.iconLeftPixels != state.metrics.iconLeftPixels
+			|| metrics.iconPixels != state.metrics.iconPixels
+			|| metrics.titleLeftPixels != state.metrics.titleLeftPixels) {
+			state.metrics = metrics;
+			if (state.iconLead) { state.iconLead->preferredWidth = metrics.IconLeftDip(); }
+			if (state.icon) { state.icon->preferredWidth = metrics.IconSizeDip(); }
+			if (state.titleGap) { state.titleGap->preferredWidth = metrics.TitleGapDip(); }
+		}
+		if (std::ostream* stream = BandTraceStream()) {
+			static D2D1_RECT_F tracedBounds = D2D1::RectF(-1.0f, -1.0f, -1.0f, -1.0f);
+			const auto* raw = state.icon ? state.icon->Raw() : nullptr;
+			const D2D1_RECT_F ib = raw ? raw->Bounds() : D2D1::RectF();
+			if (raw != nullptr && (ib.left != tracedBounds.left || ib.top != tracedBounds.top
+				|| ib.right != tracedBounds.right || ib.bottom != tracedBounds.bottom)) {
+				tracedBounds = ib;
+				const D2D1_RECT_F ir = raw->IconRect();
+				utils::console(*stream,
+					"icon_geom dpi={} iconPx={} iconLeftPx={} titleLeftPx={} bounds=({:.1f},{:.1f})-({:.1f},{:.1f}) iconRect=({:.1f},{:.1f})-({:.1f},{:.1f})\n",
+					metrics.dpi, metrics.iconPixels, metrics.iconLeftPixels, metrics.titleLeftPixels,
+					ib.left, ib.top, ib.right, ib.bottom, ir.left, ir.top, ir.right, ir.bottom);
+			}
+		}
+		const float captionPx = caption * scale;
+		const float iconTopPx = (captionPx - static_cast<float>(metrics.iconPixels)) * 0.5f;
+		state.iconLeftPx.store(static_cast<float>(metrics.iconLeftPixels), std::memory_order_release);
+		state.iconRightPx.store(static_cast<float>(metrics.iconLeftPixels + metrics.iconPixels),
+			std::memory_order_release);
+		state.iconTopPx.store(iconTopPx, std::memory_order_release);
+		state.iconBottomPx.store(iconTopPx + static_cast<float>(metrics.iconPixels),
+			std::memory_order_release);
 		// MenuBar 显式 bounds：左上角贴 band 左端（菜单态 File/Edit/View 贴左），
 		// 右端夹到三键左界。宽/DPI/带高变化时才写（bounds 会请求重排）。
 		if (menuRect.left != state.appliedMenu.left || menuRect.right != state.appliedMenu.right
@@ -353,6 +456,13 @@ int main() {
 	config.logicalWidth = static_cast<int>(kContentWidth);
 	config.logicalHeight = static_cast<int>(kContentHeight);
 	config.resizable = true;
+	// 取证钩子（R6：测试脚本不许自己最大化，只能由应用侧启动参数决定）：
+	// FUSION_TEMPLATE_MAXIMIZED=1 时以最大化状态启动，用于验证标题左边界不随窗口状态变化。
+	const bool startMaximized = [] {
+		const char* value = std::getenv("FUSION_TEMPLATE_MAXIMIZED");
+		return value != nullptr && value[0] == '1';
+	}();
+	config.startMaximized = startMaximized;
 	config.clearColor = theme.tokens.background;
 	config.manageTextService = true;
 	config.frame.frameless = false;              // System + 扩展帧：DWM 画三键（R7）
@@ -365,6 +475,12 @@ int main() {
 	const float systemScale = systemDpi > 0 ? static_cast<float>(systemDpi) / 96.0f : 1.0f;
 	config.captionButtonsWidth =
 		3.0f * static_cast<float>(GetSystemMetricsForDpi(SM_CXSIZE, systemDpi)) / systemScale;
+	// 真实应用图标：从 exe 图标资源加载（没有资源就 IDI_APPLICATION），
+	// 交给 App 写进 WM_SETICON；band 里用 HICON→D2D 位图绘制（不是字体 glyph）。
+	LoadedIcon appIcon = LoadApplicationIcon(systemDpi);
+	aver::verify(appIcon.handle != nullptr, "模板失败：既没有 exe 图标资源，也取不到 IDI_APPLICATION");
+	config.iconSmall = appIcon.handle;
+	config.iconBig = appIcon.handle;
 	// 正式路径不需要重定向位图：DWM 直接合成，三键由 protectDwmCaptionButtons 擦透明保住。
 	config.noRedirectionBitmap = true;
 	TemplateState state;
@@ -438,10 +554,12 @@ int main() {
 		"模板失败：取不到工作区，无法按 0.75 倍居中放置窗口");
 	const int outerWidth = static_cast<int>(kContentWidth * dpiScale) + frameX * 2;
 	const int outerHeight = static_cast<int>((kContentHeight + captionDip) * dpiScale) + frameY;
-	SetWindowPos(state.hwnd, nullptr,
-		work.left + ((work.right - work.left) - outerWidth) / 2,
-		work.top + ((work.bottom - work.top) - outerHeight) / 2,
-		outerWidth, outerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+	if (!startMaximized) {
+		SetWindowPos(state.hwnd, nullptr,
+			work.left + ((work.right - work.left) - outerWidth) / 2,
+			work.top + ((work.bottom - work.top) - outerHeight) / 2,
+			outerWidth, outerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+	}
 	SetWindowPos(state.hwnd, nullptr, 0, 0, 0, 0,
 		SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 	// band = Overlay：标题行（图标+标题）与 MenuBar 共用同一行、同一基线；
@@ -449,15 +567,24 @@ int main() {
 	auto& root = app.Root(ui::Column{ .gap = 0, .padding = 2 });
 	auto& band = root.Add(ui::Overlay{});
 	band.preferredHeight = captionDip;
-	auto& titleRow = band.Add(ui::Row{ .gap = kTitleGap, .padding = 2.0f });
-	auto& icon = titleRow.Add<ui::TextBlock>({
-		.text = kIconGlyph,
-		.font = ui::FontSpec{ .families = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" }, .size = kIconSize },
-		.verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-		.wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
-	icon.preferredWidth = kIconSize; icon.accentColor = theme.tokens.foreground;
+	// 标题态： [图标左空] [HICON 图标 16DIP] [图标→文字空] [标题]
+	// 三段宽度全部由 MeasureCaption 按系统度量算（与 System 原生 caption 同位置），
+	// 不使用 Row.padding：padding 会同时缩上下，导致 16DIP 图标在 28DIP band 里被挤歪。
+	const CaptionMetrics captionMetrics = MeasureCaption(state.hwnd);
+	state.metrics = captionMetrics;
+	auto& titleRow = band.Add(ui::Row{ .gap = 0.0f, .padding = 0.0f });
+	auto& iconLead = titleRow.Add<ui::Spacer>({ .width = captionMetrics.IconLeftDip() });
+	auto& icon = titleRow.Add<ui::detail::CaptionIconWidget>(ui::detail::CaptionIconWidget::Options{
+		.hwnd = state.hwnd, .iconPixels = captionMetrics.iconPixels, .leftMarginPixels = 0,
+		.dpiScale = captionMetrics.scale, .width = captionMetrics.IconSizeDip(),
+		.height = captionDip });
+	icon.preferredWidth = captionMetrics.IconSizeDip();
+	icon.preferredHeight = captionDip;
 	if (auto* iconComponent = icon.Component()) { iconComponent->enabled = false; }
 	state.icon = &icon;
+	state.iconLead = &iconLead;
+	auto& titleGap = titleRow.Add<ui::Spacer>({ .width = captionMetrics.TitleGapDip() });
+	state.titleGap = &titleGap;
 	auto& title = titleRow.Add<ui::TextBlock>({
 		.text = kAppTitle, .fontSize = captionFont.fontSize - 1.0f, .bold = captionFont.weight >= 600,
 		.fontFamily = captionFont.face, .italic = captionFont.italic,

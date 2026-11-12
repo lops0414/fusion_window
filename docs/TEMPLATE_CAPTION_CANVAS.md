@@ -4,7 +4,9 @@
 
 - `WindowFrame::System` + `extendIntoClientArea`，客户区从窗口顶端 `y=0` 开始；
 - **一条 band**（高 = `StandardCaptionHeight`）同时承载两种外观：
-  - **标题态**：应用图标 16DIP + 标题（x=26 起），`MenuBar.bandActive=false`（不画、不命中、不要帧）；
+  - **标题态**：真实 **HICON** 应用图标（`SM_CXSMICON`）+ 标题；两者左边界与
+    同 DPI 下 `ui::App` 默认 System caption 完全相同（`iconLeft = frame + padded`，
+    192dpi 时可见左边 15px / 标题 54px），`MenuBar.bandActive=false`（不画、不命中、不要帧）；
   - **菜单态**：`File / Edit / View` 从 band 左端 `x=0` 贴左，图标+标题整体淡出；
 - 指针进入 band（`y∈[0,captionH]`，`x∈[0,三键左界]`）→ 150ms 交叉淡入淡出；
   指针离开 band → 回标题态；**关弹层但指针仍在 band 内 → 保持菜单态**；
@@ -49,8 +51,17 @@ auto& root = app.Root(ui::Column{ .gap = 0, .padding = 2 });   // 坑位 2
 auto& band = root.Add(ui::Overlay{});
 band.preferredHeight = captionDip;
 
-auto& titleRow = band.Add(ui::Row{ .gap = 8, .padding = 2 });  // 2 + 16 + 8 = 26
-auto& icon  = titleRow.Add<ui::TextBlock>(icon...);            // 16DIP，enabled=false
+// 图标/标题的物理像素由 MeasureCaption(hwnd) 按系统度量算（见 2b）。
+const CaptionMetrics m = MeasureCaption(state.hwnd);
+auto& titleRow = band.Add(ui::Row{ .gap = 0, .padding = 0 });
+auto& iconLead = titleRow.Add<ui::Spacer>({ .width = m.IconLeftDip() });
+auto& icon = titleRow.Add<ui::detail::CaptionIconWidget>(
+    ui::detail::CaptionIconWidget::Options{ .hwnd = hwnd, .iconPixels = m.iconPixels,
+        .leftMarginPixels = 0, .dpiScale = m.scale, .width = m.IconSizeDip(),
+        .height = captionDip });
+icon.preferredWidth = m.IconSizeDip(); icon.preferredHeight = captionDip;
+icon.Component()->enabled = false;                              // 命中由 HTSYSMENU 管
+auto& titleGap = titleRow.Add<ui::Spacer>({ .width = m.TitleGapDip() });
 auto& title = titleRow.Add<ui::TextBlock>(title...);           // caption 字体，enabled=false
 
 auto& menu = band.Add<ui::MenuBar>({ .items = MenuItems() });
@@ -67,6 +78,41 @@ menu.bounds = D2D1::RectF(0, 0, std::min(kMenuHitRight, buttonsLeft), captionDip
 
 `captionContentRect` 使用同一矩形；右端必须夹到三键左界（R7/R14）。
 `enabled=false` 只关闭标题/图标命中，不影响绘制与透明度。
+
+### 2b) 真实 HICON + 与 System 原生 caption 同一左边界
+
+**图标必须是 HICON，不是字体 glyph。** 模板在窗口创建前从 exe 的 `RT_GROUP_ICON #1`
+加载（`LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, SM_CXSMICON, ...)`，
+失败再 `LoadIconW(hInstance, ...)`，没有资源才 `LoadIconW(nullptr, IDI_APPLICATION)`），
+写进 `config.iconSmall`；band 里用仓库现成的 `ui::detail::CaptionIconWidget`
+（内部 `platform::icon::CreateIconBitmap` 做 HICON→D2D 位图）绘制，**不要自己再写一套**。
+它仍是 `WidgetFacade`，所以 `icon.opacity` 与标题共用同一个 `1 - menuAlpha`。
+
+**左边界不能写死 8/12**，基准是同一 DPI 下 `build\Release\ui_menu_test.exe`
+（`ui::App` 默认配置、System 原生 caption，DWM 画图标/标题/三键）：
+
+```cpp
+const int frame  = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi);
+const int padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+const int border = max(1, GetSystemMetricsForDpi(SM_CXBORDER, dpi));
+const int iconPx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+
+iconLeftPx  = frame + padded;                                  // 192dpi: 5 + 8 = 13
+titleLeftPx = iconLeftPx + iconPx + frame + border;            // 192dpi: 13+32+5+1 = 51
+```
+
+客户端原点比窗口可见左边右 2px（192dpi），所以屏幕像素：
+`iconLeft = 2 + 13 = 15`，`titleLeft = 2 + 51 + 1(字体左 bearing) = 54`。
+这两个数分别与 `ui_menu_test` 的 15 / 54 一致（误差 0px）。96dpi 下同一公式
+`iconLeft = 4 + 4 = 8`，正是经典 Win32 caption 的图标左边距。
+最大化时那条 2px 可见边框消失，屏幕像素变成 13 / 52；**客户端内坐标仍是 13 / 51**，
+所以布局没有“最大化特判”，两种状态只差系统边框。
+
+> **取证坑位**：`PrintWindow(hwnd, hdc, 2)` 在扩展帧窗口上把位图原点放在
+> `WindowRect`（192dpi 比可见左边多 11px），直接读它的 x 会得到 26/65 的假数字。
+> 必须用 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 的**屏幕**像素。
+> `artifacts/selftest/template_icon_probe.ps1` 同时截 `ui_menu_test` 与模板，输出
+> `template_icon.txt` + `artifacts/template/caption_vs_reference.png`（上=原生，下=模板）。
 
 ### 3) 双态驱动（R47）
 
@@ -175,6 +221,12 @@ band 背景不归 Canvas 画（由 DWM caption 透出），所以不需要 `clea
 10. **静止空转**：`MenuBar` 只有在 band 激活时才可能有帧；标题态下
     `bandActive=false` 会同时关闭 `WantsFrameTick`。不要每帧无条件写
     `bandActive`/`opacity`（只在值变化时写，避免制造脏帧）。
+11. **图标画成字体 glyph / 左边界写死**：System caption 的图标是 HICON，
+    `X=2/8/26` 都不是原生位置。用 `MeasureCaption()` 的
+    `frame + padded`（192dpi=13px 客户区）和 `CaptionIconWidget`；验收截图必须从
+    `DWMWA_EXTENDED_FRAME_BOUNDS` 抓，不能信 `PrintWindow` 的 x（+11px 原点偏移）。
+12. **Row.padding 不能当左边距**：`Row.padding` 同时缩上下，28DIP band 里放
+    16DIP 图标会把图标挤歪。用 `Spacer` 宽度 + `Row.padding=0`。
 
 ## 四、验收（2026-11-12，200% DPI，HEAD 构建）
 
@@ -182,24 +234,29 @@ band 背景不归 Canvas 画（由 DWM caption 透出），所以不需要 `clea
 cmake --build build --config Release --target ui_caption_canvas
 cmake --build build --config Debug   --target ui_caption_canvas
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/template_band_probe.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/template_icon_probe.ps1
 ```
 
 真实鼠标（探针用 `SetCursorPos` + 真实 `mouse_event` 点击 + 真实 Esc）：
 
 | 项 | 值 |
 | --- | --- |
-| 标题态 / 菜单态 band 像素差 | `5.10`（判据 >2） |
+| 标题态 / 菜单态 band 像素差 | `4.64`（判据 >2） |
 | 菜单态 vs Esc 后（指针仍在 band） | `0.00` → 仍菜单态 |
 | 标题态 vs 三键→客户区之后 | `0.00` → 回标题态 |
 | 菜单态 vs 弹层打开 | `3.28`（弹层可见） |
-| band_state 采样 | 17 行，中间值 10 个（0<a<1），终值 `titleAlpha=1.0000 / menuAlpha=0.0000` |
+| band_state 采样 | 23 行，中间值 16 个（0<a<1），终值 `titleAlpha=1.0000 / menuAlpha=0.0000` |
 | DWM 三键 | 可见 glyph 74px；命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE = 8/9/20` |
+| 应用图标 | 真实 HICON（`WM_GETICON` 非空）；`iconLeft=15`、`refIconLeft=15`、`delta=0`；`iconSize=32x26` 与参照一致 |
+| 标题左边界 | `titleLeft=54`、`refTitleLeft=54`、`delta=0`（参照 `ui_menu_test`，同 192dpi） |
+| 图标命中 | 图标中心 `WM_NCHITTEST = HTSYSMENU(3)`；单击/双击交 `DefWindowProc`（R13） |
+| 最大化 | 应用侧 `FUSION_TEMPLATE_MAXIMIZED=1`：可见 13/52（最大化无 2px 边框），**客户端内** 13/52 与还原态一致 |
 | rows | 分隔线在 `captionH`（delta=1px） |
 | noRedirect | `1`（App 正式路径强制 true） |
 | 窗口 | 内容 `960×600` DIP |
 | 静止 3s CPU 增量 | `0ms`（Release；外部 `TotalProcessorTime` 采样） |
-| 关闭 | `exit=0`，`85ms`（<2s） |
-| 双配置 | Release / Debug 均构建绿，探针均 `pass=1`（Debug 采样 20 行、关窗 74ms） |
+| 关闭 | `exit=0`，多次复测 `63–90ms`（Release/Debug，均 <2s） |
+| 双配置 | Release / Debug 均构建绿，探针均 `pass=1` |
 
 `artifacts/selftest/template_caption.txt`：
 
@@ -207,22 +264,38 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File artifacts/selftest/templ
 template caption=1 dualState=1 titleAlphaEnd=0/1 menuEnd=0/1 dwmButtons=1 rows=1 noRedirect=1 win=960x600 close=0 pass=1
 ```
 
+`artifacts/selftest/template_icon.txt`（图标/左边界像素，参照 `ui_menu_test`）：
+
+```text
+template_icon ref=ui_menu_test dpi=192 iconLeft=15 refIconLeft=15 deltaPx=0 iconSize=32x26 refIconSize=32x26 titleLeft=54 refTitleLeft=54 deltaPx=0 hicon=1 pass=1
+# hit: WM_NCHITTEST at icon center (605,291) = 3 (HTSYSMENU=3), sysmenu=1
+# maximized: visible iconLeft=13 titleLeft=52; clientRelative iconLeft=13 titleLeft=52; restored clientRelative=13/52; pass=1
+```
+
 截图（`artifacts/template/`，本地证据目录，不提交）：
 
-- `band_1_title.png`：标题态（图标 + 标题，右上三键可见）；
+- `caption_vs_reference.png`：**上=ui_menu_test 原生 caption，下=模板 caption**，
+  同一 DPI、都从 `DWMWA_EXTENDED_FRAME_BOUNDS` 左边开始，图标左边界/标题起点对齐；
+- `ref_menu_caption.png` / `template_caption.png`：对照图上下两半的原始裁剪；
+- `band_1_title.png`：标题态（HICON 图标 + 标题，右上三键可见）；
 - `band_2_menu.png`：指针进 band 的菜单态（图标/标题消失，File/Edit/View 贴左）；
 - `band_3_popup.png`：点开 File 的弹层；
 - `band_4_esc_band.png`：Esc 关闭后指针仍在 band（仍菜单态，与 2 几乎逐像素一致）；
 - `band_5_buttons_to_client.png`：指针移到三键再下移进客户区后的标题态（过渡播完）。
 
-复现：本机探针 `artifacts/selftest/template_band_probe.ps1`（R12：证据脚本放本地
-`artifacts/selftest`；可用 `-Exe`/`-OutDir`/`-OutTxt` 指向 Debug 构建，输出
-`template_caption_debug.txt`）。数值 trace 由 `FUSION_TEMPLATE_BAND_TRACE=<path>`
+复现：本机探针 `artifacts/selftest/template_band_probe.ps1` 与
+`artifacts/selftest/template_icon_probe.ps1`（R12：证据脚本放本地 `artifacts/selftest`；
+可用 `-Exe`/`-OutDir`/`-OutTxt` 指向 Debug 构建，输出 `template_caption_debug.txt` /
+`template_icon_debug.txt`）。数值 trace 由 `FUSION_TEMPLATE_BAND_TRACE=<path>`
 开关驱动，行格式：
 
 ```text
 band_state t=<ms> inBand=0/1 bandActive=0/1 menuAlpha=0.0000 titleAlpha=1.0000
+icon_geom dpi=192 iconPx=32 iconLeftPx=13 titleLeftPx=51 bounds=(12.0,0.0)-(28.0,28.0) iconRect=(12.0,6.0)-(28.0,22.0)
 ```
+
+`icon_geom` 是**客户端 DIP** 的布局/命中矩形；`template_icon.txt` 里的
+`iconLeft=15 / titleLeft=54` 是**窗口可见左边**的屏幕像素（客户端 + 2px 边框）。
 
 ## 五、与规则的对应
 
@@ -234,7 +307,7 @@ band_state t=<ms> inBand=0/1 bandActive=0/1 menuAlpha=0.0000 titleAlpha=1.0000
 | R47 双态 / 关弹层保持菜单态 | `bandActive` + 指针几何；Esc 走“点同一项关闭” |
 | R48 静止零重绘 | 标题态 `bandActive=false`；不设 popupLane；只写变化值 |
 | R51 NC 消息转发 | `windowProc` 只观察，不吞 NC 消息 |
-| R52 带高/图标/默认尺寸 | `StandardCaptionHeight(hwnd)`；16DIP 图标；960×600、居中；`noRedirect=true` |
+| R52 带高/图标/默认尺寸 | `StandardCaptionHeight(hwnd)`；真实 HICON（`SM_CXSMICON`）+ 原生 `frame+padded` 左边界；960×600、居中；`noRedirect=true` |
 
 ## 六、重定向位图（2026-11-12 用户明确纠正）
 

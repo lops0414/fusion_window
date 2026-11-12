@@ -827,12 +827,19 @@ namespace fusion::ui::detail {
 		}
 		ExpandAnimation animation;
 		animation.node = node;
+		// 槽复用：只有"当前槽值已不等于起点"时才需要换一个带代次的新槽（R25/R26）。
+		// 例：expandAll/collapseAll 直接翻标志、取消动画后，旧槽值会停在 1/0；
+		// 这时若沿用旧槽，UIAnimation 因 current==target 不会启动（表现为该节点瞬变）。
+		const float from = expanding ? 0.0f : 1.0f;
 		animation.key = ExpandSlotKeyForNode(node);
+		if (std::fabs(AnimationSlotValue(animation.key, from) - from) > 0.001f) {
+			animation.key += L"g" + std::to_wstring(++expandKeyGeneration_);
+		}
 		animation.target = target;
 		const size_t flatRow = flatPos_[node];
 		animation.subtreeRows = flatRow == kNoVirtualRow ? 0 : SubtreeRowCount(flatRow);
 		animation.subtreeHeight = static_cast<float>(animation.subtreeRows) * RowHeightForRow(0);
-		RegisterAnimationSlot(animation.key, expanding ? 0.0f : 1.0f);
+		RegisterAnimationSlot(animation.key, from);
 		expandAnimations_[node] = animation;
 		AnimateSlot(animation.key, target, 0.13);
 		MarkContentChanged();
@@ -1298,9 +1305,16 @@ namespace fusion::ui::detail {
 		if (!dwriteFactory_ || !format_) {
 			return nullptr;
 		}
-		const std::uint64_t key = (static_cast<std::uint64_t>(node) << 20)
-			^ (static_cast<std::uint64_t>(part) << 12)
-			^ static_cast<std::uint64_t>(width * 4.0f);
+		(void)node;
+		// R16/R21：layout 只由"文本 + 槽宽 + 槽高 + part 序"决定，**与节点号无关**。
+		// 1M 行里大量行文本相同（如 "row"）时复用同一份 layout，避免每帧为每个新行
+		// 新建 DWrite 排版对象（Debug 下会把滚动帧 CPU 推过 3ms）。
+		std::uint32_t widthBits = 0;
+		std::memcpy(&widthBits, &width, sizeof(widthBits));
+		const std::uint64_t key = (static_cast<std::uint64_t>(std::hash<std::wstring>{}(text)) << 16)
+			^ (static_cast<std::uint64_t>(widthBits) << 32)
+			^ (static_cast<std::uint64_t>(part & 0xFFu) << 8)
+			^ static_cast<std::uint64_t>(std::llround(height * 4.0f));
 		const auto found = textLayouts_.find(key);
 		if (found != textLayouts_.end()) {
 			return found->second.Get();
@@ -1418,6 +1432,107 @@ namespace fusion::ui::detail {
 			x += width + gap;
 		}
 		return rects;
+	}
+
+	// R28 验收探针：真实行槽位 + trimming 读数（与 RenderRowView 同一套几何）。
+	inline float TreeView::MeasureTextNaturalWidth(const std::wstring& text) const {
+		if (!dwriteFactory_ || !format_ || text.empty()) {
+			return 0.0f;
+		}
+		ComPtr<IDWriteTextLayout> layout;
+		if (FAILED(dwriteFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
+			format_.Get(), 100000.0f, 64.0f, &layout)) || !layout) {
+			return 0.0f;
+		}
+		DWRITE_TEXT_METRICS metrics{};
+		if (FAILED(layout->GetMetrics(&metrics))) {
+			return 0.0f;
+		}
+		return metrics.widthIncludingTrailingWhitespace;
+	}
+
+	inline TreeView::RowLayoutProbe TreeView::ProbeRowLayout(size_t row) {
+		RowLayoutProbe probe;
+		EnsureFrameState();
+		if (row >= flat_.size()) {
+			return probe;
+		}
+		const size_t nodeIndex = flat_[row];
+		const NodeRecord& node = nodes_[nodeIndex];
+		const D2D1_RECT_F area = ContentRect();
+		const RowGeometry geometry = GeometryForRow(row);
+		const D2D1_RECT_F rowRect = D2D1::RectF(area.left, area.top + geometry.top, area.right,
+			area.top + (std::max)(geometry.top + 1.0f, geometry.visibleBottom));
+		probe.row = row;
+		probe.depth = node.depth;
+		probe.rowRect = rowRect;
+		probe.rowHeight = rowRect.bottom - rowRect.top;
+		probe.indent = static_cast<float>(node.depth) * options_.indent;
+		const float slotX = rowRect.left + 6.0f + probe.indent;
+		if (!node.children.empty() || node.hasChildrenFlag) {
+			probe.hasArrow = true;
+			probe.arrow = D2D1::RectF(slotX, rowRect.top, slotX + 16.0f, rowRect.bottom);
+		}
+		if (options_.checkable) {
+			probe.hasCheckbox = true;
+			probe.checkbox = RowCheckboxRect(row);
+		}
+		const RowSpec& spec = SpecForNode(nodeIndex);
+		const std::vector<D2D1_RECT_F> rects = LayoutRowParts(nodeIndex, spec, rowRect);
+		bool textSeen = false;
+		for (size_t index = 0; index < spec.parts.size() && index < rects.size(); ++index) {
+			probe.parts.push_back(RowPartRect{
+				static_cast<int>(spec.parts[index].kind), spec.parts[index].id, rects[index] });
+			if (spec.parts[index].kind != RowPart::Kind::Text || textSeen) {
+				continue;
+			}
+			textSeen = true;
+			const float width = (std::max)(1.0f, rects[index].right - rects[index].left);
+			probe.textWidth = rects[index].right - rects[index].left;
+			probe.textNaturalWidth = MeasureTextNaturalWidth(spec.parts[index].text);
+			IDWriteTextLayout* layout = TextLayoutFor(nodeIndex, index, spec.parts[index].text,
+				width, RowHeightForRow(row));
+			if (layout == nullptr) {
+				continue;
+			}
+			DWRITE_TRIMMING trimming{};
+			ComPtr<IDWriteInlineObject> sign;
+			if (SUCCEEDED(layout->GetTrimming(&trimming, &sign))) {
+				probe.textTrimming = trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER
+					|| trimming.granularity == DWRITE_TRIMMING_GRANULARITY_WORD;
+				probe.textEllipsisSign = sign != nullptr;
+			}
+			DWRITE_TEXT_METRICS metrics{};
+			if (SUCCEEDED(layout->GetMetrics(&metrics))) {
+				probe.textLaidOutWidth = metrics.width;
+			}
+		}
+		return probe;
+	}
+
+	inline TreeView::RowWindowStats TreeView::ProbeRowWindow() {
+		RowWindowStats stats;
+		EnsureFrameState();
+		const D2D1_RECT_F area = ContentRect();
+		const float viewport = (std::max)(1.0f, area.bottom - area.top);
+		const auto window = BindWindow(viewport);
+		stats.bound = window.size();
+		stats.visible = VisibleRowCount(viewport);
+		if (!window.empty()) {
+			stats.first = window.front().row;
+			stats.last = window.back().row;
+		}
+		for (const WindowRow& row : window) {
+			if (row.row >= flat_.size() || RowHeightForRow(row.row) <= 0.01f) {
+				++stats.empty;
+				continue;
+			}
+			const RowGeometry geometry = GeometryForRow(row.row);
+			if (geometry.top < viewport && geometry.visibleBottom > 0.01f) {
+				++stats.rendered;
+			}
+		}
+		return stats;
 	}
 
 	// ------------------------------------------------------------------
@@ -1539,8 +1654,10 @@ namespace fusion::ui::detail {
 				auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, color, 1.0f);
 				if (brush != nullptr && !part.text.empty()) {
 					// R28：文本槽宽 = 行宽 − 所有槽位；CharacterEllipsis，不硬裁。
+					// 高度用整行高度（不是动画中的裁剪高度）：裁剪交给行级 clip，
+					// 否则展开动画里文本会在被裁的小高度里重新垂直居中（抖动）。
 					IDWriteTextLayout* layout = TextLayoutFor(nodeIndex, index, part.text,
-						(std::max)(1.0f, rect.right - rect.left), (std::max)(1.0f, rect.bottom - rect.top));
+						(std::max)(1.0f, rect.right - rect.left), RowHeightForRow(row));
 					if (layout != nullptr) {
 						context->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush);
 					}

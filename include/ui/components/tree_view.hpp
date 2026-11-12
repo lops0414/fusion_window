@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // R17.2 TreeView（阶段 1）：**基于 VirtualList（R21）** 的树控件。
 //
@@ -36,7 +36,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -198,6 +200,42 @@ namespace fusion::ui {
 				bool multiSelect = false;
 			};
 
+			// R28：行布局探针（测试/诊断只读量；不改控件状态）。
+			// rect 全部是客户区坐标（DIP），与绘制/命中用的是同一套几何。
+			struct RowPartRect {
+				int kind = 0;              // RowPart::Kind
+				std::wstring id;
+				D2D1_RECT_F rect{};
+			};
+
+			struct RowLayoutProbe {
+				size_t row = kNoVirtualRow;
+				int depth = 0;
+				bool hasArrow = false;      // 真实画了展开箭头（叶子行只保留槽位）
+				D2D1_RECT_F arrow{};
+				bool hasCheckbox = false;   // checkable 时复选框槽（≥20DIP 命中区）
+				D2D1_RECT_F checkbox{};
+				D2D1_RECT_F rowRect{};
+				float rowHeight = 0.0f;
+				float indent = 0.0f;        // depth × options_.indent
+				std::vector<RowPartRect> parts;
+				float textWidth = 0.0f;         // 文本槽宽（flex）
+				float textNaturalWidth = 0.0f;  // 不设宽限制时的自然宽度
+				float textLaidOutWidth = 0.0f;  // 实际 DWrite 排版宽度（trimming 后）
+				bool textTrimming = false;      // Character/Word Ellipsis 生效
+				bool textEllipsisSign = false;  // 省略号 inline object 已装
+			};
+
+			// R28：一次 BindWindow 的行窗口读数，验证"没有空白池行"。
+			struct RowWindowStats {
+				size_t bound = 0;     // 复用池里被 bind 的行数（含 overscan）
+				size_t rendered = 0;  // 与视口相交、真正绘制的行数
+				size_t visible = 0;   // VisibleRowCount（同一 viewport 口径）
+				size_t empty = 0;     // 绑定到不存在/零高数据的池行（必须 0）
+				size_t first = 0;
+				size_t last = 0;
+			};
+
 			enum class OpKind {
 				Add,
 				Remove,
@@ -285,6 +323,19 @@ namespace fusion::ui {
 			[[nodiscard]] std::wstring CurrentRowId() const;
 			[[nodiscard]] size_t StructureOpsApplied() const { return structureOpsApplied_; }
 			[[nodiscard]] size_t StructureOpsDropped() const { return structureOpsDropped_; }
+
+			// ---- R28 验收探针（只读）----
+			// 行内槽位 + 文本 trimming 读数；与 RenderRowView/OnPointerDown 用同一套
+			// LayoutRowParts 结果，因此断言的是真实几何而不是另算一遍。
+			[[nodiscard]] RowLayoutProbe ProbeRowLayout(size_t row);
+			// 当前 BindWindow 的行窗口：bound/rendered/visible/empty（R28 #4）。
+			[[nodiscard]] RowWindowStats ProbeRowWindow();
+			[[nodiscard]] float RowHeightForTest(size_t row) const { return RowHeightForRow(row); }
+			// 1M 行验收：从帧线程同步插入（避免逐帧结构队列 4096 上限把节点丢掉）。
+			// 只给测试/诊断用；语义与 AddNode 完全相同（同样走 InsertNodeNow）。
+			void AddNodeImmediateForTest(std::wstring_view parentId, TreeNode node) {
+				(void)InsertNodeNow(parentId, std::move(node), false, 0);
+			}
 
 			// R21：带 150–250ms 动画的 ScrollToIndex（顶对齐）。
 			void scrollToRowAnimated(size_t row, bool alignTop);
@@ -421,6 +472,7 @@ namespace fusion::ui {
 			[[nodiscard]] bool RowHitCheckbox(size_t row, D2D1_POINT_2F local) const;
 			[[nodiscard]] D2D1_RECT_F RowCheckboxRect(size_t row) const;
 			[[nodiscard]] IDWriteTextLayout* TextLayoutFor(size_t node, size_t part, const std::wstring& text, float width, float height);
+			[[nodiscard]] float MeasureTextNaturalWidth(const std::wstring& text) const;
 			[[nodiscard]] D2D1_RECT_F ScrollbarBounds() const;
 			[[nodiscard]] std::vector<D2D1_RECT_F> LayoutRowParts(size_t node, const RowSpec& spec, const D2D1_RECT_F& rowRect) const;
 			[[nodiscard]] const RowSpec& SpecForNode(size_t node);
@@ -477,6 +529,9 @@ namespace fusion::ui {
 
 			// 节点 → 动画进度槽（可增长；1000 节点随机展开 20 个也各有一个槽）。
 			std::unordered_map<size_t, ExpandAnimation> expandAnimations_;
+			// 槽值被外部状态翻动（expandAll/collapseAll）后，换一个带代次的新槽，
+			// 保证动画从正确起点启动（见 StartExpandAnimation）。
+			size_t expandKeyGeneration_ = 0;
 
 			// ScrollToIndex 动画（2 槽交替；150–250ms；用完的槽先退休回 0 再复用）。
 			float scrollAnimFrom_ = 0.0f;

@@ -1,0 +1,13 @@
+row_layout_TreeView probes=4 overlaps=0 clipped=0 emptyPoolRows=0 rowHeightOk=1 indentOk=1 ellipsisOk=1 windowOk=1
+row_layout_probe row=0 tag=arrow_badge_custom depth=0 arrow=1 checkbox=1 parts=4 rowHeight=28.00 indent=0.00 textW=886.00 natural=32.50 laidOut=32.50 trim=1 ellipsis=1 overlaps=0 clipped=0
+row_layout_probe row=9 tag=leaf_checkable depth=9 arrow=0 checkbox=1 parts=4 rowHeight=28.00 indent=144.00 textW=742.00 natural=61.60 laidOut=61.60 trim=1 ellipsis=1 overlaps=0 clipped=0
+row_window pos=0 scroll=0.0 bound=19 rendered=11 visible=11 empty=0 first=0 last=18
+row_layout_probe row=10 tag=deep10 depth=10 arrow=0 checkbox=0 parts=1 rowHeight=28.00 indent=160.00 textW=868.00 natural=232.09 laidOut=232.09 trim=1 ellipsis=1 overlaps=0 clipped=0
+row_layout_probe row=512 tag=b1182 depth=2 arrow=0 checkbox=1 parts=4 rowHeight=28.00 indent=32.00 textW=854.00 natural=1611.51 laidOut=850.22 trim=1 ellipsis=1 overlaps=0 clipped=0
+row_window pos=1 scroll=14333.0 bound=20 rendered=12 visible=12 empty=0 first=507 last=526
+row_window pos=2 scroll=27730.0 bound=15 rendered=11 visible=11 empty=0 first=986 last=1000
+shot=D:/contribute/fusion_window\artifacts\treeview\row_arrow_badge_custom.png ok=1 rowTop=11.0 rowBottom=39.0
+shot=D:/contribute/fusion_window\artifacts\treeview\row_leaf_checkable.png ok=1 rowTop=263.0 rowBottom=291.0
+shot=D:/contribute/fusion_window\artifacts\treeview\row_deep10.png ok=1 rowTop=322.0 rowBottom=350.0
+shot=D:/contribute/fusion_window\artifacts\treeview\row_b1182.png ok=1 rowTop=14.0 rowBottom=42.0
+row_layout overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1

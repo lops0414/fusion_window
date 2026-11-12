@@ -1,0 +1,21 @@
+tree_check_20 clicks=20 events=20 callbacks=20 checked=20 selectedBefore=a0 selectedAfter=a0 selectionChanged=0 pass=1
+check click=1 id=a501 row=983 box=(161.0,18.0,181.0,38.0) checked=1 selected=a0
+check click=2 id=a513 row=12 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=3 id=a525 row=34 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=4 id=a537 row=58 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=5 id=a549 row=82 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=6 id=a561 row=106 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=7 id=a573 row=128 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=8 id=a585 row=154 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=9 id=a597 row=177 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=10 id=a609 row=202 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=11 id=a621 row=224 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=12 id=a633 row=248 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=13 id=a645 row=274 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=14 id=a657 row=298 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=15 id=a669 row=320 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=16 id=a681 row=345 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=17 id=a693 row=368 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=18 id=a705 row=394 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=19 id=a717 row=416 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0
+check click=20 id=a729 row=440 box=(177.0,18.0,197.0,38.0) checked=1 selected=a0

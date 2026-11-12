@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // R17.2：`ui::TreeView` 公开 facade（构造即 Container::Add<ui::TreeView>(...)）。
 //
@@ -321,6 +321,26 @@ namespace ui {
 		[[nodiscard]] std::wstring RowInlineClickId() const {
 			const auto* widget = Raw();
 			return widget != nullptr ? widget->RowInlineClickId() : std::wstring{};
+		}
+		// R28 验收探针（只读）：真实行槽位 / 行窗口 / 行高；1M 行同步插入（测试）。
+		[[nodiscard]] fusion::ui::detail::TreeView::RowLayoutProbe ProbeRowLayout(std::size_t row) {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->ProbeRowLayout(row)
+				: fusion::ui::detail::TreeView::RowLayoutProbe{};
+		}
+		[[nodiscard]] fusion::ui::detail::TreeView::RowWindowStats ProbeRowWindow() {
+			auto* widget = Raw();
+			return widget != nullptr ? widget->ProbeRowWindow()
+				: fusion::ui::detail::TreeView::RowWindowStats{};
+		}
+		[[nodiscard]] float RowHeightForTest(std::size_t row) const {
+			const auto* widget = Raw();
+			return widget != nullptr ? widget->RowHeightForTest(row) : 0.0f;
+		}
+		void AddNodeImmediateForTest(std::wstring_view parentId, fusion::ui::TreeNode node) {
+			if (auto* widget = Raw()) {
+				widget->AddNodeImmediateForTest(parentId, std::move(node));
+			}
 		}
 		[[nodiscard]] fusion::ui::detail::UnifiedScrollBar& scrollbar() {
 			return Raw()->scrollbarForTest();

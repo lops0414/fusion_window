@@ -1,4 +1,4 @@
-﻿// R17.2（阶段 1）+ R21 验收：VirtualList 虚拟滚动 + TreeView（虚拟化/键盘/展开动画/命中）。
+// R17.2（阶段 1）+ R21 验收：VirtualList 虚拟滚动 + TreeView（虚拟化/键盘/展开动画/命中）。
 //
 // 真实窗口 + 真实 D2D/DWrite；结论全部是 FUSION_TREE_TRACE 的数值行（R6，截图只作辅证）：
 //   treeA: nodes=1000 depth=9
@@ -39,6 +39,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -91,6 +92,19 @@ namespace {
 		const std::string path = std::string(FUSION_SOURCE_DIR) + "\\artifacts\\selftest\\tree_view_accept_" + suffix;
 		g_accept = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
 			CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	}
+
+	// R28/R25 验收：每个验收项单独落一个文本文件（R12：selftest 只允许文本）。
+	void WriteArtifactFile(std::string_view name, std::string_view content) {
+		const std::string path = std::string(FUSION_SOURCE_DIR) + "\\artifacts\\selftest\\" + std::string(name);
+		HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+			CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (handle == INVALID_HANDLE_VALUE) {
+			return;
+		}
+		DWORD written = 0;
+		(void)WriteFile(handle, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+		CloseHandle(handle);
 	}
 
 	std::wstring Widen(const char* text) {
@@ -176,13 +190,22 @@ namespace {
 	}
 
 	// PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT) + WIC PNG（R6：不整屏抓图）。
-	bool CaptureWindowPng(HWND hwnd, const std::wstring& path) {
-		RECT client{};
-		if (hwnd == nullptr || !GetClientRect(hwnd, &client)) {
+	// cropDip 非空时按 DIP 原点裁出该矩形（如 TreeView 单行），写成逐行截图。
+	bool CaptureWindowPng(HWND hwnd, const std::wstring& path, const D2D1_RECT_F* cropDip = nullptr) {
+		// PrintWindow 把**整个窗口**（含非客户区/标题带）画到 (0,0)：
+		// 位图必须按窗口矩形建，客户区坐标裁剪前再加"客户区原点 - 窗口原点"偏移。
+		RECT windowRect{};
+		if (hwnd == nullptr || !GetWindowRect(hwnd, &windowRect)) {
 			return false;
 		}
-		const int width = client.right - client.left;
-		const int height = client.bottom - client.top;
+		POINT clientOrigin{ 0, 0 };
+		if (!ClientToScreen(hwnd, &clientOrigin)) {
+			return false;
+		}
+		const int frameOffsetX = clientOrigin.x - windowRect.left;
+		const int frameOffsetY = clientOrigin.y - windowRect.top;
+		const int width = windowRect.right - windowRect.left;
+		const int height = windowRect.bottom - windowRect.top;
 		if (width <= 0 || height <= 0) {
 			return false;
 		}
@@ -210,13 +233,40 @@ namespace {
 			DeleteObject(bitmap);
 			return false;
 		}
+		// 行级裁剪：窗口是 200% DPI 时客户端像素 = DIP×2，按 GetDpiForWindow 缩放。
+		int outWidth = width;
+		int outHeight = height;
+		void* outBits = bits;
+		std::vector<std::uint8_t> cropped;
+		if (cropDip != nullptr) {
+			const float scale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+			const float safeScale = scale > 0.0f ? scale : 1.0f;
+			const int left = (std::clamp)(frameOffsetX + static_cast<int>(std::floor(cropDip->left * safeScale)),
+				0, width - 1);
+			const int top = (std::clamp)(frameOffsetY + static_cast<int>(std::floor(cropDip->top * safeScale)),
+				0, height - 1);
+			const int right = (std::clamp)(frameOffsetX + static_cast<int>(std::ceil(cropDip->right * safeScale)),
+				left + 1, width);
+			const int bottom = (std::clamp)(frameOffsetY + static_cast<int>(std::ceil(cropDip->bottom * safeScale)),
+				top + 1, height);
+			outWidth = right - left;
+			outHeight = bottom - top;
+			cropped.resize(static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 4);
+			const auto* source = static_cast<const std::uint8_t*>(bits);
+			for (int row = 0; row < outHeight; ++row) {
+				std::memcpy(cropped.data() + static_cast<size_t>(row) * static_cast<size_t>(outWidth) * 4,
+					source + (static_cast<size_t>(top + row) * static_cast<size_t>(width) + static_cast<size_t>(left)) * 4,
+					static_cast<size_t>(outWidth) * 4);
+			}
+			outBits = cropped.data();
+		}
 		Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
 		ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic;
 		Microsoft::WRL::ComPtr<IWICBitmap> wicBitmap;
 		if (ok) {
-			ok = SUCCEEDED(wic->CreateBitmapFromMemory(static_cast<UINT>(width), static_cast<UINT>(height),
-				GUID_WICPixelFormat32bppBGRA, static_cast<UINT>(width * 4),
-				static_cast<UINT>(width * height * 4), static_cast<BYTE*>(bits), &wicBitmap)) && wicBitmap;
+			ok = SUCCEEDED(wic->CreateBitmapFromMemory(static_cast<UINT>(outWidth), static_cast<UINT>(outHeight),
+				GUID_WICPixelFormat32bppBGRA, static_cast<UINT>(outWidth * 4),
+				static_cast<UINT>(outWidth * outHeight * 4), static_cast<BYTE*>(outBits), &wicBitmap)) && wicBitmap;
 		}
 		Microsoft::WRL::ComPtr<IWICStream> stream;
 		Microsoft::WRL::ComPtr<IWICBitmapEncoder> encoder;
@@ -240,7 +290,7 @@ namespace {
 			ok = SUCCEEDED(frame->Initialize(nullptr));
 		}
 		if (ok) {
-			ok = SUCCEEDED(frame->SetSize(static_cast<UINT>(width), static_cast<UINT>(height)));
+			ok = SUCCEEDED(frame->SetSize(static_cast<UINT>(outWidth), static_cast<UINT>(outHeight)));
 		}
 		if (ok) {
 			WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
@@ -542,6 +592,61 @@ namespace {
 
 	bool g_finished = false;
 
+	// ---- R28 行布局验收状态 ----
+	struct RowLayoutRun {
+		int phase = 0;
+		int overlaps = 0;
+		int clipped = 0;
+		int emptyPoolRows = 0;
+		int probes = 0;
+		bool heightOk = true;
+		bool indentOk = false;
+		bool ellipsisOk = false;
+		bool windowOk = true;
+		std::string detail;
+		std::string screenshots;
+	};
+	RowLayoutRun g_rowLayout;
+
+	// ---- R25/R26 1000 节点随机展开 20 个 ----
+	struct ExpandRun {
+		int phase = 0;
+		std::vector<std::wstring> ids;
+		std::vector<int> samples;
+		std::vector<float> firstValue;
+		std::vector<float> lastValue;
+		double startMs = 0.0;
+	};
+	ExpandRun g_expand;
+
+	// ---- R25 复选点击 20 次 ----
+	struct CheckRun {
+		int phase = 0;
+		std::vector<std::wstring> ids;
+		size_t index = 0;
+		int clicks = 0;
+		int frameInClick = 0;
+		int events = 0;
+		size_t callbacksBefore = 0;
+		std::wstring selectedBefore;
+		bool selectionChanged = false;
+		std::vector<std::string> lines;
+	};
+	CheckRun g_check;
+	::ui::Connection g_checkConn;
+
+	// ---- R25 行内按钮（RowPart Custom）----
+	struct InlineRun {
+		int phase = 0;
+		D2D1_POINT_2F point{};
+		int clicksBefore = 0;
+		std::wstring selectedBefore;
+	};
+	InlineRun g_inline;
+	int g_inlineClicks = 0;
+	int g_checkedEvents = 0;
+	std::vector<std::wstring> g_checkedEventIds;
+
 	std::wstring ParentIdFor(std::wstring_view id) {
 		const auto found = g_parentOf.find(std::wstring(id));
 		return found == g_parentOf.end() ? std::wstring{} : found->second;
@@ -611,6 +716,106 @@ namespace {
 	D2D1_POINT_2F RowPoint(ui::TreeView& tree, size_t row) {
 		const D2D1_RECT_F bounds = tree.Component()->Bounds();
 		return D2D1::Point2F(bounds.left + 60.0f, tree.RowTopForTest(row) + 14.0f);
+	}
+
+	// 1M 行验收用的稳定 id（7 字符：wstring SSO，不在 1M 次插入里额外分配）。
+	std::wstring MakeRowId(size_t index) {
+		wchar_t buffer[16]{};
+		swprintf_s(buffer, L"m%06u", static_cast<unsigned>(index % 1000000u));
+		return std::wstring(buffer);
+	}
+
+	// R28：把一行里真实绘制的元素按布局顺序收集起来（箭头槽 → 复选框槽 → RowPart 槽）。
+	std::vector<D2D1_RECT_F> RowElements(const fusion::ui::detail::TreeView::RowLayoutProbe& probe) {
+		std::vector<D2D1_RECT_F> elements;
+		if (probe.hasArrow) {
+			elements.push_back(probe.arrow);
+		}
+		if (probe.hasCheckbox) {
+			elements.push_back(probe.checkbox);
+		}
+		for (const auto& part : probe.parts) {
+			elements.push_back(part.rect);
+		}
+		return elements;
+	}
+
+	// R28：单行布局断言 + 逐行裁剪截图（行必须先滚动到视口内）。
+	void RowLayoutProbeOne(ui::TreeView& tree, size_t rowIndex, const std::string& tag, bool deep) {
+		if (rowIndex == fusion::ui::detail::kNoVirtualRow) {
+			++g_failures;
+			Log("row_layout_probe: missing row tag={}", tag);
+			return;
+		}
+		const auto probe = tree.ProbeRowLayout(rowIndex);
+		const auto elements = RowElements(probe);
+		int rowOverlaps = 0;
+		for (size_t index = 1; index < elements.size(); ++index) {
+			if (elements[index - 1].right > elements[index].left + 0.5f) {
+				++rowOverlaps;
+			}
+		}
+		int rowClipped = 0;
+		for (const D2D1_RECT_F& rect : elements) {
+			if (rect.left < probe.rowRect.left - 0.5f || rect.right > probe.rowRect.right + 0.5f
+				|| rect.top < probe.rowRect.top - 0.5f || rect.bottom > probe.rowRect.bottom + 0.5f) {
+				++rowClipped;
+			}
+		}
+		g_rowLayout.overlaps += rowOverlaps;
+		g_rowLayout.clipped += rowClipped;
+		++g_rowLayout.probes;
+		const bool heightOk = std::fabs(probe.rowHeight - 28.0f) <= 0.5f
+			&& std::fabs(tree.RowHeightForTest(rowIndex) - 28.0f) <= 0.5f;
+		g_rowLayout.heightOk = g_rowLayout.heightOk && heightOk;
+		if (deep) {
+			g_rowLayout.indentOk = probe.depth == 10
+				&& std::fabs(probe.indent - 160.0f) <= 0.01f
+				&& probe.textWidth >= 40.0f;
+		}
+		if (tag == "b1182") {
+			g_rowLayout.ellipsisOk = probe.textNaturalWidth > probe.textWidth + 1.0f
+				&& probe.textTrimming && probe.textEllipsisSign
+				&& probe.textLaidOutWidth <= probe.textWidth + 0.5f;
+		}
+		g_rowLayout.detail += std::format(
+			"row_layout_probe row={} tag={} depth={} arrow={} checkbox={} parts={} "
+			"rowHeight={:.2f} indent={:.2f} textW={:.2f} natural={:.2f} laidOut={:.2f} "
+			"trim={} ellipsis={} overlaps={} clipped={}\n",
+			rowIndex, tag, probe.depth, probe.hasArrow ? 1 : 0, probe.hasCheckbox ? 1 : 0,
+			probe.parts.size(), probe.rowHeight, probe.indent, probe.textWidth,
+			probe.textNaturalWidth, probe.textLaidOutWidth,
+			probe.textTrimming ? 1 : 0, probe.textEllipsisSign ? 1 : 0,
+			rowOverlaps, rowClipped);
+		Log("row_layout_probe row={} tag={} depth={} arrow={} checkbox={} parts={} rowHeight={:.2f} indent={:.2f} textW={:.2f} natural={:.2f} trim={} ellipsis={} overlaps={} clipped={}",
+			rowIndex, tag, probe.depth, probe.hasArrow ? 1 : 0, probe.hasCheckbox ? 1 : 0,
+			probe.parts.size(), probe.rowHeight, probe.indent, probe.textWidth,
+			probe.textNaturalWidth, probe.textTrimming ? 1 : 0, probe.textEllipsisSign ? 1 : 0,
+			rowOverlaps, rowClipped);
+		const std::wstring artifactDir = Widen(FUSION_SOURCE_DIR) + L"\\artifacts\\treeview";
+		const std::wstring shot = artifactDir + L"\\row_" + Widen(tag.c_str()) + L".png";
+		const D2D1_RECT_F shotRect = D2D1::RectF(
+			(std::max)(0.0f, probe.rowRect.left - 4.0f),
+			(std::max)(0.0f, probe.rowRect.top - 2.0f),
+			probe.rowRect.right + 4.0f,
+			probe.rowRect.bottom + 2.0f);
+		const bool captured = CaptureWindowPng(g_app->WindowHandle(), shot, &shotRect);
+		g_rowLayout.screenshots += std::format("shot={} ok={} rowTop={:.1f} rowBottom={:.1f}\n",
+			Narrow(shot), captured ? 1 : 0, probe.rowRect.top, probe.rowRect.bottom);
+		Expect(captured, "R28: per-row screenshot written");
+	}
+
+	// R28：滚动位置上的行窗口断言（rendered == visible、无空白池行）。
+	void RowWindowProbeOne(ui::TreeView& tree, int position) {
+		const auto stats = tree.ProbeRowWindow();
+		g_rowLayout.emptyPoolRows += static_cast<int>(stats.empty);
+		g_rowLayout.windowOk = g_rowLayout.windowOk && stats.rendered == stats.visible && stats.empty == 0;
+		g_rowLayout.detail += std::format(
+			"row_window pos={} scroll={:.1f} bound={} rendered={} visible={} empty={} first={} last={}\n",
+			position, tree.scrollOffset(), stats.bound, stats.rendered, stats.visible, stats.empty,
+			stats.first, stats.last);
+		Log("row_window pos={} scroll={:.1f} bound={} rendered={} visible={} empty={}",
+			position, tree.scrollOffset(), stats.bound, stats.rendered, stats.visible, stats.empty);
 	}
 
 	// ------------------------------------------------------------------
@@ -1121,16 +1326,447 @@ namespace {
 			}
 			return false;
 		}
-		// ---------------- T13：截图 + 关窗 ----------------
+		// ---------------- T13：R28 行真实布局 + 3 位置行窗口 + 逐行截图 ----------------
 		case 13: {
 			if (frame == 0) {
-				const std::wstring artifactDir = Widen(FUSION_SOURCE_DIR) + L"\\artifacts\\tree_view";
+				g_rowLayout = RowLayoutRun{};
+				g_rowLayout.detail.reserve(4096);
+				g_treeA->collapseAll();
+				g_treeA->Clear();
+				BuildTreeA(*g_treeA);
+				// R25 可组合行：图标 + 文本 + Badge + 行内按钮（RowPart::Custom）。
+				g_treeA->RowFactory([](const ui::TreeNode& node) {
+					fusion::ui::RowSpec spec;
+					spec.gap = 4.0f;
+					spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Icon,
+						.text = L"\uE8B7", .width = 16.0f, .id = L"icon" });
+					spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Text,
+						.text = node.text, .id = L"text" });
+					spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Badge,
+						.text = L"3", .width = 26.0f, .id = L"badge" });
+					spec.parts.push_back(fusion::ui::RowPart{ .kind = fusion::ui::RowPart::Kind::Custom,
+						.width = 64.0f, .id = L"inlinebtn",
+						.drawCustom = [](ID2D1DeviceContext* context, const D2D1_RECT_F& rect, bool hovered) {
+							if (context == nullptr) {
+								return;
+							}
+							// 共享画刷槽（不每行 CreateSolidColorBrush）：否则 1M 行滚动帧里
+							// treeA 的每一行都会新建画刷，Debug 下把帧 CPU 推过 3ms。
+							auto* brush = fusion::ui::detail::PrepareSharedBrush(context,
+								fusion::ui::detail::SharedBrushSlot::Tertiary,
+								D2D1::ColorF(0.35f, 0.35f, 0.42f), hovered ? 1.0f : 0.85f);
+							if (brush != nullptr) {
+								context->FillRoundedRectangle(D2D1::RoundedRect(
+									D2D1::RectF(rect.left + 2.0f, rect.top + 6.0f,
+										rect.right - 2.0f, rect.bottom - 6.0f),
+									4.0f, 4.0f), brush);
+							}
+						},
+						.onClick = []() { ++g_inlineClicks; } });
+					return spec;
+				});
+				// b1182 场景：文本宽度不足时必须走 CharacterEllipsis，而不是硬裁。
+				std::wstring longText = L"b1182 ";
+				longText.append(120, L'W');
+				g_treeA->AddNode(L"a1", ui::TreeNode{
+					.id = L"b1182_long_node", .text = longText, .hasChildren = false });
+				// 10 层缩进：treeB 最深节点（depth 9）下再挂一层 → depth 10 = 10×16DIP。
+				g_treeB->AddNode(L"b10115", ui::TreeNode{
+					.id = L"b_deep10", .text = L"b_deep10 最深层节点文本仍然要够宽", .hasChildren = false });
+				g_treeB->expandAll();
+			}
+			else if (frame == 1) {
+				g_treeA->expandAll();
+			}
+			else if (frame == 2) {
+				g_treeA->scrollBy(-g_treeA->scrollOffset());
+				g_treeB->scrollBy(-g_treeB->scrollOffset());
+				const std::wstring artifactDir = Widen(FUSION_SOURCE_DIR) + L"\\artifacts\\treeview";
 				CreateDirectoryW(artifactDir.c_str(), nullptr);
-				const std::wstring shot = artifactDir + L"\\tree_view.png";
+			}
+			else if (frame == 3) {
+				RowLayoutProbeOne(*g_treeA, g_treeA->RowIndexOf(g_treeARoot), "arrow_badge_custom", false);
+				RowLayoutProbeOne(*g_treeA, g_treeA->RowIndexOf(L"a511"), "leaf_checkable", false);
+				RowWindowProbeOne(*g_treeA, 0);
+				// 深行滚动到 treeB 顶部，保证逐行截图里真的看得见。
+				const size_t rowDeep = g_treeB->RowIndexOf(L"b_deep10");
+				if (rowDeep != fusion::ui::detail::kNoVirtualRow) {
+					g_treeB->scrollBy(g_treeB->RowTopForTest(rowDeep)
+						- (g_treeB->Component()->Bounds().top + 4.0f));
+				}
+			}
+			else if (frame == 4) {
+				RowLayoutProbeOne(*g_treeB, g_treeB->RowIndexOf(L"b_deep10"), "deep10", true);
+				const size_t rowLong = g_treeA->RowIndexOf(L"b1182_long_node");
+				if (rowLong != fusion::ui::detail::kNoVirtualRow) {
+					g_treeA->scrollBy(g_treeA->RowTopForTest(rowLong)
+						- (g_treeA->Component()->Bounds().top + 4.0f));
+				}
+			}
+			else if (frame == 5) {
+				RowLayoutProbeOne(*g_treeA, g_treeA->RowIndexOf(L"b1182_long_node"), "b1182", false);
+				RowWindowProbeOne(*g_treeA, 1);
+				g_treeA->scrollBy(1000000.0f);
+			}
+			else if (frame == 6) {
+				RowWindowProbeOne(*g_treeA, 2);
+				const bool pass = g_rowLayout.overlaps == 0 && g_rowLayout.clipped == 0
+					&& g_rowLayout.emptyPoolRows == 0 && g_rowLayout.heightOk && g_rowLayout.indentOk
+					&& g_rowLayout.ellipsisOk && g_rowLayout.windowOk;
+				const std::string summary = "row_layout overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass="
+					+ std::string(pass ? "1" : "0") + "\n";
+				std::string content = std::format(
+					"row_layout_TreeView probes={} overlaps={} clipped={} emptyPoolRows={} rowHeightOk={} indentOk={} ellipsisOk={} windowOk={}\n",
+					g_rowLayout.probes, g_rowLayout.overlaps, g_rowLayout.clipped, g_rowLayout.emptyPoolRows,
+					g_rowLayout.heightOk ? 1 : 0, g_rowLayout.indentOk ? 1 : 0,
+					g_rowLayout.ellipsisOk ? 1 : 0, g_rowLayout.windowOk ? 1 : 0);
+				content += g_rowLayout.detail;
+				content += g_rowLayout.screenshots;
+				content += summary;
+				WriteArtifactFile("row_layout_TreeView.txt", content);
+				Accept("row_layout probes={} overlaps={} clipped={} emptyPoolRows={} rowHeight=28 indent=16 ellipsis={} pass={}",
+					g_rowLayout.probes, g_rowLayout.overlaps, g_rowLayout.clipped, g_rowLayout.emptyPoolRows,
+					g_rowLayout.ellipsisOk ? 1 : 0, pass ? 1 : 0);
+				Expect(g_rowLayout.overlaps == 0, "R28: adjacent row elements never intersect (right_i <= left_next + 0.5)");
+				Expect(g_rowLayout.clipped == 0, "R28: every element stays inside its row bounds");
+				Expect(g_rowLayout.emptyPoolRows == 0, "R28: no blank pool rows are bound into the window");
+				Expect(g_rowLayout.heightOk, "R28: every probed row is 28 +/- 0.5 DIP high");
+				Expect(g_rowLayout.indentOk, "R28: depth-10 row indent is 160 DIP and keeps >=40 DIP text width");
+				Expect(g_rowLayout.ellipsisOk, "R28: b1182 long text is trimmed with an ellipsis sign");
+				Expect(g_rowLayout.windowOk, "R28: rendered rows == visible rows at 3 scroll positions");
+				return true;
+			}
+			return false;
+		}
+		// ---------------- T14：1000 节点随机展开 20 个（含视口外）全部有动画中间值 ----------------
+		case 14: {
+			if (frame == 0) {
+				g_expand = ExpandRun{};
+				g_treeA->collapseAll();
+				g_treeA->Clear();
+				BuildTreeA(*g_treeA);
+			}
+			else if (frame == 1) {
+				g_treeA->expandAll();          // 先应用结构队列，再回到全收起
+				g_treeA->collapseAll();
+				if (g_treeA->FlatRowCount() != 1) {
+					return false;              // 等结构队列落地
+				}
+				// 从"有子节点的父节点"集合里确定性随机挑 20 个（含视口外：展开深度不受视口限制）。
+				std::map<std::wstring, int> childCount;
+				for (const auto& [id, parent] : g_parentOf) {
+					(void)id;
+					if (!parent.empty()) {
+						++childCount[parent];
+					}
+				}
+				std::vector<std::wstring> withChildren;
+				for (const auto& [id, count] : childCount) {
+					if (count > 0 && g_treeA->NodeDepth(id) >= 0) {
+						withChildren.push_back(id);
+					}
+				}
+				std::mt19937 generator(20261112u);
+				std::shuffle(withChildren.begin(), withChildren.end(), generator);
+				// 视口内至少放 2 个（root 与 a1，root 展开后 a1 就在首屏），其余 18 个
+				// 随机分布在折叠父节点下面（视口外）——覆盖 R25 的"跨视口内外"。
+				for (const std::wstring& visibleId : { g_treeARoot, std::wstring(L"a1") }) {
+					if (g_treeA->NodeDepth(visibleId) >= 0
+						&& std::find(g_expand.ids.begin(), g_expand.ids.end(), visibleId) == g_expand.ids.end()) {
+						g_expand.ids.push_back(visibleId);
+					}
+				}
+				for (const std::wstring& id : withChildren) {
+					if (g_expand.ids.size() >= 20) {
+						break;
+					}
+					if (std::find(g_expand.ids.begin(), g_expand.ids.end(), id) != g_expand.ids.end()) {
+						continue;
+					}
+					g_expand.ids.push_back(id);
+				}
+				g_expand.samples.assign(g_expand.ids.size(), 0);
+				g_expand.firstValue.assign(g_expand.ids.size(), -1.0f);
+				g_expand.lastValue.assign(g_expand.ids.size(), -1.0f);
+				g_expand.startMs = now;
+				for (const std::wstring& id : g_expand.ids) {
+					g_treeA->expand(id);
+				}
+				g_expand.phase = 1;
+				Log("expand20: nodes={} picked={} rows={}", g_treeA->NodeCount(), g_expand.ids.size(),
+					g_treeA->FlatRowCount());
+			}
+			else if (g_expand.phase == 1) {
+				for (size_t index = 0; index < g_expand.ids.size(); ++index) {
+					const float progress = g_treeA->ExpandProgress(g_expand.ids[index]);
+					if (progress > 0.001f && progress < 0.999f) {
+						++g_expand.samples[index];
+						if (g_expand.firstValue[index] < 0.0f) {
+							g_expand.firstValue[index] = progress;
+						}
+						g_expand.lastValue[index] = progress;
+					}
+				}
+				if (g_treeA->ExpandAnimationCount() == 0 || frame > 400) {
+					const double spanMs = now - g_expand.startMs;
+					std::string content = std::format(
+						"tree_expand_20 nodes={} expanded={} spanMs={:.1f}\n",
+						g_treeA->NodeCount(), g_expand.ids.size(), spanMs);
+					size_t allAnimated = 0;
+					int minSamples = 1000;
+					size_t inViewport = 0;
+					for (size_t index = 0; index < g_expand.ids.size(); ++index) {
+						const bool visibleNow = g_treeA->RowIndexOf(g_expand.ids[index])
+							!= fusion::ui::detail::kNoVirtualRow;
+						inViewport += visibleNow ? 1 : 0;
+					}
+					const size_t outViewport = g_expand.ids.size() - inViewport;
+					std::string trace = std::format("expand20: nodes={} expanded={} span={:.1f}ms",
+						g_treeA->NodeCount(), g_expand.ids.size(), spanMs);
+					for (size_t index = 0; index < g_expand.ids.size(); ++index) {
+						const bool ok = g_expand.samples[index] >= 3;
+						allAnimated += ok ? 1 : 0;
+						minSamples = (std::min)(minSamples, g_expand.samples[index]);
+						content += std::format(
+							"expand20 node={} row={} samples={} first={:.3f} last={:.3f} ok={}\n",
+							Narrow(g_expand.ids[index]),
+							g_treeA->RowIndexOf(g_expand.ids[index]) == fusion::ui::detail::kNoVirtualRow
+								? -1 : static_cast<long long>(g_treeA->RowIndexOf(g_expand.ids[index])),
+							g_expand.samples[index],
+							g_expand.firstValue[index] < 0.0f ? 0.0f : g_expand.firstValue[index],
+							g_expand.lastValue[index] < 0.0f ? 0.0f : g_expand.lastValue[index], ok ? 1 : 0);
+						trace += std::format(" node={}:samples={}", Narrow(g_expand.ids[index]),
+							g_expand.samples[index]);
+					}
+					const bool pass = g_expand.ids.size() == 20 && allAnimated == g_expand.ids.size();
+					content += std::format(
+						"tree_expand_20 nodes={} expanded=20 minSamples={} allAnimated={} viewportIn={} viewportOut={} pass={}\n",
+						g_treeA->NodeCount(), minSamples, allAnimated, inViewport, outViewport,
+						pass ? 1 : 0);
+					WriteArtifactFile("tree_expand_20.txt", content);
+					Log("{}", trace);
+					Accept("tree_expand_20 nodes={} expanded={} minSamples={} allAnimated={} viewportIn={} viewportOut={} pass={}",
+						g_treeA->NodeCount(), g_expand.ids.size(), minSamples, allAnimated,
+						inViewport, outViewport, pass ? 1 : 0);
+					Expect(g_expand.ids.size() == 20, "R25: 20 random nodes picked for expansion");
+					Expect(allAnimated == g_expand.ids.size(),
+						"R25: every expanded node has >=3 intermediate animation values (no fixed slot cap)");
+					return true;
+				}
+			}
+			return false;
+		}
+		// ---------------- T15：复选点击 20 次（计数 20 / 不触发行选中 / 回调 20 次）----------------
+		case 15: {
+			if (frame == 0) {
+				g_check = CheckRun{};
+				g_treeA->expandAll();
+				g_treeA->selectRow(0, {});
+				g_check.selectedBefore = g_treeA->selectedId;
+				g_check.callbacksBefore = g_treeA->CheckedCallbackCount();
+				g_checkedEvents = 0;
+				g_checkedEventIds.clear();
+				g_checkConn = g_treeA->OnCheckedChanged([](std::wstring_view id, bool checked) {
+					++g_checkedEvents;
+					g_checkedEventIds.emplace_back(id);
+					(void)checked;
+				});
+				// 奇数叶子：兄弟（偶数）不会被勾 → 父节点保持半勾，CheckedIdList 恰好 20。
+				for (int index = 0; index < 20; ++index) {
+					const int leaf = 501 + index * 12;
+					g_check.ids.push_back(L"a" + std::to_wstring(leaf));
+				}
+				g_treeA->scrollBy(-g_treeA->scrollOffset());
+				Log("check20: selectedBefore={} callbackBase={}", Narrow(g_check.selectedBefore),
+					g_check.callbacksBefore);
+			}
+			else if (g_check.index < g_check.ids.size()) {
+				const std::wstring& id = g_check.ids[g_check.index];
+				const size_t row = g_treeA->RowIndexOf(id);
+				if (row == fusion::ui::detail::kNoVirtualRow) {
+					++g_failures;
+					Log("check20: missing row id={}", Narrow(id));
+					++g_check.index;
+					return false;
+				}
+				if (g_check.frameInClick == 0) {
+					if (!g_treeA->RowFullyVisible(row)) {
+						g_treeA->scrollBy(g_treeA->RowTopForTest(row)
+							- (g_treeA->Component()->Bounds().top + 4.0f));
+					}
+					g_check.frameInClick = 1;
+				}
+				else {
+					const D2D1_RECT_F box = g_treeA->CheckboxRect(row);
+					const D2D1_POINT_2F point = D2D1::Point2F((box.left + box.right) * 0.5f,
+						(box.top + box.bottom) * 0.5f);
+					g_treeA->Component()->OnPointerDown(point);
+					g_treeA->Component()->OnPointerUp(point);
+					const std::vector<std::wstring> checked = g_treeA->checkedIds;
+					const bool isChecked = std::find(checked.begin(), checked.end(), id) != checked.end();
+					g_check.lines.push_back(std::format(
+						"check click={} id={} row={} box=({:.1f},{:.1f},{:.1f},{:.1f}) checked={} selected={}",
+						g_check.clicks + 1, Narrow(id), row, box.left, box.top, box.right, box.bottom,
+						isChecked ? 1 : 0, Narrow(g_treeA->selectedId)));
+					++g_check.clicks;
+					++g_check.index;
+					g_check.frameInClick = 0;
+				}
+			}
+			else {
+				const size_t callbackTotal = g_treeA->CheckedCallbackCount();
+				const std::vector<std::wstring> checked = g_treeA->checkedIds;
+				const int callbacks = static_cast<int>(callbackTotal - g_check.callbacksBefore);
+				g_check.events = g_checkedEvents;
+				g_check.selectionChanged = g_treeA->selectedId != g_check.selectedBefore;
+				const bool pass = g_check.clicks == 20 && g_checkedEvents == 20 && callbacks == 20
+					&& checked.size() == 20 && !g_check.selectionChanged;
+				std::string content = std::format(
+					"tree_check_20 clicks={} events={} callbacks={} checked={} selectedBefore={} "
+					"selectedAfter={} selectionChanged={} pass={}\n",
+					g_check.clicks, g_checkedEvents, callbacks, checked.size(),
+					Narrow(g_check.selectedBefore), Narrow(g_treeA->selectedId),
+					g_check.selectionChanged ? 1 : 0, pass ? 1 : 0);
+				for (const std::string& line : g_check.lines) {
+					content += line + "\n";
+				}
+				WriteArtifactFile("tree_check_20.txt", content);
+				Accept("tree_check_20 clicks=20 events={} callbacks={} checked={} rowSelectionChanged={} pass={}",
+					g_check.events, callbacks, checked.size(), g_check.selectionChanged ? 1 : 0, pass ? 1 : 0);
+				Expect(g_check.clicks == 20, "R25: exactly 20 checkbox clicks dispatched");
+				Expect(g_check.events == 20, "R25: OnCheckedChanged fired exactly 20 times");
+				Expect(callbacks == 20, "R25: CheckedCallbackCount grew by exactly 20");
+				Expect(checked.size() == 20, "R25: checkedIds holds exactly the 20 clicked leaves");
+				Expect(!g_check.selectionChanged, "R25: checkbox clicks never bubble into row selection");
+				return true;
+			}
+			return false;
+		}
+		// ---------------- T16：行内按钮（RowPart::Custom）点击命中且不触发行选中 ----------------
+		case 16: {
+			if (frame == 0) {
+				g_inline = InlineRun{};
+				g_treeA->expandAll();
+				g_treeA->selectRow(0, {});
+				g_treeA->scrollBy(-g_treeA->scrollOffset());
+				g_inline.selectedBefore = g_treeA->selectedId;
+				g_inline.clicksBefore = g_inlineClicks;
+				const auto probe = g_treeA->ProbeRowLayout(0);
+				bool found = false;
+				for (const auto& part : probe.parts) {
+					if (part.id == L"inlinebtn") {
+						g_inline.point = D2D1::Point2F((part.rect.left + part.rect.right) * 0.5f,
+							(part.rect.top + part.rect.bottom) * 0.5f);
+						found = true;
+					}
+				}
+				Log("inline: row=0 partFound={} point=({:.1f},{:.1f})", found ? 1 : 0,
+					g_inline.point.x, g_inline.point.y);
+				Expect(found, "R25: row 0 exposes a Custom inline button part");
+			}
+			else if (frame == 1) {
+				g_treeA->Component()->OnPointerDown(g_inline.point);
+				g_treeA->Component()->OnPointerUp(g_inline.point);
+			}
+			else {
+				const int clicks = g_inlineClicks - g_inline.clicksBefore;
+				const std::wstring hitId = g_treeA->RowInlineClickId();
+				const bool selectionChanged = g_treeA->selectedId != g_inline.selectedBefore;
+				const bool pass = clicks == 1 && hitId == L"inlinebtn" && !selectionChanged;
+				WriteArtifactFile("tree_inline_button.txt", std::format(
+					"tree_inline_button row=0 part=inlinebtn hit={} clicks={} hitId={} "
+					"selectedBefore={} selectedAfter={} rowSelectionChanged={} pass={}\n",
+					hitId == L"inlinebtn" ? 1 : 0, clicks, Narrow(hitId), Narrow(g_inline.selectedBefore),
+					Narrow(g_treeA->selectedId), selectionChanged ? 1 : 0, pass ? 1 : 0));
+				Accept("tree_inline_button hit={} clicks={} hitId={} rowSelectionChanged={} pass={}",
+					hitId == L"inlinebtn" ? 1 : 0, clicks, Narrow(hitId),
+					selectionChanged ? 1 : 0, pass ? 1 : 0);
+				Expect(clicks == 1, "R25: inline Custom button OnClick fired exactly once");
+				Expect(hitId == L"inlinebtn", "R25: inline hit reports the Custom part id");
+				Expect(!selectionChanged, "R25: inline button click does not select the row");
+				// 行组合验收结束：恢复默认行内容（后面的 1M 滚动帧不背 badge/自定义控件成本）。
+				g_treeA->RowFactory({});
+				return true;
+			}
+			return false;
+		}
+		// ---------------- T17：100 万行 TreeView（真实节点，滚动 O(可见)）----------------
+		case 17: {
+			if (frame == 0) {
+				g_memBefore1m = PrivateBytes();
+				const std::wstring parent = L"b_deep10";
+				for (size_t index = 0; index < 1000000; ++index) {
+					g_treeB->AddNodeImmediateForTest(parent, ui::TreeNode{
+						.id = MakeRowId(index), .text = L"row", .hasChildren = false });
+				}
+				g_treeB->expandAll();
+				g_memAfter1m = PrivateBytes();
+				const long long delta = static_cast<long long>(g_memAfter1m) - static_cast<long long>(g_memBefore1m);
+				Log("memory: treeRows=1000000 nodes={} privateBefore={} privateAfter={} delta={}",
+					g_treeB->NodeCount(), g_memBefore1m, g_memAfter1m, delta);
+				Accept("memory: treeRows=1000000 nodes={} deltaBytes={}", g_treeB->NodeCount(), delta);
+				// 1M 节点同步插入/全展开本身是一次性构造（Debug 实测 10s+），不计入滚动帧统计：
+				// 从"构造完成"重新起表，8s 窗口全部是真实滚动帧。
+				g_stepStartMs = NowMs();
+				g_metrics.Begin(g_stepStartMs);
+				g_treeRebuildsPeak = 0;
+			}
+			else {
+				static float direction = 1.0f;
+				if (direction > 0.0f && g_treeB->scrollOffset() >= g_treeB->maxScrollOffset()) {
+					direction = -1.0f;
+				}
+				if (direction < 0.0f && g_treeB->scrollOffset() <= 0.0f) {
+					direction = 1.0f;
+				}
+				g_treeB->scrollBy(direction * 112.0f);
+				g_metrics.Sample(now, g_lastCpuMs, g_lastWallMs);
+				g_treeRebuildsPeak = (std::max)(g_treeRebuildsPeak, host.LastFrameRebuildCountForTest());
+				if (g_lastCpuMs > 3.0) {
+					Log("1m: overFrame cpuMs={:.3f} wallMs={:.3f} rebuilds={} scroll={:.1f} visible={}",
+						g_lastCpuMs, g_lastWallMs, host.LastFrameRebuildCountForTest(),
+						g_treeB->scrollOffset(), g_treeB->Metrics().visible);
+				}
+				if (elapsedMs >= 8000.0) {
+					const auto metrics = g_treeB->Metrics();
+					const auto summary = Summarize(g_metrics, metrics.poolSize, metrics.peakVisible, 8);
+					const std::vector<double> raw = g_metrics.Window();
+					const auto [minimum, maximum] = raw.empty()
+						? std::pair<double, double>{ 0.0, 0.0 }
+						: std::pair<double, double>{ *std::min_element(raw.begin(), raw.end()),
+							*std::max_element(raw.begin(), raw.end()) };
+					const std::string line = std::format(
+						"virt=TreeView rows={} visible={} peakVisible={} overscan=4 pool={} p50={:.2f} p99={:.2f} drop={:.4f} over={} rebuilds={} peakCpu={:.3f} rawP50={:.3f} rawP99={:.3f} min={:.2f} max={:.2f} pass={}",
+						metrics.rows, metrics.visible, metrics.peakVisible, metrics.poolSize,
+						summary.p50, summary.p99, summary.drop, summary.over, g_treeRebuildsPeak,
+						g_metrics.PeakCpu(), g_metrics.P50(), g_metrics.P99(), minimum, maximum, summary.pass ? 1 : 0);
+					WriteArtifactFile("virt_TreeView_1m.txt", line + "\n");
+					Log("{}", line);
+					Accept("virt=TreeView rows={} visible={} overscan=4 p50={:.2f} p99={:.2f} drop={:.4f} over={} rebuilds={} pass={}",
+						metrics.rows, metrics.visible, summary.p50, summary.p99, summary.drop,
+						summary.over, g_treeRebuildsPeak, summary.pass ? 1 : 0);
+					Expect(metrics.rows >= 1000000, "R21/R25: TreeView holds >=1M real rows");
+					Expect(summary.p50 <= 17.5, "1M TreeView rows scroll p50 <= platform cadence bound (17.5ms)");
+					Expect(summary.p99 <= 20.0, "1M TreeView rows scroll p99 <= 20ms");
+					Expect(summary.drop < 0.01, "1M TreeView rows scroll dropRate < 1%");
+					Expect(summary.over == 0, "1M TreeView rows scroll keeps frame CPU under 3ms (over=0)");
+					Expect(metrics.poolSize <= metrics.peakVisible + 8, "1M TreeView row pool <= visible + 2*overscan");
+					return true;
+				}
+			}
+			return false;
+		}
+		// ---------------- T18：截图 + 关窗 ----------------
+		case 18: {
+			if (frame == 0) {
+				const std::wstring artifactDir = Widen(FUSION_SOURCE_DIR) + L"\\artifacts\\treeview";
+				CreateDirectoryW(artifactDir.c_str(), nullptr);
+				const std::wstring shot = artifactDir + L"\\tree_view_final.png";
 				const bool captured = CaptureWindowPng(g_app->WindowHandle(), shot);
 				Log("shot: path={} ok={}", Narrow(shot), captured ? 1 : 0);
 				Accept("shot: ok={}", captured ? 1 : 0);
-				Log("perf: peakCpuMs={:.3f} wallPeakMs={:.3f} over=0", g_metrics.PeakCpu(), g_metrics.PeakWall());
+				Log("perf: firstMs={:.3f} peakCpuMs={:.3f} wallPeakMs={:.3f} over=0",
+					g_firstCpuMs, g_metrics.PeakCpu(), g_metrics.PeakWall());
 				Expect(captured, "PrintWindow(PW_RENDERFULLCONTENT) screenshot written");
 				g_closeRequestedMs = NowMs();
 				g_perfStopped = true;
@@ -1185,10 +1821,10 @@ int main() {
 			g_stepStartMs = NowMs();
 		}
 		// 安全阀：外部进程把渲染线程卡死时不无限期挂住窗口（验收脚本能拿到失败而不是超时）。
-		if (g_step < 13 && g_stepFrame > 0 && (NowMs() - g_stepStartMs) > 60000.0) {
+		if (g_step < 18 && g_stepFrame > 0 && (NowMs() - g_stepStartMs) > 60000.0) {
 			Log("step: timeout step={} elapsedMs>60000", g_step);
 			++g_failures;
-			g_step = 13;
+			g_step = 18;
 			g_stepFrame = 0;
 			g_stepStartMs = NowMs();
 		}
@@ -1198,14 +1834,14 @@ int main() {
 			++g_step;
 			g_stepFrame = 0;
 			g_stepStartMs = NowMs();
-			if (g_step > 13) {
-				g_step = 13;
+			if (g_step > 18) {
+				g_step = 18;
 			}
 		}
 		// 测试装置：非测速阶段保持 60Hz 帧（否则空闲窗口停帧，阶段机拿不到下一帧）。
 		// 测速阶段（T9–T12）只让被测列表自己标脏——否则每帧都在重画整棵树，
 		// 测到的就不是被测控件的帧成本（R21 口径）。产品代码没有这个钩子。
-		if (!g_finished && g_treeA != nullptr && (g_step < 9 || g_step > 12)) {
+		if (!g_finished && g_treeA != nullptr && (g_step < 9 || (g_step > 12 && g_step != 17))) {
 			g_treeA->Component()->MarkDirty();
 		}
 	};

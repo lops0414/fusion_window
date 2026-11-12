@@ -1573,6 +1573,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		void SetCacheDiagnostics(bool enabled) {
 			showCacheDiagnostics_ = enabled;
 			if (diagnosticsOverlay_) {
+				// 构造期 diagnosticsOverlay_->visible 还不知道这个开关（UiHost 里默认 false）；
+				// 而 SetSceneComponentVisible 只改 ownerHidden_，Visible() = visible_ && !ownerHidden_
+				// 会恒为 false —— config.showDiagnostics=true 必须同时把 visible_ 置真。
+				diagnosticsOverlay_->visible = enabled;
 				// 走场景可见性而不是直接写 visible：位置/命中/绘制顺序都要跟着更新，
 				// 否则关掉之后命中索引里还留着浮层。
 				SetSceneComponentVisible("ui.diagnostics", enabled);
@@ -1582,6 +1586,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		// 浮层明细的展开状态/补间值：FUSION_DIAG_PROBE 逐帧取证用。
 		bool DiagnosticsDetailExpanded() const {
 			return diagnosticsOverlay_ && diagnosticsOverlay_->Expanded();
+		}
+
+		// 诊断浮层当前矩形（含展开补间）。测试要精确取"弹层压诊断"的边界像素，
+		// 由宿主给真值，别在测试里抄 kPanelWidth/kPanelMargin 常量。
+		[[nodiscard]] D2D1_RECT_F DiagnosticsPanelRect() const {
+			return diagnosticsOverlay_ ? diagnosticsOverlay_->PanelRect() : D2D1::RectF();
 		}
 
 		float DiagnosticsDetailExpansion() const {

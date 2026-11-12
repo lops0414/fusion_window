@@ -325,3 +325,14 @@ target_link_options(ui_spin_button_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mai
 target_compile_options(ui_spin_button_test PRIVATE "/bigobj")
 target_compile_definitions(ui_spin_button_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_spin_button_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== v2(17d/10)：DatePicker + Calendar（R17.4）真实窗口验收 ====================
+# 跨月/跨年选择、min/max 置灰、键入校验回退、键盘全路径、弹层 Esc/点外关闭 + 压诊断（z 顺序）、
+# 月份 150ms cross-fade / 选中日 120ms trace、light/dark token 取色、双配置 exit=0/关窗 <2s。
+# 结果写 artifacts/selftest/date_picker_accept*.txt 与 motion_DatePicker.txt（文本，R12）。
+add_executable(ui_date_picker_test WIN32 "${FUSION_SRC_DIR}/date_picker_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_date_picker_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_date_picker_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_date_picker_test PRIVATE "/bigobj")
+target_compile_definitions(ui_date_picker_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_date_picker_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

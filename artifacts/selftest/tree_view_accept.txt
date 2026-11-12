@@ -1,0 +1,46 @@
+﻿# TreeView (17a/10) + VirtualList (R21) acceptance - real window
+# platform: Windows/D2D1.1; p50/p99 = frame interval (onFrame start, QPC), rounded 0.1ms
+# p50 bound 17.5ms = platform 16ms wait + 1ms timer quantization (same-machine history 16.56-17.40)
+
+[release]
+expand3: rows=15 expected=15
+collapse: parentRows=1 collapsed=1 secondRowHidden=1
+anim: property=height from=0 to=1 samples=7 span=150.8ms retries=0
+hit: afterScroll200 sameRowMatched=1 oldPointChanged=1
+hit: emptyAreaNull=1
+delete: selectedAfterEqualsParent=1 nodesBefore=1000 nodesAfter=993
+multi: size=4 ids=a31
+multi: afterScrollStable=1 size=4
+keys: EndLastRow=1 visible=1
+keys: CtrlEndVisible=1
+treeB: rows=10116 nodes=10116 depth10=1
+virt=TreeView rows=10116 visible=9 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=2 pass=1
+virt=VirtualList rows=100000 visible=5 overscan=4 p50=17.40 p99=18.00 drop=0.0000 over=0 rebuilds=0 pass=1
+memory: rows=1000000 deltaBytes=0
+virt=VirtualList rows=1000000 visible=5 overscan=4 p50=17.30 p99=18.20 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.30 p99=18.20 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
+shot: ok=1
+close: ms=26.0 under2s=1 exit=0
+failures=0 exit=0 pass=1
+
+[debug]
+expand3: rows=15 expected=15
+collapse: parentRows=1 collapsed=1 secondRowHidden=1
+anim: property=height from=0 to=1 samples=7 span=155.0ms retries=0
+hit: afterScroll200 sameRowMatched=1 oldPointChanged=1
+hit: emptyAreaNull=1
+delete: selectedAfterEqualsParent=1 nodesBefore=1000 nodesAfter=993
+multi: size=4 ids=a31
+multi: afterScrollStable=1 size=4
+keys: EndLastRow=1 visible=1
+keys: CtrlEndVisible=1
+treeB: rows=10116 nodes=10116 depth10=1
+virt=TreeView rows=10116 visible=9 overscan=4 p50=17.30 p99=18.20 drop=0.0000 over=0 rebuilds=2 pass=1
+virt=VirtualList rows=100000 visible=5 overscan=4 p50=17.20 p99=18.10 drop=0.0000 over=0 rebuilds=0 pass=1
+memory: rows=1000000 deltaBytes=0
+virt=VirtualList rows=1000000 visible=4 overscan=4 p50=17.40 p99=18.20 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.30 p99=18.30 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
+shot: ok=1
+close: ms=45.3 under2s=1 exit=0
+crt: config=debug allocDeltaBlocks=1212 baselineBlocks=23..28 exitReportBlocks=16 pass=1
+failures=0 exit=0 pass=1

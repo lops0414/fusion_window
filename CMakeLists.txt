@@ -298,3 +298,12 @@ if(WIN32)
         endif()
     endforeach()
 endif()
+
+# ==================== R17.2 TreeView stage 1: VirtualList (R21) + tree acceptance ====================
+# Real window; numbers in FUSION_TREE_TRACE (text trace). Artifacts: artifacts/selftest/tree_view_*.txt
+add_executable(ui_tree_view_test WIN32 "${FUSION_SRC_DIR}/tree_view_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_tree_view_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
+target_link_options(ui_tree_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_tree_view_test PRIVATE "/bigobj")
+target_compile_definitions(ui_tree_view_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_tree_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})

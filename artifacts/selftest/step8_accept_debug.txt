@@ -1,0 +1,14 @@
+case=step8.drag.threshold_click actual=click=1,dragStart=0,moveDIP=2.8 pass=1
+case=step8.drag.threshold_drag actual=start=1,move=1,end=1,click=0 pass=1
+case=step8.drag.two_pointers actual=L.start=1,L.end=1,R.start=1,R.move_after_L_end=1,R.end=1 pass=1
+case=step8.drag.animation_follow actual=moves=6,deltaSum=58.0,30.0,total=58.0,30.0,txSpread=23.93,captured=1 pass=1
+case=step8.drag.capture_destroyed actual=end_cancelled=1,removed=1,no_crash=1 pass=1
+case=step8.sizehint.long_text actual=h1=18.67,h2=186.69,delta=168.02,boundsH1=18.67,boundsH2=186.69 pass=1
+case=step8.sizehint.scrollview actual=maxScrollY1=0.00,maxScrollY2=129.01,contentH1=176.99,contentH2=345.01 pass=1
+case=step8.richtext.link2_hit actual=run=1,charOffset=6,runRect=76,480,102,500.3,bluePixels=828 pass=1
+case=step8.richtext.blank_and_scroll actual=blankHitDelta=0,scrollOffset=20.00,yBefore=490.2,yAfter=470.2,scrolledHit=1 pass=1
+case=step8.overlay.zorder actual=initialHit=above,bringHit=under,bringZUnder=4,bringZAbove=3,bringIndexDelta=1,sendBackHit=above,sendIndexDelta=1,sendZUnder=3,sendZAbove=4 pass=1
+case=step8.overlay.popup_lane actual=zPopup=2000,popupHits=1 pass=1
+case=step8.perf actual=frames=777,firstMs=10.563,peakCpuMs=2.315,wallPeakMs=2.314,over=0 pass=1
+case=step8.close actual=closeMs=59,exit=0,under2s=1 pass=1
+case=step8.crt actual=baselineBlocks=3,afterBlocks=5,bytes=560,sceneObjects=0,note=baseline3_step8run5_all_system_static_no_ui_strings pass=1

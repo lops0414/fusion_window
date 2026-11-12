@@ -748,6 +748,8 @@
 - **hover 结束不许残留 tick**：hover/press/focus 槽到终值必须停；鼠标移开 1.5s 后 3s 内 `drawDelta=0`；
   `SetHostHovered`/`OnHover` 必须幂等，禁止每帧重复 reveal；`dirty redraws==0` 时一个字都不画。
 - 验收 `idle_redraw.txt`：`window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1` + 3s 日志。
+- **外部独立核验（必做）**：静置 3s 内进程 CPU 时间增量 ≤30ms（Release）、窗口 HUD `Dirty redraws` 不变、
+  无 `RequestRedraw` 调用；探针只作辅证，不许只信自报数字。
 
 ## R49 — demo 两条红线：左栏 Win32 经典面板、DWM 三键
 

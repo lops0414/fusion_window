@@ -1,0 +1,11 @@
+spin: precision step=0.1 value=0.3000000000 text=0.3 expect=0.3 pass=1
+spin: longpress holdMs=2000 steps=50 baseHz=9.87 accelHz=29.44 ratio=2.98 repeatUpdates=120 repeatFires=49 pass=1
+spin: boundary minClick=0.0 minStepDown=0.0 wrapMaxToMin=0.0 pass=1
+spin: keyboard cases=6 passCount=6 trace=38=1.0 40=0.0 33=10.0 34=0.0 36=0.0 35=100.0  pass=1
+spin: input invalidSubmit=7.0 (old 7) validSubmit=42.0 (42) pass=1
+spin: motion press samples=6 span=66.7ms tokenPress=70±20% text samples=88 span=121.0ms tokenFast=120±20% pass=1
+spin: motion-opacity-samples 0.0:0.600 17.4:0.600 35.4:0.620 52.9:0.683 70.0:0.767 87.1:0.848 104.0:0.929 121.0:0.983 138.9:1.000 139.7:1.000 
+spin: motion-press-samples 16.9:0.001 33.9:0.210 50.4:0.422 67.5:0.629 84.0:0.842 100.6:1.000 
+spin: theme light input=#FFFFFF button=#F4F4F5 dark input=#09090B button=#27272A mapping=0 tokens(light bg=#FFFFFF muted=#F4F4F5 dark bg=#09090B muted=#27272A) pass=1
+spin: window config=debug exit=0 closeMs=18.1 firstFrameCpuMs=7.412 peakCpuMs=1.478 over=0 overPhaseMask=0x0 cleanFrames=3582 crtWarmupBlocks=1072 crtOpBlocks=0 pass=1
+spin: overall pass=1

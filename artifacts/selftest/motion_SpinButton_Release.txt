@@ -1,0 +1,2 @@
+motion=SpinButton property=press from=0.0 to=1.0 samples=6 span=69ms reduced=0 pass=1
+motion=SpinButton property=opacity from=0.6 to=1.0 samples=82 span=120ms reduced=0 pass=1

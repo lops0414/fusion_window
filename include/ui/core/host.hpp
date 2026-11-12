@@ -5,6 +5,7 @@
 #include "ui/core/scene_graph.hpp"
 #include "ui/detail/font_registry.hpp"
 #include "ui/detail/animation_backend.hpp"
+#include "ui/detail/theme_color_map.hpp"
 #include "utils/aver.hpp"
 #include "utils/console.hpp"
 
@@ -769,7 +770,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (useClip) {
 				context->PushAxisAlignedClip(entry.clipOwner->ContentClipBounds(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			}
-			const bool rebuilt = entry.component->RenderCached(context);
+			const bool rebuilt = [&] {
+				// R19：按控件自己的子树作用域切换"当前主题"，绘制期颜色解析据此取 tokens。
+				const ::ui::ThemeTokens* scope = entry.component->ThemeScopeTokens();
+				::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
+				return entry.component->RenderCached(context);
+			}();
 			if (useClip) {
 				context->PopAxisAlignedClip();
 			}
@@ -1537,6 +1543,18 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return hitIndexRebuilds_.load(std::memory_order_acquire);
 		}
 
+		// R19：主题切换只改颜色，几何/布局不变。静态段与控件缓存里录的是颜色值，
+		// 必须作废一次让下一帧按新主题重录；命中索引/布局保持不动（HitIndexRebuilds 不增）。
+		void InvalidateRenderCachesForTheme() {
+			renderEngine_.InvalidateStaticCaches();
+			for (auto& component : components_) {
+				if (component) {
+					component->ClearRenderCache();
+				}
+			}
+			dynamicDirty_ = true;
+		}
+
 		// 读写并行快照诊断（R15/§9B 验收）：发布次数、arena 字节、整块 compaction、跳过/重试。
 		[[nodiscard]] QuadtreeHitIndex::Stats HitIndexStats() const {
 			return hitIndex_.HitIndexStats();
@@ -1844,6 +1862,8 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// R37.2：Popup lane 在诊断 pass 之后单独绘制（顺序由 pass 保证）。
 			for (const auto& component : components_) {
 				if (component && component->Visible() && component->IsPopupLayer()) {
+					const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
+					::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
 					component->Render(targetContext);
 				}
 			}

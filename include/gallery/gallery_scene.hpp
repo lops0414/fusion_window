@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "gallery/catalog.hpp"
+#include "ui/detail/theme_color_map.hpp"
 #include "ui/native_ui.hpp"
 #include "utils/aver.hpp"
 
@@ -113,6 +114,11 @@ namespace gallery {
 		// 会让派发器手里的指针失效，页面变成空白。
 		void SetPageRequestHandler(std::function<void(int)> handler) {
 			pageRequest_ = std::move(handler);
+		}
+
+		// R19：工具栏主题按钮的命令回调（0=Light 1=Dark 2=System 3=brand）。
+		void SetThemeCommand(std::function<void(int)> handler) {
+			themeCommand_ = std::move(handler);
 		}
 
 		void ShowPage(int index) {
@@ -268,6 +274,16 @@ namespace gallery {
 			AddNav(L"list", std::move(nav), 470.0f, true);
 			AddNav(L"settings", std::make_unique<gd::Button>(L"Settings", dwriteFactory_, bodyFormat_, accentColor_, surfaceAltColor_, outlineColor_, textColor_,
 				[this]() { Note(L"settings clicked"); }, false), 42.0f, true);
+			// R19：主题切换（工具栏/导航区）。只改 app.theme/themeMode，帧边界生效。
+			const auto themeButton = [this](const wchar_t* id, const wchar_t* label, int which) {
+				auto button = std::make_unique<gd::Button>(label, dwriteFactory_, bodyFormat_, accentColor_,
+					surfaceAltColor_, outlineColor_, textColor_, [this, which]() { if (themeCommand_) { themeCommand_(which); } }, false);
+				AddNav(id, std::move(button), 30.0f, true);
+			};
+			themeButton(L"theme-light", L"主题：Light", 0);
+			themeButton(L"theme-dark", L"主题：Dark", 1);
+			themeButton(L"theme-system", L"主题：System", 2);
+			themeButton(L"theme-brand", L"主题：Brand", 3);
 
 			pageIdsByPage_.resize(static_cast<size_t>(PageCount()));
 			pageBuilt_.assign(static_cast<size_t>(PageCount()), false);
@@ -351,17 +367,21 @@ namespace gallery {
 		// 主按钮的 primaryColor 在基线里就是 accent（不是主题默认的近黑），
 		// caption 是 11.5pt（主题默认 12），字体是 Microsoft YaHei UI。
 		void BuildWidgetContext() {
-			ui::Theme theme;
-			theme.surfaceColor = surfaceColor_;
-			theme.surfaceAltColor = surfaceAltColor_;
-			theme.outlineColor = outlineColor_;
-			theme.textColor = textColor_;
-			theme.mutedTextColor = mutedTextColor_;
-			theme.accentColor = accentColor_;
-			theme.primaryColor = accentColor_;
+			// R19：facade 控件颜色统一从 tokens 取（light 默认）；字体/字号保留画廊基线。
+			ui::Theme theme = ui::Theme::Light();
 			theme.bodyFontSize = 13.0f;
 			theme.captionFontSize = 11.5f;
 			theme.fontFamily = L"Microsoft YaHei UI";
+			// 画廊遗留组件（gd::*）仍用自有调色板：登记"颜色 → token 角色"，
+			// 这样运行期切 Light/Dark/brand 时它们也跟着换色。
+			using ::ui::detail::ThemeColorRole;
+			::ui::detail::RegisterThemeColorSource(surfaceColor_, ThemeColorRole::Background);
+			::ui::detail::RegisterThemeColorSource(surfaceAltColor_, ThemeColorRole::Muted);
+			::ui::detail::RegisterThemeColorSource(outlineColor_, ThemeColorRole::Border);
+			::ui::detail::RegisterThemeColorSource(accentColor_, ThemeColorRole::Primary);
+			::ui::detail::RegisterThemeColorSource(accentSoftColor_, ThemeColorRole::Primary);
+			::ui::detail::RegisterThemeColorSource(textColor_, ThemeColorRole::Foreground);
+			::ui::detail::RegisterThemeColorSource(mutedTextColor_, ThemeColorRole::MutedForeground);
 			// R16：gallery 也走 FontRegistry；默认链与主题字体一致。
 			fusion::ui::FontSpec defaultFont;
 			defaultFont.families = { theme.fontFamily, L"Microsoft YaHei", L"Segoe UI Emoji" };
@@ -371,6 +391,7 @@ namespace gallery {
 			widgetContext_.dwriteFactory = dwriteFactory_;
 			widgetContext_.d2dFactory = d2dFactory_;
 			widgetContext_.theme = std::move(theme);
+			widgetContext_.tokens = widgetContext_.theme.tokens;
 			widgetContext_.requestRedraw = requestRedraw_;
 		}
 
@@ -404,6 +425,7 @@ namespace gallery {
 		int pageSeq_ = 0;
 		std::wstring lastInteraction_;
 		std::function<void(int)> pageRequest_;
+		std::function<void(int)> themeCommand_;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);
 		const D2D1_COLOR_F surfaceAltColor_ = gd::MakeColor(0.964f, 0.965f, 0.973f, 1.0f);

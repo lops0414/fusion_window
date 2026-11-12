@@ -46,6 +46,8 @@
 #include "ui/events.hpp"
 // R16：字体值类型。TextStyle 只描述字体 spec，format 由 FontRegistry 缓存。
 #include "ui/font.hpp"
+// R19：主题值类型（子树作用域 / 绘制期颜色角色）。
+#include "ui/theme.hpp"
 
 namespace fusion::ui {
 namespace detail {
@@ -1970,6 +1972,15 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<UIComponent*>& parent;
 		Property<LayoutHorizontalAlign>& layoutHorizontalAlign;
 		Property<LayoutVerticalAlign>& layoutVerticalAlign;
+
+		// R19.5 子树作用域：容器（Container::theme）设置后，本控件绘制时用这组
+		// tokens 解析颜色角色；空 = 继承宿主全局主题。只由场景线程/渲染线程写。
+		std::optional<::ui::ThemeTokens> themeScope;
+
+		// 作用域 tokens（供宿主绘制前设置线程当前主题）。空 = 用全局主题。
+		[[nodiscard]] const ::ui::ThemeTokens* ThemeScopeTokens() const {
+			return themeScope.has_value() ? &*themeScope : nullptr;
+		}
 
 	protected:
 		D2D1_RECT_F& bounds_;

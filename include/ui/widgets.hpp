@@ -87,6 +87,9 @@ namespace ui {
 			// 渲染线程创建（Spinner::EnsureArc），不能是 SINGLE_THREADED 工厂。
 			Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
 			Theme theme{};
+			// R19：控件取色的唯一来源（light/dark token）。theme 保留旧字段做迁移期镜像，
+			// 组件颜色必须从 tokens 取，不再读 theme.surfaceColor 之类。
+			ThemeTokens tokens{};
 			// App 注入：属性写后叫醒渲染线程，保证"任意线程写、下一帧生效"真的有一帧。
 			std::function<void()> requestRedraw;
 			// 8a/8d：布局输入变了（bounds / align / preferred*）时请求**重排**，
@@ -119,7 +122,7 @@ namespace ui {
 			}
 			else if (context.dwriteFactory) {
 				FontSpec defaultSpec;
-				defaultSpec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+				defaultSpec.families = { context.theme.fontFamily };
 				defaultSpec.size = spec.size;
 				FontRegistry fallbackRegistry(context.dwriteFactory, std::move(defaultSpec));
 				handle = fallbackRegistry.ResolveFormat(spec, options);
@@ -150,7 +153,7 @@ namespace ui {
 				spec.families = { fontFamily };
 			}
 			if (spec.families.empty()) {
-				spec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+				spec.families = { context.theme.fontFamily };
 			}
 			spec.size = fontSize;
 			spec.weight = weight;
@@ -175,7 +178,7 @@ namespace ui {
 				spec.families = { family };
 			}
 			if (spec.families.empty()) {
-				spec.families = { context.theme.fontFamily.empty() ? L"Segoe UI" : context.theme.fontFamily };
+				spec.families = { context.theme.fontFamily };
 			}
 			if (fontSize > 0.0f) {
 				spec.size = fontSize;
@@ -767,7 +770,7 @@ namespace ui {
 			std::wstring text;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
 			bool bold = false;
-			// 5f-2d（R35）：标题要用 caption 字体，不能硬编码 Segoe UI。
+			// 5f-2d（R35）：标题要用 caption 字体，不能硬编码字体名。
 			std::wstring fontFamily;
 			// R16：完整字体 spec（families/weight/style/stretch/size）。非空 families 时
 			// 整体优先于 DefaultFont；fontFamily/fontSize/bold 仍可再覆盖。
@@ -795,7 +798,7 @@ namespace ui {
 				  options_.text,
 				  context.dwriteFactory,
 				  textFormat_,
-				  context.theme.textColor,
+				  context.tokens.foreground,
 				  false,
 				  context.fonts)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
@@ -998,10 +1001,10 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  options_.primary ? context.theme.primaryColor : context.theme.accentColor,
-				  context.theme.surfaceColor,
-				  context.theme.outlineColor,
-				  options_.primary ? context.theme.surfaceColor : context.theme.textColor,
+				  options_.primary ? context.tokens.primary : context.tokens.primary,
+				  context.tokens.background,
+				  context.tokens.border,
+				  options_.primary ? context.tokens.background : context.tokens.foreground,
 				  [this]() { onClick_.Emit(); },
 				  options_.primary)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
@@ -1077,11 +1080,11 @@ namespace ui {
 					  detail::MakeWidgetFontSpec(context, options_.font, options_.fontSize, false, false, std::wstring{}),
 					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor,
-				  context.theme.outlineColor,
-				  context.theme.textColor,
-				  context.theme.mutedTextColor,
-				  context.theme.accentColor,
+				  context.tokens.background,
+				  context.tokens.border,
+				  context.tokens.foreground,
+				  context.tokens.mutedForeground,
+				  context.tokens.primary,
 				  options_.multiline,
 				  [this](const fusion::ui::TextChange& change) { onTextChanged_.Emit(change); })),
 			  text([this]() {
@@ -1211,10 +1214,10 @@ namespace ui {
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor,
-				  context.theme.accentColor,
-				  context.theme.outlineColor,
-				  context.theme.textColor,
+				  context.tokens.background,
+				  context.tokens.primary,
+				  context.tokens.border,
+				  context.tokens.foreground,
 				  [this](std::wstring_view value) {
 					  selected_.assign(value);
 					  onSelectionChanged_.Emit(value);
@@ -1266,10 +1269,10 @@ namespace ui {
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor,
-				  context.theme.accentColor,
-				  context.theme.textColor,
-				  context.theme.outlineColor,
+				  context.tokens.background,
+				  context.tokens.primary,
+				  context.tokens.foreground,
+				  context.tokens.border,
 				  options_.checked,
 				  [this](bool value) {
 					  checked_ = value;
@@ -1348,10 +1351,10 @@ namespace ui {
 					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor,
-				  context.theme.accentColor,
-				  context.theme.textColor,
-				  context.theme.outlineColor,
+				  context.tokens.background,
+				  context.tokens.primary,
+				  context.tokens.foreground,
+				  context.tokens.border,
 				  options_.checked,
 				  [this](bool value) {
 					  checked_ = value;

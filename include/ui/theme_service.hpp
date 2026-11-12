@@ -98,7 +98,11 @@ namespace ui {
 		// true = 系统偏好浅色（对应 AppsUseLightTheme != 0）。测试可注入 fake。
 		using SystemThemeReader = std::function<bool()>;
 
-		ThemeService() {
+		ThemeService() = default;
+
+		// App 拥有 ThemeRegistry（`app.themes`）时把外部注册表传进来；nullptr = 内部自建。
+		explicit ThemeService(ThemeRegistry* registry)
+			: externalRegistry_(registry) {
 			currentFrame_ = Theme::Light();
 			currentPublished_.Store(currentFrame_);
 		}
@@ -139,19 +143,27 @@ namespace ui {
 
 		// ---- 注册表（App 拥有；阶段 2 的 app.themes 直接转发到这里）----
 		bool Register(std::wstring name, Theme theme) {
-			return registry_.Register(std::move(name), std::move(theme));
+			return Registry().Register(std::move(name), std::move(theme));
 		}
 
 		[[nodiscard]] std::optional<Theme> Find(std::wstring_view name) const {
-			return registry_.Find(name);
+			return Registry().Find(name);
 		}
 
 		[[nodiscard]] ThemeRegistry& themes() {
-			return registry_;
+			return Registry();
 		}
 
 		[[nodiscard]] const ThemeRegistry& themes() const {
-			return registry_;
+			return Registry();
+		}
+
+		[[nodiscard]] ThemeRegistry& Registry() {
+			return externalRegistry_ != nullptr ? *externalRegistry_ : ownedRegistry_;
+		}
+
+		[[nodiscard]] const ThemeRegistry& Registry() const {
+			return externalRegistry_ != nullptr ? *externalRegistry_ : ownedRegistry_;
 		}
 
 		// ---- 观测（诊断/验收用）----
@@ -220,9 +232,9 @@ namespace ui {
 		[[nodiscard]] Theme ResolveModeTheme(ThemeMode mode) {
 			switch (mode) {
 			case ThemeMode::Light:
-				return registry_.Find(L"light").value_or(Theme::Light());
+				return Registry().Find(L"light").value_or(Theme::Light());
 			case ThemeMode::Dark:
-				return registry_.Find(L"dark").value_or(Theme::Dark());
+				return Registry().Find(L"dark").value_or(Theme::Dark());
 			case ThemeMode::System: {
 				const bool prefersLight = systemReader_ ? systemReader_() : ReadAppsUseLightTheme();
 				return prefersLight ? Theme::Light() : Theme::Dark();
@@ -231,7 +243,9 @@ namespace ui {
 			return Theme::Light();
 		}
 
-		ThemeRegistry registry_{};
+		ThemeRegistry ownedRegistry_{};
+		// App 传入的外部注册表（`app.themes`）；nullptr = 用 ownedRegistry_。
+		ThemeRegistry* externalRegistry_ = nullptr;
 
 		// pending：写线程只进 inbox，帧首一次 commit。
 		WidgetCell<Theme> pendingTheme_{};

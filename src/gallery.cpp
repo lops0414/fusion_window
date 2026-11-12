@@ -1,4 +1,4 @@
-﻿// 控件画廊入口：把组件库挂到可复用的窗口层上。
+// 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动
 //   gallery/gallery_scene.hpp 场景（自绘侧栏 + 真实控件内容区，17 页）
@@ -152,6 +152,7 @@ namespace {
 	// 的时序完全一致（那也是个跨线程只读指针）。
 	std::unique_ptr<gallery::GalleryScene> g_sceneOwner;
 	gallery::GalleryScene* g_scene = nullptr;
+	ui::App* g_app = nullptr;
 	// 6a-8: capture freeze mode (FUSION_CAPTURE_FREEZE) for reproducible screenshots.
 	bool g_captureFreeze = false;
 	// FUSION_GALLERY_PAGE=n：预热结束后停在第 n 页（截图/调试用）。
@@ -949,6 +950,16 @@ int main() {
 			g_sceneOwner = std::make_unique<gallery::GalleryScene>(host, state.hooks.d2dFactory, state.dwriteFactory,
 				[] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
 			g_scene = g_sceneOwner.get();
+			// R19：导航区主题按钮 → app.theme / app.themeMode（帧边界生效）。
+			g_scene->SetThemeCommand([](int which) {
+				if (g_app == nullptr) {
+					return;
+				}
+				if (which == 0) { g_app->themeMode = ui::ThemeMode::Light; }
+				else if (which == 1) { g_app->themeMode = ui::ThemeMode::Dark; }
+				else if (which == 2) { g_app->themeMode = ui::ThemeMode::System; }
+				else if (const auto brand = g_app->themes.Find(L"brand")) { g_app->theme = *brand; }
+			});
 			// 导航点击延迟到消息循环：切页会增删场景组件，不能在事件派发栈里做。
 			if (const HWND hwnd = state.hwnd) {
 				g_scene->SetPageRequestHandler([hwnd](int index) {
@@ -1037,6 +1048,16 @@ int main() {
 				g_scene->ShowPage(static_cast<int>(wParam));
 			}
 			return true;
+		}
+		// R19：键盘入口（F5 Light / F6 Dark / F7 System / F8 brand）——与导航区按钮同一条路径。
+		if (msg == WM_KEYDOWN && g_app != nullptr) {
+			if (wParam == VK_F5) { g_app->themeMode = ui::ThemeMode::Light; return true; }
+			if (wParam == VK_F6) { g_app->themeMode = ui::ThemeMode::Dark; return true; }
+			if (wParam == VK_F7) { g_app->themeMode = ui::ThemeMode::System; return true; }
+			if (wParam == VK_F8) {
+				if (const auto brand = g_app->themes.Find(L"brand")) { g_app->theme = *brand; }
+				return true;
+			}
 		}
 		if (!g_selftest.enabled || msg != WM_TIMER || wParam != kSelftestTimer) {
 			return false;
@@ -1471,6 +1492,13 @@ int main() {
 	// v2 第 3 步：窗口创建/消息循环/生命周期交给 ui::App 门面；
 	// 配置与 hooks 原样下传，hooks 里的宿主构建、自检定时器与切页消息不变。
 	ui::App app(config, std::move(hooks));
+	g_app = &app;
+	// R19.6：注册 brand 供导航区按钮切换。
+	app.themes.Register(L"brand", ui::Theme::Dark().With({
+		.primary = 0x7C3AED,
+		.primaryForeground = 0xFFFFFF,
+		.radiusMd = 10.0f,
+	}));
 	const int code = app.Run();
 	log("gallery: loop exit code={}\n", code);
 	log("gallery: main returning\n");

@@ -17,6 +17,7 @@
 // 包含写法保持 "ui/layout.hpp"（include/ 是搜索根）。
 
 #include "ui/property.hpp"
+#include "ui/theme.hpp"
 
 #include <d2d1.h>
 
@@ -191,6 +192,24 @@ namespace ui {
 		// [0, maxScroll] 并请求下一帧重排。其它容器上写是 no-op。
 		Property<float> scrollOffset;
 
+		// R19.5 子树主题作用域：写一个 Theme 后本容器及其所有后代用该主题绘制，
+		// 不写（nullopt）= 继承父容器/窗口全局主题。切换只影响本子树：
+		//   sidebar.theme = ui::Theme::Dark();   // 暗色侧栏嵌在亮色窗口
+		//   sidebar.theme = std::nullopt;        // 恢复继承
+		Property<std::optional<Theme>> theme = Property<std::optional<Theme>>(
+			[this] { return ownTheme_; },
+			[this](const std::optional<Theme>& value) {
+				ownTheme_ = value;
+				themeScopeDirty_ = true;
+				RequestRedraw();
+			});
+
+		// 父容器/窗口给本容器的继承主题（空 = 全局）。由 App/父容器维护。
+		void SetInheritedTheme(std::optional<Theme> value);
+		[[nodiscard]] std::optional<Theme> EffectiveTheme() const;
+		// 把本容器生效主题下发到组件（Arrange 帧首消费 themeScopeDirty_）。
+		void ApplyThemeScope();
+
 		// 递归布局：给本容器分配 rect，返回内容高度（给卡片的滚动度量）。
 		float Arrange(const D2D1_RECT_F& rect, float scrollOffset = 0.0f);
 
@@ -248,6 +267,10 @@ namespace ui {
 		// 所以保留一个裸指针（组件由 host 持有，host 析构前 Container 不会再用它）。
 		fusion::ui::detail::ScrollArea* scrollRaw_ = nullptr;
 		float lastScrollOffset_ = -1.0f;
+		// R19.5：本容器自己的主题覆盖 + 从父级继承的主题。
+		std::optional<Theme> ownTheme_{};
+		std::optional<Theme> inheritedTheme_{};
+		bool themeScopeDirty_ = true;
 
 	public:
 		// 构造函数按 kind 取各自的选项：Column 参数是唯一带默认的公开入口，

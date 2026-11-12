@@ -1,0 +1,11 @@
+﻿theme-window: shots=artifacts\theme\theme_light.png,artifacts\theme\theme_dark.png,artifacts\theme\theme_brand.png
+theme-window: dpiScale=2 client=1920x1440 buttonDip=18,86.2,100,146.2 sampleDip=136,86.2,192,146.2 sidebarDip=18,158.2,298,482.2
+theme-window: pixels light bg=#FFFFFF side=#09090B button=#18181B outside=#FFFFFF
+theme-window: pixels dark  bg=#09090B side=#09090B button=#FAFAFA outside=#09090B
+theme-window: pixels brand bg=#FFFFFF side=#09090B button=#7C3AED outside=#FFFFFF
+theme-window: apply dark=[theme-win: apply phase=0 name=dark latency_ms=0.057 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.737 segmentRebuilds=0 cacheRebuilds=1]
+theme-window: apply brand=[theme-win: apply phase=1 name=light-custom latency_ms=0.050 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.712 segmentRebuilds=0 cacheRebuilds=1]
+theme-window: latency dark=0.057ms brand=0.05ms hitIndexRebuilds(startup=1 final=2; 鍒囨崲甯?delta 瑙?apply 琛?
+theme-window: failures=0
+theme-window: result=PASS
+theme-window: close=OK 105ms exit=0

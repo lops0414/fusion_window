@@ -1,0 +1,6 @@
+﻿gallery: shots=artifacts\theme\gallery-light.png,artifacts\theme\gallery-dark.png,artifacts\theme\gallery-brand.png
+gallery: samples light=#FFFFFF/#FFFFFF/#FFFFFF dark=#09090B/#09090B/#09090B brand=#09090B/#09090B/#09090B
+gallery: close=OK 118ms exit=0
+demo: shots=artifacts\theme\demo-light.png,artifacts\theme\demo-dark.png,artifacts\theme\demo-brand.png
+demo: samples light=#FFFFFF/#FFFFFF/#4C4C4C dark=#09090B/#09090B/#4C4C4C brand=#09090B/#09090B/#4C4C4C
+demo: close=OK 105ms exit=0

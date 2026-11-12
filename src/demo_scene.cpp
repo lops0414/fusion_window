@@ -70,6 +70,12 @@ namespace demo {
 				Item{ .text = L"视图(V)", .accelerator = L'V', .children = {
 					Item{ .text = L"显示网格 (Show Grid)", .checked = true, .command = 3005 },
 					Item{ .text = L"性能监控面板 (Perf Overlay)", .command = 3006 } } },
+				// R19：运行期主题切换（Light/Dark/System/brand）。
+				Item{ .text = L"主题(T)", .accelerator = L'T', .children = {
+					Item{ .text = L"浅色 (Light)", .command = 3010 },
+					Item{ .text = L"深色 (Dark)", .command = 3011 },
+					Item{ .text = L"跟随系统 (System)", .command = 3012 },
+					Item{ .text = L"品牌紫 (Brand)", .command = 3013 } } },
 				Item{ .text = L"帮助(H)", .accelerator = L'H', .children = {
 					Item{ .text = L"关于 D2D 引擎 (About)...", .command = 3007 } } },
 			};

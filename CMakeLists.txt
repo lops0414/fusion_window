@@ -211,6 +211,14 @@ target_link_libraries(ui_theme_test PRIVATE fusion_ui)
 target_compile_definitions(ui_theme_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_theme_test PRIVATE "/bigobj")
 
+# 19b：主题运行期切换真实窗口验收（点击 → Light/Dark/brand；耗时/rebuilds/子树作用域/截图）。
+add_executable(ui_theme_window_test WIN32 "${FUSION_SRC_DIR}/ui_theme_window_test.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_theme_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_theme_window_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_definitions(ui_theme_window_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_theme_window_test PRIVATE "/bigobj")
+set_property(TARGET ui_theme_window_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== VS 专属配置 ====================
 if(WIN32)
     ADD_DEFINITIONS(-DUNICODE)

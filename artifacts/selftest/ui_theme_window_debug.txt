@@ -1,0 +1,9 @@
+theme-win: start
+theme-win: hit-index frame=2 from=0 to=1 pendingTheme=0
+theme-win: ready hwnd=3147590 dpiScale=2.000 client=1920x1440 button=18.0,86.2,100.0,146.2 sample=136.0,86.2,192.0,146.2 sidebar=18.0,158.2,298.0,482.2 hitIndexRebuilds=1
+theme-win: hit-index frame=3 from=1 to=2 pendingTheme=0
+theme-win: apply phase=0 name=dark latency_ms=0.121 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.959 segmentRebuilds=0 cacheRebuilds=1
+theme-win: apply phase=1 name=light-custom latency_ms=0.092 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.861 segmentRebuilds=0 cacheRebuilds=1
+theme-win: exit code=0
+theme-win: contrast light body/bg=19.90 buttonText/button=16.97 bg=#FFFFFF fg=#09090B
+theme-win: contrast dark body/bg=19.06 buttonText/button=16.97 bg=#09090B fg=#FAFAFA

@@ -38,7 +38,7 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.accentColor, context.theme.surfaceColor, context.theme.textColor)) {
+				  context.tokens.primary, context.tokens.background, context.tokens.foreground)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 48.0f);
 		}
@@ -77,7 +77,7 @@ namespace ui {
 					  options_.fontSize > 0.0f ? options_.fontSize : context.theme.captionFontSize,
 					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.accentColor, context.theme.textColor)) {
+				  context.tokens.primary, context.tokens.foreground)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 24.0f);
 		}
@@ -119,8 +119,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceAltColor, context.theme.accentColor,
-				  context.theme.outlineColor, context.theme.textColor, options_.items)) {
+				  context.tokens.muted, context.tokens.primary,
+				  context.tokens.border, context.tokens.foreground, options_.items)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 68.0f);
 		}
@@ -154,8 +154,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor, context.theme.accentColor,
-				  context.theme.outlineColor, context.theme.textColor,
+				  context.tokens.background, context.tokens.primary,
+				  context.tokens.border, context.tokens.foreground,
 				  [this](std::wstring_view value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
@@ -200,8 +200,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP),
-				  context.theme.surfaceAltColor, context.theme.outlineColor,
-				  context.theme.textColor, context.theme.mutedTextColor)) {
+				  context.tokens.muted, context.tokens.border,
+				  context.tokens.foreground, context.tokens.mutedForeground)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 96.0f);
 		}
@@ -253,8 +253,8 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor, context.theme.accentColor,
-				  context.theme.outlineColor, context.theme.textColor,
+				  context.tokens.background, context.tokens.primary,
+				  context.tokens.border, context.tokens.foreground,
 				  [this] { onClick_.Emit(); }, options_.glyph)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
@@ -297,7 +297,7 @@ namespace ui {
 		ImageFrame(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ImageFrame>(
-				  context.theme.outlineColor, context.theme.accentColor, context.theme.surfaceAltColor)) {
+				  context.tokens.border, context.tokens.primary, context.tokens.muted)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 200.0f);
 		}
@@ -369,8 +369,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceAltColor, context.theme.accentColor,
-				  context.theme.outlineColor, context.theme.textColor, options_.value,
+				  context.tokens.muted, context.tokens.primary,
+				  context.tokens.border, context.tokens.foreground, options_.value,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 96.0f);
@@ -428,8 +428,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceAltColor, context.theme.accentColor,
-				  context.theme.textColor, options_.animation)) {
+				  context.tokens.muted, context.tokens.primary,
+				  context.tokens.foreground, options_.animation)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
 		}
@@ -483,8 +483,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor, context.theme.accentColor,
-				  context.theme.textColor, context.theme.outlineColor,
+				  context.tokens.background, context.tokens.primary,
+				  context.tokens.foreground, context.tokens.border,
 				  group_, options_.value,
 				  [this](int value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
@@ -531,8 +531,8 @@ namespace ui {
 		ScrollArea(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ScrollArea>(
-				  context.theme.surfaceColor, context.theme.outlineColor,
-				  context.theme.accentColor, context.theme.surfaceColor)) {
+				  context.tokens.background, context.tokens.border,
+				  context.tokens.primary, context.tokens.background)) {
 			component_ = widget_.get();
 			widget_->contentHeight = options_.contentHeight;
 			InitPreferredHeight(context, 200.0f);
@@ -581,8 +581,8 @@ namespace ui {
 		ScrollBar(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::ScrollBar>(
-				  options_.orientation, context.theme.surfaceColor, context.theme.accentColor,
-				  context.theme.outlineColor, options_.value, options_.pageSize,
+				  options_.orientation, context.tokens.background, context.tokens.primary,
+				  context.tokens.border, options_.value, options_.pageSize,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options_.orientation == fusion::ui::detail::ScrollOrientation::Horizontal ? 16.0f : 200.0f);
@@ -629,7 +629,7 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.outlineColor, context.theme.mutedTextColor, options_.label)) {
+				  context.tokens.border, context.tokens.mutedForeground, options_.label)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 24.0f);
 		}
@@ -671,8 +671,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceAltColor, context.theme.accentColor,
-				  context.theme.textColor, context.theme.outlineColor, options_.value,
+				  context.tokens.muted, context.tokens.primary,
+				  context.tokens.foreground, context.tokens.border, options_.value,
 				  [this](float value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);
@@ -725,7 +725,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::Spinner>(
 				  context.d2dFactory,
-				  context.theme.accentColor, context.theme.outlineColor, options_.strokeWidth)) {
+				  context.tokens.primary, context.tokens.border, options_.strokeWidth)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 48.0f);
 		}
@@ -758,8 +758,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, options_.fontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor, context.theme.outlineColor,
-				  context.theme.textColor, context.theme.mutedTextColor)) {
+				  context.tokens.background, context.tokens.border,
+				  context.tokens.foreground, context.tokens.mutedForeground)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 200.0f);
 		}
@@ -792,8 +792,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.accentColor, context.theme.outlineColor,
-				  context.theme.textColor, context.theme.mutedTextColor, options_.selected,
+				  context.tokens.primary, context.tokens.border,
+				  context.tokens.foreground, context.tokens.mutedForeground, options_.selected,
 				  [this](int value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 40.0f);
@@ -843,8 +843,8 @@ namespace ui {
 				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.theme.surfaceColor, context.theme.accentColor,
-				  context.theme.outlineColor, context.theme.textColor, options_.pressed,
+				  context.tokens.background, context.tokens.primary,
+				  context.tokens.border, context.tokens.foreground, options_.pressed,
 				  [this](bool value) { onInput_.Emit(value); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 44.0f);

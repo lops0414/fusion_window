@@ -156,6 +156,8 @@ namespace fusion::platform {
 		// 娓叉煋绾跨▼锛歎iHost 鐨勯€昏緫瑙嗗彛锛堥粯璁ゆ暣涓鎴峰尯锛夈€俤emo 鐨勭晫闈㈣宸︿晶鍘熺敓闈㈡澘
 		// 鍜岃嚜缁樻爣棰樻爮澶瑰湪涓棿锛屾墍浠ヨ繖閲岃繑鍥為偅鍧楀唴瀹圭煩褰紱鐢诲粖涓嶈锛岃涓轰笉鍙樸€?
 		std::function<D2D1_RECT_F()> hostViewport;
+		// 渲染线程：每帧根背景色（主题切换要改 swapchain clear color；不设则用 config.clearColor）。
+		std::function<D2D1_COLOR_F()> clearColor;
 		// 娓叉煋绾跨▼锛氬彸涓婅璇婃柇娴眰鐨勯敋鐐癸紙榛樿璺?hostViewport锛夈€俤emo 鐨勫満鏅鍙?
 		// 涓轰簡鍗＄墖瀵归綈鍋氫簡鍙嶆墿锛屼絾娴眰蹇呴』璐村湪 caption 涓嬫柟锛屾墍浠ュ崟鐙粰涓€涓煩褰€?
 		std::function<D2D1_RECT_F()> overlayViewport;
@@ -761,7 +763,8 @@ namespace fusion::platform {
 					static_cast<float>(offset.y) / state.dpiScale));
 			}
 			if (swapChainLayer) {
-				context->Clear(state.config.clearColor);
+				// R19：主题切换要改根背景；钩子由 App 提供（每帧取一次，避免 Config 是 const 快照）。
+				context->Clear(state.hooks.clearColor ? state.hooks.clearColor() : state.config.clearColor);
 			}
 			else {
 				context->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));

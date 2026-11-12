@@ -49,6 +49,7 @@
 #include "ui/menu_bar.hpp"
 #include "ui/property.hpp"
 #include "ui/theme.hpp"
+#include "ui/theme_service.hpp"
 #include "ui/widgets.hpp"
 
 #include "utils/aver.hpp"
@@ -293,16 +294,16 @@ namespace ui {
 				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
 				// 滚动/命中。这样窗口边缘不会出现卡片的圆角描边。
 				const D2D1_COLOR_F transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
-				D2D1_COLOR_F accentSoft = theme_.accentColor;
+				D2D1_COLOR_F accentSoft = theme_.tokens.primary;
 				accentSoft.a = 0.14f;
 
-				auto leftCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.accentColor, accentSoft);
+				auto leftCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
 				leftCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
 				leftCard->zIndex = 0;
 				fusion::ui::detail::ScrollArea* leftRaw = leftCard.get();
 				AddSceneComponent("ui.app.card.left", std::move(leftCard), fusion::ui::SceneGraph::Lane::Floating, false);
 
-				auto rightCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.accentColor, accentSoft);
+				auto rightCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
 				rightCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
 				rightCard->zIndex = 0;
 				fusion::ui::detail::ScrollArea* rightRaw = rightCard.get();
@@ -400,9 +401,17 @@ namespace ui {
 		//   ui::Theme t = app.theme;  app.theme = t;
 		// 线程契约：任意线程可读写；写标题 = 一次 SetWindowTextW，写主题 = 一次值拷贝。
 		Property<std::wstring> title;
-		// 主题：建议在 Root()/Add() 之前写；运行期替换只影响之后创建的控件与根背景。
-		// 外部 hooks 模式下外部宿主自己管主题，这里只更新属性值本身。
+		// 主题（R19）：赋值即请求切换，**帧首**统一生效（同一帧所有控件同一主题）；
+		// 已创建的控件不重建、不重排，绘制期按 token 角色换色。
 		Property<Theme> theme;
+		// 主题模式：Light / Dark / System（System 跟随 AppsUseLightTheme + WM_SETTINGCHANGE）。
+		Property<ThemeMode> themeMode;
+		// App 拥有的主题注册表（构造即注册 light/dark/high-contrast）。
+		//   app.themes.Register(L"brand", custom); app.theme = *app.themes.Find(L"brand");
+		ThemeRegistry themes;
+		// 主题帧尾回调（EndDraw/Present 之后派发；同一帧多次切换只派发末值）。
+		Connection OnThemeChanged(std::function<void(const Theme&)> callback);
+		Connection OnThemeChanged(LifetimeToken& lifetime, std::function<void(const Theme&)> callback);
 		// 窗口外观（R30）：任意线程可写；DWM 调用在窗口线程的消息里执行。
 		//   app.frame = ui::FrameStyle{ .extendIntoClientArea = true, ... };
 		Property<FrameStyle> frame;
@@ -498,6 +507,9 @@ namespace ui {
 		// facade 构造要用它们；窗口的设备上下文也必须用同一个 d2dFactory（5c 的坑）。
 		void CreateWidgetFactories();
 		std::unique_ptr<fusion::ui::UiHost> BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks);
+		// R19：帧首把 pending 主题落成一次切换（更新 widgetContext / 发布绘制期 token 表 /
+		// 作废一次渲染缓存）；帧尾由 InstallPropertyDispatch 派发 OnThemeChanged。
+		void ApplyThemeFrameBegin(fusion::ui::UiHost& host);
 		[[nodiscard]] D2D1_RECT_F RootViewport() const;
 
 		// api/1b：本窗口专属的 Property 帧尾派发队列接线。
@@ -525,7 +537,11 @@ namespace ui {
 		// 窗口标题的当前值（title 属性的存储）；UiWindowConfig 里只放它的 c_str()。
 		std::wstring titleText_;
 		std::wstring ownedClassName_;
-		Theme theme_{};
+		// 已生效主题（渲染线程帧首写；旧代码读它做自绘/标题栏颜色）。
+		Theme theme_ = Theme::Light();
+		// R19：主题切换管线（Property<Theme>/Property<ThemeMode>、帧边界、System 模式）。
+		ThemeService themeService_{ &themes };
+		bool themePublished_ = false;
 		FrameStyle frame_{};
 		detail::WidgetContext widgetContext_{};
 		std::unique_ptr<detail::LayerHost> layerHost_;
@@ -569,13 +585,15 @@ namespace ui {
 	inline App::App(AppOptions options)
 		: title([this] { return titleText_; },
 			[this](const std::wstring& value) { ApplyTitle(value); }),
-		  theme([this] { return theme_; },
+		  theme([this] { return themeService_.Current(); },
 			[this](const Theme& value) {
-				// 与旧的 SetTheme 语义一致：只影响之后创建的控件与根背景，
-				// 已创建控件在构造时已经取走颜色/字号（主题是不追溯的值类型）。
-				theme_ = value;
-				widgetContext_.theme = value;
+				// R19：赋值只进 pending；帧首 ApplyThemeFrameBegin 一次切换，
+				// 同一帧内所有控件看到同一主题（禁止半帧混色）。
+				themeService_.theme = value;
 			}),
+		  themeMode([this] { return static_cast<ThemeMode>(themeService_.mode); },
+			[this](const ThemeMode& value) { themeService_.mode = value; }),
+		  themes(),
 		  frame([this] { return frame_; },
 			[this](const FrameStyle& value) {
 				aver::verify(value.window == WindowFrame::System || value.customCaption,
@@ -628,7 +646,7 @@ namespace ui {
 		config_.showDiagnostics = options_.showDiagnostics;
 		// TSF 由 App/平台托管（默认 true）。自己已经有一套 TSF 的迁移期应用显式设 false。
 		config_.manageTextService = options_.manageTextService;
-		config_.clearColor = theme_.surfaceColor;
+		config_.clearColor = theme_.tokens.background;
 		config_.frame = detail::ToFrameSpec(frame_);
 
 		hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
@@ -639,6 +657,9 @@ namespace ui {
 		// hostViewport 反向扩 26，让卡片内容坐标精确落在客户区 (0,0,w,h)，
 		// Column 的 bounds 才是真正的"窗口内容区"。
 		hooks_.hostViewport = [this]() { return RootViewport(); };
+		// R19：根背景随主题切换（swapchain clear color 每帧从已生效主题取）。
+		hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
 		std::function<void(fusion::ui::UiHost&)> frameCallback = std::move(options_.onFrame);
@@ -689,11 +710,11 @@ namespace ui {
 	inline App::App(const fusion::platform::UiWindowConfig& config, fusion::platform::UiWindowHooks hooks)
 		: title([this] { return titleText_; },
 			[this](const std::wstring& value) { ApplyTitle(value); }),
-		  theme([this] { return theme_; },
-			[this](const Theme& value) {
-				theme_ = value;
-				widgetContext_.theme = value;
-			}),
+		  theme([this] { return themeService_.Current(); },
+			[this](const Theme& value) { themeService_.theme = value; }),
+		  themeMode([this] { return static_cast<ThemeMode>(themeService_.mode); },
+			[this](const ThemeMode& value) { themeService_.mode = value; }),
+		  themes(),
 		  frame([this] { return frame_; },
 			[this](const FrameStyle& value) {
 				aver::verify(value.window == WindowFrame::System || value.customCaption,
@@ -796,6 +817,9 @@ namespace ui {
 		};
 
 		ownerThread_ = std::this_thread::get_id();
+		// R19：外部 hooks 模式也要有主题切换（根背景 + 帧边界生效）。
+		hooks_.clearColor = [this]() { return theme_.tokens.background; };
+		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
 		EnsureCompositionLayers();
 		InstallPropertyDispatch();
 		const HWND created = fusion::platform::detail::BeginUiWindow(config_, hooks_);
@@ -1033,6 +1057,7 @@ namespace ui {
 			}
 		}
 		widgetContext_.theme = theme_;
+		widgetContext_.tokens = theme_.tokens;
 		// R16：字体注册表由 App 拥有；DefaultFont 的 family 跟随当前主题。
 		if (widgetContext_.fonts == nullptr) {
 			FontSpec defaultFont = FontRegistry::BuiltinDefault();
@@ -1088,21 +1113,52 @@ namespace ui {
 		// 在用户 hooks 之外再包一层：多窗口时各窗口只动自己的队列。
 		std::function<void(fusion::ui::UiHost&)> userOnFrame = std::move(hooks_.onFrame);
 		std::function<void()> userAfterPresent = std::move(hooks_.onAfterPresent);
-		hooks_.onFrame = [queue, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
+		hooks_.onFrame = [this, queue, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
 			// 帧首：用户 onFrame / CommitFrame 期间创建的订阅与属性写都进本窗口队列。
 			ui::detail::PropertyDispatchScope scope(queue);
+			// R19：主题先在帧首一次生效（早于用户 onFrame / CommitFrame / Arrange / 绘制）。
+			ApplyThemeFrameBegin(host);
 			if (userOnFrame) {
 				userOnFrame(host);
 			}
 		};
-		hooks_.onAfterPresent = [queue, userAfterPresent = std::move(userAfterPresent)] {
+		hooks_.onAfterPresent = [this, queue, userAfterPresent = std::move(userAfterPresent)] {
 			// 帧尾：EndDraw/Present 之后统一派发（不持锁）；回调里再写落到下一帧。
 			ui::detail::PropertyDispatchScope scope(queue);
 			queue->Drain();
+			// R19.7：OnThemeChanged 帧尾派发（同一帧多次切换只派发一次末值）。
+			themeService_.DispatchThemeChanged();
 			if (userAfterPresent) {
 				userAfterPresent();
 			}
 		};
+	}
+
+	inline void App::ApplyThemeFrameBegin(fusion::ui::UiHost& host) {
+		const bool changed = themeService_.ApplyPendingTheme();
+		if (!changed && themePublished_) {
+			return;
+		}
+		theme_ = themeService_.Current();
+		// 新建控件从 tokens 取色；已存在控件由绘制期角色映射换色。
+		widgetContext_.theme = theme_;
+		widgetContext_.tokens = theme_.tokens;
+		// 渲染线程发布本窗口当前 tokens（线程局部；多窗口互不串）。
+		::ui::detail::PublishThemeTokens(theme_.tokens);
+		themePublished_ = true;
+		if (changed) {
+			// 只作废"颜色已烘焙"的渲染缓存/静态段；布局与命中索引不动（纯颜色切换不重排）。
+			host.InvalidateRenderCachesForTheme();
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
+		}
+	}
+
+	inline Connection App::OnThemeChanged(std::function<void(const Theme&)> callback) {
+		return themeService_.OnThemeChanged(std::move(callback));
+	}
+
+	inline Connection App::OnThemeChanged(LifetimeToken& lifetime, std::function<void(const Theme&)> callback) {
+		return themeService_.OnThemeChanged(lifetime, std::move(callback));
 	}
 
 	inline D2D1_RECT_F App::RootViewport() const {
@@ -1142,6 +1198,44 @@ namespace ui {
 		if (owner_) {
 			owner_->RequestLayout();
 		}
+	}
+
+	inline std::optional<Theme> Container::EffectiveTheme() const {
+		return ownTheme_.has_value() ? ownTheme_ : inheritedTheme_;
+	}
+
+	inline void Container::SetInheritedTheme(std::optional<Theme> value) {
+		inheritedTheme_ = std::move(value);
+		themeScopeDirty_ = true;
+	}
+
+	inline void Container::ApplyThemeScope() {
+		themeScopeDirty_ = false;
+		const std::optional<Theme> effective = EffectiveTheme();
+		const auto applyToComponent = [&](fusion::ui::UIComponent* component) {
+			if (!component) {
+				return;
+			}
+			if (effective.has_value()) {
+				component->themeScope = effective->tokens;
+			}
+			else {
+				component->themeScope.reset();
+			}
+			// 颜色变了：作废该控件的命令缓存（几何/布局不变，命中索引不动）。
+			component->ClearRenderCache();
+		};
+		applyToComponent(scrollRaw_);
+		for (Child& child : children_) {
+			if (child.facade) {
+				applyToComponent(child.facade->Component());
+			}
+			else if (child.container) {
+				child.container->SetInheritedTheme(effective);
+				child.container->ApplyThemeScope();
+			}
+		}
+		RequestRedraw();
 	}
 
 	inline bool Container::ChildVisible(const Child& child) const {
@@ -1258,6 +1352,10 @@ namespace ui {
 	}
 
 	inline float Container::ArrangeInternal(const D2D1_RECT_F& rect, float scrollOffset, fusion::ui::UIComponent* clipOwner) {
+		// R19.5：子树主题在布局帧首下发（此时组件已由宿主接管；只换颜色作用域）。
+		if (themeScopeDirty_) {
+			ApplyThemeScope();
+		}
 		const float width = (std::max)(1.0f, rect.right - rect.left);
 		const float height = (std::max)(1.0f, rect.bottom - rect.top);
 		const D2D1_RECT_F safe = D2D1::RectF(rect.left, rect.top, rect.left + width, rect.top + height);
@@ -1589,11 +1687,11 @@ namespace ui {
 		if (kind_ != ContainerKind::ScrollView || scrollArea_) {
 			return;
 		}
-		D2D1_COLOR_F accentSoft = context.theme.accentColor;
+		D2D1_COLOR_F accentSoft = context.tokens.primary;
 		accentSoft.a = 0.14f;
 		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollArea>(
-			context.theme.cardColor, context.theme.cardOutlineColor,
-			context.theme.accentColor, accentSoft);
+			context.tokens.card, context.tokens.border,
+			context.tokens.primary, accentSoft);
 		scrollRaw_ = scrollArea_.get();
 		scrollArea_->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
 	}

@@ -10,8 +10,8 @@
 // 控件行为：
 //   · 三键是 Segoe Fluent Icons（缺字体回退 Segoe MDL2 Assets）字体图标：
 //     最小化 E921 / 最大化 E922 / 还原 E923 / 关闭 E8BB；
-//   · 常态背景透明、图标用主题前景色；最小化/最大化 hover #E5E5E5（深色主题
-//     等价深灰）；关闭 hover #C42B1C + 图标 #FFFFFF；按下关闭 #B22A1D，其它键
+//   · 常态背景透明、图标用主题前景色；最小化/最大化 hover 0xE5E5E5（深色主题
+//     等价深灰）；关闭 hover 0xC42B1C + 图标 0xFFFFFF；按下关闭 0xB22A1D，其它键
 //     更深灰，图标不透明度 0.5；
 //   · hover/press 是 120ms/100ms 的 UIAnimation 渐变（从当前进度反向），只改
 //     颜色/alpha，不改布局。
@@ -104,7 +104,7 @@ namespace fusion::ui::detail {
 	// 颜色全部由 Theme 推导：
 	//   · 前景 = 主题前景色（浅色黑 / 深色白，不写死）；
 	//   · 深色判定 = 主题表面亮度，深色主题给等价深灰，不套用浅色值；
-	//   · 关闭键 hover/press 是 Win11 的固定红（#C42B1C / #B22A1D），图标纯白。
+	//   · 关闭键 hover/press 是 Win11 的固定红（0xC42B1C / 0xB22A1D），图标纯白。
 	struct CaptionColors {
 		bool dark = false;
 		D2D1_COLOR_F foreground{};

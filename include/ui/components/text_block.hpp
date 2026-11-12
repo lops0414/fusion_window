@@ -48,7 +48,9 @@ namespace fusion::ui {
 							continue;
 						}
 						ComPtr<ID2D1SolidColorBrush> runBrush;
-						if (SUCCEEDED(context->CreateSolidColorBrush(range.style.color, &runBrush)) && runBrush) {
+						// R19：run 级颜色同样按当前主题角色解析（构造期 token 颜色 → 当前 tokens）。
+						D2D1_COLOR_F runColor = ::ui::detail::ResolveThemeColor(range.style.color);
+						if (SUCCEEDED(context->CreateSolidColorBrush(runColor, &runBrush)) && runBrush) {
 							const UINT32 start = static_cast<UINT32>(range.start);
 							const UINT32 length = static_cast<UINT32>((std::min)(range.length, text_.Get().size() - range.start));
 							if (SUCCEEDED(layout->SetDrawingEffect(runBrush.Get(), DWRITE_TEXT_RANGE{ start, length }))) {

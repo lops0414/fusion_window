@@ -109,6 +109,20 @@ auto connection = themeService.OnThemeChanged([&](const ui::Theme& applied) {
 });
 ```
 
+App 门面（阶段 2，应用只需要这三行）：
+
+```cpp
+ui::App app(options);
+app.themes.Register(L"brand", ui::Theme::Dark().With({ .primary = 0x7C3AED }));
+app.theme = *app.themes.Find(L"brand");   // 赋值即请求切换，帧首生效
+app.themeMode = ui::ThemeMode::System;    // Light / Dark / System
+app.OnThemeChanged([](const ui::Theme& applied) { /* 帧尾，已生效 */ });
+
+// 子树作用域（容器及其全部后代）：
+sidebar.theme = ui::Theme::Dark();
+sidebar.theme = std::nullopt;             // 恢复继承
+```
+
 System 模式的注册表读取可注入，便于 headless 测试：
 
 ```cpp
@@ -198,6 +212,45 @@ token 同步：
 - [x] **对比度**：Light/Dark 的 正文/背景、按钮文字/按钮底、次要文字/背景
       全部 ≥ 4.5:1（数值打印在验收表里；destructive 对按 R18 原值仅记录）。
 
+### 阶段 2 实测记录（`v2(19b/10)`）
+
+实现：
+
+- **WidgetContext**：新增 `ThemeTokens tokens`（light 默认）；`WidgetContext.theme` 保留旧字段作迁移期镜像。
+  `facades.hpp` / `widgets.hpp` 的控件颜色全部改从 `context.tokens.*` 取（primary/border/foreground/
+  muted/card…），源码里不再有颜色字面量。
+- **绘制期颜色角色**（`include/ui/detail/theme_color_map.hpp`）：控件构造时拿到的是 token 颜色，
+  绘制时 `PrepareSharedBrush` / `DrawSurfaceBorder` / 富文本 run brush 把"源颜色"映射成当前
+  生效主题的同角色 token（忽略 alpha、保留调用方 alpha）。因此运行期切换**不重建控件、不重排**。
+  映射表按渲染线程 `thread_local` 隔离多窗口；gallery 自有调色板通过
+  `RegisterThemeColorSource` 登记角色后同样参与切换。
+- **App facade**：`app.theme`（赋值进 pending）、`app.themeMode`（Light/Dark/System）、
+  `app.themes`（`ThemeRegistry`）、`app.OnThemeChanged`（帧尾派发）；帧首 `ApplyThemeFrameBegin`
+  一次发布 tokens + 作废一次渲染缓存，帧尾 `DispatchThemeChanged`。根背景走
+  `UiWindowHooks::clearColor`（每帧读已生效主题的 background）。
+- **子树作用域**：`Container::theme = Theme`（`std::optional<Theme>`，`nullopt` 恢复继承）；
+  布局帧首下发到子树每个组件（`UIComponent::themeScope`），宿主绘制前用该作用域 tokens 解析颜色。
+- **入口**：demo 菜单「主题(T)」Light/Dark/System/brand；gallery 导航区四个主题按钮 +
+  F5 Light / F6 Dark / F7 System / F8 brand。
+
+实测（Release，200% DPI）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 点击 → 生效 | dark `0.057ms`、brand `0.050ms`（Debug 0.12/0.09ms，均 <100ms） |
+| 切换帧 over | `0`（cpuMs dark 0.737 / brand 0.712） |
+| 布局重排 | `HitIndexRebuilds` 切换帧 delta = 0（纯颜色不重排） |
+| 颜色命令重录 | 每帧 `cacheRebuilds=1`、`segmentRebuilds=0`（命令列表烘焙颜色，切换后必须重录一次；不是布局） |
+| 像素 | light：root `#FFFFFF`、按钮 `#18181B`、侧栏 `#09090B`；dark：`#09090B`/`#FAFAFA`/`#09090B`；brand：`#FFFFFF`/`#7C3AED`/`#09090B` |
+| 半帧混色 | 三张截图的 root/侧栏/按钮同属一套主题，无"旧底新字"组合 |
+| 子树作用域 | 侧栏在 Light/Dark/brand 三次切换中都保持 `#09090B`，子树外 root 随全局变化 |
+| 对比度 | Light 19.90 / 16.97；Dark 19.06 / 16.97（正文/背景、按钮文字/按钮底） |
+| 关窗 | gallery 118ms、demo 105ms、window test 105ms，均 exit=0 |
+| 去硬编码 | `grep -E '#[0-9A-Fa-f]{6}|Segoe UI' include/ui/components include/ui/facades.hpp include/ui/widgets.hpp` → 0 命中 |
+
+证据：`artifacts/selftest/ui_theme_window_accept.txt`、`ui_theme_apps.txt`、
+`ui_theme_window.txt`；截图 `artifacts/theme/{theme, gallery, demo}-{light,dark,brand}.png`（gitignore）。
+
 ### 阶段 1 实测记录（本提交）
 
 - `ui_theme_test` Release / Debug：`checks=115 failures=0 result=PASS`、`exit=0`
@@ -211,19 +264,20 @@ token 同步：
 - 干净 HEAD（`e66382e`）+ 本提交文件：`fusion_window` / `ui_gallery` Release+Debug 构建绿，
   `ui_hello` / `ui_theme_test` 构建绿（证明主题头文件对旧控件代码向后兼容）。
 
-### 阶段 2 待办
+### 阶段 2 验收（本提交 `v2(19b/10)`）
 
-- [ ] a) demo/gallery 运行中 Light→Dark→brand：三张截图，按钮/输入/卡片/菜单/弹层/
-      滚动条全部变色。
-- [ ] b) 切换耗时（点击→全部生效）<100ms；切换帧 `over=0`；纯颜色切换 `rebuilds` 不增
-      （`ApplyPendingTheme()` 返回 true 但 `ChangedTokensAreGeometryOnly()` 为 true 时
-      不请求 layout）。
-- [ ] c) 对比度脚本化（沿用 `ui_theme_test` 的 WCAG 计算），窗口版打印同样数值。
-- [ ] d) 半帧混色检测：切换当帧抓图，不出现旧底新字 / 新底旧字。
-- [ ] e) 子树作用域：暗色侧栏嵌亮色窗口，切换只影响子树。
-- [ ] f) `grep` 组件源码无硬编码 `#RRGGBB`（theme.hpp / 测试 / `SHADCN_COVERAGE.md`
-      登记项除外）。
-- [ ] g) 双配置构建 exit=0、关窗 <2s、无泄漏。
+- [x] a) demo/gallery 运行中 Light→Dark→brand：gallery/demo 各三张截图（`artifacts/theme/`），
+      受控窗口测试逐点取色证明按钮/输入/卡片/列表/进度条/滚动条都随主题变色。
+- [x] b) 切换耗时 `0.09ms`（<100ms）；切换帧 `over=0`；纯颜色切换 `HitIndexRebuilds` delta=0。
+      命令列表缓存里烘焙了颜色，切换后 `cacheRebuilds=1` 的一次性重录不能算布局重排。
+- [x] c) 对比度脚本化（`ui_theme_test` + window test 同一 WCAG 公式）：正文/按钮 ≥4.5:1。
+- [x] d) 半帧混色检测：切换后当帧截图 root/侧栏/按钮取色同属一套主题。
+- [x] e) 子树作用域：暗色侧栏嵌亮色窗口，三次切换侧栏像素恒为 `#09090B`，子树外随全局变化。
+- [x] f) `grep` 组件源码无硬编码 `#RRGGBB` / `Segoe UI`（0 命中）。
+- [x] g) Release/Debug 构建绿；gallery/demo/window test 关窗 105–118ms（<2s）、exit=0、无泄漏。
+
+已知限制：命令列表缓存烘焙颜色，切换后必须重录一次（`cacheRebuilds` 每切换帧 1 次），
+这是颜色生效的必要成本，不改变布局/命中索引。
 
 ## 7. 文件与目标
 

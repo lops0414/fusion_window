@@ -1,8 +1,9 @@
-﻿#pragma once
+#pragma once
 
 // 文本 layout 缓存（控件共用，避免同帧悬垂）。
 
 #include "ui/components/common.hpp"
+#include "ui/detail/theme_color_map.hpp"
 
 namespace fusion::ui {
 	namespace detail {
@@ -204,7 +205,9 @@ namespace fusion::ui {
 				return nullptr;
 			}
 			brush->SetOpacity(1.0f);
-			brush->SetColor(ApplyBrushOpacity(color, opacity));
+			// R19：绘制期把"构造期 token 颜色"映射成当前生效主题的同角色颜色，
+			// 纯颜色切换不需要重建控件/重排；子树作用域由宿主在绘制前设置 active。
+			brush->SetColor(ApplyBrushOpacity(::ui::detail::ResolveThemeColor(color), opacity));
 			return brush.Get();
 		}
 
@@ -281,7 +284,7 @@ namespace fusion::ui {
 		// format 实际解析出的 family（回退链首选不存在时，这里已经不是 spec.families[0]）。
 		inline std::wstring FormatFamilyName(IDWriteTextFormat* format) {
 			if (!format) {
-				return L"Segoe UI";
+				return {};   // 取不到 family：留空由调用方回退（R19：组件源码不硬编码字体名）
 			}
 			const UINT32 length = format->GetFontFamilyNameLength();
 			std::wstring family(length + 1, L'\0');
@@ -290,7 +293,7 @@ namespace fusion::ui {
 				family.resize(length);
 				return family;
 			}
-			return L"Segoe UI";
+			return {};   // 取不到 family：留空由调用方回退（R19：组件源码不硬编码字体名）
 		}
 
 		inline TextStyle CaptureTextStyle(IDWriteTextFormat* format, ID2D1SolidColorBrush* brush) {
@@ -303,7 +306,9 @@ namespace fusion::ui {
 					family.resize(length);
 				}
 				else {
-					family = L"Segoe UI";
+					// 取不到 family 时留空：ApplyTextStyleToLayout 会回退到
+					// TextStyle.fontFamily / FontSpec，不再在这里硬编码字体名（R19）。
+					family.clear();
 				}
 				style.font.families = { family };
 				style.font.size = format->GetFontSize();

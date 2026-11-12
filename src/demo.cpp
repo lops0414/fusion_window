@@ -969,6 +969,16 @@ bool DemoWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& 
 		if (LOWORD(wParam) == 2002) { DestroyWindow(hwnd); }
 		// 9f/10c：3003「极简打靶场」真正拉起同目录的独立 exe（不再只改标题占位）。
 		if (LOWORD(wParam) == 3003 && g_app != nullptr) { LaunchTargetRange(); }
+		// R19：主题菜单（帧边界生效；brand 走 Registry）。
+		if (g_app != nullptr) {
+			const int command = static_cast<int>(LOWORD(wParam));
+			if (command == 3010) { g_app->themeMode = ui::ThemeMode::Light; }
+			else if (command == 3011) { g_app->themeMode = ui::ThemeMode::Dark; }
+			else if (command == 3012) { g_app->themeMode = ui::ThemeMode::System; }
+			else if (command == 3013) {
+				if (const auto brand = g_app->themes.Find(L"brand")) { g_app->theme = *brand; }
+			}
+		}
 		result = 0; return true;
 	}
 	case WM_MOUSEMOVE: {
@@ -1600,6 +1610,13 @@ int main() {
 	// BuildHooks() 原样下传（三层绘制、原生面板、TSF 托管开关都不变）。
 	ui::App app(config, BuildHooks());
 	g_app = &app;
+	// R19.6：注册自定义 brand（Dark + 紫色 primary + 圆角 10），菜单「主题」直接切换。
+	g_app->themes.Register(L"brand", ui::Theme::Dark().With({
+		.primary = 0x7C3AED,
+		.primaryForeground = 0xFFFFFF,
+		.radiusMd = 10.0f,
+		.radiusLg = 12.0f,
+	}));
 
 	// 5e：App 拥有场景。demo_scene 只装 UI 控件；canvas 状态（网格/准星/半径/命中标记）
 	// 仍归 demo.cpp 的 canvas 层（ui::Canvas 缺失，见 §13.3 的 TODO）。

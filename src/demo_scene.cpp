@@ -145,6 +145,12 @@ namespace demo {
 		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
 		right.stretch = 1.0f;
 
+		// R55/P0：demo 两栏的条走内容层（逐像素对平 ba620df 基线）。
+		// ScrollBarLane 的独立 Layer 在 DPI 192 下把条按 ~0.5x 偏移画进内容（层坐标系待修），
+		// 这里显式关闭"容器自动建 lane"；显式 ScrollBarLane 用法与测试不受影响。
+		left.SetScrollBarLaneAutoAttach(false);
+		right.SetScrollBarLaneAutoAttach(false);
+
 		// ---------------- 左：Command Surface ----------------
 		auto& title = left.Add<ui::TextBlock>({ .text = L"Command Surface", .fontSize = 20, .bold = true });
 		title.preferredHeight = 34.0f;

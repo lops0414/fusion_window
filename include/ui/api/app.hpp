@@ -286,10 +286,6 @@ namespace ui {
 				// 帧首唯一布局入口：root 是一棵用户容器树（默认单个 Column 铺满内容区）。
 				// 24 DIP 是内置场景内容区的边距（迁移前两张卡片的位置就是视口内缩 24）。
 				SetRootContent(root_, 24.0f);
-				// R36/P0：内置场景不自动建 ScrollBarLane（条走内容层，R55 允许）；lane 能力仍可用。
-				if (root_ != nullptr) {
-					root_->SetScrollBarLaneAutoAttach(false);
-				}
 
 				for (SceneEntry& entry : entries) {
 					std::unique_ptr<fusion::ui::UIComponent> component;

@@ -28,6 +28,8 @@ file(GLOB_RECURSE FUSION_HEADERS CONFIGURE_DEPENDS
     "${FUSION_DEPS_DIR}/*.hpp")
 
 # ==================== 可复用的 UI 库 ====================
+# 头文件只作为 include 内容参与编译，不再挂进每个 exe 的源列表：
+# 39 个 exe × 860 个头会让 MSBuild 工程求值/tlog 记账凭空多出一大截（BUILD_PERF 阶段 1）。
 add_library(fusion_ui INTERFACE)
 target_include_directories(fusion_ui INTERFACE ${FUSION_INCLUDE_DIR} ${FUSION_DEPS_DIR})
 target_compile_features(fusion_ui INTERFACE cxx_std_20)
@@ -51,11 +53,11 @@ if(MSVC)
 endif()
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
-add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" "${FUSION_SRC_DIR}/demo_scene.cpp" ${FUSION_HEADERS})
+add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" "${FUSION_SRC_DIR}/demo_scene.cpp")
 target_link_libraries(fusion_window PRIVATE fusion_ui)
 
 # ==================== 控件画廊（仿 WinUI Gallery） ====================
-add_executable(ui_gallery WIN32 "${FUSION_SRC_DIR}/gallery.cpp" ${FUSION_HEADERS})
+add_executable(ui_gallery WIN32 "${FUSION_SRC_DIR}/gallery.cpp")
 target_link_libraries(ui_gallery PRIVATE fusion_ui)
 # gallery/catalog.hpp 把 17 页的控件工厂都放进 gallery.cpp 这一个 TU，
 # Debug 下每个控件的 COMDAT 节叠加会超过对象文件格式上限（C1128），
@@ -65,20 +67,20 @@ target_link_options(ui_gallery PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStart
 set_property(TARGET ui_gallery PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== v2 影子层示例（App/Theme/Widgets/Events） ====================
-add_executable(ui_hello WIN32 "${FUSION_SRC_DIR}/hello_app.cpp" ${FUSION_HEADERS})
+add_executable(ui_hello WIN32 "${FUSION_SRC_DIR}/hello_app.cpp")
 target_link_libraries(ui_hello PRIVATE fusion_ui)
 target_link_options(ui_hello PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_hello PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== 5f-3 Frameless 示例（TitleBar + app 动作） ====================
-add_executable(ui_frameless WIN32 "${FUSION_SRC_DIR}/ui_frameless.cpp" ${FUSION_HEADERS})
+add_executable(ui_frameless WIN32 "${FUSION_SRC_DIR}/ui_frameless.cpp")
 target_link_libraries(ui_frameless PRIVATE fusion_ui)
 target_link_options(ui_frameless PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_frameless PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== 第 4 步 WidgetCell 基准（控制台工具，不是产品入口） ====================
 # 只测 inbox 的写/提交/读重试，不起窗口；输出走 utils::console。
-add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp" ${FUSION_HEADERS})
+add_executable(ui_cellbench "${FUSION_SRC_DIR}/widget_cell_bench.cpp")
 target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 
 # ==================== 四叉树命中索引：读快照读写并行验收（控制台工具） ====================
@@ -88,7 +90,7 @@ target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 add_executable(ui_hitindex_concurrency_test
     "${FUSION_SRC_DIR}/hitindex_concurrency_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hitindex_legacy.hpp"
-    ${FUSION_HEADERS})
+   )
 target_link_libraries(ui_hitindex_concurrency_test PRIVATE fusion_ui d2d1)
 target_compile_definitions(ui_hitindex_concurrency_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")
@@ -96,52 +98,52 @@ target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")
 # ==================== 命中索引验收 6 条（控制台工具） ====================
 # 静止帧 / 动画帧 / 每帧只发 1 次 / 10 万控件搬 1 万 / 异步代理指标 / 1 万点正确性；
 # 结果逐行写 artifacts/selftest/hitindex_accept.txt（criterion=... target=... actual=... pass=...）。
-add_executable(ui_hitindex_accept_test "${FUSION_SRC_DIR}/hitindex_accept_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_hitindex_accept_test "${FUSION_SRC_DIR}/hitindex_accept_test.cpp")
 target_link_libraries(ui_hitindex_accept_test PRIVATE fusion_ui d2d1)
 target_compile_definitions(ui_hitindex_accept_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_hitindex_accept_test PRIVATE "/bigobj")
 
 # ==================== 第 5a 步 24 facade 的冒烟窗口（两屏 = 24 个控件） ====================
-add_executable(ui_widgets_smoke WIN32 "${FUSION_SRC_DIR}/widgets_smoke.cpp" ${FUSION_HEADERS})
+add_executable(ui_widgets_smoke WIN32 "${FUSION_SRC_DIR}/widgets_smoke.cpp")
 target_link_libraries(ui_widgets_smoke PRIVATE fusion_ui)
 target_link_options(ui_widgets_smoke PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 # 24 个 facade 全在一个 TU（组件构造函数/模板实例），Debug 节数超限，与 ui_gallery 同理。
 target_compile_options(ui_widgets_smoke PRIVATE "/bigobj")
 
 # ==================== 5f-2g 菜单边缘场景（6c 翻转/上移 + 禁用项） ====================
-add_executable(ui_menu_test WIN32 "${FUSION_SRC_DIR}/ui_menu_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_menu_test WIN32 "${FUSION_SRC_DIR}/ui_menu_test.cpp")
 target_link_libraries(ui_menu_test PRIVATE fusion_ui)
 target_link_options(ui_menu_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 set_property(TARGET ui_menu_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== 第 7a/7b/7c 步：Canvas 控件 + Layer 分层 ====================
 # 独立窗口、真实 DComp/swapchain；两种 Canvas 模式与 Layer API 的验收都在这里。
-add_executable(ui_canvas_test WIN32 "${FUSION_SRC_DIR}/ui_canvas_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_canvas_test WIN32 "${FUSION_SRC_DIR}/ui_canvas_test.cpp")
 target_link_libraries(ui_canvas_test PRIVATE fusion_ui)
 target_link_options(ui_canvas_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_canvas_test PRIVATE "/bigobj")
 set_property(TARGET ui_canvas_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== 第 5c 步静态段最小复现（A/B/Spinner/C/D） ====================
-add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp" ${FUSION_HEADERS})
+add_executable(ui_seg_repro WIN32 "${FUSION_SRC_DIR}/seg_repro.cpp")
 target_link_libraries(ui_seg_repro PRIVATE fusion_ui)
 target_link_options(ui_seg_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 
 # ==================== 第 5c 步布局复现：Row + ScrollView + Spacer（顶条/左列表/右内容） ====================
-add_executable(ui_layout_repro WIN32 "${FUSION_SRC_DIR}/layout_repro.cpp" ${FUSION_HEADERS})
+add_executable(ui_layout_repro WIN32 "${FUSION_SRC_DIR}/layout_repro.cpp")
 target_link_libraries(ui_layout_repro PRIVATE fusion_ui)
 target_link_options(ui_layout_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_layout_repro PRIVATE "/bigobj")
 
 # ==================== 第 5d 步：App(config, hooks) 组合模式（App 拥有场景） ====================
-add_executable(ui_app_scene WIN32 "${FUSION_SRC_DIR}/app_scene.cpp" ${FUSION_HEADERS})
+add_executable(ui_app_scene WIN32 "${FUSION_SRC_DIR}/app_scene.cpp")
 target_link_libraries(ui_app_scene PRIVATE fusion_ui)
 target_link_options(ui_app_scene PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_app_scene PRIVATE "/bigobj")
 
 # ==================== v2 第 8 步：拖拽 / SizeHint / 富文本命中 / Overlay z-order ====================
 # 一个窗口覆盖 8a/8b/8c/8d 四项；真实窗口 + 真实消息路径，探针在 tools/probes/step8_probe.ps1。
-add_executable(ui_step8_test WIN32 "${FUSION_SRC_DIR}/ui_step8_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_step8_test WIN32 "${FUSION_SRC_DIR}/ui_step8_test.cpp")
 target_link_libraries(ui_step8_test PRIVATE fusion_ui)
 target_link_options(ui_step8_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_step8_test PRIVATE "/bigobj")
@@ -149,7 +151,7 @@ set_property(TARGET ui_step8_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE
 
 # ==================== v2(16/10)：FontRegistry 多字体验收（真实窗口） ====================
 # 混排/两 run/自定义 ttf/回退链/200 控件 x 20 FontSpec 缓存 + 截图；探针见 FUSION_FONT_TRACE。
-add_executable(ui_font_test WIN32 "${FUSION_SRC_DIR}/ui_font_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_font_test WIN32 "${FUSION_SRC_DIR}/ui_font_test.cpp")
 target_link_libraries(ui_font_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_font_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_font_test PRIVATE "/bigobj")
@@ -158,7 +160,7 @@ set_property(TARGET ui_font_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_
 
 # ==================== v2 第 9a/10 步：动画 API（animate + UIAnimation 后端） ====================
 # 真实窗口 + 真实消息循环；自检结论全部写数值 trace（R6），探针见 src/animation_test.cpp。
-add_executable(ui_animation_test WIN32 "${FUSION_SRC_DIR}/animation_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_animation_test WIN32 "${FUSION_SRC_DIR}/animation_test.cpp")
 target_link_libraries(ui_animation_test PRIVATE fusion_ui)
 target_link_options(ui_animation_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_animation_test PRIVATE "/bigobj")
@@ -166,7 +168,7 @@ set_property(TARGET ui_animation_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${C
 
 # ==================== v2 10/10：极简打靶场（ui_target_range） ====================
 # 只用公开 facade + ui::animate；真实窗口 + 真实鼠标命中，trace 见 FUSION_TARGET_TRACE。
-add_executable(ui_target_range WIN32 "${FUSION_SRC_DIR}/target_range.cpp" ${FUSION_HEADERS})
+add_executable(ui_target_range WIN32 "${FUSION_SRC_DIR}/target_range.cpp")
 target_link_libraries(ui_target_range PRIVATE fusion_ui)
 target_link_options(ui_target_range PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_target_range PRIVATE "/bigobj")
@@ -175,7 +177,7 @@ set_property(TARGET ui_target_range PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMA
 # ==================== v2(api/2)：无限循环 iterations + 动态 Remove/Clear 验收 ====================
 # 真实窗口：kForever 跑 60s 值连续性 + finish/cancel/reverse 语义；运行时 Add 1000 →
 # 每帧 Remove 10 → 0（当帧不可命中、帧边界销毁、动画 owner 墓碑、CRT 堆差 0、关窗 <2s）。
-add_executable(ui_lifecycle_test WIN32 "${FUSION_SRC_DIR}/lifecycle_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_lifecycle_test WIN32 "${FUSION_SRC_DIR}/lifecycle_test.cpp")
 target_link_libraries(ui_lifecycle_test PRIVATE fusion_ui)
 target_link_options(ui_lifecycle_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_lifecycle_test PRIVATE "/bigobj")
@@ -186,19 +188,19 @@ set_property(TARGET ui_lifecycle_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${C
 # 控制台工具、无窗口：OnChanged 语义/Connection 移动/析构/LifetimeToken 生命周期/
 # 8 线程 Connect-Disconnect-写-派发计数守恒/颜色四重载 + WIC 目标真实渲染色块取色 #C42B1C。
 # 只 include ui/core/ui_component.hpp + ui/core/events.hpp + ui/gfx/color.hpp（不碰迁移期的 app.hpp/host.hpp）。
-add_executable(ui_api_surface_test "${FUSION_SRC_DIR}/api_surface_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_api_surface_test "${FUSION_SRC_DIR}/api_surface_test.cpp")
 target_link_libraries(ui_api_surface_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_test PRIVATE "/bigobj")
 
 # api/1b：真实窗口的帧尾派发 / 1000x3 去重 / 先销毁 / 关窗 <2s / over=0。
 # 独立 exe：include ui/api/app.hpp 的静态初始化会占 CRT 块，会污染 headless 的 0 泄漏判据。
-add_executable(ui_api_surface_window_test "${FUSION_SRC_DIR}/api_surface_window_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_api_surface_window_test "${FUSION_SRC_DIR}/api_surface_window_test.cpp")
 target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
 
 # api/3：隐式过渡（widget.transition / transitionCancel / clearTransition）真实窗口验收。
 # 数值 trace（中间值/时长/改向连续性/显式覆盖/取消冻结/100 控件 over）写 ui_transition_trace.txt。
-add_executable(ui_transition_test "${FUSION_SRC_DIR}/ui_transition_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_transition_test "${FUSION_SRC_DIR}/ui_transition_test.cpp")
 target_link_libraries(ui_transition_test PRIVATE fusion_ui d2d1)
 target_compile_options(ui_transition_test PRIVATE "/bigobj")
 
@@ -206,13 +208,13 @@ target_compile_options(ui_transition_test PRIVATE "/bigobj")
 # R18 token 逐字节校验 / Theme::With 不可变 / ThemeRegistry / 帧边界切换 /
 # System 模式 fake reader / OnThemeChanged 帧尾派发 / HighContrast SystemColors / 对比度。
 # 结果写 artifacts/selftest/ui_theme_accept.txt（文本，R12 允许）。
-add_executable(ui_theme_test "${FUSION_SRC_DIR}/ui_theme_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_theme_test "${FUSION_SRC_DIR}/ui_theme_test.cpp")
 target_link_libraries(ui_theme_test PRIVATE fusion_ui)
 target_compile_definitions(ui_theme_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_theme_test PRIVATE "/bigobj")
 
 # 19b：主题运行期切换真实窗口验收（点击 → Light/Dark/brand；耗时/rebuilds/子树作用域/截图）。
-add_executable(ui_theme_window_test WIN32 "${FUSION_SRC_DIR}/ui_theme_window_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_theme_window_test WIN32 "${FUSION_SRC_DIR}/ui_theme_window_test.cpp")
 target_link_libraries(ui_theme_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_theme_window_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_definitions(ui_theme_window_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -301,7 +303,7 @@ endif()
 
 # ==================== R17.2 TreeView stage 1: VirtualList (R21) + tree acceptance ====================
 # Real window; numbers in FUSION_TREE_TRACE (text trace). Artifacts: artifacts/selftest/tree_view_*.txt
-add_executable(ui_tree_view_test WIN32 "${FUSION_SRC_DIR}/tree_view_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_tree_view_test WIN32 "${FUSION_SRC_DIR}/tree_view_test.cpp")
 target_link_libraries(ui_tree_view_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
 target_link_options(ui_tree_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_tree_view_test PRIVATE "/bigobj")
@@ -309,7 +311,7 @@ target_compile_definitions(ui_tree_view_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_
 set_property(TARGET ui_tree_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== R21 stage 2: VirtualList / ListBox / Table / VirtualScrollView acceptance ====
-add_executable(ui_virtual_list_test WIN32 "${FUSION_SRC_DIR}/virtual_list_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_virtual_list_test WIN32 "${FUSION_SRC_DIR}/virtual_list_test.cpp")
 target_link_libraries(ui_virtual_list_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
 target_link_options(ui_virtual_list_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_virtual_list_test PRIVATE "/bigobj")
@@ -319,7 +321,7 @@ set_property(TARGET ui_virtual_list_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY 
 # ==================== v2(17c/10)：SpinButton（R17.3）真实窗口验收 ====================
 # 步进精度 / 长按 2s 加速 / 边界 clamp+wrap / 键盘全路径 / 输入校验 / 动效 / 主题 / 双配置。
 # 结果写 artifacts/selftest/spin_button_accept.txt 与 motion_SpinButton.txt（文本，R12）。
-add_executable(ui_spin_button_test WIN32 "${FUSION_SRC_DIR}/spin_button_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_spin_button_test WIN32 "${FUSION_SRC_DIR}/spin_button_test.cpp")
 target_link_libraries(ui_spin_button_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_spin_button_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_spin_button_test PRIVATE "/bigobj")
@@ -330,7 +332,7 @@ set_property(TARGET ui_spin_button_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $
 # 跨月/跨年选择、min/max 置灰、键入校验回退、键盘全路径、弹层 Esc/点外关闭 + 压诊断（z 顺序）、
 # 月份 150ms cross-fade / 选中日 120ms trace、light/dark token 取色、双配置 exit=0/关窗 <2s。
 # 结果写 artifacts/selftest/date_picker_accept*.txt 与 motion_DatePicker.txt（文本，R12）。
-add_executable(ui_date_picker_test WIN32 "${FUSION_SRC_DIR}/date_picker_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_date_picker_test WIN32 "${FUSION_SRC_DIR}/date_picker_test.cpp")
 target_link_libraries(ui_date_picker_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_date_picker_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_date_picker_test PRIVATE "/bigobj")
@@ -341,7 +343,7 @@ set_property(TARGET ui_date_picker_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $
 # 最近色 / light-dark token 取色 / popover 160ms + hover 100ms + thumb 跟手 trace /
 # 弹层压诊断（像素 + Pick id）/ 双配置 exit=0、over=0、关窗 <2s、Debug CRT 操作级 0。
 # 结果写 artifacts/selftest/color_picker_accept*.txt 与 motion_ColorPicker.txt（文本，R12）。
-add_executable(ui_color_picker_test WIN32 "${FUSION_SRC_DIR}/color_picker_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_color_picker_test WIN32 "${FUSION_SRC_DIR}/color_picker_test.cpp")
 target_link_libraries(ui_color_picker_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_color_picker_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_color_picker_test PRIVATE "/bigobj")
@@ -352,7 +354,7 @@ set_property(TARGET ui_color_picker_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY 
 # 拖拽 50%->30% / 下限 minSize / 双击 200ms 动画 / 键盘 ±8/±32 / 嵌套 3 层 /
 # 8DIP 命中 / 5s 拖动 p99 / 内容尺寸下限 / light-dark token 取色 / 双配置。
 # 结果写 artifacts/selftest/split_accept*.txt 与 motion_SplitView.txt（文本，R12）。
-add_executable(ui_split_view_test WIN32 "${FUSION_SRC_DIR}/split_view_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_split_view_test WIN32 "${FUSION_SRC_DIR}/split_view_test.cpp")
 target_link_libraries(ui_split_view_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_split_view_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_split_view_test PRIVATE "/bigobj")
@@ -362,7 +364,7 @@ set_property(TARGET ui_split_view_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${
 # ==================== v2(17i/10)：五控件统一 ScrollBar 验收（R24/R35/R38）====================
 # 自动隐藏淡入淡出 / thumb 比例 / 拖动↔滚轮 / 点轨道翻页 / hover 10→12 / 预留 10DIP /
 # overlay 命中穿透 / 100 万行拖条 5s。R37：默认交互窗口，--auto 才跑断言。
-add_executable(ui_scrollbar_controls_test WIN32 "${FUSION_SRC_DIR}/scrollbar_controls_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_scrollbar_controls_test WIN32 "${FUSION_SRC_DIR}/scrollbar_controls_test.cpp")
 target_link_libraries(ui_scrollbar_controls_test PRIVATE fusion_ui d2d1 windowscodecs ole32 psapi)
 target_link_options(ui_scrollbar_controls_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_scrollbar_controls_test PRIVATE "/bigobj")
@@ -370,7 +372,7 @@ target_compile_definitions(ui_scrollbar_controls_test PRIVATE FUSION_SOURCE_DIR=
 set_property(TARGET ui_scrollbar_controls_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A6：横向滚动数值探针（Row{overflowX=Auto} + 横条 + ScrollBarLane），写 artifacts/selftest/scrollbar_horizontal.txt。
-add_executable(ui_scrollbar_h_probe WIN32 "${FUSION_SRC_DIR}/scrollbar_horizontal_probe.cpp" ${FUSION_HEADERS})
+add_executable(ui_scrollbar_h_probe WIN32 "${FUSION_SRC_DIR}/scrollbar_horizontal_probe.cpp")
 target_link_libraries(ui_scrollbar_h_probe PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_scrollbar_h_probe PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_scrollbar_h_probe PRIVATE "/bigobj")
@@ -378,7 +380,7 @@ target_compile_definitions(ui_scrollbar_h_probe PRIVATE FUSION_SOURCE_DIR="${CMA
 set_property(TARGET ui_scrollbar_h_probe PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # R31/R26：两个 App 各自动画（AnimationRuntime 按宿主分区）数值探针，写 artifacts/selftest/multi_app.txt。
-add_executable(ui_multi_app_probe WIN32 "${FUSION_SRC_DIR}/multi_app_probe.cpp" ${FUSION_HEADERS})
+add_executable(ui_multi_app_probe WIN32 "${FUSION_SRC_DIR}/multi_app_probe.cpp")
 target_link_libraries(ui_multi_app_probe PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_multi_app_probe PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_multi_app_probe PRIVATE "/bigobj")
@@ -386,7 +388,7 @@ target_compile_definitions(ui_multi_app_probe PRIVATE FUSION_SOURCE_DIR="${CMAKE
 set_property(TARGET ui_multi_app_probe PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== P0 primitives（Label/Kbd/Skeleton/Empty/Alert/Toast/Tooltip/Card/Pagination/Breadcrumb）（并行 track：primitives）====================
-add_executable(ui_primitives_test WIN32 "${FUSION_SRC_DIR}/primitives_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_primitives_test WIN32 "${FUSION_SRC_DIR}/primitives_test.cpp")
 target_link_libraries(ui_primitives_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_primitives_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_primitives_test PRIVATE "/bigobj")
@@ -394,7 +396,7 @@ target_compile_definitions(ui_primitives_test PRIVATE FUSION_SOURCE_DIR="${CMAKE
 set_property(TARGET ui_primitives_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== overlay 体系（Popover/Dialog/AlertDialog/DropdownMenu/ContextMenu/Command）（并行 track：overlay）====================
-add_executable(ui_overlay_test WIN32 "${FUSION_SRC_DIR}/overlay_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_overlay_test WIN32 "${FUSION_SRC_DIR}/overlay_test.cpp")
 target_link_libraries(ui_overlay_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_overlay_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_overlay_test PRIVATE "/bigobj")
@@ -402,7 +404,7 @@ target_compile_definitions(ui_overlay_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CU
 set_property(TARGET ui_overlay_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # ==================== inputs（Input/Textarea/Select/Combobox/Field）（并行 track：input）====================
-add_executable(ui_input_test WIN32 "${FUSION_SRC_DIR}/input_test.cpp" ${FUSION_HEADERS})
+add_executable(ui_input_test WIN32 "${FUSION_SRC_DIR}/input_test.cpp")
 target_link_libraries(ui_input_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_link_options(ui_input_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_input_test PRIVATE "/bigobj")
@@ -411,7 +413,7 @@ set_property(TARGET ui_input_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE
 
 # ==================== R52：标题+菜单 band + DWM 三键 + Canvas 内容 模板示例 ====================
 # 单文件、可复制：examples/caption_canvas_window.cpp。复制文件后只需照抄这一行 target。
-add_executable(ui_caption_canvas WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/caption_canvas_window.cpp" ${FUSION_HEADERS})
+add_executable(ui_caption_canvas WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/caption_canvas_window.cpp")
 target_link_libraries(ui_caption_canvas PRIVATE fusion_ui)
 target_link_options(ui_caption_canvas PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_caption_canvas PRIVATE "/bigobj")
@@ -419,20 +421,20 @@ set_property(TARGET ui_caption_canvas PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${C
 
 # ==================== R53：App pipe 装饰器 facade 示例 ====================
 # ChromeWindow：System + 扩展帧 + DWM 三键；FramelessWindow：自绘三键。
-add_executable(ui_chrome_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/chrome_window_demo.cpp" ${FUSION_HEADERS})
+add_executable(ui_chrome_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/chrome_window_demo.cpp")
 target_link_libraries(ui_chrome_demo PRIVATE fusion_ui)
 target_link_options(ui_chrome_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_chrome_demo PRIVATE "/bigobj")
 set_property(TARGET ui_chrome_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_executable(ui_frameless_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/frameless_window_demo.cpp" ${FUSION_HEADERS})
+add_executable(ui_frameless_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/frameless_window_demo.cpp")
 target_link_libraries(ui_frameless_demo PRIVATE fusion_ui)
 target_link_options(ui_frameless_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_frameless_demo PRIVATE "/bigobj")
 set_property(TARGET ui_frameless_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # 默认路径回归（无装饰器）：普通 App 窗口，原生 caption、客户区从 caption 下方开始。
-add_executable(ui_plain_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/plain_app_demo.cpp" ${FUSION_HEADERS})
+add_executable(ui_plain_demo WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/examples/plain_app_demo.cpp")
 target_link_libraries(ui_plain_demo PRIVATE fusion_ui)
 target_link_options(ui_plain_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_plain_demo PRIVATE "/bigobj")

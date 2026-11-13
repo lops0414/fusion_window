@@ -137,42 +137,20 @@
 
 ## R11 — 构建产物禁止安全警告弹窗（已解决：工作区文件夹状态，重建即恢复）
 
-- 现象：双击 `build\Release\*.exe` 弹「打开文件 - 安全警告：无法验证发布者」，取消则 `ShellExecute` 返回 1223。
-- 已排除：UAC/提权 API、SmartScreen 蓝框、MOTW（`dir /r` 为空）、签名状态（NotSigned）、manifest（asInvoker）。
-- **禁止**：装自签根证书/信任发布者绕过；**禁止**把产物复制到工作区外/别的目录"证明能打开"——必须在原位解决。
-- `S-1-4-770979344-997416664` 是 **DSH 沙箱对本人工作区的授权**（非未知用户/入侵）；移除须用户确认+备份，
-  且沙箱可能失去写权限。
-- 仓库侧：构建后跑 `tools/strip_zone.ps1`（复核 `Zone.Identifier` 为 0）；自检用 CreateProcess 直启。
-- **复发处理**：先在同父目录新建空文件夹放一份 exe 双击验证（能开 ⇒ 工作区文件夹状态问题）；
-  备份改动后删除工作区、从远端重新克隆即恢复。排查记录见 `docs/BLOCKER_SECURITY_WARNING.md`。
-- 结论（2026-11-08）：删除并从远端重新克隆后，`build` 里 exe 双击**可直接打开**；
-  根因是原工作区文件夹对象携带的不可见状态，与 exe/签名/ACL/MOTW 无关。
+- 现象：双击 `build\Release\*.exe` 弹「无法验证发布者」，取消则 `ShellExecute` 返回 1223；UAC/SmartScreen/MOTW/签名/manifest 均已排除。
+- **禁止**装自签根证书绕过，**禁止**把产物复制到工作区外"证明能打开"——必须原位解决。
+- 复发处理：同父目录新建空文件夹放一份 exe 双击（能开 ⇒ 工作区文件夹对象状态问题）→ 备份后删除工作区、从远端重克隆即恢复；
+  构建后跑 `tools/strip_zone.ps1`（`Zone.Identifier` 必须为 0）。记录见 `docs/BLOCKER_SECURITY_WARNING.md`。
 
 ## R12 — artifacts 只追踪 `selftest`，且 selftest 里**只允许文本/脚本**
 
 - **追踪范围**：`artifacts/` 下只有 `artifacts/selftest/` 允许进 git；其余目录（`m1_visual`、
   `m2`、`canvas`、`frames_*`、`step8*` 等）一律 `gitignore`，证据留在磁盘、不进仓库。
-  `.gitignore` 必须包含：
-  ```
-  /artifacts/*
-  !/artifacts/selftest/
-  ```
+  `.gitignore` 必须有 `/artifacts/*` + `!/artifacts/selftest/`。
 - **文件类型**：`artifacts/selftest/` 里**禁止任何图片与视频**（png/jpg/jpeg/gif/bmp/webp/ico/svg 位图、
   mp4/avi/mov/webm/mkv），只允许**文本与代码**：`.ps1 .py .md .txt .json .jsonl .log .csv .yaml .yml .gitignore`。
   截图/录屏证据放 `artifacts/<其它目录>`（已忽略）或仓库外，**不得**塞进 selftest。
-- `.gitignore` 里必须显式拦掉二进制后缀（防止误 `git add -f`）：
-  ```
-  /artifacts/selftest/**/*.png
-  /artifacts/selftest/**/*.jpg
-  /artifacts/selftest/**/*.jpeg
-  /artifacts/selftest/**/*.bmp
-  /artifacts/selftest/**/*.gif
-  /artifacts/selftest/**/*.webp
-  /artifacts/selftest/**/*.mp4
-  /artifacts/selftest/**/*.avi
-  /artifacts/selftest/**/*.webm
-  /artifacts/selftest/**/*.mkv
-  ```
+- `.gitignore` 必须显式拦掉 `selftest/**/*.{png,jpg,jpeg,bmp,gif,webp,ico,svg,mp4,avi,mov,webm,mkv}`（防误 `git add -f`）。
 - 验收：`git ls-files artifacts | grep -v '^artifacts/selftest/'` 必须为空；
   `git ls-files artifacts/selftest` 里不得出现上述二进制后缀；`git status --ignored` 里能看到被忽略的证据目录。
 
@@ -310,8 +288,7 @@
 - 一切可滚动控件（ScrollView/VirtualScrollView/TreeView/ListBox/Table/ComboBox/ScrollArea/日志/命令结果/
   下拉候选/颜色字体列表等）必须实现 `ScrollableContent{ContentHeight/ViewportHeight/ScrollY/SetScrollY}`
   并 `ScrollBar::Bind(content)`；外观、命中、拖动、翻页、淡入淡出、主题取色全由标准 ScrollBar 负责。
-- 尺寸：竖/横宽 10DIP（hover 视觉 12，不改布局）；thumb 最小 24DIP；track `muted` 30%、
-  thumb `muted-foreground` 45%/hover 65%；圆角 full；右下角双条留 10×10。
+- 尺寸/颜色/外观一律按 R35/R38/R39/R41–R43（8DIP 预留、thumb=primary、track=background、minThumb 24），本条不重复数值。
 - 交互：拖动捕获跟手（R34）、点轨道翻页、Shift+点击跳转、键盘 PageUp/Down/Home/End；命中区 ≥8DIP。
 - 显示/预留/隐藏：R35（默认预留 10DIP）、R36（独立 Layer）、R38（闲置隐藏、150/800/200ms 淡入出）。
 - **禁止**：自绘 thumb/track、自算 `viewport/content`、自管拖动；`TrackBounds/ThumbBounds/DrawThumb/scrollThumb`
@@ -407,11 +384,10 @@
 
 ## R30 — 终极验收目标只有三个：Markdown 编辑器、空当接龙、注册表编辑器
 
-- **U1 Markdown**：`TextInput` 多行（R5）、富文本 run（R16）、`SplitView`（R22）、`ScrollArea`+`ScrollBar`
-  （R24/R35）、IME、撤销/查找、1MB 文档虚拟化、主题；指标：输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、
-  `caretVis=1`、关窗 <2s。
-- **U2 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消）、布局/z、发牌/移动/翻牌动画、撤销 ≥100 步、
-  规则与 Windows FreeCell 对拍；指标：发牌 52 张 `p99≤18/drop=0/over=0`、回弹 ≤200ms、拖拽误差 ≤1px。
+- **U1 Markdown**：`TextInput` 多行（R5）、富文本 run（R16）、`SplitView`（R22）、`ScrollArea`+`ScrollBar`（R24/R35）、
+  IME、撤销/查找、1MB 虚拟化、主题；输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、`caretVis=1`、关窗 <2s。
+- **U2 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消）、布局/z、发牌/移动/翻牌动画、撤销 ≥100 步、与 Windows
+  FreeCell 规则对拍；发牌 52 张 `p99≤18/drop=0/over=0`、回弹 ≤200ms、拖拽误差 ≤1px。
 - **U3 regedit**：真实注册表（R29）、全控件实战、0 差异、万级展开、roundtrip。
 - 其余程序（demo/gallery/canvas/target range/lifecycle/step8/font/theme/hitindex）是回归测试，不是终极目标；
   任何控件/框架改动后三个终极目标必须重跑。逐项清单见 `docs/ULTIMATE_ACCEPTANCE.md`。
@@ -528,27 +504,13 @@
 
 - **事故**：`ui_split_view_test.exe` 双击/启动后自动跑断言、窗口一闪而过或自己乱动，用户无法手动拖分隔条验证。
 - **要求**：
-  1. **默认交互模式**：不带参数启动 = 可手动测试的演示窗口：
-     - 真实可拖（R34）、可键盘调（R22）、可双击复位、可切主题；
-     - HUD 实时显示关键状态（`ratio`、分隔条坐标、pane 尺寸、光标类型、帧耗时、`over`）；
-     - 有"重置/切换主题/嵌套示例/退出"按钮或快捷键；
-     - **不自动执行断言、不自动关窗、不自动拖动**；
-  2. **自动模式**：仅当传入 `--auto`（或环境变量 `FUSION_TEST_AUTO=1`）时运行断言脚本，
-     跑完打印结果并以 exit code 返回（0 通过 / 非 0 失败），**自动模式不得成为默认**；
-  3. 两种模式共用同一份代码与控件，自动模式不得"另写一套假窗口"；自动模式也要真实窗口（R6），
-     可以注入真实鼠标/键盘，但必须在窗口创建后由显式开关触发；
-  4. 自动模式的证据文本必须写明 `mode=auto`，交互模式不得写 `pass=1` 之类的假结论；
-  5. 所有 `ui_*_test.exe` 一律遵守（TreeView/DatePicker/ColorPicker/SpinButton/SplitView/ScrollBar…），
-     新测试程序从第一天就这么写；
-  6. 自动模式必须支持 `--auto --exit-after-tests`（跑完退出）与 `--auto --hold`（跑完停在窗口，便于看现场）。
-- **验收**：
-  a) 双击 `ui_split_view_test.exe`：窗口停留、可手动拖动分隔条（鼠标真实拖动跟手，R34）、HUD 数值跟着变；
-  b) 无任何自动断言输出、不自动关闭（除非用户关窗）；
-  c) `ui_split_view_test.exe --auto`：自动跑完、打印 `mode=auto ... pass=1`、exit=0、<2s 关窗；
-  d) `--auto` 失败时 exit≠0 且打印失败项；
-  e) 所有 `ui_*_test.exe` 都具备 `--auto`，默认交互（给 `grep` 或统一 helper 证据）；
-  f) 记录 `artifacts/selftest/test_mode.txt`：`test_mode default=interactive autoFlag=--auto autoExit=0 pass=1`。
-- 说明见 `docs/TEST_MODE.md`。
+  1. **默认交互模式**（不带参数）：真实可拖/可键盘调/可双击复位/可切主题，HUD 显示 `ratio`/分隔条坐标/pane 尺寸/
+     光标类型/帧耗时/`over`；**不自动断言、不自动关窗、不自动拖动**。
+  2. **自动模式**只在 `--auto` 或 `FUSION_TEST_AUTO=1` 时启用：跑完打印 `mode=auto ... pass=1`、exit=0；失败 exit≠0；
+     必须支持 `--auto --exit-after-tests` 与 `--auto --hold`；两种模式共用同一份代码，不许另写假窗口。
+  3. 所有 `ui_*_test.exe` 一律遵守（TreeView/DatePicker/ColorPicker/SpinButton/SplitView/ScrollBar…），新测试从第一天就这么写。
+- **验收**：双击停留可手动拖（R34）；`--auto` 自跑 `pass=1` exit=0 且 <2s 关窗；`grep` 证明每个 `ui_*_test` 都有 `--auto`；
+  记录 `artifacts/selftest/test_mode.txt`：`test_mode default=interactive autoFlag=--auto autoExit=0 pass=1`。说明见 `docs/TEST_MODE.md`。
 
 ## R38 — 滚动条必须自动隐藏 + 淡入淡出（不是常驻可见）；自绘一律返工
 
@@ -660,9 +622,8 @@
 ## R47 — 弹层必须有柔和阴影（blur12/offsetY4/alpha .12-.20，四边不许裁）
 
 - 只改阴影；面板白底/1px border/圆角8/内边距4 保持不动。
-- 首选 `D2D1Shadow`（blur=12、offsetY=4、spread=0、alpha=0.12/0.20）；
-  **若本机 D2D1Shadow 输出为空**（已复现），允许**等价高斯**实现（σ=blur/2、同 offset/alpha），
-  但必须：①在 `docs/POPUP_SHADOW.md` 登记原因与参数；②四边采样数字达标（下条）。
+- 首选 `D2D1Shadow`（blur=12、offsetY=4、spread=0、alpha=0.12/0.20）；本机 D2D1Shadow 输出为空时，允许等价高斯
+  （σ=blur/2），但必须在 `docs/POPUP_SHADOW.md` 登记原因与参数，且四边采样数字达标。
 - 面板外扩 16DIP 阴影区，Layer bounds 必须含它；阴影不参与命中。
 - 实测：四边各取 2/6/12DIP 采 RGB；要求单调、相邻差 ≤8/255、左右差 ≤2/255、底部暗度>顶部。
 - 验收 `popup_surface.txt`：`blur=12 offsetY=4 alpha=.12/.20 margin=16 clipped=0 hardEdge=0 sym=.. monotonic=1 pass=1` + 四边采样表 + 浅/深截图。
@@ -700,8 +661,8 @@
 
 ## R51 — System 标题栏三键的悬停过渡必须由 DWM 完整播完（禁止中途停滞）
 
-- **事故**：录屏逐帧（30fps）测得关闭键 hover 淡入在约 60% 处**停住 ~300ms**，随后跳到终值；从非客户区进入客户区时同样卡住。
-- **根因类别**：应用拦截/吞掉了 NC 鼠标消息（`WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`），或覆盖了 NC 区域重绘，DWM 的过渡动画失去驱动。
+- **事故/根因**：录屏逐帧测得关闭键 hover 淡入在 ~60% 处停住 ~300ms 后跳终值；应用拦截/吞掉了 NC 鼠标消息
+  （`WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`）或用自绘覆盖三键，DWM 过渡失去驱动。
 - **要求**：
   1. `WindowFrame::System` 下，三键区域的 NC 鼠标消息必须**原样转发 `DefWindowProc`**（含 `WM_NCMOUSELEAVE`），
      应用不得 `return 0` 吞掉、不得 `SetCapture`、不得用自绘覆盖三键像素；
@@ -774,3 +735,21 @@
 - 验收 `ui_tree.txt`：`topLevelFiles=0 componentRootFiles=0 moved=N dupRemoved=.. build=1 regress=1 pass=1`
   + `docs/UI_TREE.md` 与 `git ls-files include/ui` 一致 + Release/Debug 全量构建绿
   + `demo_regress`/`ui_gallery --auto` 回归 + 各 demo 能启动。
+
+## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
+
+- **事故**：横向滚动 + lane 双条上线后，demo 左卡片里出现两条贯穿全高的竖粗条和一条横粗条，
+  条穿过内容、长度≈整块高度。根因类别：`TrackBounds` 用了内容区/父容器 bounds；横竖 rect 张冠李戴；
+  `ScrollView`（18 历史槽）被新双条路径重复接管；条的 `Render` 绕过了 `TrackBounds()`。
+- **要求**：
+  1. 条只允许在 `ScrollBarLane`（R36）或内容层按 `TrackBounds()` 绘制。竖条
+     `right=bounds.right-2, left=right-8, top=bounds.top+10, bottom=bounds.bottom-10`；横条同参；
+     **禁止**用内容区、父容器、整窗 bounds 当轨道。
+  2. 固定 **8DIP** 宽（hover 不改宽）、`inset=10`、`edgePadding=2`、`minThumb=24`；双条时**右下 8×8 只扣一次**（R35/R43）。
+  3. **竖条只写 `ScrollY`、横条只写 `ScrollX`**，禁止共用同一 offset；rect 轴向必须自洽（竖条 h>w，横条 w>h）。
+  4. 条数 = 需求数：未溢出 `opacity=0` 且不参与命中（R38）；`ScrollView` 的历史 18 槽不得被新双条路径改写。
+  5. `ScrollableContent` 接口纵向语义不变，横滚用适配器把 `ScrollY` 映射到 `scrollOffsetX`（禁改公共接口）。
+- **判失败**（出现任一即不合格）：条穿过内容、条长≈整块高/宽、条宽≠8DIP、竖/横条互换、条数多出或缺失、条压住内容文字。
+- **验收**：demo/gallery 与 tag `compared-base-before-migrate` 逐区域像素对拍，**条区域 `diffPx=0`**；
+  `scrollbar_*` 全绿；`scrollbar_horizontal.txt` 给 `barCount/barW/barLen/axis/offsetX` 数字；关窗 <2s。
+  验收只认**提交后重建的 Release**（R10），WIP 构建不得当对拍对象。

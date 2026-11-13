@@ -4,11 +4,13 @@
 >
 > 1. **硬指标「一次干净全量 Release ≤5 分钟」达标**：默认一条命令
 >    `.\build.ps1 -Config Release -Clean`（VS 生成器 + 项目级并行 22 + **全 target 共享一份 PCH**）
->    实测 **157.3 s = 2.62 min**，0 error（对照：串行 560.1 s / 并行无 PCH 170.7 s）。
+>    实测 **152.3 s = 2.54 min**（提交后重验；提交前同配置 157.3 s），0 error
+>    （对照：串行 560.1 s / 并行无 PCH 170.7 s）。
 > 2. **「压到 ≤2 min」未达标**。本机测得的最好配置是 **Ninja + 共享 PCH = 147.8 s（2.46 min）**；
 >    再往下不是编译开关能解决的，卡在 **40 个 TU × 22 路并行下单 TU 膨胀 5–7 倍** +
 >    **PCH 自身的串行前置（~26 s）** + **gallery.cpp 的关键路径（118–140 s）**，见 §4。
-> 3. **PCH 收益有限但方向正确**：CL 总工作量 3710 s → 2658 s（**-28%**），墙钟只从 180.8 s 降到 157.3 s（**-13%**）。
+> 3. **PCH 收益有限但方向正确**：CL 总工作量 3710 s → 2658–2906 s（**-22~28%**），墙钟从 180.8 s 降到
+>    152.3–157.3 s（**-13~16%**）。
 >    单 TU 冷编译 plain 14.03→6.58 s、tree_view 20.45→10.60 s、gallery 29.31→25.91 s；
 >    但 PCH 只生成一份（12.7 s / 655 MB），在 22 路并行下这次生成要 ~26 s，所有 TU 都得等它。
 > 4. **`import std;` 试点：工具链可行，架构不兼容 → 回退、未提交代码**（§5）。
@@ -24,7 +26,7 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库 / HEAD | `D:\contribute\fusion_window` / `635d69c` + 本阶段收尾提交（死 glob 清理 + 本文件） |
+| 仓库 / HEAD | `D:\contribute\fusion_window` / `10435c1`（阶段 2 PCH + 死 glob 清理 + 本文件） |
 | 编译器 | MSVC `19.51.36260.0`（VS 18 Community，工具集 `14.51.36231`） |
 | CMake / 生成器 | CMake `4.2.1` / `Visual Studio 18 2026`（MSBuild `18.10.1`），Ninja `1.13.2`（VS 自带） |
 | CPU | Intel Core Ultra 7 155H：6P + 8E + 2LPE = 16 核 / 22 逻辑（**45 W 级移动芯片**，全核负载掉频明显） |
@@ -87,7 +89,8 @@ cmake -S . -B build -DFUSION_PCH=OFF
 |---|---|---|---|---|---|
 | 无 PCH（同 HEAD） | 180.8 s | 78.6% | 3710 s | 131 s | CL 工作量大 |
 | 共享 PCH | 173.5 s | 55.6% | 2842 s | 146 s | **-4% 墙钟 / -23% CL** |
-| 共享 PCH（最终 HEAD，含死 glob 清理） | **157.3 s** | 56.5% | **2658 s** | 134 s | **-13% 墙钟 / -28% CL** |
+| 共享 PCH（最终 HEAD，含死 glob 清理） | 157.3 s | 56.5% | 2658 s | 134 s | **-13% 墙钟 / -28% CL** |
+| 共享 PCH（提交后重验，HEAD） | **152.3 s** | 69.5% | 2906 s | 186 s | **-16% 墙钟**（同机波动 ±5%） |
 
 > 后两行的差异主要来自机器状态（同配置多次在 157–174 s 之间波动，±5%）。
 > **PCH 的真实价值**：CL 工作量稳定降 ~23–28%；单 TU 冷编译减半（增量开发快一倍）；
@@ -290,17 +293,17 @@ export {                              // MSVC 扩展：整体导出已有头
 ## 7. 验收（本轮最终数字）
 
 ```
-配置   : HEAD 635d69c（+ 死 glob 清理），默认路径（VS 18 + 共享 PCH + /MP /bigobj /FS + 并行 22）
+配置   : HEAD 10435c1（阶段 2 PCH + 死 glob 清理），默认路径（VS 18 + 共享 PCH + /MP /bigobj /FS + 并行 22）
 命令   : .\build.ps1 -Config Release -Clean
 结果   : exit=0，0 error
-墙钟   : 157.3 s（2.62 min）        <- 基线 170.7 s / 串行 560.1 s
-CL     : 2658.3 s 合计 / 41 次      <- 无 PCH 3710 s（-28%）
-Link   : 134.3 s 合计 / 39 次
-avg CPU: 56.5%（PCH 版；无 PCH 78.6%）
+墙钟   : 152.3 s（2.54 min）        <- 基线 170.7 s / 串行 560.1 s（同配置提交前 157.3 s）
+CL     : 2905.6 s 合计 / 41 次      <- 无 PCH 3710 s（-22%）
+Link   : 185.9 s 合计 / 39 次
+avg CPU: 69.5%（PCH 版；无 PCH 78.6%）
 回归   : ui_gallery --auto  exit=0 pass=1（leafSwitch=54/54）
-         fusion_window        exit=0 WM_CLOSE 后 115 ms
-         ui_hello             exit=0 WM_CLOSE 后 115 ms
-Debug  : ui_hello / ui_gallery 增量编译通过（PCH 同样生效）
+         fusion_window        exit=0 WM_CLOSE 后 6 ms
+         ui_hello             exit=0 WM_CLOSE 后 6 ms
+Debug  : ui_hello / ui_gallery 增量编译通过（PCH 同样生效，40 s 含 Debug PCH 生成）
 ```
 
 **最好但未设为默认的配置**（需要 VsDevCmd 环境 + 独立 build 目录，且测试 exe 不在 `build\Release`，

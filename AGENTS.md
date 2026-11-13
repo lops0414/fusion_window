@@ -49,7 +49,11 @@
 - 对外状态一律 `Property`：赋值/隐式读/比较/`std::format` 可用；**禁止 `SetXxx()`/`Xxx()`**（动作可带括号）。
 - 回调不持任何 GUI 锁，必须在锁外派发；跨线程投递用显式 `ui::Post<E>`。
 - 任何对外 API 必须给线程契约矩阵（操作×线程×同步×最坏阻塞），同步栏写"原子 load/store"。
-- 结构变更（Add/Remove）投递到帧边界合并；文本唯一副本在 `TextInput::text_`，见 R5。
+- **结构变更（Add / Remove / Clear）必须允许任意线程直接调用**：调用线程只构造 facade/登记意图，
+  不得改 `children_/scene_/facades_`；由无锁 MPSC 队列投递，帧首在渲染线程合并执行（FIFO）。
+  Remove 后组件立即不可见/不可命中；返回的 facade 引用在应用前仍可安全写属性。
+  验收见 `lifecycle_cross_thread.txt`：`add=5 remove=3 clear=1 noCrash=1 over=0 pass=1`。
+- 文本唯一副本在 `TextInput::text_`，见 R5。
 
 ## R5 — 文档文本：唯一副本、零额外拷贝
 

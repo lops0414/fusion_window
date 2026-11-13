@@ -13,6 +13,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # ==================== 项目定义 ====================
 project(fusion_window)
 
+# ==================== 共享 PCH 开关（BUILD_PERF 阶段 2） ====================
+# 默认开；-DFUSION_PCH=OFF 可一键回到"无 PCH"做 A/B 或回退。
+option(FUSION_PCH "全 target 共享一份预编译头（cmake/ui_pch.hpp）" ON)
+
+# 目录级 /D：39 个 target 的编译定义必须**完全一致**才能共享 PCH（REUSE_FROM 的硬要求）。
+# 这些测试原先各自 target_compile_definitions(FUSION_SOURCE_DIR=...)，值本来就是同一个
+# 仓库根；统一到这里既不改变语义，也让各 target 的 /D 集合对齐。
+add_compile_definitions(FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 # ==================== 目录约定 ====================
 # 顶层只保留三处源码相关目录：
 #   include/  本项目头文件（ui/ platform/ gallery/）
@@ -50,6 +59,18 @@ if(MSVC)
     # header-heavy 模板展开会超对象节数上限（C1128）→ /bigobj；
     # /MP 并行写 PDB 会撞 C1041 → /FS 强制串行写 PDB。
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/bigobj>" "$<$<COMPILE_LANGUAGE:CXX>:/FS>")
+endif()
+
+# ==================== 共享预编译头（PCH，BUILD_PERF 阶段 2） ====================
+# 39 个 exe 每个只有 1 个 .cpp，却都要重新解析整套 include/ui + include/platform（约 2.2 MB 头）。
+# 实测（见 docs/BUILD_PERF.md §阶段 2）：
+#   * 每 target 各烘一份 PCH：烘 PCH 8.9–12.7 s + TU 6.6–25.9 s，小 TU 比不挂 PCH（14.0 s）更慢；
+#   * 全项目烘一份、39 个 exe 复用：PCH 12.7 s 只付一次，TU 6.6–25.9 s。
+# 所以这里用 OBJECT 库 fusion_pch 生成唯一一份 PCH，exe 走 REUSE_FROM（见文件末尾）。
+if(MSVC AND FUSION_PCH)
+    add_library(fusion_pch OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/pch_stub.cpp")
+    target_link_libraries(fusion_pch PRIVATE fusion_ui)
+    target_precompile_headers(fusion_pch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ui_pch.hpp")
 endif()
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
@@ -439,3 +460,20 @@ target_link_libraries(ui_plain_demo PRIVATE fusion_ui)
 target_link_options(ui_plain_demo PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_plain_demo PRIVATE "/bigobj")
 set_property(TARGET ui_plain_demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ==================== 所有 exe 复用同一份 PCH（BUILD_PERF 阶段 2） ====================
+# REUSE_FROM 会让每个 exe 使用 fusion_pch 烘出来的同一份 .pch，并自动建立 target 依赖
+# （fusion_pch 先编译，其它 exe 再并发编译）。前提是编译选项/定义一致：
+# 由目录级 add_compile_options(/MP /bigobj /FS)、add_compile_definitions(FUSION_SOURCE_DIR)
+# 与 fusion_ui(INTERFACE) 的 include 目录/cxx_std_20/utf-8 共同保证。
+# 以后给某个 target 加 per-target /D 或 /Z* 之前，先想清楚它会破坏 PCH 共享（或改用
+# DISABLE_PRECOMPILE_HEADERS / 单独 target_precompile_headers）。
+if(TARGET fusion_pch)
+    get_property(_fusion_all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_fusion_t IN LISTS _fusion_all_targets)
+        get_target_property(_fusion_t_type ${_fusion_t} TYPE)
+        if(_fusion_t_type STREQUAL "EXECUTABLE")
+            target_precompile_headers(${_fusion_t} REUSE_FROM fusion_pch)
+        endif()
+    endforeach()
+endif()

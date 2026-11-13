@@ -279,8 +279,10 @@ namespace ui {
 		private:
 			void Build(std::vector<SceneEntry> entries) {
 				SetCacheDiagnostics(showDiagnostics_);
-				// R36：滚动条走独立 Lane（LayerHost 由 App 提供；没有 lane 时退回内容层）。
-				SetScrollBarLayerHost(layerHost_);
+				// R36/P0：ScrollBarLane 自动接管在 DPI 192 下条位置按 0.5x 偏移（bar 画进内容），
+				// 见 R55 事故。先退回内容层绘制（R55 允许），lane 能力保留给显式使用者，
+				// 待坐标系修复后再默认启用。
+				// SetScrollBarLayerHost(layerHost_);
 				// 帧首唯一布局入口：root 是一棵用户容器树（默认单个 Column 铺满内容区）。
 				// 24 DIP 是内置场景内容区的边距（迁移前两张卡片的位置就是视口内缩 24）。
 				SetRootContent(root_, 24.0f);

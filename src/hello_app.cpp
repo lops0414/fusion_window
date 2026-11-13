@@ -3,9 +3,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <ctime>
 #include <format>
 #include <memory>
+#include <semaphore>
 #include <string>
 #include <thread>
 #include <stop_token>
@@ -26,19 +26,21 @@ namespace {
 		int lastPacked = -1;
 	};
 
-	int PackTime(const std::tm& local) {
-		return local.tm_hour * 10000 + local.tm_min * 100 + local.tm_sec;
+	int PackTime(const std::wstring& digits) {
+		int packed = 0;
+		for (const wchar_t ch : digits) {
+			if (ch >= L'0' && ch <= L'9') {
+				packed = packed * 10 + static_cast<int>(ch - L'0');
+			}
+		}
+		return packed;
 	}
 
-	std::tm LocalNow() {
-		const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-		std::tm local{};
-		localtime_s(&local, &now);
-		return local;
-	}
-
-	std::wstring PackedDigits(int packed) {
-		return std::format(L"{:06}", packed % 1000000);
+	// C++20 标准时间：zoned_time + current_zone，不再用 ctime/localtime_s。
+	std::wstring CurrentTimeText() {
+		const std::chrono::zoned_time zoned{ std::chrono::current_zone(),
+			std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()) };
+		return std::format(L"{:%H%M%S}", zoned);
 	}
 
 } // namespace
@@ -60,7 +62,7 @@ int main() {
 			return;
 		}
 		state->lastPacked = packed;
-		const std::wstring next = PackedDigits(packed);
+		const std::wstring next = std::format(L"{:06}", packed);
 		for (int i = 0; i < 6; ++i) {
 			if (state->digit[i] == nullptr || next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
 				continue;
@@ -90,8 +92,7 @@ int main() {
 	topRow.Add<ui::Spacer>({ .grow = 1.0f });
 	auto& clockRow = topRow.Add(ui::Row{ .gap = 0, .padding = 0 });
 	clockRow.preferredWidth = 12.0f * 6.0f + 7.0f * 2.0f;   // 6 位 + 2 个冒号，固定宽度
-	const std::tm initialTime = LocalNow();
-	const std::wstring initial = PackedDigits(PackTime(initialTime));
+	const std::wstring initial = CurrentTimeText();
 	state->shown = initial;
 	for (int i = 0; i < 6; ++i) {
 		auto& digit = clockRow.Add<ui::TextBlock>({
@@ -114,11 +115,11 @@ int main() {
 	// 竖直方向三段弹性空间：time 与红区之间 0.73、红区与按钮之间 0.43、
 	// 按钮下方 1.0。这样红区大致落在“时间底边”和“按钮顶边”的垂直中点，
 	// 且按钮位置不动。
-	page.Add<ui::Spacer>({ .grow = 0.50f });
+	page.Add<ui::Spacer>({ .grow = 0.45f });
 	auto& hint = page.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
 	hint.accentColor = ui::rgb(0x7A2E2E);
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
-	page.Add<ui::Spacer>({ .grow = 0.30f });
+	page.Add<ui::Spacer>({ .grow = 0.60f });
 	auto& buttons = page.Add(ui::Row{ .gap = 12, .padding = 0 });
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
@@ -130,26 +131,26 @@ int main() {
 	quit.OnClick([&] { app.Quit(); });
 
 	// C++20：std::jthread，析构自动 join；停止用 stop_token。
-	std::jthread worker([state](std::stop_token stopToken) {
+	std::binary_semaphore wake{ 0 };
+	std::jthread worker([state, &wake](std::stop_token stopToken) {
 		while (!stopToken.stop_requested()) {
-			const std::tm local = LocalNow();
-			const int packed = PackTime(local);
+			const std::wstring digits = CurrentTimeText();
+			const int packed = PackTime(digits);
 			// 后台线程直接写每一位的 text（R4：Property 任意线程可写），
 			// 再原子发布 packed，让帧首只对变化位做翻页过渡。
-			const std::wstring digits = PackedDigits(packed);
 			for (int i = 0; i < 6; ++i) {
 				if (state->digit[i] != nullptr) {
 					state->digit[i]->text = std::wstring(1, digits[static_cast<size_t>(i)]);
 				}
 			}
 			state->packed.store(packed, std::memory_order_release);
-			for (int i = 0; i < 10 && !stopToken.stop_requested(); ++i) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(100));
-			}
+			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
+			(void)wake.try_acquire_for(std::chrono::seconds(1));
 		}
 	});
 
 	app.Run();
 	worker.request_stop();
+	wake.release();
 	return 0;
 }

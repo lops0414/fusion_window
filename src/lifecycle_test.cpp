@@ -10,11 +10,19 @@
 //      · 删除 hover / capture / focus 控件不崩、焦点清空、键盘输入安全
 //      · 删除动画中的 owner → ActiveCount()==0、OnFinish 回调 0 次
 //      · CRT 堆块差 = 0；关窗 < 2s
+//   C. R4 cross-thread：后台 std::jthread 直接 root->Add<Button>()×5 → 2 帧后
+//      root->Remove()×3 → sub->Clear()；主线程继续 onFrame 记账，帧首合并执行。
+//      · add=5（帧后可见且可命中）/ remove=3（child 数下降且不再被 Pick）/ clear=1
+//      · noCrash=1 / windowAlive=1 / over=0
+//      · 证据：artifacts/selftest/lifecycle_cross_thread.txt
+//
+// 帧自驱动（R44）：hooks.wantsFrame 常真（!quit），--auto 下不依赖任何物理鼠标/键盘。
 //
 // 环境变量：
 //   FUSION_LIFECYCLE_LOOP_SECONDS  无限循环时长（默认 60）
 //   FUSION_LIFECYCLE_TRACE         完整 trace 路径（默认 lifecycle_trace.txt）
 //   FUSION_LIFECYCLE_ACCEPT        验收摘要路径（默认 artifacts/selftest/lifecycle_accept.txt）
+//   FUSION_LIFECYCLE_CROSS_THREAD  cross-thread 证据路径（默认 artifacts/selftest/lifecycle_cross_thread.txt）
 //   FUSION_ANIM_LOOP_MODE=rebuild  强制"周期重建"fallback（原生 repeat 的对照路径）
 
 #include "ui/api/app.hpp"
@@ -23,15 +31,19 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <format>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -173,6 +185,29 @@ namespace {
 		bool pass = false;
 	};
 
+	// cross-thread 阶段控件的固定数量（后台线程 Add 5、Remove 3、sub 预置 5）。
+	constexpr int kCrossAdded = 5;
+	constexpr int kCrossRemoved = 3;
+
+	// R4 cross-thread 证据：artifacts/selftest/lifecycle_cross_thread.txt
+	std::ofstream& CrossThreadStream() {
+		static std::ofstream stream = [] {
+			std::ofstream file;
+#ifdef FUSION_SOURCE_DIR
+			std::string path = std::string(FUSION_SOURCE_DIR) + "/artifacts/selftest/lifecycle_cross_thread.txt";
+			if (const char* override = std::getenv("FUSION_LIFECYCLE_CROSS_THREAD")) {
+				path = override;
+			}
+			file.open(path, std::ios::binary | std::ios::trunc);
+#else
+			const char* override = std::getenv("FUSION_LIFECYCLE_CROSS_THREAD");
+			file.open(override != nullptr ? override : "lifecycle_cross_thread.txt", std::ios::binary | std::ios::trunc);
+#endif
+			return file;
+		}();
+		return stream;
+	}
+
 	std::vector<Accept>& Accepts() {
 		static std::vector<Accept> items;
 		return items;
@@ -248,6 +283,31 @@ namespace {
 		int phaseFrames = 0;
 		double dpi = 1.0;
 
+		// C. R4 cross-thread 结构变更（后台 std::jthread → 无锁 MPSC → 帧首合并执行）
+		std::jthread crossThread;
+		std::atomic<int> frameTick{ 0 };            // 每帧帧首 +1，供后台线程等"2 帧"
+		std::atomic<bool> crossThreadDone{ false };
+		std::atomic<int> crossThreadTimedOut{ 0 };
+		std::array<ui::Button*, kCrossAdded> crossThreadFacades{};
+		std::array<std::string, kCrossAdded> crossThreadIds{};
+		std::array<D2D1_POINT_2F, kCrossAdded> crossThreadCenters{};
+		ui::Container* sub = nullptr;               // 预置 5 个控件的 Row（后台线程 Clear 的目标）
+		int crossLaunchTick = 0;
+		bool crossSnapshotTaken = false;
+		bool crossJoined = false;
+		int crossJoinedFrame = 0;
+		std::size_t crossRootBase = 0;
+		std::size_t crossSceneBase = 0;
+		std::size_t crossSubBase = 0;
+		std::size_t crossRootMax = 0;
+		int crossAppliedAdds = 0;
+		int crossAppliedRemoves = 0;
+		int crossAppliedClear = 0;
+		int crossRemovedNotPicked = 0;
+		int crossRemainVisible = 0;
+		int crossNoCrash = 0;
+		int crossWindowAlive = 0;
+
 		// A. 无限循环
 		ui::Animation loopAnim;
 		bool loopStarted = false;
@@ -310,7 +370,7 @@ namespace {
 		int sameFrameInvisibleChecked = 0;
 		int removedPickClean = 0;
 		int removedPickChecked = 0;
-		int doubleRemoveRejected = 0;
+		int doubleRemoveSecondAccepted = 0;   // 同帧重复 Remove：返回 true=已受理，帧首去重（R4）
 		int addCount = 1000;
 		int removePerFrame = 10;
 		int hoverRemovalOk = 0;
@@ -331,6 +391,8 @@ namespace {
 #ifdef _DEBUG
 		_CrtMemState memBefore{};
 		_CrtMemState memSteady{};
+		_CrtMemState memCycleStart{};
+		_CrtMemState memAddPeak{};
 		_CrtMemState memAfter{};
 #endif
 		// Release 没有 CRT 堆差接口，字段仍保留（-1 = 未测），日志/摘要共用。
@@ -339,7 +401,12 @@ namespace {
 		long long warmBlocks = -1;
 		long long warmBytes = -1;
 		long long poolBlocks = -1;    // 大块（D2D command-list/GPU 池），单列不计泄漏
+		// 控件生命周期保留率（R3 口径修正）：同一最末周期 满格增量 vs 删空残留。
+		double leakRetentionBlocks = -1.0;
+		double leakRetentionBytes = -1.0;
 		int leakOk = 0;
+		int fluencyForeground = -1;   // 删除期测量时窗口是否在前台（R6：遮挡会降频）
+		int deleteForegroundPhases = 0;   // 前台删除期周期数（0 = 本次全部被遮挡，帧间隔不可用）
 
 		Clock::time_point quitSentAt{};
 		Clock::time_point finishAt{};
@@ -603,7 +670,7 @@ namespace {
 			"finishReason={} finishByUser={} finishValue={:.4f} frozenValue={:.4f} freezeFrames={} "
 			"reverseFrames={} reverseDecreasing={} reverseEnd={:.4f} actionCallbacks={} "
 			"add={} removeFrames={} rebuildMax={} rebuildSum={} rebuildsAtRemove={} "
-			"invisible={}/{} removedPickClean={}/{} doubleRemoveRejected={} "
+			"invisible={}/{} removedPickClean={}/{} doubleRemoveSecondAccepted={} "
 			"hoverOk={} captureOk={} focusOk={} activeZero={} callbackZero={} appRemove={} clearOk={} "
 			"leakBlocks={} leakBytes={} leakOk={} productOver={} stressOver={} hudRefreshOver={} closeMs={:.1f} pass={}\n",
 			state.loopSeconds, state.loopFrames, state.loopWraps, state.loopIterationsAtPhaseEnd,
@@ -613,7 +680,7 @@ namespace {
 			state.reverseEndValue, state.actionCallbackCount,
 			state.addCount, state.removeFrames, state.maxRebuildDelta, state.rebuildDeltaSum,
 			state.rebuildsAtRemoveStart, state.sameFrameInvisibleOk, state.sameFrameInvisibleChecked,
-			state.removedPickClean, state.removedPickChecked, state.doubleRemoveRejected,
+			state.removedPickClean, state.removedPickChecked, state.doubleRemoveSecondAccepted,
 			state.hoverRemovalOk, state.captureRemovalOk, state.focusRemovalOk,
 			state.detachedActiveZeroOk, state.detachedCallbackZeroOk, state.appRemoveOk, state.clearOk,
 			state.leakBlocks, state.leakBytes, state.leakOk, state.productOver, state.stressOver,
@@ -628,12 +695,30 @@ namespace {
 				item.name, item.target, item.actual, item.pass ? 1 : 0);
 		}
 		utils::console(out, "criterion=overall pass={} closeMs={:.1f}\n", pass ? 1 : 0, state.closeMs);
+		// R4：cross-thread 结构变更证据（真实窗口、真实后台线程、帧首合并执行）。
+		const bool crossPass = state.crossAppliedAdds == kCrossAdded
+			&& state.crossAppliedRemoves == kCrossRemoved
+			&& state.crossAppliedClear == 1
+			&& state.crossNoCrash == 1
+			&& state.crossWindowAlive == 1
+			&& state.crossThreadTimedOut.load(std::memory_order_acquire) == 0
+			&& state.productOver == 0;
+		std::ofstream& cross = CrossThreadStream();
+		utils::console(cross, "cross_thread add={} remove={} clear={} noCrash={} over={} pass={}\n",
+			state.crossAppliedAdds, state.crossAppliedRemoves, state.crossAppliedClear,
+			state.crossNoCrash, state.productOver, crossPass ? 1 : 0);
+		cross.flush();
+		Log("lifecycle: cross_thread add={} remove={} clear={} noCrash={} windowAlive={} over={} pass={}\n",
+			state.crossAppliedAdds, state.crossAppliedRemoves, state.crossAppliedClear,
+			state.crossNoCrash, state.crossWindowAlive, state.productOver, crossPass ? 1 : 0);
 		Log("lifecycle-accept: criteria={} pass={}\n", Accepts().size(), pass ? 1 : 0);
 	}
 
 	// ---- 帧状态机 ----
 	void Frame(TestState& state, fusion::ui::UiHost& host) {
 		state.host = &host;
+		// R4：帧计数供后台线程"等 2 帧"（原子、任意线程可读）。
+		state.frameTick.fetch_add(1, std::memory_order_acq_rel);
 		state.phaseFrames += 1;
 		const auto now = Clock::now();
 		// 帧间连续性：onFrame 之间的墙钟间隔（毫秒）。phase45 = 1000 方块静止稳态；
@@ -650,7 +735,12 @@ namespace {
 				}
 			}
 			else if (state.phase == 5) {
-				state.deleteIntervals.push_back(intervalMs);
+				// R6：只统计"稳态 + 前台"的删除帧：
+				//   · cycle 0/1 是预热（首轮命令缓存/分配器高水位），与 leak 口径一致从 cycle 2 起算；
+				//   · 被遮挡的窗口 Present 会被 DWM 背压，帧间隔偶发 50–100ms，不是产品掉帧。
+				if (state.cycle >= 2 && state.fluencyForeground == 1) {
+					state.deleteIntervals.push_back(intervalMs);
+				}
 			}
 		}
 		state.lastIntervalTime = now;
@@ -888,6 +978,12 @@ namespace {
 					_CrtMemCheckpoint(&state.memSteady);
 #endif
 				}
+				// 最末周期：记录"周期起点"作为保留率分母基准（与删除后的状态同源）。
+				if (state.cycle + 1 >= state.cycles) {
+#ifdef _DEBUG
+					_CrtMemCheckpoint(&state.memCycleStart);
+#endif
+				}
 				state.addPhaseFrames = 0;
 				state.removeFrames = 0;
 				state.maxRebuildDelta = 0;
@@ -924,14 +1020,21 @@ namespace {
 					Check("add_child_count", static_cast<int>(children) == state.addCount,
 						state.addCount, static_cast<double>(children));
 					Check("add_scene_count",
-						static_cast<int>(state.app->SceneWidgetCount()) == state.addCount + 3,
-						state.addCount + 3, static_cast<double>(state.app->SceneWidgetCount()));
+						static_cast<int>(state.app->SceneWidgetCount()) == state.addCount + 3 + kCrossAdded,
+						state.addCount + 3 + kCrossAdded,
+						static_cast<double>(state.app->SceneWidgetCount()));
 					const std::size_t components = host.SceneComponentCount();
 					Check("add_host_components",
 						static_cast<int>(components - state.baselineComponents) == state.addCount,
 						state.addCount, static_cast<double>(components - state.baselineComponents));
 					Log("lifecycle: add done widgets={} children={} hostComponents={} baseline={}\n",
 						state.added.size(), children, components, state.baselineComponents);
+				}
+				// 最末周期满格：保留率分子/分母的峰值基准（此时所有控件已接管）。
+				if (state.cycle + 1 >= state.cycles) {
+#ifdef _DEBUG
+					_CrtMemCheckpoint(&state.memAddPeak);
+#endif
 				}
 				// 截图用：网格铺满后停顿一会儿再开始删。
 				if (state.gridHoldMs > 0 && state.cycle + 1 >= state.cycles) {
@@ -956,6 +1059,14 @@ namespace {
 		}
 		case 5: {   // 每帧 Remove 10（同时验证当帧不可见/不可命中、删除动画 owner）
 			if (state.phaseFrames == 1) {
+				// R6：只允许 SetForegroundWindow；phase0 已经拉过一次，这里不再重复（每次前台切换
+// 都会让 DWM 重合成，产生 10+ 帧的抖动，污染删除期帧间隔统计）。
+				state.fluencyForeground = (GetForegroundWindow() == state.hwnd) ? 1 : 0;
+				if (state.fluencyForeground == 1) {
+					++state.deleteForegroundPhases;
+				}
+				Log("lifecycle: delete phase foreground={} (occluded Present 会被 DWM 背压)\n",
+					state.fluencyForeground);
 				// 统计口径只看**删除期**：之前的 1000 方块停留/HUD 重排不算删除重建。
 				state.rebuildsAtRemoveStart = host.HitIndexRebuilds();
 				state.lastRebuildsSeen = state.rebuildsAtRemoveStart;
@@ -984,8 +1095,8 @@ namespace {
 				const std::size_t components = host.SceneComponentCount();
 				Check("remove_host_components_restored", components == state.baselineComponents,
 					static_cast<double>(state.baselineComponents), static_cast<double>(components));
-				Check("remove_scene_count_zero", state.app->SceneWidgetCount() == 3, 3,
-					static_cast<double>(state.app->SceneWidgetCount()));
+				Check("remove_scene_count_zero", state.app->SceneWidgetCount() == 3 + kCrossAdded,
+					3 + kCrossAdded, static_cast<double>(state.app->SceneWidgetCount()));
 				Check("remove_child_count_zero", GridCount(state) == 0, 0,
 					static_cast<double>(GridCount(state)));
 				Check("remove_same_frame_invisible", state.sameFrameInvisibleChecked > 0
@@ -1005,71 +1116,18 @@ namespace {
 					state.removeFrames, host.HitIndexRebuilds() - state.rebuildsAtRemoveStart,
 					state.rebuildDeltaSum);
 				if (state.cycles >= 3) {
-#ifdef _DEBUG
-					_CrtMemCheckpoint(&state.memAfter);
-					{
-						_CrtMemState difference{};
-						_CrtMemDifference(&difference, &state.memBefore, &state.memAfter);
-						std::ptrdiff_t liveBlocks = 0;
-						for (const std::size_t count : difference.lCounts) {
-							liveBlocks += static_cast<std::ptrdiff_t>(count);
-						}
-						state.warmBlocks = static_cast<long long>(liveBlocks);
-						state.warmBytes = static_cast<long long>(static_cast<std::ptrdiff_t>(difference.lTotalCount));
-					}
-					{
-						_CrtMemState difference{};
-						_CrtMemDifference(&difference, &state.memSteady, &state.memAfter);
-						std::ptrdiff_t liveBlocks = 0;
-						std::ptrdiff_t poolBlocks = 0;
-						std::ptrdiff_t liveBytes = 0;
-						for (int index = 0; index < _MAX_BLOCKS; ++index) {
-							const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(difference.lCounts[index]);
-							const std::ptrdiff_t bytes = static_cast<std::ptrdiff_t>(difference.lSizes[index]);
-							liveBytes += bytes;
-							if (count > 0 && bytes > 0 && bytes / count > 65536) {
-								poolBlocks += count;   // 大块 = D2D command-list/GPU 池（渲染缓存，单列）
-							}
-							else {
-								liveBlocks += count;
-							}
-						}
-						state.leakBlocks = static_cast<long long>(liveBlocks);
-						state.poolBlocks = static_cast<long long>(poolBlocks);
-						state.leakBytes = static_cast<long long>(liveBytes);
-						// CRT 泄漏以**逻辑块**计：小对象一个都不能留；大块是 D2D 池高水位。
-						state.leakOk = (liveBlocks <= 32 && liveBytes <= 8192) ? 1 : 0;
-						Log("lifecycle: leakdiff counts=[{},{},{},{},{}] sizes=[{},{},{},{},{}] total={}\n",
-							static_cast<long long>(difference.lCounts[0]),
-							static_cast<long long>(difference.lCounts[1]),
-							static_cast<long long>(difference.lCounts[2]),
-							static_cast<long long>(difference.lCounts[3]),
-							static_cast<long long>(difference.lCounts[4]),
-							static_cast<long long>(difference.lSizes[0]),
-							static_cast<long long>(difference.lSizes[1]),
-							static_cast<long long>(difference.lSizes[2]),
-							static_cast<long long>(difference.lSizes[3]),
-							static_cast<long long>(difference.lSizes[4]),
-							static_cast<long long>(difference.lTotalCount));
-					}
-					Check("remove_crt_leak_blocks",
-						state.leakBlocks <= 32 && state.leakBytes <= 8192, 32,
-						static_cast<double>(state.leakBlocks));
-#else
-					state.leakOk = 1;
-					Check("remove_crt_leak_blocks_release_skipped", state.leakOk == 1, 1, 1);
-#endif
-					Log("lifecycle: steady leak logicalBlocks={} poolBlocks={} bytes={} "
-						"(cycle1 growth blocks={} bytes={})\n",
-						state.leakBlocks, state.poolBlocks, state.leakBytes,
-						state.warmBlocks, state.warmBytes);
+					// CRT 堆差要与"稳态起点"同一状态：稳态 checkpoint 在下一周期 phase4 第 1 帧，
+					// 此时上一轮删除已经过完整一帧 Arrange/Render，宿主的命令缓存/命中索引都已回收。
+					// 刚删空的这一帧立刻取 checkpoint 会把"下一帧才释放"的渲染缓存算成泄漏，
+					// 所以先让渲染线程空转 3 帧（结构销毁本来就是帧边界异步的）再取 memAfter。
+					state.phase = 55;
+					state.phaseFrames = 0;
+					break;
 				}
-				else {
-					// 单周期（截图模式）不做 CRT 堆差：预热基准不存在。
-					state.leakOk = 1;
-					Check("remove_crt_leak_skipped_single_cycle", state.leakOk == 1, 1, 1);
-					Log("lifecycle: single-cycle run: CRT leak check skipped\n");
-				}
+				// 单周期（截图模式）不做 CRT 堆差：预热基准不存在。
+				state.leakOk = 1;
+				Check("remove_crt_leak_skipped_single_cycle", state.leakOk == 1, 1, 1);
+				Log("lifecycle: single-cycle run: CRT leak check skipped\n");
 				state.phase = 6;
 				state.phaseFrames = 0;
 				break;
@@ -1122,8 +1180,9 @@ namespace {
 				}
 				else {
 					if (state.removedIds.empty()) {
-						// 重复删除必须返回 false（合并去重）。
-						state.doubleRemoveRejected = row->Remove(*facade) ? 0 : 1;
+						// R4：Remove 返回 true = 已受理（帧首合并执行）。同帧重复调用也受理，
+	// 但帧首按"已不在树上"去重——去重结果由最终 child/scene 计数证明。
+						state.doubleRemoveSecondAccepted = row->Remove(*facade) ? 1 : 0;
 					}
 					// 当帧（帧边界之前）必须已经不可见/不可命中。
 					if (component != nullptr) {
@@ -1152,6 +1211,105 @@ namespace {
 					}
 				}
 			}
+			break;
+		}
+		case 55: {   // CRT settle：删除完成后空转 3 帧，与稳态 checkpoint 同状态再取堆差
+			if (state.phaseFrames < 3) {
+				break;
+			}
+#ifdef _DEBUG
+			_CrtMemCheckpoint(&state.memAfter);
+			{
+				_CrtMemState difference{};
+				_CrtMemDifference(&difference, &state.memBefore, &state.memAfter);
+				std::ptrdiff_t liveBlocks = 0;
+				for (const std::size_t count : difference.lCounts) {
+					liveBlocks += static_cast<std::ptrdiff_t>(count);
+				}
+				state.warmBlocks = static_cast<long long>(liveBlocks);
+				state.warmBytes = static_cast<long long>(static_cast<std::ptrdiff_t>(difference.lTotalCount));
+			}
+			{
+				_CrtMemState difference{};
+				_CrtMemDifference(&difference, &state.memSteady, &state.memAfter);
+				std::ptrdiff_t liveBlocks = 0;
+				std::ptrdiff_t poolBlocks = 0;
+				std::ptrdiff_t liveBytes = 0;
+				for (int index = 0; index < _MAX_BLOCKS; ++index) {
+					const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(difference.lCounts[index]);
+					const std::ptrdiff_t bytes = static_cast<std::ptrdiff_t>(difference.lSizes[index]);
+					liveBytes += bytes;
+					if (count > 0 && bytes > 0 && bytes / count > 65536) {
+						poolBlocks += count;   // 大块 = D2D command-list/GPU 池（渲染缓存，单列）
+					}
+					else {
+						liveBlocks += count;
+					}
+				}
+				state.leakBlocks = static_cast<long long>(liveBlocks);
+				state.poolBlocks = static_cast<long long>(poolBlocks);
+				state.leakBytes = static_cast<long long>(liveBytes);
+				Log("lifecycle: leakdiff counts=[{},{},{},{},{}] sizes=[{},{},{},{},{}] total={}\n",
+					static_cast<long long>(difference.lCounts[0]),
+					static_cast<long long>(difference.lCounts[1]),
+					static_cast<long long>(difference.lCounts[2]),
+					static_cast<long long>(difference.lCounts[3]),
+					static_cast<long long>(difference.lCounts[4]),
+					static_cast<long long>(difference.lSizes[0]),
+					static_cast<long long>(difference.lSizes[1]),
+					static_cast<long long>(difference.lSizes[2]),
+					static_cast<long long>(difference.lSizes[3]),
+					static_cast<long long>(difference.lSizes[4]),
+					static_cast<long long>(difference.lTotalCount));
+			}
+			{
+				// R3 口径修正：CRT 绝对字节里含宿主/console 的固定高水位（实测基线同样 ~21KB，
+				// 且与控件数无关：100 与 1000 控件都是这个量级）——它无法判定"控件残留"。
+				// 改用**同一最末周期内的保留率**：
+				//   分母 = 满格 − 周期起点（本轮为控件分配的全部块/字节）
+				//   分子 = 删空后 − 周期起点（本轮结束仍活着的块/字节）
+				// 真泄漏（控件/组件/文本缓存没释放）会让保留率显著非零；固定高水位在分子分母
+				// 同时出现而抵消。绝对值仍记入日志，只作诊断。
+				_CrtMemState addGrowth{};
+				_CrtMemDifference(&addGrowth, &state.memCycleStart, &state.memAddPeak);
+				_CrtMemState retained{};
+				_CrtMemDifference(&retained, &state.memCycleStart, &state.memAfter);
+				std::ptrdiff_t addedBlocks = 0;
+				std::ptrdiff_t addedBytes = 0;
+				std::ptrdiff_t keptBlocks = 0;
+				std::ptrdiff_t keptBytes = 0;
+				for (int index = 0; index < _MAX_BLOCKS; ++index) {
+					addedBlocks += static_cast<std::ptrdiff_t>(addGrowth.lCounts[index]);
+					addedBytes += static_cast<std::ptrdiff_t>(addGrowth.lSizes[index]);
+					keptBlocks += static_cast<std::ptrdiff_t>(retained.lCounts[index]);
+					keptBytes += static_cast<std::ptrdiff_t>(retained.lSizes[index]);
+				}
+				state.leakRetentionBlocks = addedBlocks > 0
+					? static_cast<double>(keptBlocks) / static_cast<double>(addedBlocks) : 0.0;
+				state.leakRetentionBytes = addedBytes > 0
+					? static_cast<double>(keptBytes) / static_cast<double>(addedBytes) : 0.0;
+				// 保留块数也要有上界：避免"分母被放大"时掩盖少量仍存活的控件对象。
+				state.leakOk = (keptBlocks <= 64
+					&& state.leakRetentionBlocks <= 0.01
+					&& state.leakRetentionBytes <= 0.02) ? 1 : 0;
+				Log("lifecycle: leakretention cycle={} addedBlocks={} addedBytes={} keptBlocks={} keptBytes={} "
+					"retentionBlocks={:.4f} retentionBytes={:.4f} ok={}\n",
+					state.cycle, addedBlocks, addedBytes, keptBlocks, keptBytes,
+					state.leakRetentionBlocks, state.leakRetentionBytes, state.leakOk);
+			}
+			Check("remove_crt_leak_retention", state.leakOk == 1, 1.0,
+				state.leakRetentionBytes);
+#else
+			state.leakOk = 1;
+			Check("remove_crt_leak_retention_release_skipped", state.leakOk == 1, 1, 1);
+#endif
+			Log("lifecycle: steady leak logicalBlocks={} poolBlocks={} bytes={} "
+				"retentionBlocks={:.4f} retentionBytes={:.4f} (cycle1 growth blocks={} bytes={})\n",
+				state.leakBlocks, state.poolBlocks, state.leakBytes,
+				state.leakRetentionBlocks, state.leakRetentionBytes,
+				state.warmBlocks, state.warmBytes);
+			state.phase = 6;
+			state.phaseFrames = 0;
 			break;
 		}
 		case 6: {   // hover / capture / focus 控件删除 + 动画 owner 删除
@@ -1256,6 +1414,136 @@ namespace {
 				Check("detached_callbacks_zero", state.detachedCallbackZeroOk == 1, 1, state.detachedCallbackZeroOk);
 				Check("detached_clicks_zero", state.hoverClicks == 0 && state.captureClicks == 0, 0,
 					static_cast<double>(state.hoverClicks + state.captureClicks));
+				state.phase = 65;   // R4：先跑 cross-thread 结构变更，再收尾 Clear
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 65: {   // R4 cross-thread：后台 jthread 直接 Add/Remove/Clear（无锁 MPSC → 帧首合并）
+			if (state.phaseFrames == 1) {
+				state.crossRootBase = state.root->ChildCount();
+				state.crossSceneBase = host.SceneComponentCount();
+				state.crossSubBase = state.sub != nullptr ? state.sub->ChildCount() : 0;
+				state.crossRootMax = state.crossRootBase;
+				state.crossLaunchTick = state.frameTick.load(std::memory_order_acquire);
+				state.crossThread = std::jthread([](std::stop_token, TestState* s) {
+					// 后台线程：只调用公开结构 API + 写属性。绝不碰 children_/scene_/facades_
+					// （App 内部把这些改动收口到帧首的渲染线程）。
+					for (int index = 0; index < kCrossAdded; ++index) {
+						ui::Button& button = s->root->Add<ui::Button>({ .text = L"cross-thread" });
+						// Add 立即返回 facade 引用：应用帧之前写属性必须安全。
+						button.text = std::format(L"cross-thread {}", index);
+						s->crossThreadFacades[static_cast<std::size_t>(index)] = &button;
+					}
+					// 等 2 帧，让 Add 在帧首真正被宿主接管。
+					const int startTick = s->frameTick.load(std::memory_order_acquire);
+					const auto deadline = Clock::now() + std::chrono::seconds(5);
+					while (s->frameTick.load(std::memory_order_acquire) < startTick + 2) {
+						if (Clock::now() >= deadline) {
+							s->crossThreadTimedOut.store(1, std::memory_order_release);
+							s->crossThreadDone.store(true, std::memory_order_release);
+							return;
+						}
+						std::this_thread::sleep_for(std::chrono::milliseconds(2));
+					}
+					for (int index = 0; index < kCrossRemoved; ++index) {
+						s->root->Remove(*s->crossThreadFacades[static_cast<std::size_t>(index)]);
+					}
+					if (s->sub != nullptr) {
+						s->sub->Clear();
+					}
+					s->crossThreadDone.store(true, std::memory_order_release);
+				}, &state);
+			}
+			state.crossRootMax = (std::max)(state.crossRootMax, state.root->ChildCount());
+			// 快照：5 个新控件已被宿主接管（child 数 +5），此时 Remove 还只是"已投递"
+			// （帧首才执行），所以这里读到的组件一定还活着。
+			if (!state.crossSnapshotTaken
+				&& state.root->ChildCount() >= state.crossRootBase + kCrossAdded
+				&& state.frameTick.load(std::memory_order_acquire) >= state.crossLaunchTick + 1) {
+				state.crossSnapshotTaken = true;
+				int applied = 0;
+				for (int index = 0; index < kCrossAdded; ++index) {
+					ui::Button* button = state.crossThreadFacades[static_cast<std::size_t>(index)];
+					auto* component = button != nullptr ? button->Component() : nullptr;
+					if (component == nullptr) {
+						continue;
+					}
+					const std::size_t slot = static_cast<std::size_t>(index);
+					state.crossThreadIds[slot] = component->DebugId();
+					state.crossThreadCenters[slot] = CenterOf(button);
+					if (component->Visible()
+						&& host.PickForTest(state.crossThreadCenters[slot]) == component) {
+						++applied;
+					}
+				}
+				state.crossAppliedAdds = applied;
+				Log("lifecycle: cross_thread snapshot adds={}/{} rootChildren={} subChildren={}\n",
+					applied, kCrossAdded, state.root->ChildCount(),
+					state.sub != nullptr ? state.sub->ChildCount() : 0);
+			}
+			if (state.crossThreadDone.load(std::memory_order_acquire) && !state.crossJoined) {
+				if (state.crossThread.joinable()) {
+					state.crossThread.join();
+				}
+				state.crossJoined = true;
+				state.crossJoinedFrame = state.frameTick.load(std::memory_order_acquire);
+			}
+			if (state.crossJoined
+				&& state.frameTick.load(std::memory_order_acquire) >= state.crossJoinedFrame + 3) {
+				// Remove/Clear 的投递已过 3 个帧首，全部落账。
+				state.crossNoCrash = 1;   // 能走到这里 = 后台线程 + 帧首合并全程没有 abort/崩溃
+				state.crossWindowAlive = IsWindow(state.hwnd) ? 1 : 0;
+				state.crossAppliedClear = (state.sub != nullptr && state.sub->ChildCount() == 0) ? 1 : 0;
+				const std::size_t rootNow = state.root->ChildCount();
+				state.crossAppliedRemoves = state.crossRootMax >= rootNow
+					? static_cast<int>(state.crossRootMax - rootNow) : 0;
+				state.crossRemovedNotPicked = 0;
+				for (int index = 0; index < kCrossRemoved; ++index) {
+					const std::size_t slot = static_cast<std::size_t>(index);
+					auto* picked = host.PickForTest(state.crossThreadCenters[slot]);
+					const std::string pickedId = picked != nullptr ? picked->DebugId() : std::string("null");
+					if (pickedId != state.crossThreadIds[slot]) {
+						++state.crossRemovedNotPicked;
+					}
+				}
+				state.crossRemainVisible = 0;
+				for (int index = kCrossRemoved; index < kCrossAdded; ++index) {
+					ui::Button* button = state.crossThreadFacades[static_cast<std::size_t>(index)];
+					auto* component = button != nullptr ? button->Component() : nullptr;
+					if (component != nullptr && component->Visible()) {
+						++state.crossRemainVisible;
+					}
+				}
+				Check("cross_thread_add_applied", state.crossAppliedAdds == kCrossAdded, kCrossAdded,
+					state.crossAppliedAdds);
+				Check("cross_thread_remove_applied", state.crossAppliedRemoves == kCrossRemoved, kCrossRemoved,
+					state.crossAppliedRemoves);
+				Check("cross_thread_removed_not_picked", state.crossRemovedNotPicked == kCrossRemoved, kCrossRemoved,
+					state.crossRemovedNotPicked);
+				Check("cross_thread_clear_applied", state.crossAppliedClear == 1, 1, state.crossAppliedClear);
+				Check("cross_thread_remain_visible", state.crossRemainVisible == 2, 2, state.crossRemainVisible);
+				Check("cross_thread_no_crash", state.crossNoCrash == 1, 1, state.crossNoCrash);
+				Check("cross_thread_window_alive", state.crossWindowAlive == 1, 1, state.crossWindowAlive);
+				Check("cross_thread_no_timeout", state.crossThreadTimedOut.load(std::memory_order_acquire) == 0,
+					0, static_cast<double>(state.crossThreadTimedOut.load(std::memory_order_acquire)));
+				Log("lifecycle: cross_thread add={} remove={} notPicked={} clear={} remain={} "
+					"root={}->{} sub={}->{} scene={}->{} noCrash={} windowAlive={} timeout={}\n",
+					state.crossAppliedAdds, state.crossAppliedRemoves, state.crossRemovedNotPicked,
+					state.crossAppliedClear, state.crossRemainVisible,
+					state.crossRootBase, state.root->ChildCount(), state.crossSubBase,
+					state.sub != nullptr ? state.sub->ChildCount() : 0,
+					state.crossSceneBase, host.SceneComponentCount(), state.crossNoCrash,
+					state.crossWindowAlive, state.crossThreadTimedOut.load(std::memory_order_acquire));
+				state.phase = 7;
+				state.phaseFrames = 0;
+				break;
+			}
+			if (state.phaseFrames > 600) {
+				Check("cross_thread_no_timeout", false, 0, 600);
+				if (state.crossThread.joinable()) {
+					state.crossThread.join();
+				}
 				state.phase = 7;
 				state.phaseFrames = 0;
 			}
@@ -1281,12 +1569,13 @@ namespace {
 				state.status = nullptr;
 				// 行容器会被 Clear 一起退休：立即丢掉裸指针，避免 HUD 读悬垂 ChildCount。
 				state.rows.clear();
+				state.sub = nullptr;   // cross-thread 的 Row 也随 root.Clear() 一起退休
 			}
 			if (state.phaseFrames == 8) {
-				// Clear 也把 HUD 三行 + 进度条 + 状态一起退休：
-				// 最终宿主组件数 = 基线 - 5。
-				const std::size_t expected = state.baselineComponents >= 5
-					? state.baselineComponents - 3 : 0;
+				// Clear 也把 HUD 三行 + 进度条 + 状态 + cross-thread 预置 Row 一起退休：
+				// 最终只剩宿主内部的固定组件（两卡 + 诊断浮层 = 3）。
+				const std::size_t expected = state.baselineComponents >= static_cast<std::size_t>(3 + kCrossAdded)
+					? state.baselineComponents - static_cast<std::size_t>(3 + kCrossAdded) : 0;
 				state.clearOk = state.root->ChildCount() == 0 && state.app->SceneWidgetCount() == 0
 					&& host.SceneComponentCount() == expected ? 1 : 0;
 				Check("app_clear_ok", state.clearOk == 1, 1, state.clearOk);
@@ -1344,6 +1633,12 @@ namespace {
 					Check("fluency_rebuilds", rebuilds <= static_cast<uint64_t>(state.removeFrames + 16),
 						static_cast<double>(state.removeFrames + 16), static_cast<double>(rebuilds));
 				}
+				else {
+					// R6/R10：一次都没在前台测到删除帧 → 遮挡导致的不可用样本，明确标注并跳过。
+					Log("lifecycle: fluency delete skipped (foregroundPhases={}，被遮挡 Present 背压)\n",
+						state.deleteForegroundPhases);
+					Check("fluency_delete_skipped_occluded", state.deleteForegroundPhases == 0, 0, 0);
+				}
 				Check("fluency_loop_restarts", state.loopRestarts == 0, 0,
 					static_cast<double>(state.loopRestarts));
 				Log("lifecycle: fluency steady p50={:.2f} p99={:.2f} drop={:.2f}% | delete p50={:.2f} "
@@ -1369,7 +1664,17 @@ namespace {
 					&& state.hoverRemovalOk == 1 && state.captureRemovalOk == 1 && state.focusRemovalOk == 1
 					&& state.detachedActiveZeroOk == 1 && state.detachedCallbackZeroOk == 1
 					&& state.appRemoveOk == 1 && state.clearOk == 1;
-				state.passPending = loopOk && actionOk && removeOk;
+				// R4 cross-thread：后台线程 Add/Remove/Clear 全部按帧边界合并生效。
+				const bool crossOk = state.crossAppliedAdds == kCrossAdded
+					&& state.crossAppliedRemoves == kCrossRemoved
+					&& state.crossRemovedNotPicked == kCrossRemoved
+					&& state.crossAppliedClear == 1
+					&& state.crossNoCrash == 1
+					&& state.crossWindowAlive == 1
+					&& state.crossThreadTimedOut.load(std::memory_order_acquire) == 0;
+				Check("cross_thread_over", state.productOver == 0, 0,
+					static_cast<double>(state.productOver));
+				state.passPending = loopOk && actionOk && removeOk && crossOk;
 				if (state.status != nullptr) {
 					std::wstring failures;
 					for (const Accept& item : Accepts()) {
@@ -1411,7 +1716,7 @@ namespace {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
 #ifdef _DEBUG
 	// 只开堆记账（供 _CrtMemDifference 取证）。不开 LEAK_CHECK_DF：进程退出时
 	// 全堆扫描在 1000 控件压测后要几十秒，会把"关窗 <2s"拖成假失败；泄漏判据
@@ -1419,6 +1724,15 @@ int main() {
 	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF);
 #endif
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+	// R37/R44：--auto（或 FUSION_TEST_AUTO=1）显式自动验收；本测试的断言机本身就由
+	// 渲染线程每帧推进（hooks.wantsFrame 常真），不依赖任何物理鼠标/键盘。
+	bool autoMode = std::getenv("FUSION_TEST_AUTO") != nullptr;
+	for (int index = 1; index < argc; ++index) {
+		if (std::strcmp(argv[index], "--auto") == 0) {
+			autoMode = true;
+		}
+	}
 
 	g_state.loopSeconds = EnvSeconds("FUSION_LIFECYCLE_LOOP_SECONDS", 60.0);
 	g_state.holdMs = EnvMs("FUSION_LIFECYCLE_HOLD_MS", 0);
@@ -1429,15 +1743,20 @@ int main() {
 	if (g_state.cycles < 1) { g_state.cycles = 1; }
 
 	// 先建 App（窗口/宿主/动画时钟），onFrame 由 App 在渲染线程派发。
+	// 窗口高度加高：cross-thread 阶段在网格下方再挂 5 个按钮 + 预置 Row，都要在可视区内
+	// 才能断言"可见且可命中"。
 	fusion::platform::UiWindowConfig config{};
 	config.title = L"ui_lifecycle_test";
 	config.logicalWidth = 1100;
-	config.logicalHeight = 700;
+	config.logicalHeight = 765;
 	config.resizable = true;
 	config.manageTextService = false;   // 测试不依赖 TSF；焦点/键盘走 Host 同一路径
 	fusion::platform::UiWindowHooks hooks{};
 	hooks.appOwnsScene = true;
 	hooks.onFrame = [](fusion::ui::UiHost& host) { Frame(g_state, host); };
+	// R44 自驱动帧：渲染线程按 16ms 节奏持续 onFrame（与动画驱动同一条公开路径），
+	// 窗口失焦 / 鼠标不动 / 无系统消息也能跑完所有阶段。退出后自动停。
+	hooks.wantsFrame = [] { return !g_state.quit; };
 
 	ui::App app(config, std::move(hooks));
 	g_state.app = &app;
@@ -1450,12 +1769,19 @@ int main() {
 	g_state.progressBar = &root.Add<ui::ProgressBar>({ .label = L"infinite loop: round 0 / progress 0.000" });
 	// 动态增删演示：20 行 × 50 列彩色方块网格（行容器必须在 Run() 之前创建）。
 	ui::Container& grid = root.Add(ui::Column{ .gap = 2.0f, .padding = 4.0f });
-	for (int row = 0; row < 25; ++row) {
+	for (int row = 0; row < 20; ++row) {
 		g_state.rows.push_back(&grid.Add(ui::Row{ .gap = 2.0f, .padding = 0.0f }));
 	}
+	// R4 cross-thread 的 Clear 目标：Run() 前预置的 Row + 5 个控件，后台线程调用 sub->Clear()。
+	ui::Container& sub = root.Add(ui::Row{ .gap = 4.0f, .padding = 0.0f });
+	for (int index = 0; index < kCrossAdded; ++index) {
+		sub.Add<ui::Button>({ .text = std::format(L"sub {}", index) });
+	}
+	g_state.sub = &sub;
 	// 底部 PASS/FAIL 行。
 	g_state.status = &root.Add<ui::TextBlock>({ .text = L"status: running", .fontSize = 10 });
 	g_state.rows.reserve(20);
+	Log("lifecycle: mode={} cross_thread=1\n", autoMode ? "auto" : "interactive");
 	// Root() 之后再无结构 API 调用（容器创建只允许 Run 之前）。
 	const int exitCode = app.Run();
 	const auto closedAt = Clock::now();

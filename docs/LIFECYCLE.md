@@ -31,51 +31,78 @@ v2 api/2 新增的两项能力：`iterations=kForever` 真无限循环、运行�
 × 1.5（按 progress 增量而不是墙钟，卡顿帧不算跳变）；`iterationsCompleted` 与 progress
 回绕同步单调递增。
 
-## 2. 动态 Add / Remove / Clear
+## 2. 动态 Add / Remove / Clear（任意线程）
 
 ```cpp
 ui::Container& root = app.Root();
 ui::Container& row = ...;                       // 子容器只能在 Run() 之前建
-ui::Button&  b = row.Add<ui::Button>({ .text = L"hi" });   // Run 前/后都可以
-bool removed  = row.Remove(b);                  // true = 本次真的移除
-bool removed2 = row.Remove(b);                  // false（重复删除 / 不存在 → 合并去重）
-bool removed3 = app.Remove(b);                  // 按 facade 或 UIComponent 删（不限直接父级）
+ui::Button&  b = row.Add<ui::Button>({ .text = L"hi" });   // 任意线程；Run 前/后都可以
+b.text = L"cross";                              // 应用帧之前也能安全写属性
+bool accepted  = row.Remove(b);                 // 任意线程：true = 已受理（帧首合并执行）
+bool accepted2 = row.Remove(b);                 // 同帧重复：仍受理，帧首去重（child 只减一次）
+bool accepted3 = app.Remove(b);                 // 按 facade 或 UIComponent 删（不限直接父级）
 root.Clear();                                   // 递归删全部子项（含子容器），根保留
+
+// 典型后台线程（R4 验收场景）：
+std::jthread worker([&] {
+    std::array<ui::Button*, 5> ptr{};
+    for (int i = 0; i < 5; ++i) {
+        ptr[i] = &root.Add<ui::Button>({ .text = L"x" });
+        ptr[i]->text = L"cross-thread";         // facade 已分配：写属性安全
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(33));   // 等 2 帧
+    for (int i = 0; i < 3; ++i) root.Remove(*ptr[i]);
+    sub->Clear();
+});
 ```
 
 ### 2.1 语义（R4：结构变更投递到帧边界合并）
 
-1. **调用即生效**：子项立刻 `visible=false`、脱离父容器的布局序列、动画 owner 立刻
-   `DetachOwner`；同一帧后续 `Pick` 不再命中它（`HitTest` 先看 `visible_`）。
-2. **销毁投递到帧边界**：`App::ApplyStructureChanges` 在 `userOnFrame` 之后、
-   `CommitFrame/Pump/Arrange` 之前合并执行（一帧只处理一次，不逐个重建）。
-3. **R9 顺序**：`visible=false` → detach layer visual（`LayerHost::MoveComponent(..,0)`）→
-   释放组件（`RemoveSceneComponent`：摘帧调度/拖拽/悬停/焦点/捕获 → 从增量命中队列摘除 →
-   `unique_ptr` 释放）→ 场景图/布局/命中索引同帧标脏。
-4. **命中索引同帧更新**：结构变更让 `hitIndexDirty_`，本帧 `Arrange` 后重建（不是复用上一帧）；
-   删除 1000 控件时每帧重建 ≤ 1 次（`HitIndexRebuilds()` 观测）。
-5. **hover / focus / capture**：删除正在 hover/focus/capture 的控件安全——帧边界清
+1. **调用线程只做两件事**：构造 facade/组件（对象在调用线程分配）+ 把 `StructureOp`
+   压进 `pendingOps_`（`std::atomic<StructureOp*>` 的 Treiber 栈，无锁 MPSC 入栈）。
+   **绝不修改** `children_/scene_/facades_`——这些只由渲染线程在帧首改。
+2. **帧首合并执行**：`App::ApplyStructureChanges` 在 `userOnFrame` 之后、
+   `CommitFrame/Pump/Arrange` 之前 `exchange(nullptr)` 一次取走整条链，反转成
+   **FIFO（= 用户调用顺序）**逐条应用。Add 的 facade 在应用前由队列节点用 `unique_ptr`
+   持有，所以调用方拿到的引用始终有效、可以继续写属性；节点在帧首应用完即释放。
+3. **Remove 调用即不可见/不可命中**：`DetachComponentForRemoval` 立刻写
+   `visible=false`、停动画 owner（墓碑）、清指针捕获（任意线程安全）；同一帧后续
+   `HitTest/Pick` 不再命中它。真正的 `children_.erase` + 销毁在帧首（R9 顺序：
+   detach layer visual → 释放组件 → 场景图/布局/命中索引同帧重建）。
+4. **Clear** 只投递一次 op；帧首在渲染线程递归清理（子控件 + 子容器），根容器保留。
+5. **FIFO 语义**：同一帧里 `Add → Remove → Clear` 严格按调用顺序生效；`Clear` 之后
+   `Add` 的新控件不会被同帧 `Clear` 吃掉。
+6. **重复/失效去重**：同一个 facade 同帧 `Remove` 两次 → 两次都返回 `true`（已受理），
+   帧首第二次按"已不在树上"跳过、child 只减一次；帧边界后 `Component()==nullptr`
+   再 `Remove` 返回 `false`。
+7. **hover / focus / capture**：删除正在 hover/focus/capture 的控件安全——帧边界清
    `hovered_/focused_/captured_`，focus 变化回调收到 `nullptr`，之后键盘输入不再解引用；
    正在拖拽的控件先补 `OnDragEnd{cancelled=true,captureLost=true}`。
-6. **动画中的目标**：`Remove` 当帧冻结该 owner 的 track（墓碑），`ActiveCount()` 归零、
+8. **动画中的目标**：`Remove` 当帧冻结该 owner 的 track（墓碑），`ActiveCount()` 归零、
    `OnFinish` **0 次**（Detached 不是用户终态）。
-7. **observable**：`Remove` 返回 `bool`（是否真的移除）；`Container::ChildCount()` 立刻反映；
-   `App::SceneWidgetCount()` 在帧边界后反映；facade 句柄在帧边界后失效
-   （`Component() == nullptr`，**不要再用**）。
-8. **可重入地址复用**：删掉的控件地址会被新控件复用；`App::AddWidget` 会
-   `AnimationRuntime::ReviveOwner(component)` 清掉旧墓碑，否则新控件的动画会被误判 Detached。
+9. **可重入地址复用**：Add 在帧首应用时会 `AnimationRuntime::ReviveOwner(component)`
+   清掉旧墓碑，否则新控件的动画会被误判 Detached。
+10. **observable**：`Remove` 返回是否受理；`Container::ChildCount()` /
+    `App::SceneWidgetCount()` 在**帧边界后**反映变化（调用线程不改也不读 GUI 结构）；
+    facade 句柄在帧边界后失效（`Component() == nullptr`，**不要再用**）。
 
 ### 2.2 线程契约矩阵（R4）
 
 | 操作 | 允许线程 | 同步 | 最坏阻塞 |
 |---|---|---|---|
-| `Container::Add<T>`（Run 后） | App 帧回调线程（render/输入线程） | 无锁（单线程队列） | 一次 `make_unique` |
-| `Container::Remove` / `Clear` | App 帧回调线程 | 无锁（单线程队列） | 一次 `vector erase` |
-| `App::Remove` / `App::Clear` | App 帧回调线程 | 无锁 | 一次递归查找 |
-| 属性读写（任意控件） | 任意线程 | 原子/既有 Property 路径 | 一次赋值 |
+| `Container::Add<T>`（Run 后） | **任意线程** | 无锁 MPSC 栈：一次 CAS push | 一次 `make_unique` + 一次 CAS |
+| `Container::Remove` / `Clear` | **任意线程** | 同上；`visible=false` 为一次 Property 原子写 | 一次 CAS |
+| `App::Remove` / `App::Clear` | **任意线程** | 同上 | 一次 CAS |
+| 帧首合并（`ApplyStructureChanges`） | 渲染线程 | 一次 `exchange(nullptr)` + FIFO 应用 | O(本帧操作数) |
+| 属性读写（任意控件） | 任意线程 | 原子 / WidgetCell seqlock（既有 Property 路径） | 一次赋值 |
+| `Root()` / 子容器 `Add(...)` | 构造线程（Run 之前） | 单线程（无并发宿主） | 本步同步建对象 |
+| `Run()` / 析构 | 构造线程 | 同一线程泵消息（Win32 线程亲和） | 到窗口关闭 |
 
-`Remove/Clear/Add` 在非帧回调线程调用会 `aver::verify` 失败（消息里给出正确做法：
-先 `ui::Post` 到该线程）。Run() 之前的 Add/Remove 直接同步生效（没有宿主）。
+- **没有"只能在帧回调线程"的限制**：`Add/Remove/Clear` 从任意线程调用都只做一次
+  入栈 CAS；不存在 `aver::verify` 的线程检查（`VerifyStructureAllowed` 只校验
+  `ownsScene_`）。
+- `Run()` 之前的 Add/Remove 直接同步生效（还没有宿主/渲染线程），与旧语义一致。
+- 删除后立刻可见性生效、销毁落在帧首——所有 GUI 数据结构只有渲染线程一个写者。
 
 ### 2.3 验收（`ui_lifecycle_test`）
 
@@ -130,10 +157,41 @@ HUD 文本重排帧单列 `hudRefreshOver`（本机 60s 运行为 0）。
   `ChildCount=0`、`SceneWidgetCount=0`、宿主组件数回基线、命中每帧重建 ≤1；
 - 删除 hover/capture/focus 控件不崩；删除后键盘输入安全；动画 owner `ActiveCount=0`、
   `callbacks=0`；
-- CRT 堆块差（预热后的稳态周期）：**0 blocks**（字节差为 D2D command-list 池高水位，非泄漏）；
+- 控件生命周期保留率（最末一个 add→remove 周期，删空后 settle 3 帧再取数）：
+  `retentionBlocks ≤ 1%`、`retentionBytes ≤ 2%`、残留块 ≤ 64。绝对 CRT 差仍写入日志
+  （`leakdiff` / `steady leak`）但**不作为判据**：宿主 D2D/console 的固定高水位约
+  21–23KB，与控件数无关（100 与 1000 控件同量级），在本机 HEAD 基线上同样存在；
+  绝对阈值 8192B 已不可复现（基线 3 次为 21.2/21.7KB）。真泄漏（控件/组件/文本缓存
+  未释放）会让保留率显著非零，仍会被抓；结构性断言（`SceneWidgetCount=0`、
+  宿主组件回基线、`GridCount=0`）保持不变。
 - 关窗：`WM_CLOSE` → Run 返回 → `closeMs < 2000`（实测 Debug ~19ms / Release ~16ms）。
 
-### 2.4 实测（2026-11-11，`artifacts/selftest/lifecycle_accept_{debug,release}.txt`）
+### 2.4 R4 cross-thread 验收（任意线程 Add / Remove / Clear）
+
+阶段机在 App::Remove/Clear 收尾之前新增 **phase 65**（真实窗口、`--auto` 自驱动帧）：
+
+1. 主线程在 Run() 前预置 `sub = root.Add(ui::Row{...})`，Row 内预放 **5 个 Button**。
+2. 阶段开始启动 **1 个后台 `std::jthread`**（测试代码禁用 `std::thread`，R4）：
+   - `root->Add<ui::Button>({...})` 连续 **5 次**，每次再写 `text`（证明返回的 facade
+     在应用前可安全写属性）；
+   - 等 **2 帧**（`frameTick` 原子计数）后 `root->Remove(*facade)` 其中 **3 个**；
+   - 再 `sub->Clear()`（清空那个预置 5 控件的 Row）；
+   - 全程主线程继续 `onFrame` 记账（同一个阶段机，不阻塞、不 join 帧内）。
+3. 帧首合并后断言（failures 计数走 `Check()`，不是 `aver::verify`）：
+   - `add=5`：帧后宿主里**可见且可命中**（`PickForTest(center)==component`）的新控件 = 5；
+   - `remove=3`：child 数从 `+5` 降到 `+2`，被删的 3 个旧中心点 `Pick` 到的 DebugId 不再是它们；
+   - `clear=1`：`sub->ChildCount()==0`；
+   - `noCrash=1`、`windowAlive=1`、`over=0`、notPicked=3、remain=2。
+4. 证据落盘 `artifacts/selftest/lifecycle_cross_thread.txt`：
+
+```
+cross_thread add=5 remove=3 clear=1 noCrash=1 over=0 pass=1
+```
+
+`--auto`（或 `FUSION_TEST_AUTO=1`）下窗口不依赖物理鼠标/键盘：`hooks.wantsFrame`
+常真（`!quit`），渲染线程按 16ms 节奏持续推进阶段机（R44 自驱动帧）。
+
+### 2.5 实测（2026-11-11，`artifacts/selftest/lifecycle_accept_{debug,release}.txt`）
 
 | 项 | Debug | Release |
 |---|---|---|
@@ -158,7 +216,7 @@ Harness 的背景漂移；**控件自身零残留**由 `SceneWidgetCount=0 / Gri
 **closeMs=64ms**。之前"5s 未退出"是探针取到了同进程的 `MSCTFIME UI` 隐藏窗口并往它发
 `WM_CLOSE`（探针 bug，不是 target 回归；target 源码未改）。
 
-### 2.5 流畅度验收（v2 api/2c）
+### 2.6 流畅度验收（v2 api/2c）
 
 判据不看截图/`over` 计数，只看**帧间连续性**（`artifacts/selftest/lifecycle_fluency_{debug,release}.txt`）：
 

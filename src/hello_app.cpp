@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <semaphore>
@@ -91,7 +92,10 @@ int main() {
 	clockFont.weight = DWRITE_FONT_WEIGHT_NORMAL;
 	clockFont.features.push_back(DWRITE_FONT_FEATURE{ DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1 });
 	auto& topRow = page.Add(ui::Row{ .gap = 8, .padding = 0 });
-	topRow.Add<ui::Spacer>({ .grow = 1.0f });
+	topRow.preferredHeight = 28.0f;
+	// 固定宽度占位而不是 grow：窗口 760 DIP、页面 padding 48、时钟 86 DIP
+	// （6×12 + 2×7）。这样时钟 x 不随内容宽度变化，避免整段亚像素位移。
+	topRow.Add<ui::Spacer>({ .width = 760.0f - 2.0f * 48.0f - (12.0f * 6.0f + 7.0f * 2.0f) });
 	auto& clockRow = topRow.Add(ui::Row{ .gap = 0, .padding = 0 });
 	clockRow.preferredWidth = 12.0f * 6.0f + 7.0f * 2.0f;   // 6 位 + 2 个冒号，固定宽度
 	const std::wstring initial = CurrentTimeText();
@@ -141,12 +145,21 @@ int main() {
 	std::binary_semaphore wake{ 0 };
 	std::jthread worker([state, &wake](std::stop_token stopToken) {
 		while (!stopToken.stop_requested()) {
-			const int packed = PackTime(CurrentTimeText());
-			// 后台线程直接写每一位的 text（R4：Property 任意线程可写），
-			// 再原子发布 packed，让帧首只对变化位做翻页过渡。
+			const std::wstring digits = CurrentTimeText();
+			const int packed = PackTime(digits);
+			// 后台线程直接写每一位的 TextBlock.text（R4：任意线程可写属性；
+			// seqlock 存储、帧首 commit）。文本 setter 自己会请求重绘，不显式调 RequestRedraw。
+			// 只写真正变化的位：没变的 TextBlock 一个字节都不动，避免无谓重排/重栅格。
+			for (int i = 0; i < 6; ++i) {
+				if (state->digit[i] == nullptr) {
+					continue;
+				}
+				const std::wstring one(1, digits[static_cast<size_t>(i)]);
+				if (state->digit[i]->text != one) {
+					state->digit[i]->text = one;
+				}
+			}
 			state->packed.store(packed, std::memory_order_release);
-			// 后台只发布原子值；叫醒渲染线程出帧，帧首再改 TextBlock 文本。
-			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
 			(void)wake.try_acquire_for(std::chrono::seconds(1));
 		}

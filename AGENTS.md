@@ -53,6 +53,8 @@
   不得改 `children_/scene_/facades_`；由无锁 MPSC 队列投递，帧首在渲染线程合并执行（FIFO）。
   Remove 后组件立即不可见/不可命中；返回的 facade 引用在应用前仍可安全写属性。
   验收见 `lifecycle_cross_thread.txt`：`add=5 remove=3 clear=1 noCrash=1 over=0 pass=1`。
+- **禁止应用/示例直接调用 `fusion::platform::UiWindowLoop::Instance().RequestRedraw()`**：
+  属性写入、`animate/transition`、结构变更等路径必须由框架自己请求帧；只有 platform/App 内部允许直接调用。
 - **禁止“后台只发布原子值、帧首再改 TextBlock”**：后台线程必须**直接写控件属性**（`TextBlock.text` 等），
   框架负责线程安全（seqlock 存储 + 帧首 commit）；定宽单行文本更新只重绘、**不得触发重排**。
   验收必须录屏 **≥60s**（覆盖秒个位、十位、分钟进位），逐帧只允许**变化位**翻页，
@@ -389,22 +391,19 @@
   7. 记录 `overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1`。
 - 设计与排查清单见 `docs/ROW_LAYOUT.md`。
 
-## R29 — 终极验收：`ui_regedit` 功能 1:1 对标 regedit + 读取真实注册表
+## R29 — 终极验收：`ui_regedit` 1:1 对标 regedit + 真实注册表
 
-- **必须真实**：Win32 Registry API（`RegOpenKeyEx/RegEnumKeyEx/RegEnumValue/RegQueryValueEx/RegSetValueEx/
-  RegCreateKeyEx/RegDeleteKeyEx/RegDeleteValue`），支持 64/32 位视图；**禁止 mock/假树/JSON 快照**；
-  大键按 R21 虚拟化 + 游标增量枚举。
-- **功能对拍**：五根键懒加载、名称/类型/数据三列与格式化（DWORD/QWORD/BINARY/EXPAND_SZ/MULTI_SZ/NONE）、
-  地址栏、新建项/值、F2 改名、Delete（子项确认）、双击编辑（字符串/DWORD 10/16 进制/hex/MULTI_SZ）、
-  F5 保留选中、Ctrl+F/F3 搜索、收藏夹、`.reg` 导入导出（UTF-16LE roundtrip）、只读模式、状态栏、多选删除。
-- **UI 用我们自己的**：R21 虚拟化 + R24 统一 ScrollBar（含 R35 预留区）+ R25 可组合 Row + R22 SplitView +
-  R19 主题 + R23 动效 + R16 字体；行高 28、列宽可拖。
-- **安全**：默认只读；写入需显式开关（红色标识）；写前导出 `%TEMP%\fusion_regedit_backup_<ts>.reg`；
+- 必须 Win32 Registry API（`RegOpenKeyEx/RegEnumKeyEx/RegEnumValue/RegQueryValueEx/RegSetValueEx/...`），
+  支持 64/32 视图；**禁止 mock/JSON 快照**；大键 R21 虚拟化 + 游标增量枚举。
+- 功能对拍：五根键懒加载、三列（名称/类型/数据）与格式化（DWORD/QWORD/BINARY/EXPAND_SZ/MULTI_SZ/NONE）、
+  地址栏、新建项/值、F2 改名、Delete（子项确认）、双击编辑、F5 保留选中、Ctrl+F/F3、收藏夹、
+  `.reg` 导入导出（UTF-16LE roundtrip）、只读模式、状态栏、多选删除。
+- UI 全部用本项目控件：R21/R24/R25/R22/R19/R23/R16；行高 28、列宽可拖。
+- 安全：默认只读；写入需显式开关（红色）；写前导出 `%TEMP%\fusion_regedit_backup_<ts>.reg`；
   HKLM 二次确认；测试写只允许 `HKCU\Software\FusionWindow\Regedit\Sandbox`；asInvoker 不提权。
-- **验收**：与 `reg.exe query /s` 对拍 0 差异（给 N/M）；`HKLM\SOFTWARE\Classes` 万级展开
-  `p50≤17.5/p99≤20/over=0`；沙箱闭环真实落盘；导入导出 roundtrip；只读写入报错不崩；并发关窗 <2s；
-  双配置 exit=0；`artifacts/selftest/regedit_parity.txt` + 截图 + 10s 录屏。
-- 控件实战映射与逐项清单见 `docs/REGEDIT_ACCEPTANCE.md`。
+- 验收：与 `reg.exe query /s` 0 差异（给 N/M）；`HKLM\SOFTWARE\Classes` 万级展开 `p50≤17.5/p99≤20/over=0`；
+  沙箱闭环落盘、导入导出 roundtrip、只读写入不崩、关窗 <2s、双配置 exit=0；
+  `regedit_parity.txt` + 截图 + 10s 录屏。细节见 `docs/REGEDIT_ACCEPTANCE.md`。
 
 ## R30 — 终极验收目标只有三个：Markdown 编辑器、空当接龙、注册表编辑器
 

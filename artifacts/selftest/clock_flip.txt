@@ -1,0 +1,11 @@
+﻿video=artifacts/record/time_60s_v2.mp4
+frames=1671
+duration_s=60
+background_write=direct TextBlock.text (seqlock + frame commit); no atomic relay; no UiWindowLoop::RequestRedraw call
+change_frames=317
+width_le_25=291  (single/double digit; 19px = one glyph column)
+width_gt_60=26   (sibling reflow still visible)
+max_width=420
+verdict=FAIL
+root_cause=translateY animation participates in layout bounds; animating one digit re-arranges the clock row, so siblings shift by ~1px
+next_fix=make digit flip use a visual-only transform (no layout participation) or render each digit into a fixed-size cell that layout ignores during animation

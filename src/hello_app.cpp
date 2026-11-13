@@ -22,6 +22,7 @@ namespace {
 
 	struct HelloState {
 		ui::TextBlock* digit[6] = {};
+		double animUntil[6] = {};
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
 		int lastPacked = -1;
@@ -58,6 +59,16 @@ int main() {
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onFrame = [state](fusion::ui::UiHost&) {
+		const double now = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		// 动画到点强制写终值：动画槽最后一帧若没提交，数字会停在上移/半透明状态。
+		for (int i = 0; i < 6; ++i) {
+			if (state->animUntil[i] > 0.0 && now >= state->animUntil[i] && state->digit[i] != nullptr) {
+				state->animUntil[i] = 0.0;
+				state->digit[i]->translateY = 0.0f;
+				state->digit[i]->opacity = 1.0f;
+			}
+		}
 		const int packed = state->packed.load(std::memory_order_acquire);
 		if (packed == state->lastPacked) {
 			return;
@@ -65,7 +76,18 @@ int main() {
 		state->lastPacked = packed;
 		const std::wstring next = std::format(L"{:06}", packed);
 		for (int i = 0; i < 6; ++i) {
-			if (state->digit[i] == nullptr || next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
+			if (state->digit[i] == nullptr) {
+				continue;
+			}
+			if (next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
+				// 未变化的位必须钉在终态：动画槽若被上一次过渡留在半途，
+				// 数字会以半透明/上移的“幽灵”形态出现（看起来像回跳）。
+				if (static_cast<float>(state->digit[i]->translateY) != 0.0f) {
+					state->digit[i]->translateY = 0.0f;
+				}
+				if (static_cast<float>(state->digit[i]->opacity) != 1.0f) {
+					state->digit[i]->opacity = 1.0f;
+				}
 				continue;
 			}
 			// 文本已由后台线程直接写入（TextBlock.text 走 seqlock，帧首 commit）；
@@ -77,6 +99,7 @@ int main() {
 			state->digit[i]->animate(state->digit[i]->opacity, {
 				{ 0.0f, 0.25f }, { 1.0f, 1.0f },
 			}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
+			state->animUntil[i] = now + 200.0;
 		}
 		state->shown = next;
 	};

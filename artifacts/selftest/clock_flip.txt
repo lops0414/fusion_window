@@ -1,11 +1,8 @@
-﻿video=artifacts/record/time_60s_v2.mp4
-frames=1671
-duration_s=60
-background_write=direct TextBlock.text (seqlock + frame commit); no atomic relay; no UiWindowLoop::RequestRedraw call
-change_frames=317
-width_le_25=291  (single/double digit; 19px = one glyph column)
-width_gt_60=26   (sibling reflow still visible)
-max_width=420
+﻿video=artifacts/record/time_60s_final2.mp4
+frames=1707
+change_frames=338
+width_le_45=286
+width_gt_60=18
+max_width=158
 verdict=FAIL
-root_cause=translateY animation participates in layout bounds; animating one digit re-arranges the clock row, so siblings shift by ~1px
-next_fix=make digit flip use a visual-only transform (no layout participation) or render each digit into a fixed-size cell that layout ignores during animation
+notes=property::all batches 6 direct TextBlock.text writes; unchanged digits pinned; changed digits force final after 200ms; still periodic 80-158px multi-digit diffs

@@ -1,0 +1,32 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "vs",
+      "displayName": "Visual Studio 18 2026 (multi-config)",
+      "generator": "Visual Studio 18 2026",
+      "binaryDir": "${sourceDir}/build"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "displayName": "Release (parallel)",
+      "configurePreset": "vs",
+      "configuration": "Release",
+      "jobs": 22
+    },
+    {
+      "name": "debug",
+      "displayName": "Debug (parallel)",
+      "configurePreset": "vs",
+      "configuration": "Debug",
+      "jobs": 22
+    }
+  ]
+}

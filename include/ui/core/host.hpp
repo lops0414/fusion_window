@@ -1483,6 +1483,9 @@ template <typename THost>
 		void SetRootContent(fusion::ui::ContentRoot* root, float viewportInset = 0.0f) {
 			root_ = root;
 			rootInset_ = viewportInset > 0.0f ? viewportInset : 0.0f;
+			if (root_ != nullptr) {
+				root_->SetScrollBarLaneHost(scrollBarLayerHost_);
+			}
 			layoutDirtyFlags_ = kLayoutDirtyAll;
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
@@ -1493,6 +1496,13 @@ template <typename THost>
 			root_ = nullptr;
 			layoutDirtyFlags_ = kLayoutDirtyAll;
 			dynamicDirty_ = true;
+		}
+		// R36：ScrollBar Lane 的合成分层。宿主只做"值传递"，不认识任何具体容器。
+		void SetScrollBarLayerHost(::ui::detail::LayerHost* host) {
+			scrollBarLayerHost_ = host;
+			if (root_ != nullptr) {
+				root_->SetScrollBarLaneHost(host);
+			}
 		}
 
 		// 给库外宿主的时钟：ProgressBar 需要一个 UIAnimation 驱动。
@@ -2905,6 +2915,7 @@ template <typename THost>
 		// 帧首布局入口（终稿 §四 4.2）：场景把自己的内容根交给宿主。
 		fusion::ui::ContentRoot* root_ = nullptr;
 		float rootInset_ = 0.0f;
+		::ui::detail::LayerHost* scrollBarLayerHost_ = nullptr;
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastLayoutBounds_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};

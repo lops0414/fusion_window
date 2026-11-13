@@ -18,6 +18,7 @@
 
 #include "ui/core/property.hpp"
 #include "ui/core/ui_component.hpp"
+#include "ui/components/data/scroll_lane.hpp"
 #include "ui/theme/theme.hpp"
 
 #include <d2d1.h>
@@ -310,6 +311,17 @@ namespace ui {
 		bool overlay = false;         // R35 例外位：条浮在内容上、不挤内容
 
 		[[nodiscard]] D2D1_RECT_F ContentClipRect() const;
+		// 内容自然宽度（横向滚动用）：Row 是子项宽度和，Column/Overlay 是最大右缘。
+		[[nodiscard]] float ContentWidth() const {
+			return contentWidth_;
+		}
+		// 两轴的滚动条（唯一 ScrollBar 实现；没有对应轴/没有溢出时为空）。
+		[[nodiscard]] std::array<fusion::ui::detail::ScrollBar*, 2> ScrollBars() const;
+		// 把 Lane 宿主下发给整棵容器树（App/场景在场景建好后调用一次）。
+		void SetScrollBarLaneHost(::ui::detail::LayerHost* host) override;
+		// 取证（A6 横滚探针）：条 Lane 是否建了、画了几次。
+		[[nodiscard]] bool ScrollLaneCreated() const;
+		[[nodiscard]] int ScrollLaneDrawsForTest() const;
 		// 本容器本帧的裁剪视口（终稿 §四 4.1 的 ClipViewport 口径）：
 		// 滚动容器 = 内部 ScrollSurface 的内容裁剪框 + 滚动偏移；普通容器 = 自身内容区。
 		// 布局/绘制/命中/验收共用同一个值，避免测试再 dynamic_cast 具体控件类型。
@@ -392,6 +404,25 @@ namespace ui {
 
 		void AddFacade(WidgetFacade* facade);
 		void AddChildContainer(Container* child);
+		// 横向滚动适配器：ScrollableContent 是纵向契约（不改它），这里把 ScrollY 映射到
+		// 本容器的 scrollOffsetX（夹紧到 [0, contentWidth - viewportWidth]）。
+		class HorizontalAdapter final : public fusion::ui::ScrollableContent {
+		public:
+			explicit HorizontalAdapter(Container& owner) : owner_(owner) {}
+			[[nodiscard]] float ContentHeight() const override {
+				return owner_.contentWidth_;
+			}
+			[[nodiscard]] float ViewportHeight() const override;
+			[[nodiscard]] float ScrollY() const override {
+				return owner_.scrollOffsetXValue_;
+			}
+			void SetScrollY(float value) override;
+			void OnScrollbarReveal() override;
+		private:
+			Container& owner_;
+		};
+		// 帧首同步 ScrollBar Lane（App/场景已 SetScrollBarLaneHost 时才建 Lane）。
+		void SyncScrollBarLane();
 		// owner_ == nullptr 的场景自建容器（gallery/demo 用 UiHost 直接摆场景）：
 		// 子容器由本容器持有，Add(Column/Row/ScrollView/Overlay) 走这条路。
 		Container& AddOwnedContainer(ContainerKind kind, Column column, Row row, ScrollView scroll);
@@ -426,6 +457,12 @@ namespace ui {
 		float lastScrollOffset_ = -1.0f;
 		// 内容高度（含 padding）：宿主只读回这个值，布局算法不在宿主里。
 		float contentHeight_ = 0.0f;
+		// 内容自然宽度（横向滚动用，由 LayoutPolicy 每帧写）。
+		float contentWidth_ = 0.0f;
+		// 横向滚动：ScrollableContent 适配器 + ScrollBarLane 宿主/实例。
+		std::unique_ptr<HorizontalAdapter> horizontalAdapter_;
+		::ui::detail::LayerHost* laneHost_ = nullptr;
+		std::unique_ptr<fusion::ui::ScrollBarLane> scrollBarLane_;
 		// 场景自己造的容器（gallery/demo 用 UiHost 直接摆场景）没有 App 时可挂一个
 		// 重绘请求回调；有 App 时走 owner_->RequestLayout()。
 		std::function<void()> redrawRequest_;

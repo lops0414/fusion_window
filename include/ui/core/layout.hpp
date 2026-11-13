@@ -4,6 +4,10 @@
 
 #include "ui/core/ui_component.hpp"
 
+namespace ui::detail {
+	class LayerHost;
+}
+
 namespace fusion::ui {
 
 	// 帧首布局入口（终稿 §四 4.2）：UiHost 只认识"一棵内容根"这个机制，
@@ -15,6 +19,8 @@ namespace fusion::ui {
 		virtual ~ContentRoot() = default;
 		virtual float ArrangeViewport(const D2D1_RECT_F& viewport) = 0;
 		virtual bool SyncScrollState() = 0;
+		// 可选：把 ScrollBar Lane 的合成分层下发给内容根（默认不支持 = 空实现）。
+		virtual void SetScrollBarLaneHost(::ui::detail::LayerHost*) {}
 	};
 
 	class LayoutBase {

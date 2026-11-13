@@ -279,6 +279,8 @@ namespace ui {
 		private:
 			void Build(std::vector<SceneEntry> entries) {
 				SetCacheDiagnostics(showDiagnostics_);
+				// R36：滚动条走独立 Lane（LayerHost 由 App 提供；没有 lane 时退回内容层）。
+				SetScrollBarLayerHost(layerHost_);
 				// 帧首唯一布局入口：root 是一棵用户容器树（默认单个 Column 铺满内容区）。
 				// 24 DIP 是内置场景内容区的边距（迁移前两张卡片的位置就是视口内缩 24）。
 				SetRootContent(root_, 24.0f);
@@ -1661,7 +1663,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		if (!OverflowScrolls(overflowXValue_)) {
 			return false;
 		}
-		return false;   // 横向滚动暂只做裁剪（唯一滚动条是竖向 ScrollBar，R43）
+		const float viewport = (std::max)(1.0f, (bounds_.right - bounds_.left) - 4.0f);
+		return contentWidth_ > viewport + 0.5f;
 	}
 
 	inline D2D1_RECT_F Container::ContentClipRect() const {
@@ -1686,6 +1689,86 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			}
 		}
 		return rect;
+	}
+
+	inline float Container::HorizontalAdapter::ViewportHeight() const {
+		// 横向"视口高度"= 可用宽度（ScrollableContent 的纵向语义只在这里被复用）。
+		float viewport = (std::max)(1.0f, (owner_.bounds_.right - owner_.bounds_.left) - 2.0f * kContentInset);
+		if (owner_.NeedsVerticalScrollBar() && !owner_.overlay) {
+			viewport = (std::max)(1.0f, viewport - fusion::ui::kScrollbarReserveExtent);
+		}
+		return viewport;
+	}
+
+	inline void Container::HorizontalAdapter::SetScrollY(float value) {
+		const float viewport = ViewportHeight();
+		const float maxScroll = (std::max)(0.0f, owner_.contentWidth_ - viewport);
+		const float clamped = (std::clamp)(value, 0.0f, maxScroll);
+		if (std::fabs(clamped - owner_.scrollOffsetXValue_) <= 0.01f) {
+			return;
+		}
+		owner_.scrollOffsetXValue_ = clamped;
+		owner_.RequestRedraw();
+	}
+
+	inline void Container::HorizontalAdapter::OnScrollbarReveal() {
+		// 条的 reveal 由 ScrollBar 自己维护；这里只需下一帧重排内容。
+		owner_.RequestRedraw();
+	}
+
+	inline std::array<fusion::ui::detail::ScrollBar*, 2> Container::ScrollBars() const {
+		std::array<fusion::ui::detail::ScrollBar*, 2> bars{};
+		if (scrollRaw_ != nullptr) {
+			bars[0] = &scrollRaw_->VerticalBar();
+			if (horizontalAdapter_ != nullptr) {
+				bars[1] = &scrollRaw_->HorizontalBar();
+			}
+		}
+		return bars;
+	}
+
+	inline void Container::SetScrollBarLaneHost(::ui::detail::LayerHost* host) {
+		laneHost_ = host;
+		for (const Child& child : children_) {
+			if (child.container != nullptr) {
+				child.container->SetScrollBarLaneHost(host);
+			}
+		}
+	}
+
+	inline bool Container::ScrollLaneCreated() const {
+		return scrollBarLane_ != nullptr && scrollBarLane_->Created();
+	}
+
+	inline int Container::ScrollLaneDrawsForTest() const {
+		return scrollBarLane_ != nullptr ? scrollBarLane_->ViewDrawsForTest() : 0;
+	}
+
+	inline void Container::SyncScrollBarLane() {
+		if (laneHost_ == nullptr || scrollRaw_ == nullptr) {
+			return;
+		}
+		if (!OverflowScrolls(overflowXValue_) && !OverflowScrolls(overflowYValue_)) {
+			return;
+		}
+		if (scrollBarLane_ == nullptr) {
+			scrollBarLane_ = std::make_unique<fusion::ui::ScrollBarLane>(laneHost_,
+				fusion::ui::ScrollBarLane::Options{ .z = 1, .vertical = true });
+		}
+		scrollBarLane_->SetHostBounds(bounds_);
+		scrollBarLane_->SetHostVisible(scrollRaw_->Visible());
+		if (NeedsVerticalScrollBar()) {
+			(void)scrollBarLane_->Attach(scrollRaw_->VerticalBar());
+		}
+		else {
+			scrollBarLane_->DetachBar(true);
+		}
+		if (horizontalAdapter_ != nullptr && NeedsHorizontalScrollBar()) {
+			(void)scrollBarLane_->Attach(scrollRaw_->HorizontalBar());
+		}
+		else {
+			scrollBarLane_->DetachBar(false);
+		}
 	}
 
 	inline fusion::ui::ClipViewport Container::ClipViewportNow() const {
@@ -1785,13 +1868,20 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		// ScrollView：历史路径（内部 ScrollArea 自己管滚动量/内容高，18px 条槽不变）。
 		if (kind_ == ContainerKind::ScrollView) {
 			contentHeight_ = policy_->Arrange(*this, bounds_, 0.0f, 0.0f);
+			contentWidth_ = bounds_.right - bounds_.left;
 			if (scrollRaw_ != nullptr) {
 				scrollOffsetYValue_ = scrollRaw_->ScrollOffset();
 			}
+			SyncScrollBarLane();
 			return contentHeight_;
 		}
 		if (scrollRaw_ != nullptr) {
 			scrollRaw_->SetLayoutManagedBounds(bounds_);
+		}
+		// 横向滚动：ScrollableContent 契约不变，用适配器把 ScrollY 映射到 scrollOffsetX。
+		if (OverflowScrolls(overflowXValue_) && scrollRaw_ != nullptr && horizontalAdapter_ == nullptr) {
+			horizontalAdapter_ = std::make_unique<HorizontalAdapter>(*this);
+			scrollRaw_->BindHorizontal(horizontalAdapter_.get());
 		}
 		// 先用上一帧的内容高度决定"要不要预留条"，只有跨过阈值才重排第二遍
 		// （避免每个容器每帧两遍布局让缓存整片作废）。
@@ -1805,7 +1895,19 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			scrollY = scrollRaw_->ScrollOffset();
 			scrollOffsetYValue_ = scrollY;
 		}
+		auto clampHorizontal = [&] {
+			if (!OverflowScrolls(overflowXValue_) || horizontalAdapter_ == nullptr) {
+				scrollOffsetXValue_ = 0.0f;
+				return;
+			}
+			const float viewportWidth = (std::max)(1.0f,
+				(bounds_.right - bounds_.left) - 2.0f * kContentInset
+				- (NeedsVerticalScrollBar() && !overlay ? fusion::ui::kScrollbarReserveExtent : 0.0f));
+			const float maxScroll = (std::max)(0.0f, contentWidth_ - viewportWidth);
+			scrollOffsetXValue_ = (std::clamp)(scrollOffsetXValue_, 0.0f, maxScroll);
+		};
 		contentHeight_ = policy_->Arrange(*this, content, scrollOffsetXValue_, scrollY);
+		clampHorizontal();
 		if (scrollRaw_ != nullptr) {
 			scrollRaw_->contentHeight = contentHeight_;
 			scrollRaw_->ApplyScrollOffset(scrollY);
@@ -1814,12 +1916,14 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		if (NeedsVerticalScrollBar() != reserveBefore || NeedsHorizontalScrollBar() != horizontalBefore) {
 			content = ContentClipRect();
 			contentHeight_ = policy_->Arrange(*this, content, scrollOffsetXValue_, scrollOffsetYValue_);
+			clampHorizontal();
 			if (scrollRaw_ != nullptr) {
 				scrollRaw_->contentHeight = contentHeight_;
 				scrollRaw_->ApplyScrollOffset(scrollOffsetYValue_);
 				scrollOffsetYValue_ = scrollRaw_->ScrollOffset();
 			}
 		}
+		SyncScrollBarLane();
 		return contentHeight_;
 	}
 
@@ -1928,6 +2032,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			owner.ArrangeChild(*item.child, childRect);
 			y += item.height + owner.column_.gap;
 		}
+		// Column 的子项默认撑满可用宽，自然宽度 = 内容区宽度（不会横向溢出）。
+		owner.contentWidth_ = contentRect.right - contentRect.left;
 		if (weightTotal > 0.0f) {
 			// 有 stretch 子项时，整列的高度由父容器分配（已经吃掉剩余空间）；
 			// 再把自然内容高度报给外层，会让滚动容器多出一条不需要的滚动条。
@@ -2001,6 +2107,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				item.width = (std::clamp)(item.width + share, minWidth, maxWidth);
 			}
 		}
+		// 横向滚动：这里按 scrollX 平移；自然内容宽 = 子项宽度和（含 gap/padding）。
+		owner.contentWidth_ = (std::max)(inner.right - inner.left, used) + padding * 2.0f;
 		float x = inner.left - scrollX;
 		for (const Item& item : items) {
 			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + item.width, inner.bottom);
@@ -2096,6 +2204,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			owner.ArrangeChild(*child, childRect);
 			y += height + owner.scroll_.gap;
 		}
+		owner.contentWidth_ = rect.right - rect.left;
 		owner.lastScrollOffset_ = offset;
 		return contentHeight;
 	}
@@ -2139,7 +2248,15 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				contentHeight = (std::max)(contentHeight, child.container->ArrangeInternal(rect));
 			}
 		}
-		return contentHeight;
+		float maxRight = rect.right;
+	for (const Container::Child& child : owner.children_) {
+		const auto* component = owner.ChildComponent(child);
+		if (component != nullptr && component->Visible()) {
+			maxRight = (std::max)(maxRight, component->Bounds().right);
+		}
+	}
+	owner.contentWidth_ = maxRight - rect.left;
+	return contentHeight;
 	}
 
 	inline void Container::CreateScrollComponent(const detail::WidgetContext& context) {
@@ -2153,6 +2270,10 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			context.tokens.primary, accentSoft);
 		scrollRaw_ = scrollArea_.get();
 		scrollArea_->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
+		if (OverflowScrolls(overflowXValue_)) {
+			horizontalAdapter_ = std::make_unique<HorizontalAdapter>(*this);
+			scrollArea_->BindHorizontal(horizontalAdapter_.get());
+		}
 	}
 
 	inline fusion::ui::UIComponent* Container::Component() const {

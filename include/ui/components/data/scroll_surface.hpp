@@ -38,13 +38,29 @@ namespace fusion::ui {
 			bool IsDynamic() const override { return true; }
 
 			bool IsAnimating() const override {
-				return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick();
+				return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick()
+					|| horizontalBar_.WantsHostFrameTick();
 			}
 
 			bool WantsFrameTick() const override { return IsAnimating(); }
 
 			void OnAttachAnimations() override {
 				scrollbar_.AttachAnimationSystem(animator_);
+				horizontalBar_.AttachAnimationSystem(animator_);
+			}
+
+			// 横条绑定（适配器把 ScrollY 映射到容器的 scrollOffsetX；纵向契约不变）。
+			void BindHorizontal(ScrollableContent* content) {
+				horizontalContent_ = content;
+				horizontalBar_.Bind(content);
+			}
+
+			[[nodiscard]] detail::ScrollBar& VerticalBar() { return scrollbar_; }
+			[[nodiscard]] detail::ScrollBar& HorizontalBar() { return horizontalBar_; }
+			[[nodiscard]] bool HorizontalOverflow() const { return horizontalBar_.Overflow(); }
+			[[nodiscard]] D2D1_RECT_F HorizontalScrollbarBounds() const {
+				// R43：横条贴宿主下边缘（track 下缩 edgePadding=2、宽 8）。
+				return D2D1::RectF(bounds_.left, bounds_.bottom - 13.0f, bounds_.right, bounds_.bottom);
 			}
 
 			void RefreshContentMetrics(float contentHeight) {
@@ -125,17 +141,32 @@ namespace fusion::ui {
 				FillSurface(context, bounds_, frame, PrepareSharedBrush(context, SharedBrushSlot::Primary, fillColor_));
 				DrawSurfaceBorder(context, bounds_, frame,
 					PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f));
-				// R24：唯一滚动条实现。
+				// R24：唯一滚动条实现（竖+横各一个实例，同一 ScrollBar 类）。
 				scrollbar_.bounds = ScrollbarBounds();
 				scrollbar_.Render(context);
+				if (horizontalContent_ != nullptr) {
+					horizontalBar_.bounds = HorizontalScrollbarBounds();
+					horizontalBar_.Render(context);
+				}
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
 				auto* self = const_cast<ScrollSurface*>(this);
+				const D2D1_POINT_2F local = LocalPoint(point);
 				self->scrollbar_.bounds = self->ScrollbarBounds();
 				self->scrollbar_.SetHostHovered(ContainsPoint(point));
-				const D2D1_POINT_2F local = LocalPoint(point);
 				self->scrollbar_.OnHover(self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local));
+				if (self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(local)) {
+					return CursorKind::SizeWE;
+				}
+				if (self->horizontalContent_ != nullptr) {
+					self->horizontalBar_.bounds = self->HorizontalScrollbarBounds();
+					self->horizontalBar_.SetHostHovered(ContainsPoint(point));
+					self->horizontalBar_.OnHover(self->horizontalBar_.VisibleForTest() && self->horizontalBar_.HitBar(local));
+					if (self->horizontalBar_.VisibleForTest() && self->horizontalBar_.HitBar(local)) {
+						return CursorKind::SizeNS;
+					}
+				}
 				return CursorKind::Arrow;
 			}
 
@@ -143,8 +174,12 @@ namespace fusion::ui {
 				UIComponent::OnHover(hovered);
 				// R38：指针进入/离开宿主 ⇒ 滚动条淡入 / 800ms 后淡出。
 				scrollbar_.SetHostHovered(hovered);
+				horizontalBar_.SetHostHovered(hovered);
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					scrollbar_.OnHover(false);
+				}
+				if (!hovered && !horizontalBar_.DraggingForTest()) {
+					horizontalBar_.OnHover(false);
 				}
 			}
 
@@ -157,6 +192,7 @@ namespace fusion::ui {
 			void OnFocus(bool focused) override {
 				UIComponent::OnFocus(focused);
 				scrollbar_.SetFocused(focused);
+				horizontalBar_.SetFocused(focused);
 			}
 
 			void OnPointerDown(D2D1_POINT_2F point) override {
@@ -169,6 +205,17 @@ namespace fusion::ui {
 					UIComponent::OnPointerDown(point);
 					scrollbar_.OnPointerDown(point);
 					CapturePointer(ActivePointerId());
+					return;
+				}
+				if (horizontalContent_ != nullptr) {
+					horizontalBar_.bounds = HorizontalScrollbarBounds();
+					horizontalBar_.SetHostHovered(true);
+					const bool overHBar = horizontalBar_.VisibleForTest() && horizontalBar_.HitBar(local);
+					if (overHBar && (horizontalBar_.HitThumb(local) || !overlay_)) {
+						UIComponent::OnPointerDown(point);
+						horizontalBar_.OnPointerDown(point);
+						CapturePointer(ActivePointerId());
+					}
 				}
 			}
 
@@ -180,6 +227,17 @@ namespace fusion::ui {
 					MarkCacheDirty();
 					return;
 				}
+				if (horizontalContent_ != nullptr) {
+					horizontalBar_.bounds = HorizontalScrollbarBounds();
+					horizontalBar_.SetHostHovered(ContainsPoint(point));
+					if (horizontalBar_.DraggingForTest()) {
+						horizontalBar_.OnPointerMove(point);
+						MarkCacheDirty();
+						return;
+					}
+					const D2D1_POINT_2F local = LocalPoint(point);
+					horizontalBar_.OnHover(horizontalBar_.VisibleForTest() && horizontalBar_.HitBar(local));
+				}
 				const D2D1_POINT_2F local = LocalPoint(point);
 				scrollbar_.OnHover(scrollbar_.VisibleForTest() && scrollbar_.HitBar(local));
 			}
@@ -187,6 +245,10 @@ namespace fusion::ui {
 			void OnPointerUp(D2D1_POINT_2F point) override {
 				scrollbar_.bounds = ScrollbarBounds();
 				scrollbar_.OnPointerUp(point);
+				if (horizontalContent_ != nullptr) {
+					horizontalBar_.bounds = HorizontalScrollbarBounds();
+					horizontalBar_.OnPointerUp(point);
+				}
 				ReleasePointer(ActivePointerId());
 				UIComponent::OnPointerUp(point);
 			}
@@ -263,6 +325,9 @@ namespace fusion::ui {
 			Property<float> scrollOffset_;
 			bool overlay_ = false;   // R35：默认预留条宽
 			UnifiedScrollBar scrollbar_{};
+			// 横条：同一个 ScrollBar 实现的第二实例（vertical=false），绑定横向适配器。
+			UnifiedScrollBar horizontalBar_{ detail::ScrollBar::Options{ .vertical = false, .overlay = false } };
+			ScrollableContent* horizontalContent_ = nullptr;
 			static constexpr float kScrollbarThickness = 10.0f;
 			// 卡片壳（App 的 ShadowHost）把内容直接画在自己的卡片表面上时，
 			// 不再需要 2px 的“壳内缩”，否则卡边会被裁掉。

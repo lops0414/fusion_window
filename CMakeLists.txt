@@ -369,6 +369,14 @@ target_compile_options(ui_scrollbar_controls_test PRIVATE "/bigobj")
 target_compile_definitions(ui_scrollbar_controls_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set_property(TARGET ui_scrollbar_controls_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# A6：横向滚动数值探针（Row{overflowX=Auto} + 横条 + ScrollBarLane），写 artifacts/selftest/scrollbar_horizontal.txt。
+add_executable(ui_scrollbar_h_probe WIN32 "${FUSION_SRC_DIR}/scrollbar_horizontal_probe.cpp" ${FUSION_HEADERS})
+target_link_libraries(ui_scrollbar_h_probe PRIVATE fusion_ui d2d1 windowscodecs ole32)
+target_link_options(ui_scrollbar_h_probe PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_scrollbar_h_probe PRIVATE "/bigobj")
+target_compile_definitions(ui_scrollbar_h_probe PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(TARGET ui_scrollbar_h_probe PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # ==================== P0 primitives（Label/Kbd/Skeleton/Empty/Alert/Toast/Tooltip/Card/Pagination/Breadcrumb）（并行 track：primitives）====================
 add_executable(ui_primitives_test WIN32 "${FUSION_SRC_DIR}/primitives_test.cpp" ${FUSION_HEADERS})
 target_link_libraries(ui_primitives_test PRIVATE fusion_ui d2d1 windowscodecs ole32)

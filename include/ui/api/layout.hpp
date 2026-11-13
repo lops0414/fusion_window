@@ -163,7 +163,7 @@ namespace ui {
 	std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind);
 
 	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add(ui::Row{...}) 创建。
-	class Container {
+	class Container : public fusion::ui::ContentRoot {
 	public:
 		Container() = default;
 		Container(App* owner, ContainerKind kind, Column options);
@@ -340,6 +340,12 @@ namespace ui {
 		// 递归布局：给本容器分配 rect，返回内容高度（给卡片的滚动度量）。
 		float Arrange(const D2D1_RECT_F& rect, float scrollOffset = 0.0f);
 
+		// ContentRoot（宿主帧首唯一入口）。
+		float ArrangeViewport(const D2D1_RECT_F& viewport) override {
+			return Arrange(viewport, 0.0f);
+		}
+		bool SyncScrollState() override;
+
 		// 场景自建容器（宿主不是 App）时用它请求重排；App 场景用 owner_->RequestLayout。
 		void SetRedrawCallback(std::function<void()> callback) {
 			redrawRequest_ = std::move(callback);
@@ -357,8 +363,6 @@ namespace ui {
 		// 下一帧布局就会更新；非 ScrollView 返回 0。自检用它证明 SizeHint 生效。
 		[[nodiscard]] float MaxScrollY() const;
 		[[nodiscard]] float ContentHeight() const;
-		// ScrollView 的滚动偏移变了就返回 true（ShadowHost 帧首据此重排）。
-		[[nodiscard]] bool SyncScrollState();
 
 		// Overlay：把子项提到最上层（vector 末尾），下一次布局生效。
 		void BringToFront(WidgetFacade& child);
@@ -384,6 +388,9 @@ namespace ui {
 
 		void AddFacade(WidgetFacade* facade);
 		void AddChildContainer(Container* child);
+		// owner_ == nullptr 的场景自建容器（gallery/demo 用 UiHost 直接摆场景）：
+		// 子容器由本容器持有，Add(Column/Row/ScrollView/Overlay) 走这条路。
+		Container& AddOwnedContainer(ContainerKind kind, Column column, Row row, ScrollView scroll);
 		void RequestRedraw() const;
 
 		[[nodiscard]] bool ChildVisible(const Child& child) const;
@@ -406,6 +413,7 @@ namespace ui {
 		Row row_{};
 		ScrollView scroll_{};
 		std::vector<Child> children_;
+		std::vector<std::unique_ptr<Container>> ownedChildren_;
 		std::unique_ptr<LayoutPolicy> policy_;
 		std::unique_ptr<fusion::ui::detail::ScrollArea> scrollArea_;
 		// ReleaseComponent() 之后 unique_ptr 交出去，但布局仍需读滚动状态/设 bounds，

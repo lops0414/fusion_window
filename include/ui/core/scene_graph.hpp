@@ -1396,9 +1396,12 @@ namespace fusion::ui {
 
 	class SceneGraph {
 	public:
+		// 终稿 §二·法则 5：三条 Lane 是**绘制分层**，不是树外成员。
+		//   Default  —— 参与容器树布局与裁剪（绝大多数控件）
+		//   Floating —— 顶层绝对定位：不参与容器布局、不被裁（诊断/Toast/拖拽幽灵）
+		//   Popup    —— 独立绘制 pass：按打开序号排序、模态捕获（菜单/下拉/对话框）
 		enum class Lane {
-			LeftCard,
-			RightCard,
+			Default,
 			Floating,
 			Popup,   // R36：菜单弹层，最高 z（在诊断浮层之上）
 		};
@@ -1414,8 +1417,7 @@ namespace fusion::ui {
 		void Clear() {
 			nodes_.clear();
 			idLookup_.clear();
-			leftLane_.clear();
-			rightLane_.clear();
+			defaultLane_.clear();
 			floatingLane_.clear();
 			popupLane_.clear();
 			focusOrder_.clear();
@@ -1474,15 +1476,13 @@ namespace fusion::ui {
 
 		const std::vector<UIComponent*>& LaneOrder(Lane lane) const {
 			switch (lane) {
-			case Lane::LeftCard:
-				return leftLane_;
-			case Lane::RightCard:
-				return rightLane_;
 			case Lane::Floating:
-			default:
 				return floatingLane_;
 			case Lane::Popup:
 				return popupLane_;
+			case Lane::Default:
+			default:
+				return defaultLane_;
 			}
 		}
 
@@ -1501,22 +1501,19 @@ namespace fusion::ui {
 
 		std::vector<UIComponent*>& LaneOrderRef(Lane lane) {
 			switch (lane) {
-			case Lane::LeftCard:
-				return leftLane_;
-			case Lane::RightCard:
-				return rightLane_;
 			case Lane::Floating:
-			default:
 				return floatingLane_;
 			case Lane::Popup:
 				return popupLane_;
+			case Lane::Default:
+			default:
+				return defaultLane_;
 			}
 		}
 
 		std::unordered_map<UIComponent*, Node> nodes_;
 		std::unordered_map<std::string, UIComponent*> idLookup_;
-		std::vector<UIComponent*> leftLane_;
-		std::vector<UIComponent*> rightLane_;
+		std::vector<UIComponent*> defaultLane_;
 		std::vector<UIComponent*> floatingLane_;
 		std::vector<UIComponent*> popupLane_;
 		std::vector<UIComponent*> focusOrder_;

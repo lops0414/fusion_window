@@ -655,7 +655,7 @@ namespace {
 		case 2: {
 			// R54：上一帧点开的页面已布局完，先采"是否溢出/是否多出滚动条"。
 			if (state.pendingScrollSampleLeaf >= 0) {
-				const auto probe = scene.RightCardScrollProbeNow();
+				const auto probe = scene.PageScrollProbeNow();
 				if (probe.overflow) {
 					++state.scrollOverflowPages;
 					log("gallery: auto scroll-overflow id={} content={:.1f} viewport={:.1f}\n",
@@ -2126,7 +2126,7 @@ int main() {
 				}
 				// R27 回归探针：主题请求 + 当前右卡几何 / 超预算累计 / 命中索引重建数。
 				if (g_scene != nullptr) {
-					const auto clip = g_scene->RightCardClip();
+					const auto clip = g_scene->PageClip();
 					log("clip: theme over={} hit={} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} max={:.1f}\n",
 						g_scene->Host().OverBudgetFrameCount(), g_scene->Host().HitIndexRebuilds(),
 						clip.card.left, clip.card.top, clip.card.right, clip.card.bottom,
@@ -2138,7 +2138,7 @@ int main() {
 			if ((wParam == VK_F9 || wParam == VK_F10 || wParam == VK_F11) && g_scene != nullptr) {
 				const float ratio = wParam == VK_F9 ? 0.25f : (wParam == VK_F10 ? 0.5f : 1.0f);
 				g_scene->ScrollRightTo(ratio);
-				const auto clip = g_scene->RightCardClip();
+				const auto clip = g_scene->PageClip();
 				log("clip: scroll ratio={:.2f} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} max={:.1f}\n",
 					ratio, clip.card.left, clip.card.top, clip.card.right, clip.card.bottom,
 					clip.viewport.left, clip.viewport.top, clip.viewport.right, clip.viewport.bottom, clip.maxScroll);
@@ -2217,13 +2217,13 @@ int main() {
 					g_idleProbe.idleRequestsEnd = g_requestRedrawCount.load(std::memory_order_relaxed);
 					log("idle: idle observe done samples={} drawDelta={} rebuildsDelta={} dirtyTicks={} detail={}\n",
 						g_idleProbe.ticks, g_idleProbe.idleDraws, rebuildDelta, g_idleProbe.idleDirtyTicks, g_idleProbe.idleDetail);
-					g_idleProbe.savedContentHeight = g_scene->RightCardContentHeightForTest();
-					g_scene->SetRightCardContentHeightForTest(g_scene->RightCardContentHeightForTest() + 1200.0f);
+					g_idleProbe.savedContentHeight = g_scene->PageContentHeightForTest();
+					g_scene->SetPageContentHeightForTest(g_scene->PageContentHeightForTest() + 1200.0f);
 					if (auto* firstButton = g_scene->FindPageComponent(0, L"b1"); firstButton != nullptr) {
 						firstButton->OnHover(true);
 						firstButton->MarkDirtyFrom("GalleryScene.IdleProbeHover");
 					}
-					g_scene->HoverRightCardForTest(true);
+					g_scene->HoverPageForTest(true);
 					g_idleProbe.stage = 2;
 					g_idleProbe.stageStart = now;
 					log("idle: hover inject (button + overflow card) rendered={}\n", rendered);
@@ -2235,7 +2235,7 @@ int main() {
 						firstButton->OnHover(false);
 						firstButton->MarkDirtyFrom("GalleryScene.IdleProbeUnhover");
 					}
-					g_scene->HoverRightCardForTest(false);
+					g_scene->HoverPageForTest(false);
 					g_idleProbe.stage = 3;
 					g_idleProbe.stageStart = now;
 					log("idle: hover leave, wait fade 1500ms rendered={}\n", rendered);
@@ -2254,8 +2254,8 @@ int main() {
 					g_idleProbe.hoverCpuEnd = ProcessCpuMs();
 					log("idle: hover observe done drawDelta={} detail={}\n",
 						g_idleProbe.hoverDraws, g_idleProbe.hoverDetail);
-					g_scene->ScrollRightCardForTest(0.0f);
-					g_scene->ScrollRightCardForTest(0.6f);
+					g_scene->ScrollPageForTest(0.0f);
+					g_scene->ScrollPageForTest(0.6f);
 					beginSpan(5, "scroll test");
 				}
 			}
@@ -2386,7 +2386,7 @@ int main() {
 				// 会被卡片内的列表框吃掉，右侧卡片 offset 永远为 0。
 				g_selftest.scrollStarted = true;
 				gallery->ShowPage(37);
-				g_selftest.scrollBefore = gallery->Host().RightCardScrollOffset();
+				g_selftest.scrollBefore = gallery->PageScrollOffset();
 				++g_selftest.scrollStep;
 				return true;
 			}
@@ -2395,7 +2395,7 @@ int main() {
 			const float ratio = (g_selftest.scrollStep % 2 == 0) ? 1.0f : 0.5f;
 			gallery->ScrollRightTo(ratio);
 			// 记峰值：来回滚的终点可能又回到 0，只看首尾会误判成"没滚"。
-			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->Host().RightCardScrollOffset());
+			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, gallery->PageScrollOffset());
 			++g_selftest.scrollStep;
 			return true;
 		}
@@ -2405,9 +2405,9 @@ int main() {
 			// 往往比视区矮，偏移量还留在高处，整页就被滚出可见区——用户看到
 			// 的是"切过去一片空白"。这里在滚完一轮之后专门验一次。
 			g_selftest.scrollResetChecked = true;
-			const float beforeSwitch = gallery->Host().RightCardScrollOffset();
+			const float beforeSwitch = gallery->PageScrollOffset();
 			gallery->ShowPage(1);
-			const float afterSwitch = gallery->Host().RightCardScrollOffset();
+			const float afterSwitch = gallery->PageScrollOffset();
 			log("gallery: page-switch scroll reset before={:.1f} after={:.1f}\n", beforeSwitch, afterSwitch);
 			if (beforeSwitch > 1.0f && afterSwitch > 0.5f) {
 				++g_selftest.failures;
@@ -2438,7 +2438,7 @@ int main() {
 			// 首帧是进程里第一次执行 D2D 绘制（建管线），单独报，不计入预算。
 			const double peakMs = gallery->Host().MaxFrameDrawMs();
 			const size_t overBudget = gallery->Host().OverBudgetFrameCount();
-			const float scrollAfter = gallery->Host().RightCardScrollOffset();
+			const float scrollAfter = gallery->PageScrollOffset();
 			g_selftest.scrollMax = (std::max)(g_selftest.scrollMax, scrollAfter);
 			log("gallery: scroll sweep steps={} offset={:.1f}->{:.1f} max={:.1f}\n",
 				g_selftest.scrollStep, g_selftest.scrollBefore, scrollAfter, g_selftest.scrollMax);

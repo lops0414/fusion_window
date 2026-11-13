@@ -84,45 +84,13 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		bool& DynamicDirtyRef() { return dynamicDirty_; }
 
 		std::vector<UIComponent*>& SortedComponentsRef() { return sortedComponents_; }
-		std::vector<UIComponent*>& LeftLayoutOrderRef() { return leftLayoutOrder_; }
-		std::vector<UIComponent*>& RightLayoutOrderRef() { return rightLayoutOrder_; }
 		std::vector<UIComponent*>& PendingHitIndexUpdatesRef() { return pendingHitIndexUpdates_; }
-
-		void SyncLayoutOrders(const std::vector<std::unique_ptr<UIComponent>>& components) {
-			auto existsInComponents = [&](UIComponent* candidate) {
-				for (const auto& component : components) {
-					if (component.get() == candidate) {
-						return true;
-					}
-				}
-				return false;
-			};
-
-			auto cleanup = [&](std::vector<UIComponent*>& items) {
-				std::vector<UIComponent*> filtered;
-				filtered.reserve(items.size());
-				for (auto* item : items) {
-					if (!item || !existsInComponents(item)) {
-						continue;
-					}
-					if (std::find(filtered.begin(), filtered.end(), item) == filtered.end()) {
-						filtered.push_back(item);
-					}
-				}
-				items.swap(filtered);
-			};
-
-			cleanup(leftLayoutOrder_);
-			cleanup(rightLayoutOrder_);
-		}
 
 	private:
 
 		bool zOrderDirty_ = true;
 		bool dynamicDirty_ = true;
 		std::vector<UIComponent*> sortedComponents_;
-		std::vector<UIComponent*> leftLayoutOrder_;
-		std::vector<UIComponent*> rightLayoutOrder_;
 		std::vector<UIComponent*> pendingHitIndexUpdates_;
 	};
 
@@ -170,61 +138,6 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					return modal;
 				}
 				return host.Pick(point);
-			};
-
-			auto cardScrollTarget = [&](D2D1_POINT_2F point) -> detail::ScrollArea* {
-				// 浮层压在卡片上方时，先让浮层吃掉点击：否则右上角的小按钮
-				// 正好和卡片滚动条顶部重叠，点按钮会变成拖动滚动条。
-				if (host.diagnosticsOverlay_ && host.diagnosticsOverlay_->visible
-					&& host.diagnosticsOverlay_->HitTest(nullptr, point)) {
-					return nullptr;
-				}
-				if (host.rightCard_ && host.rightCard_->Visible() && host.rightCard_->HitScrollBar(point)) {
-					return host.rightCard_;
-				}
-				if (host.leftCard_ && host.leftCard_->Visible() && host.leftCard_->HitScrollBar(point)) {
-					return host.leftCard_;
-				}
-				return nullptr;
-			};
-
-			auto cardAtPoint = [&](D2D1_POINT_2F point) -> detail::ScrollArea* {
-				if (host.rightCard_ && host.rightCard_->Visible() && UIComponent::PointInRect(host.rightCard_->Bounds(), point)) {
-					return host.rightCard_;
-				}
-				if (host.leftCard_ && host.leftCard_->Visible() && UIComponent::PointInRect(host.leftCard_->Bounds(), point)) {
-					return host.leftCard_;
-				}
-				return nullptr;
-			};
-
-			// 卡片 hover 只在"指针真的进入/离开卡片"时才算变化（R48：指针移动本身不算脏）。
-			// CursorAt 仍随指针调用：滚动条的淡入/hover 要跟着指针位置走，但它是幂等的，
-			// 状态没变不会起动画、不会请求帧。返回是否发生了卡片 hover 状态变化。
-			auto updateCardHoverState = [&](D2D1_POINT_2F point, UIComponent* target) -> bool {
-				bool changed = false;
-				auto updateOneCard = [&](detail::ScrollArea* card) {
-					if (!card || !card->Visible() || host.captured_ == card) {
-						return;
-					}
-					if (target == card || UIComponent::PointInRect(card->Bounds(), point)) {
-						card->CursorAt(point);
-						if (host.hoveredCard_ != card) {
-							host.hoveredCard_ = card;
-							card->MarkDirty();
-							changed = true;
-						}
-					}
-					else if (host.hoveredCard_ == card) {
-						host.hoveredCard_ = nullptr;
-						card->OnHover(false);
-						card->MarkDirty();
-						changed = true;
-					}
-				};
-				updateOneCard(host.leftCard_);
-				updateOneCard(host.rightCard_);
-				return changed;
 			};
 
 			D2D1_POINT_2F point = D2D1::Point2F();
@@ -278,15 +191,13 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					}
 				}
 				// R48：WM_MOUSEMOVE 不再无条件标脏/出帧。只有 hover 目标真的变了、
-				// 捕获拖拽在动、或卡片 hover/滚动量变了，才 MarkDirty + 请求一帧。
-				// 其余情况只是指针在空白处移动：光标照常更新，画面一个像素都不画。
+				// 捕获拖拽在动、或滚动容器 hover 状态变了，才 MarkDirty + 请求一帧。
 				const bool dragging = host.captured_ != nullptr || host.HasActivePointerDrag();
 				if (!host.PointInViewport(point)) {
-					const bool cardHoverChanged = updateCardHoverState(point, nullptr);
 					const bool hoverChanged = host.hovered_ != nullptr;
 					host.ClearHover();
 					host.currentCursor_ = CursorKind::None;
-					if (hoverChanged || cardHoverChanged || dragging) {
+					if (hoverChanged || dragging) {
 						host.dynamicDirty_ = true;
 						host.RequestFrame();
 					}
@@ -294,29 +205,27 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				}
 				UIComponent* target = host.captured_ ? host.captured_ : resolvePointerTarget(point, true);
 				UIComponent* const previousHover = host.hovered_;
-				const bool cardHoverChanged = updateCardHoverState(point, target);
-				host.UpdateHovered(target == host.leftCard_ || target == host.rightCard_ ? nullptr : target);
+				host.UpdateHovered(target);
 				const bool hoverChanged = host.hovered_ != previousHover;
 				if (target) {
 					// 悬停切换（MenuBar 的顶级项/下拉行）：每次移动都通知目标一次。
 					target->OnPointerHover(point);
+					// 内容控件不一定是滚动视口本身：沿 Parent()（= 最近滚动视口）通知一层，
+					// 滚动条的 hover/淡入（R38）才会跟着指针走。OnPointerHover 默认是空实现，
+					// 只有滚动容器重写它，普通祖先不会因此起动画。
+					for (UIComponent* ancestor = target->Parent(); ancestor != nullptr; ancestor = ancestor->Parent()) {
+						ancestor->OnPointerHover(point);
+					}
 				}
-				if (cardScrollTarget(point)) {
-					host.currentCursor_ = CursorKind::Arrow;
-				}
-				else {
-					// 光标形状只影响 SetCursor（WM_SETCURSOR），不参与"要不要重绘"。
-					host.currentCursor_ = (target && target != host.leftCard_ && target != host.rightCard_) ? target->CursorAt(point) : CursorKind::Arrow;
-				}
+				// 光标形状只影响 SetCursor（WM_SETCURSOR），不参与"要不要重绘"。
+				host.currentCursor_ = target ? target->CursorAt(point) : (host.PointInViewport(point) ? CursorKind::Arrow : CursorKind::None);
 				bool capturedChanged = false;
 				if (host.captured_) {
-					const float previousScrollOffset = host.ScrollOffsetForCard(host.captured_);
 					host.captured_->OnPointerMove(point);
 					host.captured_->MarkDirty();
-					host.RefreshCardLayoutIfScrollChanged(host.captured_, previousScrollOffset);
 					capturedChanged = true;
 				}
-				if (hoverChanged || cardHoverChanged || capturedChanged) {
+				if (hoverChanged || capturedChanged) {
 					if (hoverChanged) {
 						// 新旧 hover 目标都要重画：进场与退场动画各在自己的控件里跑。
 						if (previousHover) {
@@ -337,25 +246,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					host.currentCursor_ = CursorKind::None;
 					return;
 				}
-				if (auto* cardTarget = cardScrollTarget(point)) {
-					host.UpdateFocused(nullptr);
-					host.captured_ = cardTarget;
-					updateCardHoverState(point, cardTarget);
-					host.currentCursor_ = CursorKind::Arrow;
-					const float previousScrollOffset = cardTarget->ScrollOffset();
-					cardTarget->OnPointerDown(point);
-					cardTarget->MarkDirty();
-					host.RefreshCardLayoutIfScrollChanged(cardTarget, previousScrollOffset);
-					host.dynamicDirty_ = true;
-					return;
-				}
 				UIComponent* target = resolvePointerTarget(point, true);
 				HostInputTrace("input: down target={} layer={} bounds=({:.1f},{:.1f},{:.1f},{:.1f})\n",
 					target ? target->DebugId().c_str() : "null", target ? target->HostLayer() : -1,
 					target ? target->Bounds().left : 0.0f, target ? target->Bounds().top : 0.0f,
 					target ? target->Bounds().right : 0.0f, target ? target->Bounds().bottom : 0.0f);
-				updateCardHoverState(point, target);
-				host.currentCursor_ = (target && target != host.leftCard_ && target != host.rightCard_) ? target->CursorAt(point) : CursorKind::Arrow;
+				host.currentCursor_ = target ? target->CursorAt(point) : (host.PointInViewport(point) ? CursorKind::Arrow : CursorKind::None);
 				host.UpdateFocused(target && target->IsFocusable() ? target : nullptr);
 				if (auto* focusedTextInput = dynamic_cast<detail::TextInput*>(host.focused_)) {
 					focusedTextInput->BindImeWindow(hwnd);
@@ -379,29 +275,20 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				// 8a：OnDragEnd 在 OnPointerUp 之前派发（拖拽生命周期先结束）。
 				host.EndPointerDrag(1, point, 0, currentModifiers(), false, false);
 				if (host.captured_) {
-					const float previousScrollOffset = host.ScrollOffsetForCard(host.captured_);
 					host.captured_->OnPointerUp(point);
 					host.captured_->MarkDirty();
-					host.RefreshCardLayoutIfScrollChanged(host.captured_, previousScrollOffset);
 					host.captured_ = nullptr;
 					UIComponent* target = host.PointInViewport(point) ? resolvePointerTarget(point, true) : nullptr;
-					updateCardHoverState(point, target);
-					host.UpdateHovered(target == host.leftCard_ || target == host.rightCard_ ? nullptr : target);
-					if (host.PointInViewport(point) && cardScrollTarget(point)) {
-						host.currentCursor_ = CursorKind::Arrow;
-					}
-					else {
-						host.currentCursor_ = (target && target != host.leftCard_ && target != host.rightCard_) ? target->CursorAt(point) : (host.PointInViewport(point) ? CursorKind::Arrow : CursorKind::None);
-						if (target) {
-							target->MarkDirty();
-						}
+					host.UpdateHovered(target);
+					host.currentCursor_ = target ? target->CursorAt(point) : (host.PointInViewport(point) ? CursorKind::Arrow : CursorKind::None);
+					if (target) {
+						target->MarkDirty();
 					}
 					host.dynamicDirty_ = true;
 				}
 				return;
 			}
 			case WM_MOUSELEAVE: {
-				updateCardHoverState(point, nullptr);
 				host.ClearHover();
 				host.currentCursor_ = CursorKind::None;
 				host.dynamicDirty_ = true;
@@ -449,14 +336,6 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					}
 				}
 
-				if (auto* card = cardAtPoint(point)) {
-					const float previousScrollOffset = card->ScrollOffset();
-					if (card->OnMouseWheel(delta, point)) {
-						card->MarkDirty();
-						host.RefreshCardLayoutIfScrollChanged(card, previousScrollOffset);
-						host.dynamicDirty_ = true;
-					}
-				}
 				return;
 			}
 			case WM_CHAR:
@@ -1501,7 +1380,6 @@ template <typename THost>
 
 		void InitializeScene() {
 			BuildScene();
-			RebuildSceneGraph();
 		}
 
 		bool AddSceneComponent(std::string id, std::unique_ptr<UIComponent> component, SceneGraph::Lane lane, bool focusable) {
@@ -1577,7 +1455,7 @@ template <typename THost>
 
 		// 场景构建 API：给库外的宿主用。
 		// 库内不再有任何默认场景；demo 的 sample 场景在 src/demo_scene.cpp（5e 起
-		// 用 facade 组装，不再直接碰 components_/layout_）。外部宿主组装场景只走这几个入口。
+		// 用 facade 组装，不再直接碰 components_）。外部宿主组装场景只走这几个入口。
 
 		// 切页/切标签页时优先用显隐，而不是删掉重建：
 		// 删掉重建会让所有控件丢缓存、每帧重新录一遍命令列表；
@@ -1600,17 +1478,21 @@ template <typename THost>
 			RequestFrame();
 			return true;
 		}
-		void SetRootLayout(std::unique_ptr<LayoutBase> layout) {
-			layout_ = std::move(layout);
-			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
+		// 终稿 §四 4.2/4.4：帧首布局入口。宿主只认识"一棵内容根"这个机制，
+		// 不认识具体布局；root 由场景提供（典型是 ui::Container 树）。
+		void SetRootContent(fusion::ui::ContentRoot* root, float viewportInset = 0.0f) {
+			root_ = root;
+			rootInset_ = viewportInset > 0.0f ? viewportInset : 0.0f;
+			layoutDirtyFlags_ = kLayoutDirtyAll;
 			hitIndexDirty_ = true;
 			zOrderDirty_ = true;
 			dynamicDirty_ = true;
 			RequestFrame();
 		}
-
-		LayoutBase* RootLayout() const {
-			return layout_.get();
+		void ClearRootContent() {
+			root_ = nullptr;
+			layoutDirtyFlags_ = kLayoutDirtyAll;
+			dynamicDirty_ = true;
 		}
 
 		// 给库外宿主的时钟：ProgressBar 需要一个 UIAnimation 驱动。
@@ -1677,38 +1559,6 @@ template <typename THost>
 		}
 		MenuBarHost* MenuBarInterface() const { return menuBar_; }
 
-		// 固定左卡宽度、右卡铺满剩余空间（控件画廊用它把侧栏定宽、内容区铺满）。
-		void SetCardLayout(float leftWidth) {
-			fixedLeftWidth_ = leftWidth;
-			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
-			hitIndexDirty_ = true;
-			zOrderDirty_ = true;
-			dynamicDirty_ = true;
-			RequestFrame();
-		}
-
-		// 单栏内容模式：隐藏左卡片，右卡片占满 (leftInset, 24)..(右-24, 底-24)。
-		// 控件画廊用它把内容区放到自绘侧栏右侧。
-		void SetContentLayout(bool singleColumn, float leftInset) {
-			singleColumn_ = singleColumn;
-			contentLeftInset_ = leftInset;
-			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
-			hitIndexDirty_ = true;
-			zOrderDirty_ = true;
-			dynamicDirty_ = true;
-			RequestFrame();
-		}
-
-		// 左右两张卡片由宿主自己创建并 AdoptComponent，这里只登记指针。
-		void SetCardSurfaces(detail::ScrollArea* left, detail::ScrollArea* right) {
-			leftCard_ = left;
-			rightCard_ = right;
-			MarkLayoutDirty(kLayoutDirtyStructure | kLayoutDirtySize);
-			hitIndexDirty_ = true;
-			zOrderDirty_ = true;
-			dynamicDirty_ = true;
-		}
-
 		// 给库外宿主的只读场景统计（自检/调试用）。
 		size_t SceneComponentCount() const { return components_.size(); }
 
@@ -1740,8 +1590,6 @@ template <typename THost>
 		UIComponent* PickForTest(D2D1_POINT_2F point) {
 			return Pick(point);
 		}
-		size_t LeftLaneCount() const { return leftLayoutOrder_.size(); }
-		size_t RightLaneCount() const { return rightLayoutOrder_.size(); }
 		size_t FocusLaneCount() const { return focusOrder_.size(); }
 
 		// Debug 构建下右上角那块 "Dirty redraws" 浮层，自绘整窗的宿主需要关掉它。
@@ -2043,6 +1891,11 @@ template <typename THost>
 			const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
 			progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
 			const auto afterAnimate = std::chrono::steady_clock::now();
+			// 滚轮/拖动滚动条只改了内容根自己的偏移：帧首发现就重排一次，
+			// 子项 bounds 才会跟着滚（宿主不认任何具体滚动控件）。
+			if (root_ != nullptr && root_->SyncScrollState()) {
+				MarkLayoutDirty(kLayoutDirtyAll);
+			}
 			if (HasLayoutDirty()) {
 				Arrange();
 			}
@@ -2073,6 +1926,11 @@ template <typename THost>
 			std::vector<UIComponent*> popupDrawOrder;
 			for (const auto& component : components_) {
 				if (!component || !component->Visible() || !component->IsPopupLayer()) {
+					continue;
+				}
+				// 终稿 §九-2：R9 允许 widget.layer 运行期改到 >0，那些组件由 LayerHost
+				// 合成，主层再画一遍就是双画。Popup pass 必须和主 pass 同口径过滤。
+				if (component->HostLayer() != 0) {
 					continue;
 				}
 				if (component->PopupOpenForOrder()) {
@@ -2312,21 +2170,6 @@ template <typename THost>
 			return lastOverBudgetRendered_;
 		}
 
-		// 自检用：右侧卡片（主内容区）当前的滚动位置。
-		// 有了它才能证明"滚动验证确实滚动过"——滚轮消息没被接住时，
-		// 自检会拿一堆静止帧假装通过了预算检查。
-		float RightCardScrollOffset() const {
-			return rightCard_ ? rightCard_->ScrollOffset() : 0.0f;
-		}
-
-		// 切页时必须把主内容区的滚动位置归零：上一页停在半中间时，新页的内容
-		// 往往比视区矮，偏移量却还停在高处，于是整页被滚出可见区，看起来"空了"。
-		void ResetRightCardScroll() {
-			if (rightCard_ != nullptr) {
-				rightCard_->ApplyScrollOffset(0.0f);
-			}
-		}
-
 		// 预热：第一帧呈现之前，把"还没画过、因而还没有命令列表缓存"的界面提前画一遍。
 		// 窗口层循环调用：PrepareWarmupPass() 切到下一个单元并标脏，
 		// 由调用方用 BeginDraw/EndDraw 包住 Render()；返回 false 表示结束。
@@ -2351,8 +2194,6 @@ template <typename THost>
 
 		using TextBlock = detail::TextBlock;
 		using ExpandableNote = detail::ExpandableNote;
-		using ScrollArea = detail::ScrollArea;
-		using CardSurface = detail::ScrollArea;
 		using Button = detail::Button;
 		using ImageFrame = detail::ImageFrame;
 		using ImageButton = detail::ImageButton;
@@ -2368,36 +2209,8 @@ template <typename THost>
 		using Knob = detail::Knob;
 		using ScrollOrientation = detail::ScrollOrientation;
 
-		void RebuildSceneGraph() {
-			auto contains = [](const std::vector<UIComponent*>& items, UIComponent* target) {
-				return std::find(items.begin(), items.end(), target) != items.end();
-			};
-
-			sceneGraph_.Clear();
-			size_t index = 0;
-			for (const auto& component : components_) {
-				if (!component) {
-					continue;
-				}
-				UIComponent* raw = component.get();
-				SceneGraph::Lane lane = SceneGraph::Lane::Floating;
-				if (contains(leftLayoutOrder_, raw)) {
-					lane = SceneGraph::Lane::LeftCard;
-				}
-				else if (contains(rightLayoutOrder_, raw)) {
-					lane = SceneGraph::Lane::RightCard;
-				}
-				const bool focusable = contains(focusOrder_, raw);
-				sceneGraph_.AddNode(MakeSceneNodeId(index++), raw, raw->Parent(), lane, focusable);
-			}
-			SyncOrdersFromSceneGraph();
-		}
-
 		void SyncOrdersFromSceneGraph() {
-			leftLayoutOrder_ = sceneGraph_.LaneOrder(SceneGraph::Lane::LeftCard);
-			rightLayoutOrder_ = sceneGraph_.LaneOrder(SceneGraph::Lane::RightCard);
 			focusOrder_ = sceneGraph_.FocusOrder();
-			dirtyManager_.SyncLayoutOrders(components_);
 
 			std::vector<UIComponent*> filteredFocus;
 			filteredFocus.reserve(focusOrder_.size());
@@ -2581,21 +2394,6 @@ template <typename THost>
 			return true;
 		}
 
-		std::span<UIComponent*> LayoutItemsForCard(CardSurface* card) {
-			if (card == leftCard_) {
-				return std::span<UIComponent*>(leftLayoutOrder_.data(), leftLayoutOrder_.size());
-			}
-			if (card == rightCard_) {
-				return std::span<UIComponent*>(rightLayoutOrder_.data(), rightLayoutOrder_.size());
-			}
-			return {};
-		}
-
-		float ScrollOffsetForCard(UIComponent* component) const {
-			auto* card = dynamic_cast<CardSurface*>(component);
-			return card ? card->ScrollOffset() : -1.0f;
-		}
-
 		void QueueHitIndexUpdate(UIComponent* component) {
 			if (component) {
 				pendingHitIndexUpdates_.push_back(component);
@@ -2633,157 +2431,6 @@ template <typename THost>
 			hitIndex_.Publish();
 			pendingHitIndexUpdates_.clear();
 			hitIndexDirty_ = false;
-		}
-
-		void RefreshCardLayout(CardSurface* card) {
-			if (!card) {
-				return;
-			}
-			ArrangeCard(card, LayoutItemsForCard(card));
-			QueueHitIndexUpdate(card);
-			QueueHitIndexUpdates(LayoutItemsForCard(card));
-			FlushHitIndexUpdates();
-		}
-
-		void RefreshCardLayoutIfScrollChanged(UIComponent* component, float previousScrollOffset) {
-			auto* card = dynamic_cast<CardSurface*>(component);
-			if (!card || previousScrollOffset < 0.0f) {
-				return;
-			}
-			if (!detail::NearlyEqual(previousScrollOffset, card->ScrollOffset(), 0.05f)) {
-				RefreshCardLayout(card);
-			}
-		}
-
-		void ArrangeCard(CardSurface* card, std::span<UIComponent*> items) {
-			if (!card) {
-				return;
-			}
-			// R54：只排**可见**子项，并把隐藏子项排除在 contentHeight 之外。
-			// gallery 的切页是"整页显隐"：隐藏页的控件仍留在卡片 lane 的子项列表里，
-			// 如果把它们的 bounds/高度也累加，contentHeight 会变成所有页之和，
-			// 于是每个短页都出现"假滚动条"（thumb 只占一小段）。
-			// 隐藏项保留旧 bounds（不画、不命中），重新显示时下一次 Arrange 会重排。
-			cardVisibleItems_.clear();
-			cardVisibleItems_.reserve(items.size());
-			for (auto* item : items) {
-				if (!item) {
-					continue;
-				}
-				item->parent = card;
-				item->SetLayoutManaged(true);
-				// 过渡桥（M3/M4 删卡片时一并删除）：卡片路径也写内联裁剪链，
-				// 这样渲染引擎不再需要 componentClipOwners_ 映射表。
-				{
-					fusion::ui::ClipViewport viewport;
-					viewport.clip = card->ContentClipBounds();
-					viewport.scrollY = card->ScrollOffset();
-					item->SetClipChain(std::span<const fusion::ui::ClipViewport>(&viewport, 1));
-				}
-				if (item->Visible()) {
-					cardVisibleItems_.push_back(item);
-				}
-			}
-			const std::span<UIComponent*> visibleItems(cardVisibleItems_.data(), cardVisibleItems_.size());
-			// 先按"上一帧有没有留滚动条"来排，不要每次都先按不留给一遍。
-			// 那一遍会把所有子控件按另一个宽度挪一次、再挪回来：净结果没变，
-			// 但每个控件都经历了一次 bounds 变化，缓存整片作废——
-			// 切页时"整页重录"就是这么来的（每次布局正好两次多余的重排）。
-			bool reserveScrollBar = card->ShouldReserveVerticalScrollBar();
-			float contentHeight = layout_->Arrange(visibleItems, card->LayoutBounds(reserveScrollBar), dpiScale_, card->ScrollOffset());
-			card->RefreshContentMetrics(contentHeight);
-			const bool reserveAfterArrange = card->ShouldReserveVerticalScrollBar();
-			if (reserveAfterArrange != reserveScrollBar) {
-				const float arrangedOffset = card->ScrollOffset();
-				contentHeight = layout_->Arrange(visibleItems, card->LayoutBounds(reserveAfterArrange), dpiScale_, arrangedOffset);
-				card->RefreshContentMetrics(contentHeight);
-				if (card->ScrollOffset() != arrangedOffset) {
-					layout_->Arrange(visibleItems, card->LayoutBounds(card->ShouldReserveVerticalScrollBar()), dpiScale_, card->ScrollOffset());
-				}
-			}
-			lastCardContentHeight_[card] = contentHeight;
-			// 命中索引仍按"全部子项"记账：隐藏页控件的旧 bounds 也要写回索引，
-			// IsHittable() 会把不可见项排除在查询之外，避免"隐藏页抢命中"。
-			QueueHitIndexUpdates(items);
-#ifndef NDEBUG
-			// 诊断：谁的位置在每次布局里偷偷变了（布局不幂等会让缓存整片作废）。
-			// 只在设了 FUSION_DIRTY_TRACE 时才跑，平时不付这份开销。
-			static const bool layoutTraceEnabled = std::getenv("FUSION_DIRTY_TRACE") != nullptr;
-			if (layoutTraceEnabled) for (auto* item : items) {
-				if (!item) {
-					continue;
-				}
-				const D2D1_RECT_F now = item->Bounds();
-				auto remembered = lastCardItemBounds_.find(item);
-				if (remembered == lastCardItemBounds_.end()) {
-					lastCardItemBounds_[item] = now;
-					continue;
-				}
-				if (!RectEquals(remembered->second, now)) {
-					TraceWrite("arrange " + item->DebugId() + " " + RectToString(remembered->second) + " -> " + RectToString(now) + "\n");
-					remembered->second = now;
-				}
-			}
-#endif
-		}
-
-		bool CanApplyFastSizeOnlyLayout(CardSurface* card, const D2D1_RECT_F& bounds, bool visible) const {
-			if (!card || card->Visible() != visible) {
-				return false;
-			}
-			if (!visible) {
-				return true;
-			}
-			auto it = lastCardContentHeight_.find(card);
-			if (it == lastCardContentHeight_.end()) {
-				return false;
-			}
-			const auto& current = card->Bounds();
-			return detail::NearlyEqual(current.left, bounds.left, 0.01f)
-				&& detail::NearlyEqual(current.top, bounds.top, 0.01f)
-				&& detail::NearlyEqual(current.right, bounds.right, 0.01f);
-		}
-
-		bool TryApplyFastSizeLayout(bool twoColumn, const D2D1_RECT_F& leftCardBounds, const D2D1_RECT_F& rightCardBounds) {
-			if (!HasLayoutDirty(kLayoutDirtySize)) {
-				return false;
-			}
-			// 组件增删是结构变化：不能只挪卡片，必须重排内容，否则新加的控件没有 bounds、
-			// 卡片内容高度停在 0，整页会渲染成空白。
-			if (HasLayoutDirty(kLayoutDirtyStructure)) {
-				return false;
-			}
-			const bool leftVisible = twoColumn;
-			const bool rightVisible = true;
-			if (!CanApplyFastSizeOnlyLayout(leftCard_, leftCardBounds, leftVisible)
-				|| !CanApplyFastSizeOnlyLayout(rightCard_, rightCardBounds, rightVisible)) {
-				return false;
-			}
-
-			if (leftVisible) {
-				ApplyArrangedBounds(leftCard_, leftCardBounds);
-				leftCard_->RefreshContentMetrics(lastCardContentHeight_[leftCard_]);
-			}
-			ApplyArrangedBounds(rightCard_, rightCardBounds);
-			rightCard_->RefreshContentMetrics(lastCardContentHeight_[rightCard_]);
-
-			visibleUiBounds_ = D2D1::RectF();
-			if (leftVisible) {
-				visibleUiBounds_ = leftCard_->Bounds();
-			}
-			if (rightVisible) {
-				visibleUiBounds_ = visibleUiBounds_.right > visibleUiBounds_.left ? detail::UnionRect(visibleUiBounds_, rightCard_->Bounds()) : rightCard_->Bounds();
-			}
-
-			if (hitIndexDirty_) {
-				RebuildHitIndex();
-			}
-			else {
-				FlushHitIndexUpdates();
-			}
-			layoutDirtyFlags_ = kLayoutDirtyNone;
-			zOrderDirty_ = true;
-			return true;
 		}
 
 		void InitializeResources() {
@@ -2833,62 +2480,19 @@ template <typename THost>
 	private:
 
 		void Arrange() {
-			if (!leftCard_ || !rightCard_) {
-				return;
-			}
 			SyncOrdersFromSceneGraph();
-			const float gap = 24.0f;
-			const float inset = singleColumn_ ? (std::max)(contentLeftInset_, 24.0f) : 24.0f;
-			const float availableWidth = viewport_.right - viewport_.left - inset - 24.0f;
-			const bool fixedLeft = !singleColumn_ && fixedLeftWidth_ > 0.0f;
-			const bool twoColumn = !singleColumn_ && (fixedLeft || availableWidth >= 420.0f);
-			const float top = viewport_.top + 24.0f;
-			const float bottom = viewport_.bottom - 24.0f;
-			const float cardWidth = fixedLeft
-				? fixedLeftWidth_
-				: (std::min)(detail::kCardWidth, twoColumn ? (availableWidth - gap) * 0.5f : (std::max)(300.0f, availableWidth));
-			const D2D1_RECT_F leftCardBounds = D2D1::RectF(viewport_.left + 24.0f, top, viewport_.left + 24.0f + cardWidth, bottom);
-			const D2D1_RECT_F rightCardBounds = twoColumn
-				? D2D1::RectF(leftCardBounds.right + gap, top, fixedLeft ? viewport_.right - 24.0f : leftCardBounds.right + gap + cardWidth, bottom)
-				: D2D1::RectF(viewport_.left + inset, top, viewport_.right - 24.0f, bottom);
-			if (TryApplyFastSizeLayout(twoColumn, leftCardBounds, rightCardBounds)) {
-				return;
-			}
-			if (twoColumn) {
-				UpdateComponentVisibility(leftCard_, true);
-				UpdateComponentVisibility(rightCard_, true);
-				for (auto* item : leftLayoutOrder_) {
-					UpdateComponentVisibility(item, true);
+			// 帧首唯一布局入口：root 自己知道 padding/gap/policy/overflow，
+			// 宿主只把视口给它，再收一次命中索引账（终稿 §二·法则 2）。
+			if (root_ != nullptr) {
+				D2D1_RECT_F content = viewport_;
+				if (rootInset_ > 0.0f) {
+					content = D2D1::RectF(viewport_.left + rootInset_, viewport_.top + rootInset_,
+						(std::max)(viewport_.left + rootInset_, viewport_.right - rootInset_),
+						(std::max)(viewport_.top + rootInset_, viewport_.bottom - rootInset_));
 				}
-				for (auto* item : rightLayoutOrder_) {
-					UpdateComponentVisibility(item, true);
-				}
-				ApplyArrangedBounds(leftCard_, leftCardBounds);
-				ApplyArrangedBounds(rightCard_, rightCardBounds);
-				ArrangeCard(leftCard_, leftLayoutOrder_);
-				ArrangeCard(rightCard_, rightLayoutOrder_);
+				root_->ArrangeViewport(content);
 			}
-			else {
-				UpdateComponentVisibility(leftCard_, false);
-				UpdateComponentVisibility(rightCard_, true);
-				for (auto* item : leftLayoutOrder_) {
-					UpdateComponentVisibility(item, false);
-				}
-				for (auto* item : rightLayoutOrder_) {
-					UpdateComponentVisibility(item, true);
-				}
-				ApplyArrangedBounds(rightCard_, rightCardBounds);
-				ArrangeCard(rightCard_, rightLayoutOrder_);
-			}
-
-			visibleUiBounds_ = D2D1::RectF();
-			if (leftCard_->Visible()) {
-				visibleUiBounds_ = leftCard_->Bounds();
-			}
-			if (rightCard_->Visible()) {
-				visibleUiBounds_ = visibleUiBounds_.right > visibleUiBounds_.left ? detail::UnionRect(visibleUiBounds_, rightCard_->Bounds()) : rightCard_->Bounds();
-			}
-
+			visibleUiBounds_ = viewport_;
 			if (hitIndexDirty_) {
 				RebuildHitIndex();
 			}
@@ -3202,24 +2806,13 @@ template <typename THost>
 				|| bounds.bottom <= viewport_.top || bounds.top >= viewport_.bottom) {
 				return false;
 			}
-			// 落在视口内，再按所属卡片收紧（左卡/右卡是唯二有裁剪的容器）。
-			const CardSurface* card = nullptr;
-			UIComponent* parent = component.Parent();
-			if (parent == leftCard_) {
-				card = leftCard_;
+			// 裁剪是"当前帧真值"：直接读内联裁剪链最内层（与绘制用的完全同源，R27）。
+			if (component.ClipDepth() > 0) {
+				const D2D1_RECT_F clip = component.ClipAt(component.ClipDepth() - 1).clip;
+				return bounds.right > clip.left && bounds.left < clip.right
+					&& bounds.bottom > clip.top && bounds.top < clip.bottom;
 			}
-			else if (parent == rightCard_) {
-				card = rightCard_;
-			}
-			else if (parent) {
-				card = dynamic_cast<const CardSurface*>(parent);
-			}
-			if (!card) {
-				return true;
-			}
-			const D2D1_RECT_F cardBounds = card->Bounds();
-			return bounds.right > cardBounds.left && bounds.left < cardBounds.right
-				&& bounds.bottom > cardBounds.top && bounds.top < cardBounds.bottom;
+			return true;
 		}
 
 		bool HasPendingFrameTicks() const {
@@ -3308,14 +2901,11 @@ template <typename THost>
 		mutable std::multimap<std::chrono::steady_clock::time_point, const UIComponent*> schedule_;
 		mutable std::unordered_map<const UIComponent*, std::chrono::steady_clock::time_point> deadlineOf_;		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
 		SceneGraph sceneGraph_{};
-		std::vector<UIComponent*>& leftLayoutOrder_ = dirtyManager_.LeftLayoutOrderRef();
-		std::vector<UIComponent*>& rightLayoutOrder_ = dirtyManager_.RightLayoutOrderRef();
 		std::vector<UIComponent*> focusOrder_;
-		std::unique_ptr<LayoutBase> layout_;
+		// 帧首布局入口（终稿 §四 4.2）：场景把自己的内容根交给宿主。
+		fusion::ui::ContentRoot* root_ = nullptr;
+		float rootInset_ = 0.0f;
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastLayoutBounds_;
-		std::unordered_map<CardSurface*, float> lastCardContentHeight_;
-		// R54：ArrangeCard 的可见子项缓冲（成员复用，避免每帧分配）。
-		std::vector<UIComponent*> cardVisibleItems_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};
 		std::atomic<uint64_t> hitIndexRebuilds_{ 0 };
@@ -3327,13 +2917,7 @@ template <typename THost>
 		bool hasOpenPopup_ = false;
 		HWND hwnd_ = nullptr;
 		ImeCaretRect imeCaret_;
-		bool singleColumn_ = false;
-		float contentLeftInset_ = 24.0f;
-		float fixedLeftWidth_ = 0.0f;
 		UIComponent* hovered_ = nullptr;
-		// R48：指针当前所在的卡片（leftCard_/rightCard_），只在进入/离开时标脏；
-		// 指针在卡片里移动不算 hover 变化。
-		UIComponent* hoveredCard_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;
 		// 8a：每指针拖拽路由状态（下标 = 指针 id - 1）。
@@ -3347,8 +2931,6 @@ template <typename THost>
 		CursorKind currentCursor_ = CursorKind::None;
 		D2D1_RECT_F visibleUiBounds_{ D2D1::RectF() };
 
-		CardSurface* leftCard_ = nullptr;
-		CardSurface* rightCard_ = nullptr;
 		detail::DiagnosticsOverlay* diagnosticsOverlay_ = nullptr;
 		ImageFrame* preview_ = nullptr;
 		ExpandableNote* statusText_ = nullptr;

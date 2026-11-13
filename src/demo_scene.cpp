@@ -131,17 +131,16 @@ namespace demo {
 		}
 
 		// 主体：左命令面板 + 右内容，各用一个可滚动卡片。
-		// host 把场景排进 rightCard 的 LayoutBounds（卡片 bounds 再内缩 2）；
+		// host 把场景排进内容区（视口内缩 24）；
 		// 这里画的是自己的卡片表面，必须把这 2px 还回来，卡边才与旧 host 卡片重合。
 		auto& body = root.Add(ui::Row{ .gap = 24, .padding = 0 });
 		body.stretch = 1.0f;
 		body.minHeight = 200.0f;
 
 		auto& left = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
-		// host 卡片宽度 = min(344, ((clientW-panelW)-24-24)/2)，本机为 337.5；
-		// 直接抄这个公式，不写死 338/344。
-		left.preferredWidth = 337.5f;
-		left.stretch = 0.0f;
+		// 双栏等分：两侧都 stretch，宽度由 Row 的剩余空间按权重分（不再猜宿主的
+		// 卡片宽度公式——卡片概念已经从宿主删除）。
+		left.stretch = 1.0f;
 		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
 		right.stretch = 1.0f;
 
@@ -158,9 +157,7 @@ namespace demo {
 		subtitle.accentColor = theme.mutedTextColor;
 
 		auto& preview = left.Add<ui::ImageFrame>({});
-		// 旧 ImageFrame 的 intrinsic 宽度（kCardWidth-48 被 ScrollArea 可用宽度
-		// 与滚动条槽夹过之后实测 266.5），不是卡片内容满宽。
-		preview.preferredWidth = 267.5f;
+		// 宽度由容器决定（不再写死"卡片内容宽度夹过之后的实测值"）。
 		preview.preferredHeight = 110.0f;
 
 		auto& previewButton = left.Add<ui::ImageButton>({ .text = L"Open Preview" });

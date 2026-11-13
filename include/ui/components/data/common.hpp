@@ -10,7 +10,7 @@ namespace fusion::ui {
 
 		constexpr float kCardRadius = 14.0f;
 		constexpr float kControlHeight = 36.0f;
-		constexpr float kCardWidth = 344.0f;
+		constexpr float kGalleryColumnWidth = 344.0f;
 		constexpr float kSmallGap = 12.0f;
 		constexpr float kLineHeight = 18.0f;
 

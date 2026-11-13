@@ -1,10 +1,21 @@
-﻿#pragma once
+#pragma once
 
 // 布局契约：LayoutBase / VerticalStackLayout / HorizontalStackLayout / AlignmentLayout。
 
 #include "ui/core/ui_component.hpp"
 
 namespace fusion::ui {
+
+	// 帧首布局入口（终稿 §四 4.2）：UiHost 只认识"一棵内容根"这个机制，
+	// 不认识具体布局。场景把 ui::Container 树（或任意实现）交给宿主：
+	//   · ArrangeViewport(viewport) —— 排整棵树，返回内容高度；
+	//   · SyncScrollState()        —— 滚动条/滚轮改了自己的偏移、需要下一帧重排。
+	class ContentRoot {
+	public:
+		virtual ~ContentRoot() = default;
+		virtual float ArrangeViewport(const D2D1_RECT_F& viewport) = 0;
+		virtual bool SyncScrollState() = 0;
+	};
 
 	class LayoutBase {
 	public:

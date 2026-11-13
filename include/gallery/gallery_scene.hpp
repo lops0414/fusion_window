@@ -518,7 +518,7 @@ namespace gallery {
 		GalleryScene(const GalleryScene&) = delete;
 		GalleryScene& operator=(const GalleryScene&) = delete;
 
-		// 宿主读数（自检用）：RightCardScrollOffset / FocusOrder / LastFramePhases …
+		// 宿主读数（自检用）：FocusOrder / LastFramePhases …
 		UiHost& Host() {
 			return host_;
 		}
@@ -862,11 +862,11 @@ namespace gallery {
 		}
 		// 任意窗口高度都不得被截断：按钮必须完整落在右卡视口内。
 		bool NavThemeClipped() const {
-			if (!themeButton_ || rightCard_ == nullptr || !themeButton_->Visible()) {
+			if (!themeButton_ || pageScroll_ == nullptr || !themeButton_->Visible()) {
 				return true;
 			}
 			const D2D1_RECT_F button = themeButton_->Bounds();
-			const D2D1_RECT_F card = rightCard_->Bounds();
+			const D2D1_RECT_F card = pageScroll_->Bounds();
 			return button.top < card.top + 1.0f || button.bottom > card.bottom - 1.0f
 				|| button.left < card.left + 1.0f || button.right > card.right - 1.0f;
 		}
@@ -928,8 +928,8 @@ namespace gallery {
 			add("nav.search", navSearchComponent_);
 			add("theme.button", themeButton_);
 			add("theme.menu", themeMenu_);
-			addCard("nav.card", leftCard_);
-			addCard("page.card", rightCard_);
+			addCard("nav.card", navScroll_);
+			addCard("page.card", pageScroll_);
 			for (const auto& [id, component] : pageComponentById_) {
 				add(id.c_str(), component);
 			}
@@ -938,27 +938,27 @@ namespace gallery {
 
 		// R48 验收夹具（内部注入，不碰物理指针/R44）：
 		// 让右卡进入 overflow、模拟指针停在卡片上/离开，以及滚动到指定比例。
-		void SetRightCardContentHeightForTest(float contentHeight) {
-			if (rightCard_ == nullptr) {
+		void SetPageContentHeightForTest(float contentHeight) {
+			if (pageScroll_ == nullptr) {
 				return;
 			}
-			rightCard_->RefreshContentMetrics(contentHeight);
+			pageScroll_->RefreshContentMetrics(contentHeight);
 			if (requestRedraw_) {
 				requestRedraw_();
 			}
 		}
-		[[nodiscard]] float RightCardContentHeightForTest() const {
-			return rightCard_ != nullptr ? rightCard_->ContentHeight() : 0.0f;
+		[[nodiscard]] float PageContentHeightForTest() const {
+			return pageScroll_ != nullptr ? pageScroll_->ContentHeight() : 0.0f;
 		}
 		// 诊断：把 AnimationRuntime 的 owner 指针映射回场景 id（"?" = 不认识的宿主）。
 		[[nodiscard]] std::string DescribeAnimationOwner(const void* owner) const {
 			if (owner == nullptr) {
 				return "global";
 			}
-			if (owner == leftCard_) {
+			if (owner == navScroll_) {
 				return "nav.card";
 			}
-			if (owner == rightCard_) {
+			if (owner == pageScroll_) {
 				return "page.card";
 			}
 			if (owner == navTree_) {
@@ -980,29 +980,29 @@ namespace gallery {
 			}
 			return "?";
 		}
-		void HoverRightCardForTest(bool hovered) {
-			if (rightCard_ == nullptr) {
+		void HoverPageForTest(bool hovered) {
+			if (pageScroll_ == nullptr) {
 				return;
 			}
 			// 与宿主指针路径一致：进入时 CursorAt 会置 hostHovered，离开时 OnHover(false)。
 			if (hovered) {
-				const D2D1_RECT_F area = rightCard_->Bounds();
-				rightCard_->CursorAt(D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f));
-				rightCard_->OnHover(true);
+				const D2D1_RECT_F area = pageScroll_->Bounds();
+				pageScroll_->CursorAt(D2D1::Point2F((area.left + area.right) * 0.5f, (area.top + area.bottom) * 0.5f));
+				pageScroll_->OnHover(true);
 			}
 			else {
-				rightCard_->OnHover(false);
+				pageScroll_->OnHover(false);
 			}
-			rightCard_->MarkDirtyFrom("GalleryScene.HoverRightCardForTest");
+			pageScroll_->MarkDirtyFrom("GalleryScene.HoverPageForTest");
 			if (requestRedraw_) {
 				requestRedraw_();
 			}
 		}
-		void ScrollRightCardForTest(float ratio) {
-			if (rightCard_ == nullptr) {
+		void ScrollPageForTest(float ratio) {
+			if (pageScroll_ == nullptr) {
 				return;
 			}
-			rightCard_->ApplyScrollOffset((std::clamp)(ratio, 0.0f, 1.0f) * rightCard_->MaxScrollOffset());
+			pageScroll_->ApplyScrollOffset((std::clamp)(ratio, 0.0f, 1.0f) * pageScroll_->MaxScrollOffset());
 			if (requestRedraw_) {
 				requestRedraw_();
 			}
@@ -1023,8 +1023,8 @@ namespace gallery {
 				}
 				out += label;
 			};
-			add("nav.card", leftCard_);
-			add("page.card", rightCard_);
+			add("nav.card", navScroll_);
+			add("page.card", pageScroll_);
 			add("nav.tree", navTree_);
 			add("nav.search", navSearchComponent_);
 			add("theme.button", themeButton_);
@@ -1051,11 +1051,11 @@ namespace gallery {
 		// R45 v2：左栏不再是圆角描边卡片（无边框 / 无圆角 / 无阴影）。
 		// 返回画出来的边框边数（0..4），验收行 navBorder 就是这个数。
 		int NavDrawnBorderCount() const {
-			if (leftCard_ == nullptr) {
+			if (navScroll_ == nullptr) {
 				return -1;
 			}
 			int drawn = 0;
-			for (const auto& edge : leftCard_->GetSurfaceStyle().edges) {
+			for (const auto& edge : navScroll_->GetSurfaceStyle().edges) {
 				if (edge.Draws()) {
 					++drawn;
 				}
@@ -1063,10 +1063,10 @@ namespace gallery {
 			return drawn;
 		}
 		bool NavBorderless() const {
-			if (leftCard_ == nullptr) {
+			if (navScroll_ == nullptr) {
 				return false;
 			}
-			const auto& style = leftCard_->GetSurfaceStyle();
+			const auto& style = navScroll_->GetSurfaceStyle();
 			for (const auto& edge : style.edges) {
 				if (edge.Draws()) {
 					return false;
@@ -1086,9 +1086,9 @@ namespace gallery {
 			std::wstring text = L"nav.bounds=" + ToWide(treeBounds.left) + L"," + ToWide(treeBounds.top) + L","
 				+ ToWide(treeBounds.right) + L"," + ToWide(treeBounds.bottom)
 				+ L" rows=" + std::to_wstring(viewportRows);
-			if (leftCard_ != nullptr) {
-				const D2D1_RECT_F card = leftCard_->Bounds();
-				const D2D1_RECT_F viewport = leftCard_->ContentClipBounds();
+			if (navScroll_ != nullptr) {
+				const D2D1_RECT_F card = navScroll_->Bounds();
+				const D2D1_RECT_F viewport = navScroll_->ContentClipBounds();
 				text += L" card=" + ToWide(card.top) + L".." + ToWide(card.bottom)
 					+ L" viewport=" + ToWide(viewport.top) + L".." + ToWide(viewport.bottom);
 			}
@@ -1152,48 +1152,53 @@ namespace gallery {
 		}
 
 		// R53/R54：右页滚动条自检（每页断言"不溢出就不该有条"）。
-		struct RightCardScrollProbe {
+		struct PageScrollProbe {
 			float contentHeight = 0.0f;
 			float viewportHeight = 0.0f;
 			float maxScroll = 0.0f;
 			bool barVisible = false;
 			bool overflow = false;
 		};
-		[[nodiscard]] RightCardScrollProbe RightCardScrollProbeNow() {
-			RightCardScrollProbe probe;
-			if (rightCard_ == nullptr) {
+		[[nodiscard]] PageScrollProbe PageScrollProbeNow() {
+			PageScrollProbe probe;
+			if (pageScroll_ == nullptr) {
 				return probe;
 			}
-			probe.contentHeight = rightCard_->ContentHeight();
-			probe.viewportHeight = rightCard_->ViewportHeight();
-			probe.maxScroll = rightCard_->MaxScrollOffset();
-			auto& bar = rightCard_->scrollbarForTest();
+			probe.contentHeight = pageScroll_->ContentHeight();
+			probe.viewportHeight = pageScroll_->ViewportHeight();
+			probe.maxScroll = pageScroll_->MaxScrollOffset();
+			auto& bar = pageScroll_->scrollbarForTest();
 			probe.barVisible = bar.VisibleForTest();
 			probe.overflow = bar.Overflow();
 			return probe;
 		}
 
 		// R27 回归探针：右卡（内容卡）的卡片矩形/内容视口/滚动范围。
-		struct RightCardClipProbe {
+		struct PageClipProbe {
 			D2D1_RECT_F card{};
 			D2D1_RECT_F viewport{};
 			float maxScroll = 0.0f;
 		};
-		[[nodiscard]] RightCardClipProbe RightCardClip() const {
-			RightCardClipProbe probe;
-			if (rightCard_ != nullptr) {
-				probe.card = rightCard_->Bounds();
-				probe.viewport = rightCard_->ContentClipBounds();
-				probe.maxScroll = rightCard_->MaxScrollOffset();
+		[[nodiscard]] PageClipProbe PageClip() const {
+			PageClipProbe probe;
+			if (pageScroll_ != nullptr) {
+				probe.card = pageScroll_->Bounds();
+				probe.viewport = pageScroll_->ContentClipBounds();
+				probe.maxScroll = pageScroll_->MaxScrollOffset();
 			}
 			return probe;
 		}
+		// 宿主自检读数：右页（内容栏）当前滚动位置（宿主不再认识卡片）。
+		[[nodiscard]] float PageScrollOffset() const {
+			return pageScroll_ != nullptr ? pageScroll_->ScrollOffset() : 0.0f;
+		}
+
 		// ratio ∈ [0,1]：滚到内容的 25% / 50% / 100%。
 		void ScrollRightTo(float ratio) {
-			if (rightCard_ == nullptr) {
+			if (pageScroll_ == nullptr) {
 				return;
 			}
-			rightCard_->scrollOffset = (std::clamp)(ratio, 0.0f, 1.0f) * rightCard_->MaxScrollOffset();
+			pageScroll_->scrollOffset = (std::clamp)(ratio, 0.0f, 1.0f) * pageScroll_->MaxScrollOffset();
 			if (requestRedraw_) {
 				requestRedraw_();
 			}
@@ -1236,7 +1241,9 @@ namespace gallery {
 			pageIds_ = pageIdsByPage_[page];
 			// 切页要重置滚动进度：每页内容高度不同，沿用上一页的偏移会让新页
 			// 整块滚出视区（用户视角就是"切过去什么都没有"）。
-			host_.ResetRightCardScroll();
+			if (pageScroll_ != nullptr) {
+				pageScroll_->ApplyScrollOffset(0.0f);
+			}
 			// "进入本页"钩子（例如 ColorPicker 默认展开面板）在帧首执行：
 			// Open() 会走焦点桥/动画，必须在渲染线程、布局之后。
 			pendingShowPage_ = index;
@@ -1368,10 +1375,10 @@ namespace gallery {
 		}
 
 		[[nodiscard]] D2D1_RECT_F StageBounds(float y, float height) const {
-			if (rightCard_ == nullptr) {
+			if (pageScroll_ == nullptr) {
 				return D2D1::RectF(0.0f, y, 960.0f, y + height);
 			}
-			const D2D1_RECT_F card = rightCard_->Bounds();
+			const D2D1_RECT_F card = pageScroll_->Bounds();
 			const float left = card.left + 24.0f;
 			const float right = (std::max)(left + 1.0f, card.right - 24.0f);
 			const float top = card.top + 22.0f + y;
@@ -1475,10 +1482,10 @@ namespace gallery {
 
 		// 客户区（= 右卡视口外扩 24，与主题菜单一致）：弹层不被卡片裁剪。
 		[[nodiscard]] D2D1_RECT_F OverlayViewport() const {
-			if (rightCard_ == nullptr) {
+			if (pageScroll_ == nullptr) {
 				return D2D1::RectF(0.0f, 0.0f, 960.0f, 680.0f);
 			}
-			const D2D1_RECT_F card = rightCard_->Bounds();
+			const D2D1_RECT_F card = pageScroll_->Bounds();
 			return D2D1::RectF(card.left - 24.0f, card.top - 24.0f,
 				card.right + 24.0f, card.bottom + 24.0f);
 		}
@@ -1537,28 +1544,44 @@ namespace gallery {
 			buildingPage_ = -1;
 		}
 
-		void BuildGallery() {
-			auto leftCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
-			leftCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
-			leftCard->zIndex = 0;
-			// R45 v2：左栏不再是圆角描边卡片——去掉 1px 边框与圆角，只保留 background 填充。
-			leftCard->SetSurfaceStyle(fusion::ui::SurfaceStyle::Uniform(0.0f, outlineColor_, 0.0f,
-				fusion::ui::EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f }));
-			gd::ScrollArea* leftRaw = leftCard.get();
-			host_.AddSceneComponent("gallery.nav.card", std::move(leftCard), SceneGraph::Lane::Floating, false);
-			leftCard_ = leftRaw;
+		// 把滚动容器的表面组件交给宿主（唯一 ScrollBar 实现；容器只负责布局/内容高）。
+		void CreateColumnScrollSurface(ui::Container& column, const char* id,
+			gd::ScrollArea*& out, const fusion::ui::SurfaceStyle& style) {
+			column.CreateScrollComponent(widgetContext_);
+			auto component = column.ReleaseComponent();
+			aver::verify(component != nullptr, "gallery: 滚动容器必须带表面组件（overlayY != Visible）");
+			out = static_cast<gd::ScrollArea*>(component.get());
+			out->zIndex = 1;   // 表面在内容（z=2）之下；命中索引要求 z>0
+			out->SetSurfaceStyle(style);
+			host_.AddSceneComponent(id, std::move(component), SceneGraph::Lane::Default, false);
+		}
 
-			auto rightCard = std::make_unique<gd::ScrollArea>(surfaceColor_, outlineColor_, accentColor_, accentSoftColor_);
-			rightCard->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth, 540.0f);
-			rightCard->zIndex = 0;
-			// R45 #8：右页也不是卡片——0 边框 / 0 圆角 / 无阴影，只剩 background 填充。
-			// 内容裁剪仍是 ScrollArea 的固定 2DIP 内缩 + 布局 22DIP 内边距 = 24DIP。
-			rightCard->SetSurfaceStyle(fusion::ui::SurfaceStyle::Uniform(0.0f, outlineColor_, 0.0f,
-				fusion::ui::EdgeInsets{ 24.0f, 24.0f, 24.0f, 24.0f }));
-			rightCard->SetContentClipInset(2.0f);
-			gd::ScrollArea* rightRaw = rightCard.get();
-			host_.AddSceneComponent("gallery.page.card", std::move(rightCard), SceneGraph::Lane::Floating, false);
-			rightCard_ = rightRaw;
+		void BuildGallery() {
+			// 左 Column 定宽（滚动）+ 右 Column stretch（滚动）。
+			// 几何对齐迁移前：左栏 24..315、右栏 348..(右-24)、中间分隔线 331。
+			// 左栏宽度 291 + 栏间 gap 33 复现迁移前"定宽 300 + 右缘收进 9DIP"的几何
+			// 把左卡右缘收进 9DIP 的组合（kSplitMargin*2 + kSplitLineWidth = 33）。
+			rootContainer_ = std::make_unique<ui::Container>(nullptr, ui::ContainerKind::Row, ui::Column{});
+			rootContainer_->SetRowOptions(ui::Row{ .gap = 33.0f, .padding = 24.0f });
+			rootContainer_->SetRedrawCallback([this]() {
+				if (requestRedraw_) {
+					requestRedraw_();
+				}
+			});
+			navColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
+				.overflowY = ui::Overflow::Auto });
+			navColumn_->preferredWidth = 291.0f;
+			pageColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
+				.overflowY = ui::Overflow::Auto });
+			pageColumn_->stretch = 1.0f;
+			CreateColumnScrollSurface(*navColumn_, "gallery.nav.card", navScroll_,
+				fusion::ui::SurfaceStyle::Uniform(0.0f, outlineColor_, 0.0f,
+					fusion::ui::EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f }));
+			CreateColumnScrollSurface(*pageColumn_, "gallery.page.card", pageScroll_,
+				fusion::ui::SurfaceStyle::Uniform(0.0f, outlineColor_, 0.0f,
+					fusion::ui::EdgeInsets{ 24.0f, 24.0f, 24.0f, 24.0f }));
+			// 帧首唯一布局入口：宿主只认这棵树。
+			host_.SetRootContent(rootContainer_.get(), 0.0f);
 
 			// R45 #8：两栏之间唯一的 1px 竖线。真实场景元素（Floating lane），
 			// zIndex = 0 → 不进命中索引；位置/纵向留白由 UpdateSplitLayout() 每帧按两栏几何重算。
@@ -1567,13 +1590,6 @@ namespace gallery {
 			host_.AddSceneComponent("gallery.split.divider", std::move(divider),
 				SceneGraph::Lane::Floating, false);
 
-			host_.SetCardSurfaces(leftRaw, rightRaw);
-			// App 的内置 ShadowHost 默认是单栏内容模式（隐藏左卡）。画廊要的是
-			// "左栏定宽 300 + 右栏铺满"的双栏，先把单栏模式关掉，否则左栏整块消失。
-			host_.SetContentLayout(false, 0.0f);
-			// 侧栏定宽 300，内容卡铺满右侧（不要留黑边）。
-			host_.SetCardLayout(300.0f);
-			host_.SetRootLayout(std::make_unique<fusion::ui::VerticalStackLayout>(22.0f, 8.0f));
 			host_.SetCacheDiagnostics(true);
 
 			// ---- 左栏：R45 分类树（ui::TreeView；R25 可组合 Row）+ 搜索框 + 主题 Select ----
@@ -1598,9 +1614,10 @@ namespace gallery {
 					});
 				navSearch_ = field.get();
 				navSearchComponent_ = field.get();
-				field->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, 36.0f);
+				field->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, 36.0f);
 				field->zIndex = 1;
-				host_.AddSceneComponent("gallery.nav.search", std::move(field), SceneGraph::Lane::LeftCard, true);
+				navColumn_->AddRaw(field.get(), 36.0f);
+				host_.AddSceneComponent("gallery.nav.search", std::move(field), SceneGraph::Lane::Default, true);
 			}
 			auto& tree = navDeps.Add<ui::TreeView>(ui::TreeView::Options{
 				.tree = { .rowHeight = kNavRowHeight, .indent = 24.0f, .checkable = false, .multiSelect = false },
@@ -1637,14 +1654,15 @@ namespace gallery {
 			selectedLeafId_ = catalog::kLeaves[static_cast<size_t>(initialPage)].id;
 			tree.selectedId = selectedLeafId_;
 			auto treeComponent = tree.ReleaseComponent();
-			treeComponent->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, kNavTreeHeight);
+			treeComponent->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, kNavTreeHeight);
 			treeComponent->zIndex = 1;
 			navTree_ = dynamic_cast<fusion::ui::detail::TreeView*>(treeComponent.get());
 			aver::verify(navTree_ != nullptr, "gallery nav: TreeView facade 的组件必须是 detail::TreeView");
 			// R45：左栏任何状态（idle/hover/focus）都不得有外圈边框/焦点环；
 			// 键盘焦点只靠选中行的 accent 背景体现。
 			navTree_->focusRing = false;
-			host_.AddSceneComponent("gallery.nav.tree", std::move(treeComponent), SceneGraph::Lane::LeftCard, true);
+			navColumn_->AddRaw(treeComponent.get(), kNavTreeHeight);
+			host_.AddSceneComponent("gallery.nav.tree", std::move(treeComponent), SceneGraph::Lane::Default, true);
 
 			// R45 v3：主题切换从底栏挪到右页标题行右上角——ghost icon 按钮 + Popup 菜单。
 			// 按钮/气泡/菜单都不参与左栏纵向堆叠，窗口再矮也不会被截断。
@@ -1716,10 +1734,14 @@ namespace gallery {
 		}
 
 		void AddNav(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
-			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, height);
-			component->zIndex = 1;
+			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, height);
+			component->zIndex = 2;   // 内容在滚动表面（z=1）之上；命中索引要求 z>0
 			std::string key = "gallery.nav." + ToAscii(id);
-			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::LeftCard, focusable);
+			UIComponent* raw = component.get();
+			if (navColumn_ != nullptr) {
+				navColumn_->AddRaw(raw, height);
+			}
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::Default, focusable);
 		}
 
 		// ---- R45 分类树 ----
@@ -1985,17 +2007,15 @@ namespace gallery {
 		// 不会压缩文字），得到 16 + 1 + 16 = 33DIP 的栏间空档。
 		// 分隔线画在右栏左缘左侧 17DIP 处：与左栏边缘 16DIP、与右栏 16DIP。
 		void UpdateSplitLayout() {
-			if (leftCard_ == nullptr || rightCard_ == nullptr || splitDivider_ == nullptr) {
+			if (navScroll_ == nullptr || pageScroll_ == nullptr || splitDivider_ == nullptr) {
 				return;
 			}
-			const D2D1_RECT_F left = leftCard_->Bounds();
-			const D2D1_RECT_F right = rightCard_->Bounds();
+			// 两栏几何由 root Row + 两个 Column 决定（宿主只跑 root_->Arrange）；
+			// 这里只把 1px 分隔线放到两栏正中：与左栏 16DIP、与右栏 16DIP。
+			const D2D1_RECT_F left = navScroll_->Bounds();
+			const D2D1_RECT_F right = pageScroll_->Bounds();
 			if (right.right - right.left <= 1.0f || left.bottom - left.top <= 1.0f) {
 				return;
-			}
-			const float leftRight = right.left - (kSplitMargin * 2.0f + kSplitLineWidth);
-			if (std::fabs(left.right - leftRight) > 0.01f) {
-				leftCard_->bounds = D2D1::RectF(left.left, left.top, leftRight, left.bottom);
 			}
 			const float dividerLeft = right.left - kSplitMargin - kSplitLineWidth;
 			splitDivider_->bounds = D2D1::RectF(dividerLeft, left.top + kSplitMargin,
@@ -2004,11 +2024,11 @@ namespace gallery {
 
 		// 验收读数：0 表示右页没有画出任何边框。
 		int RightDrawnBorderCount() const {
-			if (rightCard_ == nullptr) {
+			if (pageScroll_ == nullptr) {
 				return -1;
 			}
 			int drawn = 0;
-			for (const auto& edge : rightCard_->GetSurfaceStyle().edges) {
+			for (const auto& edge : pageScroll_->GetSurfaceStyle().edges) {
 				if (edge.Draws()) {
 					++drawn;
 				}
@@ -2016,10 +2036,10 @@ namespace gallery {
 			return drawn;
 		}
 		bool RightBorderless() const {
-			if (rightCard_ == nullptr) {
+			if (pageScroll_ == nullptr) {
 				return false;
 			}
-			const auto& style = rightCard_->GetSurfaceStyle();
+			const auto& style = pageScroll_->GetSurfaceStyle();
 			for (const auto& edge : style.edges) {
 				if (edge.Draws()) {
 					return false;
@@ -2046,28 +2066,28 @@ namespace gallery {
 				&& std::fabs(resolved.b - border.b) <= 0.002f;
 		}
 		float SplitDividerTopInset() const {
-			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+			if (splitDivider_ == nullptr || navScroll_ == nullptr) {
 				return -1.0f;
 			}
-			return splitDivider_->Bounds().top - leftCard_->Bounds().top;
+			return splitDivider_->Bounds().top - navScroll_->Bounds().top;
 		}
 		float SplitDividerBottomInset() const {
-			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+			if (splitDivider_ == nullptr || navScroll_ == nullptr) {
 				return -1.0f;
 			}
-			return leftCard_->Bounds().bottom - splitDivider_->Bounds().bottom;
+			return navScroll_->Bounds().bottom - splitDivider_->Bounds().bottom;
 		}
 		float SplitDividerLeftGap() const {
-			if (splitDivider_ == nullptr || leftCard_ == nullptr) {
+			if (splitDivider_ == nullptr || navScroll_ == nullptr) {
 				return -1.0f;
 			}
-			return splitDivider_->Bounds().left - leftCard_->Bounds().right;
+			return splitDivider_->Bounds().left - navScroll_->Bounds().right;
 		}
 		float SplitDividerRightGap() const {
-			if (splitDivider_ == nullptr || rightCard_ == nullptr) {
+			if (splitDivider_ == nullptr || pageScroll_ == nullptr) {
 				return -1.0f;
 			}
-			return rightCard_->Bounds().left - splitDivider_->Bounds().right;
+			return pageScroll_->Bounds().left - splitDivider_->Bounds().right;
 		}
 
 	private:
@@ -2102,10 +2122,10 @@ namespace gallery {
 		}
 
 		void UpdateThemeButtonLayout() {
-			if (!themeButton_ || !themeMenu_ || rightCard_ == nullptr) {
+			if (!themeButton_ || !themeMenu_ || pageScroll_ == nullptr) {
 				return;
 			}
-			const D2D1_RECT_F card = rightCard_->Bounds();
+			const D2D1_RECT_F card = pageScroll_->Bounds();
 			// 卡片 = 客户端视口内缩 24；菜单视口必须覆盖整窗（Popup lane 不裁剪）。
 			const D2D1_RECT_F viewport = D2D1::RectF(card.left - 24.0f, card.top - 24.0f,
 				card.right + 24.0f, card.bottom + 24.0f);
@@ -2193,15 +2213,18 @@ namespace gallery {
 		}
 
 		void AddPage(const wchar_t* id, std::unique_ptr<UIComponent> component, float height, bool focusable) {
-			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kCardWidth - 48.0f, height);
-			component->zIndex = 1;
+			component->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, height);
+			component->zIndex = 2;   // 内容在滚动表面（z=1）之上
 			// 先隐藏，由 ShowPage 决定谁可见：构建中途不会闪出半页控件。
 			// 用 SetOwnerHidden 而不是 visible 属性——布局每帧都会把卡片里的控件
 			// 强行设为可见，属性层面藏不住。
 			component->SetOwnerHidden(true);
 			UIComponent* raw = component.get();
 			std::string key = "gallery.page." + std::to_string(pageSeq_++) + "." + ToAscii(id);
-			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::RightCard, focusable);
+			if (pageColumn_ != nullptr) {
+				pageColumn_->AddRaw(raw, height);
+			}
+			host_.AddSceneComponent(key, std::move(component), SceneGraph::Lane::Default, focusable);
 			if (buildingPage_ >= 0) {
 				const size_t page = static_cast<size_t>(buildingPage_);
 				pageIdsByPage_[page].push_back(key);
@@ -2392,8 +2415,13 @@ namespace gallery {
 		std::wstring lastInteraction_;
 		std::function<void(int)> pageRequest_;
 		std::function<void(int)> themeCommand_;
-		gd::ScrollArea* leftCard_ = nullptr;
-		gd::ScrollArea* rightCard_ = nullptr;
+		// 场景自建的容器树（宿主只认这棵 root；见 BuildGallery）。
+		std::unique_ptr<ui::Container> rootContainer_;
+		ui::Container* navColumn_ = nullptr;
+		ui::Container* pageColumn_ = nullptr;
+		// 两个滚动容器各自的表面组件（唯一 ScrollBar 实现；所有权在宿主）。
+		gd::ScrollArea* navScroll_ = nullptr;
+		gd::ScrollArea* pageScroll_ = nullptr;
 		SplitDivider* splitDivider_ = nullptr;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);

@@ -181,28 +181,8 @@ namespace ui {
 			int layer = 0;
 		};
 
-		// 把递归布局交给 facade 树：host 只认这一层。
-		// Column/Row/ScrollView/Overlay 的差别全在 ui::Container 里，host 不知道
-		// （docs/ARCHITECTURE_V2.md §13.1 的验收口径：以后加 Grid 不改 host）。
-		class ContainerLayout final : public fusion::ui::LayoutBase {
-		public:
-			explicit ContainerLayout(ui::Container* root)
-				: root_(root) {
-			}
-
-			float Arrange(std::span<fusion::ui::UIComponent*> items, const D2D1_RECT_F& bounds, float, float scrollOffset = 0.0f) override {
-				(void)items;
-				return root_ ? root_->Arrange(bounds, scrollOffset) : 0.0f;
-			}
-
-		private:
-			ui::Container* root_ = nullptr;
-		};
-
-		// 最小 SceneHost：复用 gallery 的卡片/滚动/命中索引通路；内容是一棵
-		// facade 容器树（Column/Row/ScrollView/Overlay），host 只持有根容器。
-		// 两张卡片都必须存在（fusion::ui::UiHost::Arrange 单栏分支仍会访问 leftCard_）；
-		// singleColumn 模式会隐藏左卡、只显示右卡。
+		// 最小 SceneHost：宿主只认一棵内容根（ui::Container 树）+ 命中索引；
+		// 场景内容全部由用户的 Column/Row/ScrollView/Overlay 组合表达。
 		class ShadowHost final : public fusion::ui::UiHost {
 		public:
 			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
@@ -298,33 +278,10 @@ namespace ui {
 
 		private:
 			void Build(std::vector<SceneEntry> entries) {
-				// 卡片本身透明：根背景由交换链的 clearColor 画，卡片只负责内容裁剪/
-				// 滚动/命中。这样窗口边缘不会出现卡片的圆角描边。
-				const D2D1_COLOR_F transparent{ 0.0f, 0.0f, 0.0f, 0.0f };
-				D2D1_COLOR_F accentSoft = theme_.tokens.primary;
-				accentSoft.a = 0.14f;
-
-				auto leftCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
-				leftCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
-				leftCard->zIndex = 0;
-				fusion::ui::detail::ScrollArea* leftRaw = leftCard.get();
-				AddSceneComponent("ui.app.card.left", std::move(leftCard), fusion::ui::SceneGraph::Lane::Floating, false);
-
-				auto rightCard = std::make_unique<fusion::ui::detail::ScrollArea>(transparent, transparent, theme_.tokens.primary, accentSoft);
-				rightCard->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f);
-				rightCard->zIndex = 0;
-				fusion::ui::detail::ScrollArea* rightRaw = rightCard.get();
-				AddSceneComponent("ui.app.card.right", std::move(rightCard), fusion::ui::SceneGraph::Lane::Floating, false);
-
-				SetCardSurfaces(leftRaw, rightRaw);
-				// App 场景自己画两张卡片，宿主卡只是布局壳；去掉 2px 内容内缩，
-				// 否则卡片左右边（含圆角）会被壳裁掉。
-				leftRaw->SetContentClipInset(0.0f);
-				rightRaw->SetContentClipInset(0.0f);
-				SetContentLayout(true, 0.0f);
 				SetCacheDiagnostics(showDiagnostics_);
-				// 递归布局的唯一入口：host 不知道 Column/Row 的区别。
-				SetRootLayout(std::make_unique<ContainerLayout>(root_));
+				// 帧首唯一布局入口：root 是一棵用户容器树（默认单个 Column 铺满内容区）。
+				// 24 DIP 是内置场景内容区的边距（迁移前两张卡片的位置就是视口内缩 24）。
+				SetRootContent(root_, 24.0f);
 
 				for (SceneEntry& entry : entries) {
 					std::unique_ptr<fusion::ui::UIComponent> component;
@@ -343,11 +300,9 @@ namespace ui {
 						SetMenuBar(menuBar);
 					}
 					component->bounds = D2D1::RectF(0.0f, 0.0f, 1.0f, entry.height);
-					// 容器自带的表面（ScrollView 的 ScrollArea）必须画在子项**下面**，
+					// 容器自带的表面（滚动容器的 ScrollBar 表面）必须画在子项**下面**，
 					// 且命中索引要求 z>0 才可命中：容器 1、控件 2，Overlay 子项从 3 起。
 					component->zIndex = entry.container ? 1 : 2;
-					// 5f-2c：菜单/标题栏控件不属于卡片，放 Floating lane，避免被卡片
-					// 裁剪掉 caption 带内的部分（R35 的单次渲染前提）。
 					const bool popup = entry.facade && entry.facade->popupLane;
 					const bool floating = (entry.facade && entry.facade->floatingLane)
 						|| dynamic_cast<fusion::ui::MenuBarHost*>(component.get()) != nullptr;
@@ -357,7 +312,7 @@ namespace ui {
 					auto* rawComponent = component.get();
 					AddSceneComponent(entry.id, std::move(component),
 						popup ? fusion::ui::SceneGraph::Lane::Popup
-							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard),
+							: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::Default),
 						entry.focusable);
 					if (entry.layer > 0 && layerHost_ && rawComponent) {
 						rawComponent->SetHostLayer(entry.layer);
@@ -2259,6 +2214,31 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		children_.push_back(entry);
 	}
 
+	inline Container& Container::AddOwnedContainer(ContainerKind kind, Column column, Row row, ScrollView scroll) {
+		auto owned = std::make_unique<Container>(nullptr, kind, column);
+		Container* raw = owned.get();
+		raw->parent_ = this;
+		raw->SetRowOptions(row);
+		raw->SetScrollOptions(scroll);
+		switch (kind) {
+		case ContainerKind::Row:
+			raw->SetOverflowOptions(row.overflowX, row.overflowY);
+			break;
+		case ContainerKind::ScrollView:
+			raw->SetOverflowOptions(scroll.overflowX, scroll.overflowY);
+			break;
+		case ContainerKind::Column:
+		default:
+			raw->SetOverflowOptions(column.overflowX, column.overflowY);
+			break;
+		}
+		raw->redrawRequest_ = redrawRequest_;
+		ownedChildren_.push_back(std::move(owned));
+		AddChildContainer(raw);
+		RequestRedraw();
+		return *raw;
+	}
+
 	inline void Container::BringToFront(WidgetFacade& child) {
 		for (auto it = children_.begin(); it != children_.end(); ++it) {
 			if (it->facade == &child) {
@@ -2320,23 +2300,31 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	}
 
 	inline Container& Container::Add(Column options) {
-		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		if (owner_ == nullptr) {
+			return AddOwnedContainer(ContainerKind::Column, options, row_, scroll_);
+		}
 		return owner_->CreateContainer(*this, ContainerKind::Column, options, row_, scroll_);
 	}
 
 	inline Container& Container::Add(Row options) {
-		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		if (owner_ == nullptr) {
+			return AddOwnedContainer(ContainerKind::Row, column_, options, scroll_);
+		}
 		return owner_->CreateContainer(*this, ContainerKind::Row, column_, options, scroll_);
 	}
 
 	inline Container& Container::Add(ScrollView options) {
-		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		if (owner_ == nullptr) {
+			return AddOwnedContainer(ContainerKind::ScrollView, column_, row_, options);
+		}
 		return owner_->CreateContainer(*this, ContainerKind::ScrollView, column_, row_, options);
 	}
 
 	inline Container& Container::Add(Overlay options) {
-		aver::verify(owner_ != nullptr, "Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
 		(void)options;
+		if (owner_ == nullptr) {
+			return AddOwnedContainer(ContainerKind::Overlay, column_, row_, scroll_);
+		}
 		return owner_->CreateContainer(*this, ContainerKind::Overlay, column_, row_, scroll_);
 	}
 
@@ -2740,7 +2728,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			component->zIndex = 2000;
 		}
 		const auto lane = popup ? fusion::ui::SceneGraph::Lane::Popup
-			: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::RightCard);
+			: (floating ? fusion::ui::SceneGraph::Lane::Floating : fusion::ui::SceneGraph::Lane::Default);
 		if (!host.AddSceneComponent(entry.id, std::move(component), lane, entry.focusable)) {
 			return;
 		}

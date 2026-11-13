@@ -32,9 +32,12 @@ set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(FUSION_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps")
 set(FUSION_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-file(GLOB_RECURSE FUSION_HEADERS CONFIGURE_DEPENDS
-    "${FUSION_INCLUDE_DIR}/*.hpp"
-    "${FUSION_DEPS_DIR}/*.hpp")
+# 这里曾经有一个 file(GLOB_RECURSE FUSION_HEADERS CONFIGURE_DEPENDS ...)，只用来把 860 个头
+# 塞进每个 exe 的源列表；阶段 1 已经不需要它，阶段 2 顺手删掉：
+#   * 它已经没有任何引用（死代码）；
+#   * CONFIGURE_DEPENDS 会让每次构建都跑一遍 VerifyGlobs（ZERO_CHECK 的 "Checking File Globs"），
+#     纯属白付的工程求值/文件扫描。
+# 以后若要"头文件也显示在 VS 工程树里"，请用 target_sources 的 HEADER_FILE_ONLY，不要再回到 glob。
 
 # ==================== 可复用的 UI 库 ====================
 # 头文件只作为 include 内容参与编译，不再挂进每个 exe 的源列表：

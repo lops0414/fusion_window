@@ -17,11 +17,16 @@
 // 包含写法保持 "ui/api/layout.hpp"（include/ 是搜索根）。
 
 #include "ui/core/property.hpp"
+#include "ui/core/ui_component.hpp"
 #include "ui/theme/theme.hpp"
 
 #include <d2d1.h>
 
+#include <array>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -30,6 +35,7 @@ namespace fusion::ui {
 	class LayoutBase;
 	namespace detail {
 		class ScrollArea;
+		class ScrollBar;
 	}
 }
 
@@ -43,14 +49,39 @@ namespace ui {
 		struct WidgetContext;
 	}
 
+	// 滚动是**能力**，不是类型（终稿 §二·法则 3）。
+	//   Visible：不裁剪（CSS: visible）
+	//   Hidden ：裁剪、不滚动（CSS: hidden）
+	//   Scroll ：裁剪 + 溢出时预留条（R38 的淡入淡出由唯一 ScrollBar 负责）
+	//   Auto   ：裁剪 + 溢出才预留条
+	enum class Overflow {
+		Visible,
+		Hidden,
+		Scroll,
+		Auto,
+	};
+
+	inline bool OverflowClips(Overflow value) {
+		return value != Overflow::Visible;
+	}
+
+	inline bool OverflowScrolls(Overflow value) {
+		return value == Overflow::Scroll || value == Overflow::Auto;
+	}
+
 	struct Column {
 		float gap = 12.0f;
 		float padding = 20.0f;
+		// 终稿 §二·法则 3：任何容器都可以声明溢出策略。
+		Overflow overflowX = Overflow::Visible;
+		Overflow overflowY = Overflow::Visible;
 	};
 
 	struct Row {
 		float gap = 12.0f;
 		float padding = 0.0f;
+		Overflow overflowX = Overflow::Visible;
+		Overflow overflowY = Overflow::Visible;
 	};
 
 	// 竖向滚动容器：内容按 Column 规则堆叠，视口裁剪 + 滚轮滚动。
@@ -61,6 +92,8 @@ namespace ui {
 		// 只调水平边距、不破坏已经对齐的纵向节奏。
 		float paddingX = -1.0f;
 		float paddingY = -1.0f;
+		Overflow overflowX = Overflow::Visible;
+		Overflow overflowY = Overflow::Auto;
 	};
 
 	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，
@@ -71,6 +104,63 @@ namespace ui {
 	struct Overlay {};
 
 	enum class ContainerKind { Column, Row, ScrollView, Overlay };
+
+	// 布局期写入、绘制期读取的内联裁剪链（终稿 §四 4.1）。
+	struct ClipChain {
+		std::array<fusion::ui::ClipViewport, 4> viewports{};
+		std::uint8_t depth = 0;
+
+		void Push(const fusion::ui::ClipViewport& viewport) {
+			if (depth < viewports.size()) {
+				viewports[depth++] = viewport;
+			}
+		}
+
+		[[nodiscard]] bool Empty() const {
+			return depth == 0;
+		}
+	};
+
+	// 布局策略（终稿 §四 4.3）：Container 单一实现 + 可替换策略。
+	// 语义与迁移前的 ColumnArrange/RowArrange/ScrollArrange/OverlayArrange 逐字一致。
+	class LayoutPolicy {
+	public:
+		virtual ~LayoutPolicy() = default;
+		// contentRect 已是内容区（裁剪内缩 + 预留条，不含 padding）；
+		// scrollX/scrollY 是本容器本帧的滚动偏移。返回内容高度（含 padding）。
+		virtual float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) = 0;
+	};
+
+	class ColumnLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	class RowLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	class ScrollLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	class OverlayLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	// 内容内缩（与 ScrollArea 的 2 DIP 布局/命中契约同口径）。
+	inline constexpr float kContentInset = 2.0f;
+
+	// 按 ContainerKind 选默认策略（定义在 app.hpp）。
+	std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind);
 
 	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add(ui::Row{...}) 创建。
 	class Container {
@@ -92,6 +182,12 @@ namespace ui {
 		Container& Add(Row options);
 		Container& Add(ScrollView options);
 		Container& Add(Overlay options);
+
+		// 收养一个**现成组件**参与布局（建造场景时的低层原语）：
+		//   · 所有权仍在调用方/宿主（本容器只记裸指针，不 delete）；
+		//   · height > 0 时按它布局，否则按组件当前 bounds 的高度；
+		//   · 场景构建期使用（App::Run 之前 / 首帧回调里摆场景）。
+		Container& AddRaw(fusion::ui::UIComponent* component, float height = 0.0f);
 
 		// R53：把「刚由 App::Root(spec) 返回、children 为空」的 root 重挂成
 		//   Column{ bandSpec, content(原 column_ spec) }
@@ -203,6 +299,26 @@ namespace ui {
 		// [0, maxScroll] 并请求下一帧重排。其它容器上写是 no-op。
 		Property<float> scrollOffset;
 
+		// ---- 终稿 §二·法则 3：溢出能力（任何容器都有）----
+		// 内容内缩 2 DIP + 滚动条预留 8 DIP（R35/R43）由 ContentClipRect() 统一给出；
+		// 滚动条本体仍是唯一实现 ui::ScrollBar（BindScrollBar 绑定）。
+		Property<Overflow> overflowX;
+		Property<Overflow> overflowY;
+		Property<float> scrollOffsetX;
+		Property<float> scrollOffsetY;
+		bool alwaysVisible = false;   // R38 例外位：滚动条常驻可见
+		bool overlay = false;         // R35 例外位：条浮在内容上、不挤内容
+
+		[[nodiscard]] D2D1_RECT_F ContentClipRect() const;
+		[[nodiscard]] bool NeedsVerticalScrollBar() const;
+		[[nodiscard]] bool NeedsHorizontalScrollBar() const;
+		// 把唯一滚动条实现绑到本容器的可滚动内容上（R24：条只负责显示/改 ScrollY）。
+		void BindScrollBar(fusion::ui::detail::ScrollBar& bar);
+		// 布局期写下的"最近滚动视口"组件（供宿主做滚动悬停/弹层锚点兜底）。
+		[[nodiscard]] fusion::ui::UIComponent* ScrollComponent() const;
+		// 是否是滚动容器（overflow != Visible）。
+		[[nodiscard]] bool IsScrollContainer() const;
+
 		// R19.5 子树主题作用域：写一个 Theme 后本容器及其所有后代用该主题绘制，
 		// 不写（nullopt）= 继承父容器/窗口全局主题。切换只影响本子树：
 		//   sidebar.theme = ui::Theme::Dark();   // 暗色侧栏嵌在亮色窗口
@@ -223,6 +339,14 @@ namespace ui {
 
 		// 递归布局：给本容器分配 rect，返回内容高度（给卡片的滚动度量）。
 		float Arrange(const D2D1_RECT_F& rect, float scrollOffset = 0.0f);
+
+		// 场景自建容器（宿主不是 App）时用它请求重排；App 场景用 owner_->RequestLayout。
+		void SetRedrawCallback(std::function<void()> callback) {
+			redrawRequest_ = std::move(callback);
+		}
+
+		// App::CreateContainer 用来把 options 里的 overflow 落到能力属性上。
+		void SetOverflowOptions(Overflow x, Overflow y);
 
 		// ScrollView 专用：在 App 构建场景时创建内部的 ScrollArea 组件。
 		void CreateScrollComponent(const detail::WidgetContext& context);
@@ -245,10 +369,17 @@ namespace ui {
 
 	private:
 		friend class App;
+		friend class ColumnLayout;
+		friend class RowLayout;
+		friend class ScrollLayout;
+		friend class OverlayLayout;
 
 		struct Child {
 			WidgetFacade* facade = nullptr;
 			Container* container = nullptr;
+			// AddRaw 收养的现成组件（所有权不在本容器）。
+			fusion::ui::UIComponent* raw = nullptr;
+			float rawHeight = 0.0f;
 		};
 
 		void AddFacade(WidgetFacade* facade);
@@ -256,15 +387,17 @@ namespace ui {
 		void RequestRedraw() const;
 
 		[[nodiscard]] bool ChildVisible(const Child& child) const;
+		[[nodiscard]] fusion::ui::UIComponent* ChildComponent(const Child& child) const;
 		[[nodiscard]] float ChildMeasureWidth(const Child& child) const;
 		[[nodiscard]] float ChildMeasureHeight(const Child& child, float availableWidth) const;
-		// clipOwner：ScrollView 把自己传下去，让所有后代（含嵌套容器里的控件）
-		// 的 parent 都指向它——host 现有的 componentClipOwners_ 据此裁剪。
-		float ArrangeInternal(const D2D1_RECT_F& rect, float scrollOffset, fusion::ui::UIComponent* clipOwner);
-		[[nodiscard]] float ColumnArrange(const D2D1_RECT_F& inner, float scrollOffset, fusion::ui::UIComponent* clipOwner);
-		[[nodiscard]] float RowArrange(const D2D1_RECT_F& inner, fusion::ui::UIComponent* clipOwner);
-		[[nodiscard]] float ScrollArrange(const D2D1_RECT_F& rect);
-		[[nodiscard]] float OverlayArrange(const D2D1_RECT_F& rect, fusion::ui::UIComponent* clipOwner);
+		float ArrangeInternal(const D2D1_RECT_F& rect);
+		// 策略实现公用：写 bounds（含 parent=最近滚动视口）+ 递归子容器。
+		void ArrangeChild(const Child& child, const D2D1_RECT_F& bounds);
+		// 布局期写入内联裁剪链（终稿 §四 4.1）：本层 overflow != Visible 才追加；
+		// 有弹层 / floatingLane 的组件链深恒 0（弹层画到 bounds 外也必须完整可见）。
+		void WriteClipChains(const ClipChain& inherited);
+		// 策略实现公用：把子项 bounds 写进组件（含 parent=最近滚动视口）。
+		void PlaceChild(const Child& child, const D2D1_RECT_F& bounds);
 
 		App* owner_ = nullptr;
 		Container* parent_ = nullptr;
@@ -273,11 +406,17 @@ namespace ui {
 		Row row_{};
 		ScrollView scroll_{};
 		std::vector<Child> children_;
+		std::unique_ptr<LayoutPolicy> policy_;
 		std::unique_ptr<fusion::ui::detail::ScrollArea> scrollArea_;
 		// ReleaseComponent() 之后 unique_ptr 交出去，但布局仍需读滚动状态/设 bounds，
 		// 所以保留一个裸指针（组件由 host 持有，host 析构前 Container 不会再用它）。
 		fusion::ui::detail::ScrollArea* scrollRaw_ = nullptr;
 		float lastScrollOffset_ = -1.0f;
+		// 内容高度（含 padding）：宿主只读回这个值，布局算法不在宿主里。
+		float contentHeight_ = 0.0f;
+		// 场景自己造的容器（gallery/demo 用 UiHost 直接摆场景）没有 App 时可挂一个
+		// 重绘请求回调；有 App 时走 owner_->RequestLayout()。
+		std::function<void()> redrawRequest_;
 		// R19.5：本容器自己的主题覆盖 + 从父级继承的主题。
 		std::optional<Theme> ownTheme_{};
 		std::optional<Theme> inheritedTheme_{};
@@ -302,6 +441,15 @@ namespace ui {
 		float maxWidthValue_ = 0.0f;
 		float minHeightValue_ = 0.0f;
 		float maxHeightValue_ = 0.0f;
+		// 能力属性的存储（Property 的 getter/setter 直读直写）。
+		Overflow overflowXValue_ = Overflow::Visible;
+		Overflow overflowYValue_ = Overflow::Visible;
+		float scrollOffsetXValue_ = 0.0f;
+		float scrollOffsetYValue_ = 0.0f;
+		// 本容器本帧的布局矩形（ContentClipRect 的基准）。
+		D2D1_RECT_F bounds_{ D2D1::RectF() };
+		// 裁剪链代数（段 key 用）：每次写入链时 +1。
+		std::uint32_t clipGeneration_ = 1;
 	};
 
 } // namespace ui

@@ -1297,6 +1297,25 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		float rotate = 0.0f;
 	};
 
+	// 裁剪视口（终稿 §四 4.1）：布局期写入组件的**内联裁剪链**，绘制期 O(1) 读取。
+	// 不再有 componentClipOwners_ 映射表、不做 dynamic_cast、不沿 Parent() 推导。
+	struct ClipViewport {
+		D2D1_RECT_F clip{};              // 当前帧真值裁剪框
+		float scrollX = 0.0f;            // 该裁剪容器本帧横向滚动偏移（段重放用）
+		float scrollY = 0.0f;            // 纵向滚动偏移
+		std::uint32_t generation = 0;    // 裁剪/主题代数（段 key 用）
+	};
+
+	inline bool ClipViewportEqual(const ClipViewport& lhs, const ClipViewport& rhs) {
+		return std::fabs(lhs.clip.left - rhs.clip.left) <= 0.01f
+			&& std::fabs(lhs.clip.top - rhs.clip.top) <= 0.01f
+			&& std::fabs(lhs.clip.right - rhs.clip.right) <= 0.01f
+			&& std::fabs(lhs.clip.bottom - rhs.clip.bottom) <= 0.01f
+			&& std::fabs(lhs.scrollX - rhs.scrollX) <= 0.01f
+			&& std::fabs(lhs.scrollY - rhs.scrollY) <= 0.01f
+			&& lhs.generation == rhs.generation;
+	}
+
 	class UIComponent {
 	public:
 		UIComponent()
@@ -1395,6 +1414,44 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return;
 			}
 			boundsProperty_ = bounds;
+		}
+
+		// ---- 裁剪链（终稿 §四 4.1）----
+		// 布局期由 Container::Arrange 写入，绘制期 RenderEngine 直接读；定长、无分配。
+		// 只在链真的变了时写（并 ++clipEpoch_），不动几何/命中。
+		void SetClipChain(std::span<const ClipViewport> chain) {
+			const std::uint8_t depth = static_cast<std::uint8_t>(
+				(chain.size() < clipChain_.size()) ? chain.size() : clipChain_.size());
+			bool changed = depth != clipDepth_;
+			for (std::size_t index = 0; index < depth && !changed; ++index) {
+				if (!ClipViewportEqual(chain[index], clipChain_[index])) {
+					changed = true;
+				}
+			}
+			if (!changed) {
+				return;
+			}
+			for (std::size_t index = 0; index < depth; ++index) {
+				clipChain_[index] = chain[index];
+			}
+			clipDepth_ = depth;
+			++clipEpoch_;
+		}
+
+		[[nodiscard]] std::uint8_t ClipDepth() const {
+			return clipDepth_;
+		}
+
+		[[nodiscard]] const ClipViewport& ClipAt(std::size_t index) const {
+			return clipChain_[index < clipChain_.size() ? index : clipChain_.size() - 1];
+		}
+
+		[[nodiscard]] std::span<const ClipViewport> ClipChainView() const {
+			return std::span<const ClipViewport>(clipChain_.data(), clipDepth_);
+		}
+
+		[[nodiscard]] std::uint64_t ClipEpoch() const {
+			return clipEpoch_;
 		}
 
 		// R55：Popup lane 的 z 基值（诊断浮层 1000 之上）；实际 z = 基值 + 打开序号。
@@ -2184,6 +2241,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		Property<float> x_;
 		Property<float> y_;
 		Property<UIComponent*> parent_;
+		// 裁剪链：由 Container::Arrange 布局期写入（定长 4，设计上限：卡片→滚动→控件→嵌套）。
+		std::array<ClipViewport, 4> clipChain_{};
+		std::uint8_t clipDepth_ = 0;
+		std::uint64_t clipEpoch_ = 0;
 		Property<LayoutHorizontalAlign> layoutHorizontalAlign_;
 		Property<LayoutVerticalAlign> layoutVerticalAlign_;
 		bool positionSyncGuard_ = false;

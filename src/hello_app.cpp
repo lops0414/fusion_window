@@ -67,6 +67,8 @@ int main() {
 			if (state->digit[i] == nullptr || next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
 				continue;
 			}
+			// 文本已由后台线程直接写入（TextBlock.text 走 seqlock，帧首 commit）；
+			// 这里只对变化位做翻页过渡。
 			// 只有变化的那一位翻页：从上方落位 + 淡入。
 			state->digit[i]->animate(state->digit[i]->translateY, {
 				{ 0.0f, -12.0f }, { 1.0f, 0.0f },
@@ -104,6 +106,7 @@ int main() {
 			.font = clockFont,
 			.wrap = DWRITE_WORD_WRAPPING_NO_WRAP,
 		});
+		digit.preferredWidth = 12.0f;      // 与单元同宽：文本变化不触发布局
 		digit.accentColor = ui::rgb(0x1B2A53);
 		state->digit[i] = &digit;
 		if (i == 1 || i == 3) {
@@ -138,16 +141,12 @@ int main() {
 	std::binary_semaphore wake{ 0 };
 	std::jthread worker([state, &wake](std::stop_token stopToken) {
 		while (!stopToken.stop_requested()) {
-			const std::wstring digits = CurrentTimeText();
-			const int packed = PackTime(digits);
+			const int packed = PackTime(CurrentTimeText());
 			// 后台线程直接写每一位的 text（R4：Property 任意线程可写），
 			// 再原子发布 packed，让帧首只对变化位做翻页过渡。
-			for (int i = 0; i < 6; ++i) {
-				if (state->digit[i] != nullptr) {
-					state->digit[i]->text = std::wstring(1, digits[static_cast<size_t>(i)]);
-				}
-			}
 			state->packed.store(packed, std::memory_order_release);
+			// 后台只发布原子值；叫醒渲染线程出帧，帧首再改 TextBlock 文本。
+			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
 			(void)wake.try_acquire_for(std::chrono::seconds(1));
 		}

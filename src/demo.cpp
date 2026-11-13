@@ -1620,6 +1620,10 @@ int main() {
 
 	// 5e：App 拥有场景。demo_scene 只装 UI 控件；canvas 状态（网格/准星/半径/命中标记）
 	// 仍归 demo.cpp 的 canvas 层（ui::Canvas 缺失，见 §13.3 的 TODO）。
+	// 基线（ba620df）在 InstallDemoScene 之前窗口已创建：caption 高度与系统 caption
+	// 字体都是按真实 HWND 度量的。App 现在是惰性建窗，这里显式建窗，保证 band 参数
+	// （标题字体/字号/垂直居中、菜单 hover 高亮范围）与基线逐像素一致。
+	(void)app.WindowHandle();
 	g_demoScene = demo::InstallDemoScene(app, demo::SceneCallbacks{
 		.gridChanged = [](bool show) { g_Renderer.showGrid = show; },
 		.aimStyleChanged = [](int style) { g_Renderer.aimStyle = style; },

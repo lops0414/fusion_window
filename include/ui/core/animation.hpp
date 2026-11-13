@@ -285,7 +285,8 @@ namespace ui {
 	template <typename T>
 		requires (std::same_as<T, float> || std::same_as<T, int>)
 	Animation animate_for(void* owner, Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
-		AnimationRuntime& runtime = AnimationRuntime::Instance();
+		AnimationRuntime* currentRuntime = AnimationRuntime::CurrentRuntime();
+		AnimationRuntime& runtime = currentRuntime != nullptr ? *currentRuntime : AnimationRuntime::Instance();
 		// 9e：reduced-motion（环境变量 FUSION_REDUCED_MOTION=1 或系统"显示动画"关闭）——
 		// 不跑补间，直接落终值 + 一帧内 Completed（trace 只有终值）。
 		if (AnimationRuntime::ReducedMotion()) {

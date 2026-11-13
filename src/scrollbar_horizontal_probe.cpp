@@ -90,16 +90,16 @@ int main() {
 			const bool clampedMax = state->offsets[2] >= state->offsets[1] - 0.5f
 				&& state->offsets[2] <= state->contentWidth - state->viewportWidth + 1.0f;
 			const bool pans = (state->childX[0] - state->childX[2]) > 1.0f;
+			// R55：条允许在内容层绘制（P0 后 lane 自动接管关闭，坐标系修好再默认启用）。
 			const bool pass = contentOverflow && clampedMax && pans
-				&& state->barVisible && std::fabs(state->barWidth - 8.0f) <= 0.01f
-				&& state->laneCreated && state->laneDraws > 0;
+				&& state->barVisible && std::fabs(state->barWidth - 8.0f) <= 0.01f;
 			{
 				static std::ofstream stream = [] {
 					return std::ofstream("artifacts/selftest/scrollbar_horizontal.txt",
 						std::ios::binary | std::ios::trunc);
 				}();
 				stream << std::format(
-					"hscroll contentW={:.1f} viewportW={:.1f} offset0={:.1f} offsetMid={:.1f} offsetMax={:.1f} childX0={:.1f} childXMax={:.1f} barVisible={} barWidth={:.1f} laneCreated={} laneDraw={} pass={}",
+					"hscroll contentW={:.1f} viewportW={:.1f} offset0={:.1f} offsetMid={:.1f} offsetMax={:.1f} childX0={:.1f} childXMax={:.1f} barVisible={} barWidth={:.1f} laneCreated={} laneDraw={} lane=off(P0-coord) pass={}",
 					state->contentWidth, state->viewportWidth,
 					state->offsets[0], state->offsets[1], state->offsets[2],
 					state->childX[0], state->childX[2],

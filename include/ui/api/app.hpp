@@ -710,6 +710,8 @@ namespace ui {
 		// 此处只做 inbox -> Property 的一次赋值，不在渲染路径上加原子读。
 		std::function<void(fusion::ui::UiHost&)> frameCallback = std::move(options_.onFrame);
 		hooks_.onFrame = [this, frameCallback = std::move(frameCallback)](fusion::ui::UiHost& host) {
+			// R31：onFrame 里创建的 ui::animate 属于本窗口（每个 App 一个 runtime 实例）。
+			AnimationRuntime::ScopedCurrentRuntime runtimeScope(&host.AnimationRuntimeRef());
 			// 8 步自检：用户回调先跑（只读取统计，不改场景结构）。
 			if (frameCallback) {
 				frameCallback(host);

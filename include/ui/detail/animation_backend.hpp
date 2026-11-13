@@ -239,6 +239,28 @@ namespace ui {
 	public:
 		static AnimationRuntime& Instance();
 
+		// R31/R26：每个 UiHost 持有自己的 runtime 实例。帧内（onFrame/输入派发/绘制）
+		// 用 ScopedCurrentRuntime 把"当前宿主 runtime"挂到线程上，animate_for 优先用它；
+		// 没有宿主作用域时回退到 Instance()（legacy/直接调 ui::animate 的测试）。
+		static AnimationRuntime*& CurrentRuntime() {
+			static thread_local AnimationRuntime* current = nullptr;
+			return current;
+		}
+		class ScopedCurrentRuntime {
+		public:
+			explicit ScopedCurrentRuntime(AnimationRuntime* runtime)
+				: previous_(CurrentRuntime()) {
+				CurrentRuntime() = runtime;
+			}
+			~ScopedCurrentRuntime() {
+				CurrentRuntime() = previous_;
+			}
+			ScopedCurrentRuntime(const ScopedCurrentRuntime&) = delete;
+			ScopedCurrentRuntime& operator=(const ScopedCurrentRuntime&) = delete;
+		private:
+			AnimationRuntime* previous_ = nullptr;
+		};
+
 		void Bind(fusion::ui::UIAnimationSystem* system);
 		// P0-2：返回 false 表示 frame-request 回调仍在飞行（2ms 有界等待超时）。
 		// 调用方必须**推迟析构宿主**，等回调返回后再销毁（否则就是 UAF）。
@@ -394,8 +416,10 @@ namespace ui {
 		void Pump();                                           // 帧首，CommitFrame 之前
 		void DispatchFrameEnd();                               // EndDraw 之后
 
-	private:
+	public:
+		// R31/R26：每个 UiHost 一个实例（Instance() 仅 legacy/测试用）。
 		AnimationRuntime();
+	private:
 
 		struct Track {
 			uint32_t slot = 0;

@@ -1299,7 +1299,8 @@ template <typename THost>
 			: graphics_(std::move(graphics)), callbacks_(std::move(callbacks)) {
 			animationSystem_.Initialize();
 			// 动画后端绑定本宿主的 manager/时钟：一帧一次 Update、storyboard 只在帧首创建。
-			animationEngine_ = &::ui::AnimationRuntime::Instance();
+			// R31/R26：宿主自己的 runtime 实例，Bind 不再清全局 tracks。
+			animationEngine_ = &animationRuntime_;
 			animationEngine_->Bind(&animationSystem_);
 			// P0-3：animate()/cancel() 入队后要能叫醒空闲窗口。
 			// P0-A：唤醒令牌 + 无捕获函数。宿主销毁时 Unbind 先作废令牌并等 in-flight 归零，
@@ -1343,7 +1344,8 @@ template <typename THost>
 		// 平台必须把宿主移入 deferred 列表、等回调归零后再析构。
 		[[nodiscard]] bool Shutdown() {
 			if (animationEngine_ == nullptr) {
-				return !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
+				return !animationRuntime_.FrameRequestInFlight()
+					&& !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
 			}
 			const bool safe = animationEngine_->Unbind();
 			animationEngine_->SetOwnerVisibilityPredicate(nullptr, nullptr);
@@ -1353,11 +1355,15 @@ template <typename THost>
 
 		// 动画帧首：必须在 CommitFrame 之前（Pump 写回属性，本帧提交才看到新值）。
 		void PumpAnimations() {
+			// 帧内的 animate() 属于本宿主：让 ui::animate_for 找到本宿主的 runtime。
+			::ui::AnimationRuntime::ScopedCurrentRuntime scope(&animationRuntime_);
 			if (animationEngine_) {
 				animationEngine_->Pump();
 				animationPumped_ = true;
 			}
 		}
+
+		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }
 
 		// 动画帧尾：平台在 EndDraw 之后调用（不在 BeginDraw..EndDraw 内）。
 		void DispatchAnimationFrameEnd() {
@@ -1841,6 +1847,8 @@ template <typename THost>
 		}
 
 		void HandleWin32Message(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+			// 输入回调里创建的 animate() 属于本宿主。
+			::ui::AnimationRuntime::ScopedCurrentRuntime scope(&animationRuntime_);
 			eventDispatcher_.HandleWin32Message(*this, hwnd, msg, wParam, lParam);
 		}
 
@@ -1878,11 +1886,13 @@ template <typename THost>
 			// 这里补一次帧首 Pump，否则既有补间（hover/进度条）会停在原地（R7）。
 			// 同帧只泵一次：CommitFrame 里泵过就跳过。
 			if (!animationPumped_ && animationEngine_) {
+				::ui::AnimationRuntime::ScopedCurrentRuntime scope(&animationRuntime_);
 				animationEngine_->Pump();
 			}
 			animationPumped_ = false;
 			hitIndexRebuiltThisFrame_ = false;
 			const auto frameStartedAt = std::chrono::steady_clock::now();
+			::ui::AnimationRuntime::ScopedCurrentRuntime runtimeScope(&animationRuntime_);
 			// 补间推进已统一到帧首 PumpAnimations()（同一帧只 Update 一次），
 			// 这里不再调 animationSystem_.Update()。
 			// 弹层开关会改变绘制顺序：状态一变就把 z 序标脏，让弹层浮到最上层。
@@ -2936,6 +2946,7 @@ template <typename THost>
 		MenuBarHost* menuBar_ = nullptr;
 		UIAnimation progressAnimation_;
 		UIAnimationSystem animationSystem_;
+		::ui::AnimationRuntime animationRuntime_{};
 		::ui::AnimationRuntime* animationEngine_ = nullptr;
 		bool animationPumped_ = false;
 		std::uint64_t lastGeometryEpoch_ = 0;

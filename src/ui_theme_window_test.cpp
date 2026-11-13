@@ -226,16 +226,18 @@ int main() {
 				state->lastThemeName = applied;
 				state->switchCheckPending = true;
 				state->overBeforeSwitchFrame = host.OverBudgetFrameCount();
-				if (const auto* area = dynamic_cast<const fusion::ui::detail::ScrollArea*>(state->clipScroll->Component())) {
-					const D2D1_RECT_F card = area->Bounds();
-					const D2D1_RECT_F viewport = area->ContentClipBounds();
-					TraceLine(std::format(
-						"clip: theme name={} hit={} over={} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} maxScroll={:.1f}",
-						Narrow(applied), host.HitIndexRebuilds(), host.OverBudgetFrameCount(),
-						card.left, card.top, card.right, card.bottom,
-						viewport.left, viewport.top, viewport.right, viewport.bottom,
-						state->clipScroll->MaxScrollY()));
-				}
+				// 走通用 ClipViewport 接口（不再 dynamic_cast 具体滚动控件）：
+				// 卡片矩形 = 滚动容器表面 bounds，视口 = 本帧真值裁剪视口。
+				const D2D1_RECT_F card = state->clipScroll->Component() != nullptr
+					? state->clipScroll->Component()->Bounds()
+					: D2D1::RectF();
+				const fusion::ui::ClipViewport viewport = state->clipScroll->ClipViewportNow();
+				TraceLine(std::format(
+					"clip: theme name={} hit={} over={} card={:.1f},{:.1f},{:.1f},{:.1f} viewport={:.1f},{:.1f},{:.1f},{:.1f} maxScroll={:.1f}",
+					Narrow(applied), host.HitIndexRebuilds(), host.OverBudgetFrameCount(),
+					card.left, card.top, card.right, card.bottom,
+					viewport.clip.left, viewport.clip.top, viewport.clip.right, viewport.clip.bottom,
+					state->clipScroll->MaxScrollY()));
 			}
 		}
 		const std::uint64_t hit = host.HitIndexRebuilds();

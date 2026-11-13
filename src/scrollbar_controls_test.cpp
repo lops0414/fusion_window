@@ -13,7 +13,7 @@
 #include "ui/api/facades.hpp"
 #include "ui/components/inputs/combobox.hpp"
 #include "ui/components/data/list_box.hpp"
-#include "ui/components/data/scroll_area.hpp"
+#include "ui/components/data/scroll_surface.hpp"
 #include "ui/components/data/scroll_bar.hpp"
 #include "ui/components/data/scroll_lane.hpp"
 #include "ui/components/data/table.hpp"
@@ -265,7 +265,7 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 	}
 
 	Probe MakeAreaProbe(std::string name, ui::WidgetFacade& facade) {
-		auto* widget = static_cast<fusion::ui::detail::ScrollArea*>(facade.Component());
+		auto* widget = static_cast<fusion::ui::detail::ScrollSurface*>(facade.Component());
 		Probe p;
 		p.name = std::move(name);
 		p.bounds = [widget] { return widget->Bounds(); };

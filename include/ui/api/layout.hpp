@@ -34,7 +34,7 @@ namespace fusion::ui {
 	class UIComponent;
 	class LayoutBase;
 	namespace detail {
-		class ScrollArea;
+		class ScrollSurface;
 		class ScrollBar;
 	}
 }
@@ -310,6 +310,10 @@ namespace ui {
 		bool overlay = false;         // R35 例外位：条浮在内容上、不挤内容
 
 		[[nodiscard]] D2D1_RECT_F ContentClipRect() const;
+		// 本容器本帧的裁剪视口（终稿 §四 4.1 的 ClipViewport 口径）：
+		// 滚动容器 = 内部 ScrollSurface 的内容裁剪框 + 滚动偏移；普通容器 = 自身内容区。
+		// 布局/绘制/命中/验收共用同一个值，避免测试再 dynamic_cast 具体控件类型。
+		[[nodiscard]] fusion::ui::ClipViewport ClipViewportNow() const;
 		[[nodiscard]] bool NeedsVerticalScrollBar() const;
 		[[nodiscard]] bool NeedsHorizontalScrollBar() const;
 		// 把唯一滚动条实现绑到本容器的可滚动内容上（R24：条只负责显示/改 ScrollY）。
@@ -415,10 +419,10 @@ namespace ui {
 		std::vector<Child> children_;
 		std::vector<std::unique_ptr<Container>> ownedChildren_;
 		std::unique_ptr<LayoutPolicy> policy_;
-		std::unique_ptr<fusion::ui::detail::ScrollArea> scrollArea_;
+		std::unique_ptr<fusion::ui::detail::ScrollSurface> scrollArea_;
 		// ReleaseComponent() 之后 unique_ptr 交出去，但布局仍需读滚动状态/设 bounds，
 		// 所以保留一个裸指针（组件由 host 持有，host 析构前 Container 不会再用它）。
-		fusion::ui::detail::ScrollArea* scrollRaw_ = nullptr;
+		fusion::ui::detail::ScrollSurface* scrollRaw_ = nullptr;
 		float lastScrollOffset_ = -1.0f;
 		// 内容高度（含 padding）：宿主只读回这个值，布局算法不在宿主里。
 		float contentHeight_ = 0.0f;

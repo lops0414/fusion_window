@@ -905,7 +905,7 @@ namespace gallery {
 			};
 			// 卡片额外带出滚动条状态：静止时 card 还在 tick，到底是 reveal 未结束、
 			// 指针钉住、还是拖动。没有它只能看到 "page.card" 一个名字。
-			auto addCard = [&out](const char* name, const gd::ScrollArea* card) {
+			auto addCard = [&out](const char* name, const gd::ScrollSurface* card) {
 				if (card == nullptr || !card->Visible() || !card->WantsFrameTick()) {
 					return;
 				}
@@ -916,7 +916,7 @@ namespace gallery {
 				for (const char* p = name; p != nullptr && *p != '\0'; ++p) {
 					label.push_back(static_cast<wchar_t>(*p));
 				}
-				auto& bar = const_cast<gd::ScrollArea*>(card)->scrollbarForTest();
+				auto& bar = const_cast<gd::ScrollSurface*>(card)->scrollbarForTest();
 				label += L"[anim=" + std::to_wstring(card->IsAnimating() ? 1 : 0)
 					+ L" opacity=" + std::to_wstring(bar.OpacityForTest())
 					+ L" hold=" + std::to_wstring(bar.RevealHoldActiveForTest() ? 1 : 0)
@@ -1546,11 +1546,11 @@ namespace gallery {
 
 		// 把滚动容器的表面组件交给宿主（唯一 ScrollBar 实现；容器只负责布局/内容高）。
 		void CreateColumnScrollSurface(ui::Container& column, const char* id,
-			gd::ScrollArea*& out, const fusion::ui::SurfaceStyle& style) {
+			gd::ScrollSurface*& out, const fusion::ui::SurfaceStyle& style) {
 			column.CreateScrollComponent(widgetContext_);
 			auto component = column.ReleaseComponent();
 			aver::verify(component != nullptr, "gallery: 滚动容器必须带表面组件（overlayY != Visible）");
-			out = static_cast<gd::ScrollArea*>(component.get());
+			out = static_cast<gd::ScrollSurface*>(component.get());
 			out->zIndex = 1;   // 表面在内容（z=2）之下；命中索引要求 z>0
 			out->SetSurfaceStyle(style);
 			host_.AddSceneComponent(id, std::move(component), SceneGraph::Lane::Default, false);
@@ -2420,8 +2420,8 @@ namespace gallery {
 		ui::Container* navColumn_ = nullptr;
 		ui::Container* pageColumn_ = nullptr;
 		// 两个滚动容器各自的表面组件（唯一 ScrollBar 实现；所有权在宿主）。
-		gd::ScrollArea* navScroll_ = nullptr;
-		gd::ScrollArea* pageScroll_ = nullptr;
+		gd::ScrollSurface* navScroll_ = nullptr;
+		gd::ScrollSurface* pageScroll_ = nullptr;
 		SplitDivider* splitDivider_ = nullptr;
 
 		const D2D1_COLOR_F surfaceColor_ = gd::MakeColor(1.0f, 1.0f, 1.0f, 1.0f);

@@ -1298,7 +1298,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	};
 
 	// 裁剪视口（终稿 §四 4.1）：布局期写入组件的**内联裁剪链**，绘制期 O(1) 读取。
-	// 不再有 componentClipOwners_ 映射表、不做 dynamic_cast、不沿 Parent() 推导。
+	// 不再有"裁剪归属映射表"、不做 dynamic_cast、不沿 Parent() 推导。
 	struct ClipViewport {
 		D2D1_RECT_F clip{};              // 当前帧真值裁剪框
 		float scrollX = 0.0f;            // 该裁剪容器本帧横向滚动偏移（段重放用）

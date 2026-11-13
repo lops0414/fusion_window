@@ -1,6 +1,6 @@
 #pragma once
 
-// ScrollArea：裁剪 + 滚动 + 滚轮。
+// ScrollSurface：裁剪 + 滚动 + 滚轮。
 //
 // R24：滚动条唯一实现是 `detail::UnifiedScrollBar`（滑块/轨道/拖动/翻页/淡入淡出/取色
 // 全部由它负责），本控件只提供 `ScrollableContent` 量并转发指针。
@@ -8,21 +8,21 @@
 
 #include "ui/components/data/scroll_bar.hpp"
 // 兼容既有传递包含：image_frame.hpp 等旧控件历史上依赖本头带来旧 ScrollBar 声明。
-// （ScrollArea 自己已不用旧 ScrollBar，见下。）
+// （ScrollSurface 自己已不用旧 ScrollBar，见下。）
 #include "ui/components/data/scroll_bar.hpp"
 #include "ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {
 
-		class ScrollArea final : public UIComponent, public ScrollableContent {
+		class ScrollSurface final : public UIComponent, public ScrollableContent {
 		public:
-			ScrollArea(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& outlineColor,
+			ScrollSurface(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& outlineColor,
 				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& mutedAccentColor)
-				: fillColor_(MakeColorProperty(fillColor, [this]() { MarkContentChangedFrom("ScrollArea.fillColor"); })),
-				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChangedFrom("ScrollArea.outlineColor"); })),
-				contentHeight_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollArea.contentHeight"); }),
-				scrollOffset_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollArea.scrollOffset"); }),
+				: fillColor_(MakeColorProperty(fillColor, [this]() { MarkContentChangedFrom("ScrollSurface.fillColor"); })),
+				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChangedFrom("ScrollSurface.outlineColor"); })),
+				contentHeight_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollSurface.contentHeight"); }),
+				scrollOffset_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollSurface.scrollOffset"); }),
 				contentHeight(contentHeight_),
 				scrollOffset(scrollOffset_) {
 				(void)accentColor;
@@ -59,7 +59,7 @@ namespace fusion::ui {
 				contentHeight_ = clamped;
 				// 内容高度变了：保持滚动位置合法，并让条在 800ms 内保持可见（R24）。
 				ApplyScrollOffset(scrollOffset_);
-				MarkCacheDirtyFrom("ScrollArea.RefreshContentMetrics");
+				MarkCacheDirtyFrom("ScrollSurface.RefreshContentMetrics");
 			}
 
 			float ScrollOffset() const {
@@ -70,13 +70,13 @@ namespace fusion::ui {
 				const float clamped = (std::clamp)(offset, 0.0f, MaxScrollOffset());
 				// R48：偏移没变就是一次空滚（布局/属性回写很常见）。这里必须早返回：
 				// 无条件 ContentScrolled() 会每帧 TouchReveal → 滚动条永远在淡入 →
-				// ScrollArea::WantsFrameTick 恒真 → 静止时每帧重录卡片（detail=card#5）。
+				// ScrollSurface::WantsFrameTick 恒真 → 静止时每帧重录卡片（detail=card#5）。
 				if (NearlyEqual(scrollOffset_, clamped, 0.05f)) {
 					return;
 				}
 				scrollOffset_ = clamped;
 				scrollbar_.ContentScrolled();
-				MarkCacheDirtyFrom("ScrollArea.ApplyScrollOffset");
+				MarkCacheDirtyFrom("ScrollSurface.ApplyScrollOffset");
 			}
 
 			float MaxScrollOffset() const {
@@ -110,7 +110,7 @@ namespace fusion::ui {
 
 			// 兼容 host 的卡片滚动分流入口（R35：预留带内优先给 ScrollBar）。
 			bool HitScrollBar(D2D1_POINT_2F point) const {
-				auto* self = const_cast<ScrollArea*>(this);
+				auto* self = const_cast<ScrollSurface*>(this);
 				self->scrollbar_.bounds = ScrollbarBounds();
 				return self->scrollbar_.VisibleForTest() && self->scrollbar_.HitBar(point);
 			}
@@ -131,7 +131,7 @@ namespace fusion::ui {
 			}
 
 			CursorKind CursorAt(D2D1_POINT_2F point) const override {
-				auto* self = const_cast<ScrollArea*>(this);
+				auto* self = const_cast<ScrollSurface*>(this);
 				self->scrollbar_.bounds = self->ScrollbarBounds();
 				self->scrollbar_.SetHostHovered(ContainsPoint(point));
 				const D2D1_POINT_2F local = LocalPoint(point);
@@ -146,6 +146,12 @@ namespace fusion::ui {
 				if (!hovered && !scrollbar_.DraggingForTest()) {
 					scrollbar_.OnHover(false);
 				}
+			}
+
+			// 宿主鼠标移动只把 hover 派给最上层命中控件；内容控件不是滚动视口本身，
+			// 宿主会沿 Parent()（= 最近滚动视口）补发一次，这里据此驱动滚动条淡入（R38）。
+			void OnPointerHover(D2D1_POINT_2F point) override {
+				(void)CursorAt(point);
 			}
 
 			void OnFocus(bool focused) override {

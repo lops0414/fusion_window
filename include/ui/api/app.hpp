@@ -1688,6 +1688,17 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		return rect;
 	}
 
+	inline fusion::ui::ClipViewport Container::ClipViewportNow() const {
+		fusion::ui::ClipViewport viewport;
+		// ScrollView / 溢出容器都用自己的 ScrollSurface 的 2px 内缩视口；
+		// 普通容器没有裁剪，视口 = 自己的内容区。
+		viewport.clip = scrollRaw_ != nullptr ? scrollRaw_->ContentClipBounds() : ContentClipRect();
+		viewport.scrollX = scrollOffsetXValue_;
+		viewport.scrollY = scrollRaw_ != nullptr ? scrollRaw_->ScrollOffset() : scrollOffsetYValue_;
+		viewport.generation = clipGeneration_;
+		return viewport;
+	}
+
 	inline void Container::BindScrollBar(fusion::ui::detail::ScrollBar& bar) {
 		aver::verify(scrollRaw_ != nullptr,
 			"Container::BindScrollBar 失败：该容器没有溢出能力（请先设 overflowX/overflowY）");
@@ -2137,7 +2148,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		D2D1_COLOR_F accentSoft = context.tokens.primary;
 		accentSoft.a = 0.14f;
-		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollArea>(
+		scrollArea_ = std::make_unique<fusion::ui::detail::ScrollSurface>(
 			context.tokens.card, context.tokens.border,
 			context.tokens.primary, accentSoft);
 		scrollRaw_ = scrollArea_.get();

@@ -531,7 +531,7 @@ namespace ui {
 
 		ScrollArea(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ScrollArea>(
+			  widget_(std::make_unique<fusion::ui::detail::ScrollSurface>(
 				  context.tokens.background, context.tokens.border,
 				  context.tokens.primary, context.tokens.background)) {
 			component_ = widget_.get();
@@ -555,11 +555,11 @@ namespace ui {
 
 
 	private:
-		fusion::ui::detail::ScrollArea* Raw() const {
-			return static_cast<fusion::ui::detail::ScrollArea*>(component_);
+		fusion::ui::detail::ScrollSurface* Raw() const {
+			return static_cast<fusion::ui::detail::ScrollSurface*>(component_);
 		}
 		Options options_;
-		std::unique_ptr<fusion::ui::detail::ScrollArea> widget_;
+		std::unique_ptr<fusion::ui::detail::ScrollSurface> widget_;
 		WidgetCell<float> contentHeightCell_{ [this](const float& value) {
 			if (auto* widget = Raw()) { widget->contentHeight = value; }
 		} };

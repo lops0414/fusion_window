@@ -1,12 +1,22 @@
-# 构建性能基线（fusion_window，2026-11-14）
+# 构建性能（fusion_window，2026-11-14，阶段 2/3/4 结论）
 
-> 结论先行：**全量 Release 构建在"项目级并行"下已经 ≤5 分钟**。
-> 实测同一台机、同一份 HEAD（`e824820`）：
-> - 串行（`cmake --build build --config Release` 原样）：**9.33 min**
-> - 并行（`cmake --build build --config Release -- -m`）：**2.84 min**（MSBuild 自报 2:47.9）
+> **结论先行**
 >
-> "~30 min" 在本机未复现；最接近的是**串行 + 冷缓存**路径（9.33 min）。
-> 因此第一优先级不是上 modules，而是把"并行构建"变成默认/可复制命令；modules/PCH 是第二阶段优化。
+> 1. **硬指标「一次干净全量 Release ≤5 分钟」达标**：默认一条命令
+>    `.\build.ps1 -Config Release -Clean`（VS 生成器 + 项目级并行 22 + **全 target 共享一份 PCH**）
+>    实测 **157.3 s = 2.62 min**，0 error（对照：串行 560.1 s / 并行无 PCH 170.7 s）。
+> 2. **「压到 ≤2 min」未达标**。本机测得的最好配置是 **Ninja + 共享 PCH = 147.8 s（2.46 min）**；
+>    再往下不是编译开关能解决的，卡在 **40 个 TU × 22 路并行下单 TU 膨胀 5–7 倍** +
+>    **PCH 自身的串行前置（~26 s）** + **gallery.cpp 的关键路径（118–140 s）**，见 §4。
+> 3. **PCH 收益有限但方向正确**：CL 总工作量 3710 s → 2658 s（**-28%**），墙钟只从 180.8 s 降到 157.3 s（**-13%**）。
+>    单 TU 冷编译 plain 14.03→6.58 s、tree_view 20.45→10.60 s、gallery 29.31→25.91 s；
+>    但 PCH 只生成一份（12.7 s / 655 MB），在 22 路并行下这次生成要 ~26 s，所有 TU 都得等它。
+> 4. **`import std;` 试点：工具链可行，架构不兼容 → 回退、未提交代码**（§5）。
+>    MSVC 禁止「标准库头 + std 模块」混用；当前 106 个 UI 头全部文本包含 std 头，所以任何 UI TU 都用不了
+>    `import std;`。CMake 4.2.1 的 `CMAKE_CXX_MODULE_STD` 还明确**不支持 VS 生成器**。
+> 5. **内部模块：试到 ifc 生成，卡在边界 → 未提交半成品**（§6）。
+>    `export module fusion.ui.core; export { #include property/ui_component }` 能编（14.3 s / **40 MB** ifc），
+>    但 importer 一旦再文本包含 std 头就 C2572 重定义；要真正用起来必须整库改造（106 个头全部去 std 包含）。
 
 ---
 
@@ -14,190 +24,303 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库 / HEAD | `D:\contribute\fusion_window` / `e824820`（含 dirty，编译器版本资源可见 `e82482+dirty`） |
+| 仓库 / HEAD | `D:\contribute\fusion_window` / `635d69c` + 本阶段收尾提交（死 glob 清理 + 本文件） |
 | 编译器 | MSVC `19.51.36260.0`（VS 18 Community，工具集 `14.51.36231`） |
-| CMake / 生成器 | CMake `4.2.1` / `Visual Studio 18 2026`（MSBuild `18.10.1`） |
-| Ninja | 未安装（`ninja --version` 无输出） |
-| CPU | Intel Core Ultra 7 155H：16 核 / **22 逻辑处理器** |
+| CMake / 生成器 | CMake `4.2.1` / `Visual Studio 18 2026`（MSBuild `18.10.1`），Ninja `1.13.2`（VS 自带） |
+| CPU | Intel Core Ultra 7 155H：6P + 8E + 2LPE = 16 核 / 22 逻辑（**45 W 级移动芯片**，全核负载掉频明显） |
 | 内存 | 31.6 GB |
-| 磁盘 | NVMe SSD（UMIS RPJYJ1T24MLR1HWY，1 TB，`MediaType=Fixed hard disk`，SCSI/NVMe 栈） |
-| Defender | 实时防护开启（`DisableRealtimeMonitoring=False`）；非管理员，读不到排除项 |
-| 目标数 | **39 个 exe**（`add_executable` 计数），另有 `fusion_ui` **INTERFACE** 库 |
+| 磁盘 | NVMe SSD |
+| Defender | 实时防护开启；**非管理员，读不到也改不了排除项**（`Must be an administrator`） |
+| 目标数 | 39 个 exe + `fusion_ui`(INTERFACE) + `fusion_pch`(OBJECT) |
 
-复现命令（Release，干净全量）：
+**唯一验收命令（默认路径）**：
 
 ```powershell
-# 串行（baseline A）——就是默认写法
-cmake --build build --config Release --clean-first
-
-# 并行（baseline B）——项目级并行
-cmake --build build --config Release --clean-first -- -m
+.\build.ps1 -Config Release -Clean
+# 等价：cmake --build build --config Release --clean-first --parallel 22
+# 或：  cmake --build --preset release --clean-first
 ```
 
-计时脚本：`build/_perf_full.ps1`（并行，含 CPU 采样）、`build/_perf_serial.ps1`（串行）；
-日志：`build/build/perf_full.log`、`build/build/perf_serial.log`、`build/build/perf*.binlog`。
+回退到无 PCH（A/B 或怀疑 PCH 时）：
+
+```powershell
+cmake -S . -B build -DFUSION_PCH=OFF
+```
 
 ---
 
-## 2. 基线数字
+## 2. 基线（阶段 0，2026-11-14 早先实测，保留）
 
 | 基线 | 墙钟 | MSBuild 自报 | 并行度 / CPU | 说明 |
 |---|---|---|---|---|
-| A. 串行 `--clean-first` | **560.1 s = 9.33 min** | — | 1 核（串行调度） | 默认命令，无 `/m` |
-| B. 并行 `--clean-first -- -m`（22 节点） | **170.7 s = 2.84 min** | 2:47.92 | 平均 CPU **81.4%** → 有效 **17.9 / 22** 核；峰值 92.3% | 满足 ≤5 min |
+| A. 串行 `--clean-first` | **560.1 s = 9.33 min** | — | 1 核 | 默认命令，无 `/m` |
+| B. 并行 `--clean-first -- -m`（22 节点） | **170.7 s = 2.84 min** | 2:47.92 | 平均 CPU **81.4%** → 17.9/22 核 | 满足 ≤5 min |
 
-MSBuild 任务汇总（binlog `-clp:PerformanceSummary`，串行构建）：
-
-| Task | 总耗时 | 次数 | 均值 |
-|---|---|---|---|
-| `CL`（编译） | **538,045 ms** | 39 | **13.8 s / TU** |
-| `Link` | 13,251 ms | 39 | 0.34 s / 链接 |
-| `IncrementalClean` 等 | < 100 ms | 41 | — |
-
-即串行 560 s ≈ 编译 538 s + 链接 13 s + 调度/资源 rc 9 s。**时间几乎全在 39 个 TU 的编译上**，
-链接侧（无 `/GL`/`/LTCG`、`/INCREMENTAL:NO`、Release 不产 PDB）不是瓶颈。
-
-### 2.1 单 TU 冷编译（`cl /c`，`/Bt+ /d1reportTime`）
-
-| TU | 墙钟 | c1xx（前端：头解析/模板） | c2（后端：代码生成） | 说明 |
-|---|---|---|---|---|
-| `src/gallery.cpp`（2489 行） | **30.31 s** | 13.95 s（46%） | 15.10 s（50%） | 最大 TU |
-| `examples/plain_app_demo.cpp`（29 行） | **18.03 s** | 11.15 s（62%） | 5.46 s（30%） | 几乎空 main，只 include `ui/api/app.hpp` |
-| `src/hello_app.cpp`（~250 行） | **17.89 s** | 9.69 s（54%） | 6.92 s（39%） | 同上 |
-
-**关键判断：头文件成本是主税。** 一个 29 行的空 demo 也要 18 s：`app.hpp` → `host.hpp` → `widgets/facades/canvas`
-整条链被重复解析/实例化 39 次（29/39 个 TU 直接 include `ui/api/app.hpp`）。前端占 46–62%，
-后端 30–50%（模板实例化把后端也拖大了）。
+串行任务汇总：`CL` 538,045 ms / 39 次 = 13.8 s/TU；`Link` 13,251 ms / 39 次。
+另：37 个 `vc145.pdb` 574 MB **全是 Debug 产物**；Release 不写 PDB（见 §4.4）。
 
 ---
 
-## 3. 39 个 target 的完成顺序（并行构建，含排队）
+## 3. 阶段 2：全 target 共享一份 PCH（已提交 `635d69c`）
 
-> 并行构建下 MSBuild 只保留了尾部控制台日志，这里是"**从构建开始到该项目完成**"的墙钟，
-> 包含排队；不是纯编译时间。用于看**谁在关键路径末尾**，精确 TU 时间见 §2.1 与 `CL` 汇总。
+### 3.1 做法
 
-| 完成时刻(s) | target | | 完成时刻(s) | target |
-|---|---|---|---|---|
-| 167.8 | ALL_BUILD | | 140.5 | ui_menu_test |
-| 167.6 | ui_widgets_smoke | | 129.7 | ui_hitindex_concurrency_test |
-| 165.5 | ui_theme_window_test | | 127.4 | ui_frameless |
-| 163.3 | ui_lifecycle_test | | 126.0 | ui_scrollbar_h_probe |
-| 162.7 | ui_date_picker_test | | 125.2 | ui_split_view_test |
-| 162.2 | ui_color_picker_test | | 121.2 | ui_font_test |
-| 161.5 | ui_transition_test | | 118.6 | ui_hello |
-| 161.2 | ui_chrome_demo | | ~118 | 其余 20+ target（见 `perf_serial.binlog`） |
-| 160.5 | ui_tree_view_test | | | |
-| 155.6 | ui_gallery | | | |
-| 148.8 | ui_api_surface_window_test | | | |
-| 147.3 | ui_virtual_list_test | | | |
-| 146.4 | ui_animation_test | | | |
+* `cmake/ui_pch.hpp`：收 `include/ui` + `include/platform` **全部头**（2.2 MB，不含 gallery 私有头），
+  一份 PCH/配置，**655 MB**，烘一次约 12.7 s。
+* `fusion_pch`（OBJECT 库，`cmake/pch_stub.cpp`）用 `/Yc` 生成；**39 个 exe 全部
+  `target_precompile_headers(<t> REUSE_FROM fusion_pch)`**，共享同一份 `.pch`。
+* `FUSION_SOURCE_DIR` 提到目录级 `/D`：`REUSE_FROM` 要求各 target 编译选项/定义完全一致
+  （原先 17 个测试各自定义，值本来就是同一个仓库根）。
+* `-DFUSION_PCH=OFF` 一键回退。
 
-并行度只有 3.15×（170.7 s vs 串行 560 s），而 CL 总工作量 538 s：22 节点并没有线性摊薄，
-原因是 22 个 `CL.exe` 同跑（每个还有 c1/c2 线程）+ Defender 实时扫描，形成 CPU/IO 争用；
-平均 CPU 81% 但有效并行只有 ~18 核，说明还有调度/内存/IO 空转。
+### 3.2 为什么不是「每 target 一份 PCH」（任务要求的 A/B，实测否决）
 
----
-
-## 4. 当前编译/链接开关审计
-
-来自 `build/*.vcxproj` 与 `CL` 命令行：
-
-| 项 | 现状 | 评价 |
+| 方案 | 单 TU 成本 | 结论 |
 |---|---|---|
-| `/MP` | `/MP22`（每个工程） | 本项目每 exe 仅 1 个 .cpp，`/MP` 实际无收益；项目级并行才有效 |
-| 优化 | `/O2 /Ob2 /DNDEBUG` | 正常 |
-| 运行库 / 标准 | `/MD` `/std:c++20` `/permissive-`（VS 默认） | 正常 |
-| `/bigobj` `/FS` `/utf-8` | 全 target 开启 | `/FS` 在并行写 PDB 时串行化，不是瓶颈 |
-| `/GL` + `/LTCG` | **未启用** | 好事（链接仅 13 s） |
-| 调试信息 | Release `DebugInformationFormat` 空、链接 `GenerateDebugInformation=false` | 但编译器仍按 `/Fd` 生成 **37 个 `vc145.pdb`，合计 574 MB**（≈15 MB/TU），纯 I/O 税 |
-| PCH | **无**（`PrecompiledHeader=NotUsing`） | 最大可优化项之一 |
-| Unity Build | **无** | 每 target 1 TU，无意义 |
-| 增量链接 | `/INCREMENTAL:NO`（Release） | 正常 |
-| `/analyze` `/RTC` `/JMC` | 未启用 | 正常 |
-| `FUSION_HEADERS` | 860 个 `.hpp` 作为 **每个 exe 的源文件**（`file(GLOB_RECURSE)`） | 39×860 项工程求值/tlog 记账，非编译但拖慢 MSBuild 启动与增量检查 |
-| 库形态 | `fusion_ui` 是 **INTERFACE** 库 | 39 个 TU 各自重编整套头 —— 根因 |
+| 不挂 PCH | plain **14.03 s** / tree_view 20.45 s / gallery 29.31 s | 基准 |
+| 每 target 各烘一份（INTERFACE 传播） | 烘 PCH 8.93 s + TU 6.58 s = **15.5 s** | **比不挂更慢**，小 TU 净亏 |
+| 全项目一份 + REUSE_FROM | 12.7 s 只付一次；TU 6.58 / 10.60 / 25.91 s | 采用 |
+
+### 3.3 实测（同机、同脚本 `build/_perf2.ps1`、干净全量 Release）
+
+| 配置 | 墙钟 | avg CPU | CL 合计 | Link 合计 | 备注 |
+|---|---|---|---|---|---|
+| 无 PCH（同 HEAD） | 180.8 s | 78.6% | 3710 s | 131 s | CL 工作量大 |
+| 共享 PCH | 173.5 s | 55.6% | 2842 s | 146 s | **-4% 墙钟 / -23% CL** |
+| 共享 PCH（最终 HEAD，含死 glob 清理） | **157.3 s** | 56.5% | **2658 s** | 134 s | **-13% 墙钟 / -28% CL** |
+
+> 后两行的差异主要来自机器状态（同配置多次在 157–174 s 之间波动，±5%）。
+> **PCH 的真实价值**：CL 工作量稳定降 ~23–28%；单 TU 冷编译减半（增量开发快一倍）；
+> CPU 从 80% 降到 56%（更少过热降频）。干净全量的墙钟收益被 §4.3 的串行前置吃掉了大半。
+
+### 3.4 `/FS` + `/MP` 共存实测
+
+* Release **不写 PDB**（`build/**/Release/*.pdb` 数量 = 0，CL 行里没有 `/Zi`，只有 `/Fd`），
+  所以 `/FS` 在 Release 是**空操作**，不是瓶颈；Debug 才写 PDB（37 × ~15 MB），`/FS` 保留用于防 C1041。
+* `/MP22` 对本项目（每 exe 1 个 .cpp）无收益，真正起作用的是 MSBuild 的项目级并行；保留它只是为了以后拆 TU。
+* `--clean-first` 的删除量约 1.3 GB（655 MB PCH + 578 MB obj + 47 MB exe），**不构成秒级瓶颈**。
 
 ---
 
-## 5. 候选优化（按性价比排序，含预计收益/风险）
+## 4. 地板分析：为什么「CL -23%」换不来「墙钟 -23%」
 
-> 收益估计基于 §2 的 538 s CL、13.8 s/TU、前端 46–62% 与并行墙钟 170.7 s。
+> 方法：用 Ninja 的 `.ninja_log`（每条 edge 的 start/end，毫秒级）做**逐编译单元时间线**，
+> 再用 MSBuild 的 `-clp:PerformanceSummary` 做任务类型汇总。Ninja 与 MSBuild 的墙钟差
+> 只反映生成器开销，CL 本身一致。
 
-| # | 方案 | 预计收益（实测/推算） | 风险 | 结论 |
-|---|---|---|---|---|
-| 0 | **项目级并行变成默认**（`-- -m` / CMakePresets `jobs=22` / 文档脚本） | **9.33 min → 2.84 min（实测，-70%）** | 低；内存峰值 ~22 个 CL，31.6 GB 足够 | **立即做**；已满足 ≤5 min |
-| 1 | 把 `FUSION_HEADERS` 从 `add_executable` 源列表移除（只留 .cpp；头仍可被 include） | 估 5–20 s（工程求值/tlog 少 39×860 项） | 低（VS 工程树少显示头文件） | 第 1 阶段 |
-| 2 | **PCH**：`target_precompile_headers(<target> PRIVATE pch.h)`，pch.h = `<windows.h>/d2d1_1/dwrite/wrl` + `ui/core/property.hpp`、`ui_component.hpp`、`theme.hpp`、`events.hpp`（或 REUSE_FROM 单一接口 target） | 前端 10–14 s → 2–4 s/TU；CL 538 s → 估 300–380 s；并行墙钟估 **2.84 → ~1.8–2.2 min** | 中：每 target 一份 PCH；Debug/Release 必须分开；`/FS`+`/MP` 需验证；头改动会重编 PCH（一次 ~10 s） | 第 2 阶段（首选） |
-| 3 | `import std;`（MSVC 标准库模块）试点 1–2 个 target（`/std:c++latest` + CMake `CMAKE_CXX_MODULE_STD`，MSVC 已带 `modules/std.ixx`，`ComputeStdModulesCompileInputs` 已在工程里出现） | 前端里 std 头占比估 20–30%；共享 `std.ifc` 后单 TU 估省 2–4 s；39 TU → 估 80–150 s CL | 中：`/std:c++latest` 与 C++20 语义差异、PDB/IntelliSense、首次 std.ifc 构建 ~1–2 min（可缓存） | 第 3 阶段试点 |
-| 4 | 内部模块分区：把 `ui/core/{property,ui_component,host,app}` 抽 `export module fusion.ui.core`（1–2 个模块） | 前端可再降 50–70%（头解析变 IFC 读取）；长期并行墙钟估 **<1.5 min** | 高：~15k 行 inline 头要拆接口/实现；MSBuild+CMake modules 支持、`/interface`、ABI、IntelliSense、增量边界都要重建；出错难定位 | 第 4 阶段，先 1 个模块验证 |
-| 5 | 去掉编译期 PDB（`/Fd` 指向临时/共享或 `/Z7`） | 574 MB PDB 写入 → 估 5–15 s 墙钟 + 磁盘寿命 | 中低：调试体验下降；`/FdNUL` 非官方 | 可与 PCH 同批做 A/B |
-| 6 | 合并 39 个测试 exe 为 1–2 个多入口 exe | TU 39→2，理论墙钟接近 2×30 s + 链接；**可能 <1 min** | **高/不建议**：违反 R37（每个 `ui_*_test.exe` 默认交互、`--auto` 独立退出码）；CI 兼容性差 | 只在 CI 侧提供可选聚合 target |
-| 7 | 链接侧（去 `/GL`、关 PDB、FASTLINK） | 链接已仅 13 s，收益≈0 | 低但无意义 | 不做 |
+### 4.1 固定/空转成本（不是地板）
+
+| 项 | 实测 | 说明 |
+|---|---|---|
+| 全量已最新时的空转构建 | **6.3 s** | 45 个工程的求值 + tlog 检查（MSBuild） |
+| `CustomBuild`（含每工程 `cmake --check-stamp-file`） | 36.4 s 合计 / 40 次 | 每个工程 ~0.9 s，并行后墙钟 ~2 s |
+| 版本资源 `gen_version.cmake` | **1.39 s × 5 个 target** | 并行跑，墙钟 ~1.4 s；不是瓶颈 |
+| `RC` | 7.6 s / 5 次 | 可忽略 |
+| `Link` | 134 s 合计 / 39 次 = 3.4 s | 并行后 ~5 s 尾巴 |
+| `MSBuild` 任务本体 | 1650 s 合计 / 166 次 | 是"包住 CL 的外壳"，不是独立成本 |
+| `--clean-first` 删除 | 1.3 GB | 秒级 |
+
+**结论：固定成本合计 < 10 s，地板不在这里。**
+
+### 4.2 一次干净构建的逐编译单元时间线（Ninja，无 PCH，干净全量 161.4 s）
+
+| 类别 | 次数 | 合计 | 最长 |
+|---|---|---|---|
+| `.obj`（编译） | 40 | **2851 s** | 140.0 s（`gallery.cpp.obj`） |
+| `.exe`（链接） | 39 | 72 s | 4.9 s |
+| `.rc/.res` | 15 | 13 s | 1.4 s |
+
+Top（含排队，单条 edge 的墙钟）：
+
+| # | TU | 时长 |
+|---|---|---|
+| 1 | `gallery.cpp` | **140.0 s** |
+| 2 | `widgets_smoke.cpp` | 107.8 s |
+| 3 | `target_range.cpp` | 107.0 s |
+| 4 | `ui_font_test.cpp` | 106.0 s |
+| 5 | `ui_transition_test.cpp` | 104.4 s |
+| 6 | `layout_repro.cpp` | 104.4 s |
+| 7 | `demo.cpp` | 102.6 s |
+| 8 | `lifecycle_test.cpp` | 101.8 s |
+| 9 | `scrollbar_controls_test.cpp` | 80.2 s |
+| 10 | `split_view_test.cpp` | 65.1 s |
+
+**关键数字**：同一条 TU 单独冷编译是 14–30 s，22 路并行下变成 **65–140 s（5–7 倍膨胀）**。
+原因三者叠加：16 物理核跑 22 个 CL（含 c1xx+c2 双线程）→ 超订；45 W 功耗墙 → 全核频率腰斩；
+P/E 核调度 + 内存带宽争用。
+
+### 4.3 两波 + PCH 串行前置（PCH 版 Ninja，147.8 s）
+
+* 第 1 波：22 个 TU **在 t=26.7 s 才开始**——它们在等 `fusion_pch` 把 655 MB PCH 烘出来
+  （单线程 12.7 s，22 路并行下 ~26 s）。这是 PCH 的**串行前置税**。
+* 第 2 波：t=71–102 s 陆续开始，跑 50–80 s。
+* 收尾：`gallery.cpp`（118.1 s，第 1 波）在 **t=144.8 s** 结束 → 链接 → **t=147.8 s 墙钟**。
+* 即 `墙钟 ≈ PCH 前置(26 s) + 第 2 波最晚结束者`；无 PCH 时 `墙钟 ≈ 第 2 波结束(158 s)`。
+
+**为什么 PCH 降了 23% 工作量却只快 4%**：省下的单 TU 时间被 26 s 串行前置 + 每 TU 读 655 MB PCH 的
+I/O/反序列化成本抵消。Ninja+PCH 仍比 Ninja 无 PCH 快 13.6 s（161.4→147.8），但远小于 23%。
+
+### 4.4 PDB / `/Z7` / `/FS`
+
+* Release：`DebugInformationFormat` 为空，CL 只有 `/Fd` 没有 `/Zi`，**实测 0 个 Release PDB**。
+  → `/FS` 在 Release 是空操作；`/Z7`（调试信息进 obj）会**新增**信息、拖慢编译，Release 不需要。
+  **本项无可优化空间**，574 MB PDB 是 Debug 既有产物，与干净全量 Release 无关。
+
+### 4.5 Defender
+
+实时防护开启；**当前会话非管理员**，`Get-MpPreference` 返回 `Must be an administrator to view exclusions`，
+无法查看/新增排除项（未尝试任何绕过安全策略的手段）。CPU 采样里 CL 只占约一半 CPU 时间、
+其余被系统/扫描占用，**高度怀疑 Defender 是并行效率只有 3–4 倍的主因之一**，但无权限给出 A/B。
+
+### 4.6 生成器与并行度
+
+| 配置 | 墙钟 | avg CPU | 说明 |
+|---|---|---|---|
+| MSBuild 无 PCH | 180.8 s | 78.6% | 基线路径 |
+| MSBuild + PCH | 157.3 s | 56.5% | **当前默认** |
+| Ninja 无 PCH | 161.4 s | 85.5% | 生成器省 ~19 s |
+| Ninja + PCH | **147.8 s** | 74.7% | **本机最好** |
+| Ninja 无 PCH `-j12` | 173.6 s | 74.4% | 降并行度**不利**（3.3 波） |
+
+→ 不是 MSBuild 求值的问题（Ninja 只快 10–19 s），**地板在 cl 里**；
+`-j` 在 12–22 之间基本平坦，22 已是本机最优点。
+
+### 4.7 地板结论
+
+> 干净全量的墙钟 ≈ **PCH 前置（0–26 s）+ 两波 × 单 TU 膨胀时间**。
+> 要把 157 s 压到 ≤132 s（-16%），只有三条路：
+> 1. **继续砍单 TU 工作量**（PCH 已把头部税砍到极限，剩下的 60–75% 是模板实例化/codegen）——
+>    内部模块（§6）是唯一能再砍一刀的机制；
+> 2. **拆 gallery.cpp**（关键路径 118–140 s）：把 catalog 页工厂拆成第二个 TU 并行编，
+>    理论墙钟可到 ~110 s，但要动产品代码（17 页工厂/像素对齐回归），本轮未做；
+> 3. **去掉 PCH 串行前置**：需要预烘 PCH / 缓存 ifc，干净构建语义下不可行。
+>
+> 纯构建开关（`/MP`、`/FS`、`/Z7`、`-j`、生成器）已经探完，**没有更多余量**。
 
 ---
 
-## 6. 到 ≤5 min 的路线图（阶段化、每阶段可回退）
+## 5. 阶段 3：`import std;` 试点（结论：回退，不提交）
 
-> **当前状态：阶段 0 已达标（2.84 min）**。下列阶段用于把余量做大、并为 C++20 modules 铺路。
+### 5.1 CMake 侧硬限制
 
-### 阶段 0（已实测，无需改代码）
-- 命令：`cmake --build build --config Release --clean-first -- -m`
-- 验收：170.7 s（2.84 min），有效并行 17.9/22 核；`ui_gallery --auto` pass、demo/hello 起停 exit=0。
-- 回退：无代码改动。
-
-### 阶段 1：让并行"默认" + 削减工程求值税（build: commit）
-1. 加 `CMakePresets.json`：`buildPresets` = `release`（`jobs: 22`，`configuration: Release`）、`debug`；
-   文档写 `cmake --build --preset release`（VS 生成器下 presets 的 jobs 会转成 `/m:22`）。
-2. `CMakeLists.txt`：`add_executable(... ${FUSION_HEADERS})` 改为只加 `.cpp`（保留 glob 仅用于 IDE 分组可选）。
-3. 验收：一次干净全量计时，目标 **≤2.8 min**；gallery/demo/hello 回归。
-4. 回退：还原 CMakeLists / 删 presets 即恢复。
-
-### 阶段 2：PCH（预计 1.8–2.2 min）
-1. 新增 `include/pch/ui_pch.hpp`（或 `cmake/ui_pch.hpp`，不进 `include/ui` 目录，避免 R54 顶层裸文件）：
-   `<windows.h> <d2d1_1.h> <dwrite.h> <wrl.h> <imm.h> <msctf.h> <uianimation.h>` + `ui/core/property.hpp`、
-   `ui/core/ui_component.hpp`、`ui/theme/theme.hpp`、`ui/core/events.hpp`。
-2. 所有 exe：`target_precompile_headers(<t> PRIVATE <path>/ui_pch.hpp)`（先 2–3 个代表 target 试点，
-   再全量；或用单一 `ui_pch` interface + `REUSE_FROM` 共享，前提是编译开关一致）。
-3. 验收：干净全量计时 + `cl /Bt+` 复测 gallery/plain_demo 前端秒数；Debug 同样跑一次。
-4. 回退：删 `target_precompile_headers` 一行即可。
-
-### 阶段 3：`import std;` 试点（估再省 80–150 s CL）
-1. 只对 `ui_hello`/`ui_plain_demo` 打开：`set_property(TARGET ... PROPERTY CXX_MODULE_STD ON)`、
-   `/std:c++latest`；源码加 `import std;`（去掉对应 std 头）。
-2. 记录首帧 std.ifc 构建时间（一次性）与增量时间；确认 MSBuild/VS 工程可打开、PDB/调试可用。
-3. 验收：单 target 冷编译对比；全量计时；回退只需改回 `/std:c++20` 与去掉 `import std;`。
-4. 风险闸门：C++20 语义差异编译失败 → 停止，退回 PCH 路线。
-
-### 阶段 4：内部模块分区（长期，目标 <1.5 min）
-1. 先切 `ui/core/property.hpp` + `ui/core/ui_component.hpp` 为 `export module fusion.ui.core;`
-   （`ui_component` 依赖 property/theme/events，可做 1 个模块 + 少量 `export import`）。
-2. 其余头 `import fusion.ui.core;`；宿主/app 暂留头文件，形成混合边界。
-3. 每步用单 target 冷编译计时验收；全量 ≤2 min 再继续切 `host/app`。
-4. 回退：模块文件保留、头文件保留，切换 include/import 的宏级开关（不建议 `#ifdef` 长期存在，
-   回退用 git revert）。
-
-### 阶段 5（可选，仅 CI）
-- 提供 `ui_tests_aggregate`（把测试源编成 static lib + 1 个 dispatcher exe，`--case <name>`）供 CI；
-  **不替代** R37 的独立交互 exe。
-
----
-
-## 7. 验收口径（每阶段只跑一次干净全量）
+CMake 4.2.1 configure 后 `build/CMakeFiles/4.2.1/CMakeCXXCompiler.cmake` 写死：
 
 ```
-before: 串行 560.1 s (9.33 min) / 并行 170.7 s (2.84 min)
-after : 记录 wallSec、avgCpuPct、有效核数、CL/Link 汇总、Top TU 变化
-回归  : ui_gallery --auto pass=1、fusion_window/ui_hello 起停 exit=0
+set(CMAKE_CXX_COMPILER_IMPORT_STD "")
+set(CMAKE_CXX23_COMPILER_IMPORT_STD_NOT_FOUND_MESSAGE "Unsupported generator: Visual Studio 18 2026")
 ```
 
-底线：**并行全量 Release ≤5 min**（当前 2.84 min 已达标）；任何阶段不得删/停用测试。
+→ `CMAKE_CXX_MODULE_STD` / `set_property(TARGET ... CXX_MODULE_STD ON)` **在 VS 生成器下不可用**，
+只能用 Ninja（需独立 build 目录 + VsDevCmd 环境）。这是 CMake 的能力边界，不是配置问题。
+
+### 5.2 手搓 std.ifc（VS 生成器下可行）
+
+```powershell
+cl /c /std:c++latest /EHsc /MD /O2 /nologo /interface `
+   "<toolset>\modules\std.ixx" /ifcOutput std.ifc /Fo:std.obj
+# 实测：6.3 s，std.ifc = 37.5 MB
+```
+
+消费端：`cl /std:c++latest /reference std=std.ifc`（**不要用 `/stdIfcDir`**：MSBuild 的 CL 任务会把它
+当成自己的 `StdIfcDirectory` 元数据吃掉，生成出来是空值，目录反而被当成源文件 → C1083/LNK1181）。
+纯 std TU（`import std;` + `std::vector`）**编译、链接、运行全部通过**。
+
+### 5.3 与现有架构不兼容（否决原因）
+
+MSVC 14.51 不支持「标准库头 + std 模块」混用，两种顺序都实测失败：
+
+| 测试 | 结果 |
+|---|---|
+| `#include <vector>` → `import std;`（玩具 TU） | 通过 |
+| 真实 UI TU（`ui/api/app.hpp` 等，含 windows/string/format…）+ `import std;` | **C2011 / C2953 / C2995 / C2374 重定义** |
+| `import std;` → `#include <windows.h> / <string>` | **C2374 / C2995 重定义**（`__msvc_bit_utils.hpp` 等） |
+| 内部模块 importer + 文本 `<string>` | **C2572 重定义默认参数**（见 §6） |
+
+当前 **所有 106 个 `include/ui` 头都文本包含 std 头**，因此任何 UI TU 都无法 `import std;`；
+强行只在 2 个 target 上打开会直接编译失败（已实测）。**没有可提交的代码**，`CMakeLists.txt` /
+`CMakePresets.json` / 两个源文件的试点改动已 `git checkout` 回退。
+
+### 5.4 下一步（依赖阶段 4）
+
+只有把 UI 变成模块、让 importer **不再文本包含 std 头**，`import std;`（或模块内 `export import std;`）
+才有意义。顺序应是：内部模块 → std 模块，而不是反过来。
+
+---
+
+## 6. 阶段 4：内部模块（试到哪一步 / 卡在哪 / 下一步）
+
+### 6.1 试到哪一步（有实测）
+
+在 `build/modprobe/` 里做了**一次性可行性探针**（未进仓库）：
+
+```cpp
+module;
+#include "cmake/ui_pch.hpp"          // 把 std/windows/D2D 全放进全局模块片段
+export module fusion.ui.core;
+export {                              // MSVC 扩展：整体导出已有头
+#include "ui/core/property.hpp"
+#include "ui/core/ui_component.hpp"
+}
+```
+
+* 编译命令：`cl /c /std:c++latest /EHsc /MD /O2 /utf-8 /D UNICODE /D _UNICODE /interface ...`
+* **ifc 生成成功：14.3 s，`fusion.ui.core.ifc` = 40.1 MB**（对比 PCH 655 MB，小 16 倍）。
+
+### 6.2 卡在哪
+
+| 卡点 | 证据 |
+|---|---|
+| importer 一旦再文本包含 std 头就炸 | `import fusion.ui.core; #include <string>` → **C2572 重定义默认参数**（`basic_ios`/`basic_streambuf`/`type_traits`…） |
+| 根因 | 模块的全局模块片段里的 std 声明与 importer 自己再解析的 std 头**合并冲突**；MSVC 要求 std 只从一个来源来（模块或头，二选一） |
+| 边界不是 2 个头 | `ui/core/{property,ui_component}.hpp` 被 **40+ 个组件头直接/间接包含**；只要还有任何头文本包含它们，importer 就会拿到两份实体（ODR） |
+| 需要的工作量 | 106 个 `include/ui` 头全部改成「模块内 import std、不再文本包含 std」+ 所有 consumer 改 `import`；这是一次整库边界重构，不是构建配置改动 |
+
+### 6.3 下一步（给后续专员的路线）
+
+1. 先做一个**叶子模块**（不依赖其它 UI 头、也不被其它头 include 的，例如 `ui/gfx/color.hpp`）
+   验证 CMake `CXX_MODULES` + MSBuild 的 file-set/扫描边界（CMake VS 生成器支持 C++20 模块扫描，
+   但本项目尚未有任何 `CXX_MODULES` 源）。
+2. 再按依赖拓扑自底向上：`property` → `events` → `theme` → `ui_component` → `widgets`，
+   每层都要求「模块内 `import std;`，模块外不再文本包含 std」。
+3. 全部完成后再谈 `import std;` 与 PCH 的替换关系；在那之前 PCH 是净收益。
+4. **不要提交半成品**：模块文件 + 头文件双轨并存会造成 ODR 冲突，比不做好。
+
+---
+
+## 7. 验收（本轮最终数字）
+
+```
+配置   : HEAD 635d69c（+ 死 glob 清理），默认路径（VS 18 + 共享 PCH + /MP /bigobj /FS + 并行 22）
+命令   : .\build.ps1 -Config Release -Clean
+结果   : exit=0，0 error
+墙钟   : 157.3 s（2.62 min）        <- 基线 170.7 s / 串行 560.1 s
+CL     : 2658.3 s 合计 / 41 次      <- 无 PCH 3710 s（-28%）
+Link   : 134.3 s 合计 / 39 次
+avg CPU: 56.5%（PCH 版；无 PCH 78.6%）
+回归   : ui_gallery --auto  exit=0 pass=1（leafSwitch=54/54）
+         fusion_window        exit=0 WM_CLOSE 后 115 ms
+         ui_hello             exit=0 WM_CLOSE 后 115 ms
+Debug  : ui_hello / ui_gallery 增量编译通过（PCH 同样生效）
+```
+
+**最好但未设为默认的配置**（需要 VsDevCmd 环境 + 独立 build 目录，且测试 exe 不在 `build\Release`，
+与 R10 的启动路径约定冲突，故只作为数据给出）：
+
+```powershell
+# 在 VsDevCmd 里：
+cmake -S . -B build-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release `
+      -DCMAKE_MAKE_PROGRAM="<VS>\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+cmake --build build-ninja -j 22 --clean-first     # 实测 147.8 s（PCH）/ 161.4 s（无 PCH）
+```
 
 ---
 
 ## 8. 复现资料
 
-- 计时脚本：`build/_perf_full.ps1`、`build/_perf_serial.ps1`
-- 单 TU 探针：`build/_tu_probe.ps1`，日志 `build/tu_probe/*.log`
-- 日志/二进制：`build/build/perf_full.log`、`build/build/perf_serial.log`、
-  `build/build/perf.binlog`、`build/build/perf_serial.binlog`
-- 解析脚本：`build/_parse_perf.py`、`build/_parse_spill2.py`
+| 文件 | 内容 |
+|---|---|
+| `build/_perf2.ps1` | 干净全量计时 + CPU/内存采样 + MSBuild 任务汇总（本文件所有 MSBuild 数字） |
+| `build/_perf_cmd.ps1` | 任意命令计时（Ninja 对照、单 target） |
+| `build/_regress.ps1` | `ui_gallery --auto` + 起停回归（结果写 `build/`） |
+| `build/perf2_final2.*` | 最终验收构建的 stdout/binlog/log |
+| `.ninja_log`（临时目录） | Ninja 逐 edge 时间线（§4.2/§4.3 的来源；临时目录已删，命令见 §7） |

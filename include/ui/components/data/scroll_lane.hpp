@@ -233,7 +233,8 @@ namespace fusion::ui {
 		}
 
 		// Lane 的绘制范围与命中带相同（12 DIP），保证 hover/拖动视觉不被裁。
-		[[nodiscard]] D2D1_RECT_F LaneRect(int axis) const {
+		// 轴：0 = 竖条（Slot0）、1 = 横条（Slot1）。默认竖条，兼容旧的单条调用 LaneRect()。
+			[[nodiscard]] D2D1_RECT_F LaneRect(int axis = 0) const {
 			return BandRect(axis);
 		}
 

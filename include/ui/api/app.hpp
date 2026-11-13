@@ -279,13 +279,17 @@ namespace ui {
 		private:
 			void Build(std::vector<SceneEntry> entries) {
 				SetCacheDiagnostics(showDiagnostics_);
-				// R36/P0：ScrollBarLane 自动接管在 DPI 192 下条位置按 0.5x 偏移（bar 画进内容），
-				// 见 R55 事故。先退回内容层绘制（R55 允许），lane 能力保留给显式使用者，
-				// 待坐标系修复后再默认启用。
-				// SetScrollBarLayerHost(layerHost_);
+				// R36：滚动条走独立 Lane（LayerHost 由 App 提供；没有 lane 时退回内容层）。
+				// R36/P0：LaneHost 仍要供给（显式 ScrollBarLane 使用者/测试需要），但**自动接管**关掉：
+				// 层坐标系在 DPI 192 下把条按 ~0.5x 偏移画进内容（R55 事故），修好前先走内容层。
+				SetScrollBarLayerHost(layerHost_);
 				// 帧首唯一布局入口：root 是一棵用户容器树（默认单个 Column 铺满内容区）。
 				// 24 DIP 是内置场景内容区的边距（迁移前两张卡片的位置就是视口内缩 24）。
 				SetRootContent(root_, 24.0f);
+				// R36/P0：内置场景不自动建 ScrollBarLane（条走内容层，R55 允许）；lane 能力仍可用。
+				if (root_ != nullptr) {
+					root_->SetScrollBarLaneAutoAttach(false);
+				}
 
 				for (SceneEntry& entry : entries) {
 					std::unique_ptr<fusion::ui::UIComponent> component;
@@ -1749,6 +1753,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	}
 
 	inline void Container::SyncScrollBarLane() {
+		if (!laneAutoAttach_) {
+			return;   // App 内置场景：R55 内容层路径（lane 坐标系修好后再打开）
+		}
 		if (laneHost_ == nullptr || scrollRaw_ == nullptr) {
 			return;
 		}

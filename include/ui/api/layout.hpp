@@ -319,6 +319,17 @@ namespace ui {
 		[[nodiscard]] std::array<fusion::ui::detail::ScrollBar*, 2> ScrollBars() const;
 		// 把 Lane 宿主下发给整棵容器树（App/场景在场景建好后调用一次）。
 		void SetScrollBarLaneHost(::ui::detail::LayerHost* host) override;
+		// R36/P0：ScrollBarLane 自动接管开关。默认 true（显式使用者按 R36 走 Lane）；
+		// App 内置场景置 false，条回内容层按 TrackBounds 绘制（R55 允许的两条路径之一）。
+		// 只影响"容器自动建 lane"，不改变显式 ScrollBarLane 用法与 LayerHost 供给。
+		void SetScrollBarLaneAutoAttach(bool enabled) {
+			laneAutoAttach_ = enabled;
+			for (const Child& child : children_) {
+				if (child.container != nullptr) {
+					child.container->SetScrollBarLaneAutoAttach(enabled);
+				}
+			}
+		}
 		// 取证（A6 横滚探针）：条 Lane 是否建了、画了几次。
 		[[nodiscard]] bool ScrollLaneCreated() const;
 		[[nodiscard]] int ScrollLaneDrawsForTest() const;
@@ -462,6 +473,8 @@ namespace ui {
 		// 横向滚动：ScrollableContent 适配器 + ScrollBarLane 宿主/实例。
 		std::unique_ptr<HorizontalAdapter> horizontalAdapter_;
 		::ui::detail::LayerHost* laneHost_ = nullptr;
+		// R36/P0：容器自动建 lane 的开关（App 内置场景 false → 条走内容层）。
+		bool laneAutoAttach_ = true;
 		std::unique_ptr<fusion::ui::ScrollBarLane> scrollBarLane_;
 		// 场景自己造的容器（gallery/demo 用 UiHost 直接摆场景）没有 App 时可挂一个
 		// 重绘请求回调；有 App 时走 owner_->RequestLayout()。

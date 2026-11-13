@@ -547,7 +547,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 	};
 
-	template <typename THost>
+template <typename THost>
 	class RenderEngine {
 	public:
 		void Render(THost& host, ID2D1DeviceContext* context) {
@@ -556,23 +556,15 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			host.lastFrameRenderedComponentCount_ = 0;
 			host.lastFrameSegmentRebuilds_ = 0;
 			host.rebuiltThisFrame_.clear();
-			// 裁剪框归属只在"可见集合/父级/弹层"变化时才变。
-			// 以前每帧重建：37 个组件各一次 dynamic_cast + 一次哈希插入，
-			// Debug 下光这一项就吃掉半毫秒。
-			// R27：裁剪归属只在"可见集合/父级/弹层/主题缓存失效"变化时才重算。
-			// 关键：主题切换会清空 componentClipOwners_（防止悬垂），但可见集合没变；
-			// 若不看 clipOwnersDirty_，重烘的命令列表会拿到空 clip → 内容越出 ScrollArea。
-			if (clipOwnersDirty_ || NeedsRenderOrderRefresh(host)) {
-				RefreshComponentClipOwners(host);
-				clipOwnersDirty_ = false;
-			}
+			// 终稿 §四 4.1：裁剪不再有映射表/每帧归属重建——布局期已经写进组件的
+			// 内联裁剪链（UIComponent::clipChain_），这里只读。
 			UpdateZOrderIfDirty(host);
 			// 单独计时：切页/滚动时整段命令列表重录的开销不计入"重录数"，
 			// 只有把它拆出来才知道 3ms 到底花在哪。
 			const auto segmentStart = std::chrono::steady_clock::now();
 			UpdateStaticSegments(host, context);
 			host.lastFrameSegmentMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - segmentStart).count();
-			auto tasks = GenerateDrawTasks(host, host.sortedComponents_, staticSegments_, componentClipOwners_);
+			auto tasks = GenerateDrawTasks(host, host.sortedComponents_, staticSegments_);
 			for (const auto& task : tasks) {
 				if (std::holds_alternative<DrawStaticSegment>(task)) {
 					const auto& staticTask = std::get<DrawStaticSegment>(task);
@@ -640,24 +632,32 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// R27：归档段里烘焙的是旧主题颜色 + 旧 clip，主题切换后必须一起作废，
 			// 否则切页时 TakeArchivedSegment 会把旧段拿回来（颜色/clip 都是上一主题的）。
 			archivedSegments_.clear();
-			componentClipOwners_.clear();
-			// 清空只是防悬垂；下一帧必须无条件按当前 bounds 重建 clip 归属。
-			clipOwnersDirty_ = true;
 			cacheGeneration_++;
 		}
 
 	private:
 
-		using CardSurface = detail::ScrollArea;
-
 		struct RenderEntry {
 			UIComponent* component = nullptr;
-			CardSurface* clipOwner = nullptr;
+			// 该条目在**录制/本帧**的裁剪链（只存 rect，滚动量单独记）。
+			std::array<D2D1_RECT_F, 4> clips{};
+			std::uint8_t depth = 0;
 			// 录制这一段时该控件的位置。用来判断"内容没变、只是被滚动挪了"。
 			D2D1_RECT_F recordedBounds{};
 
 			bool operator==(const RenderEntry& other) const {
-				return component == other.component && clipOwner == other.clipOwner;
+				if (component != other.component || depth != other.depth) {
+					return false;
+				}
+				for (std::uint8_t index = 0; index < depth; ++index) {
+					if (std::fabs(clips[index].left - other.clips[index].left) > 0.01f
+						|| std::fabs(clips[index].top - other.clips[index].top) > 0.01f
+						|| std::fabs(clips[index].right - other.clips[index].right) > 0.01f
+						|| std::fabs(clips[index].bottom - other.clips[index].bottom) > 0.01f) {
+						return false;
+					}
+				}
+				return true;
 			}
 		};
 
@@ -666,7 +666,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// 本帧真正落在裁剪框内、可能被看到的条目数。视区外的条目虽然还在
 			// 命令列表里（整体重放时由 D2D 的裁剪丢弃），但不计入分母。
 			size_t visibleComponentCount = 0;
-			// 录制后卡片滚动过时，整段平移这么多重放（不会重录）。
+			// 录制后滚动过时，整段平移这么多重放（不会重录）。
 			D2D1_POINT_2F offset{};
 		};
 
@@ -679,13 +679,14 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		struct StaticSegment {
 			std::vector<RenderEntry> entries;
 			ComPtr<ID2D1CommandList> commandList;
-			// 录制时所属卡片的滚动位置。滚动时整段按差值平移重放，不必重录。
-			CardSurface* clipOwner = nullptr;
+			// 段 key = 裁剪链（终稿 §四 4.1）。只存 rect；滚动量单独存，
+			// 因为滚动只平移重放、不重录。
+			std::array<D2D1_RECT_F, 4> recordedClips{};
+			std::uint8_t recordedDepth = 0;
+			// 录制时链上 scrollY 之和。滚动时整段按差值平移重放，不必重录。
 			float recordedScroll = 0.0f;
-			// R27：clip 是段 key 的一部分。录制后卡片视口变了（重排/主题几何 token）
-			// 必须重录；不能拿旧 clip 的命令列表继续重放。
-			D2D1_RECT_F recordedClip{};
-			bool hasRecordedClip = false;
+			// 段内所有条目是否共用同一条链（共用才能整段只推一次裁剪）。
+			bool uniformClip = true;
 			// 录制时每个条目 renderCache_ 的代数。归档段被拿回来重放时，命令列表里
 			// 引用的是**录制那一刻**的控件缓存；控件之后重建过缓存（文字变了），
 			// cacheDirty_ 已在别处清掉，仅靠 NeedsCacheRefresh() 发现不了，
@@ -694,25 +695,53 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		};
 
 		// 一个控件只有在"允许缓存"且"当前不是动态"时才能被扫进静态命令列表。
-		// SupportsCachedRendering()==false 的控件（进度条等）自报不可缓存，但它的
-		// IsDynamic() 会在动画停/启的一瞬间翻成 false —— 那一刻它会被录进静态段，
-		// 之后几帧重放的是那一帧的旧值，表现为扇区内容闪一下。
 		static bool IsDrawTimeDynamic(const UIComponent& component) {
 			// 9c：有视觉通道覆盖（opacity/transform）的控件也不能进静态段——
 			// 段是整段命令列表重放，无法对单个条目施加变换/透明度。
 			return component.IsDynamic() || !component.SupportsCachedRendering() || component.HasVisualOverride();
 		}
 
+		static RenderEntry MakeRenderEntry(UIComponent* component) {
+			RenderEntry entry;
+			entry.component = component;
+			if (component != nullptr) {
+				const auto chain = component->ClipChainView();
+				entry.depth = static_cast<std::uint8_t>(chain.size());
+				for (std::size_t index = 0; index < chain.size(); ++index) {
+					entry.clips[index] = chain[index].clip;
+				}
+			}
+			return entry;
+		}
+
+		// 链上滚动量之和（段重放的平移基准）。
+		static float ChainScrollY(const UIComponent* component) {
+			if (component == nullptr) {
+				return 0.0f;
+			}
+			float sum = 0.0f;
+			for (const auto& viewport : component->ClipChainView()) {
+				sum += viewport.scrollY;
+			}
+			return sum;
+		}
+
+		static bool ChainsEqual(const RenderEntry& lhs, const RenderEntry& rhs) {
+			if (lhs.depth != rhs.depth) {
+				return false;
+			}
+			for (std::uint8_t index = 0; index < lhs.depth; ++index) {
+				if (!ClipRectsEqual(lhs.clips[index], rhs.clips[index])) {
+					return false;
+				}
+			}
+			return true;
+		}
+
 		static Generator<DrawTask> GenerateDrawTasks(
 			const THost& host,
 			std::vector<UIComponent*> sortedSnapshot,
-			std::vector<StaticSegment> staticSegmentsSnapshot,
-			std::unordered_map<UIComponent*, CardSurface*> clipOwnersSnapshot) {
-			auto clipOwnerFor = [&](UIComponent* component) -> CardSurface* {
-				auto found = clipOwnersSnapshot.find(component);
-				return found == clipOwnersSnapshot.end() ? nullptr : found->second;
-			};
-
+			std::vector<StaticSegment> staticSegmentsSnapshot) {
 			size_t segmentIndex = 0;
 			for (size_t index = 0; index < sortedSnapshot.size();) {
 				auto* component = sortedSnapshot[index];
@@ -721,7 +750,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					continue;
 				}
 				if (IsDrawTimeDynamic(*component)) {
-					co_yield DrawDynamicControl{ RenderEntry{ component, clipOwnerFor(component) } };
+					co_yield DrawDynamicControl{ MakeRenderEntry(component) };
 					++index;
 					continue;
 				}
@@ -734,9 +763,9 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				if (segmentIndex < staticSegmentsSnapshot.size() && staticSegmentsSnapshot[segmentIndex].commandList) {
 					const auto& segment = staticSegmentsSnapshot[segmentIndex];
 					D2D1_POINT_2F offset = D2D1::Point2F();
-					if (segment.clipOwner) {
+					if (segment.uniformClip && !segment.entries.empty() && segment.entries[0].component) {
 						// 取整像素再平移：分数偏移会让 D2D 重采样整段（实测更慢，还糊）。
-						offset.y = std::round(segment.recordedScroll - segment.clipOwner->ScrollOffset());
+						offset.y = std::round(segment.recordedScroll - ChainScrollY(segment.entries[0].component));
 					}
 					// 分母只数视区内的条目；整段重放本身不变，不能因此改变段结构。
 					size_t visibleCount = 0;
@@ -751,39 +780,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					for (size_t itemIndex = segmentStart; itemIndex < index; ++itemIndex) {
 						auto* staticComponent = sortedSnapshot[itemIndex];
 						if (staticComponent) {
-							co_yield DrawDynamicControl{ RenderEntry{ staticComponent, clipOwnerFor(staticComponent) } };
+							co_yield DrawDynamicControl{ MakeRenderEntry(staticComponent) };
 						}
 					}
 				}
+				(void)segmentCount;
 				++segmentIndex;
-			}
-		}
-
-		void RefreshComponentClipOwners(THost& host) {
-			componentClipOwners_.clear();
-			AssignClipOwners(host.leftLayoutOrder_, host.leftCard_);
-			AssignClipOwners(host.rightLayoutOrder_, host.rightCard_);
-			for (const auto& component : host.components_) {
-				if (!component || !component->Visible()) {
-					continue;
-				}
-				auto* parent = component->Parent();
-				auto* parentCard = dynamic_cast<CardSurface*>(parent);
-				if (parentCard && parentCard->Visible()) {
-					componentClipOwners_[component.get()] = parentCard;
-				}
-			}
-		}
-
-		void AssignClipOwners(const std::vector<UIComponent*>& items, CardSurface* card) {
-			if (!card || !card->Visible()) {
-				return;
-			}
-			for (auto* item : items) {
-				if (!item || !item->Visible() || item->HasOpenPopup()) {
-					continue;
-				}
-				componentClipOwners_[item] = card;
 			}
 		}
 
@@ -817,11 +819,6 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 		}
 
-		CardSurface* ClipOwnerForComponent(UIComponent* component) const {
-			auto found = componentClipOwners_.find(component);
-			return found == componentClipOwners_.end() ? nullptr : found->second;
-		}
-
 		// R27：高 DPI 下 clip 不能停在半像素（floor/ceil 统一到设备像素），否则
 		// 200% 缩放会在视口边缘多出 1px 内容。DIP 坐标按当前 DC 的 DPI 取整。
 		static D2D1_RECT_F SnapClipRect(ID2D1DeviceContext* context, D2D1_RECT_F clip) {
@@ -847,25 +844,20 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				&& std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
 		}
 
-		// 一段当前的"真值 clip"：所属卡片可见时取它的内容视口，否则无 clip。
-		static bool SegmentClipNow(const StaticSegment& segment, D2D1_RECT_F& clip) {
-			if (!segment.clipOwner || !segment.clipOwner->Visible()) {
-				return false;
-			}
-			clip = segment.clipOwner->ContentClipBounds();
-			return true;
-		}
-
 		bool RenderEntryWithClip(ID2D1DeviceContext* context, const RenderEntry& entry, THost& host, bool clipAlreadyApplied = false) {
 			if (!context || !entry.component || !entry.component->Visible()) {
 				return false;
 			}
-			const bool useClip = !clipAlreadyApplied && entry.clipOwner && entry.clipOwner->Visible();
-			if (useClip) {
-				// R27：clip 必须是"当前帧真值"，并且按 DPI 取整到设备像素。
-				context->PushAxisAlignedClip(
-					SnapClipRect(context, entry.clipOwner->ContentClipBounds()),
-					D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+			// 裁剪是"当前帧真值"：直接读组件的内联链，不读段里录的旧值。
+			const auto chain = entry.component->ClipChainView();
+			std::size_t pushed = 0;
+			if (!clipAlreadyApplied) {
+				for (const auto& viewport : chain) {
+					context->PushAxisAlignedClip(
+						SnapClipRect(context, viewport.clip),
+						D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+					++pushed;
+				}
 			}
 			const bool rebuilt = [&] {
 				// R19：按控件自己的子树作用域切换"当前主题"，绘制期颜色解析据此取 tokens。
@@ -873,7 +865,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
 				return entry.component->RenderCached(context);
 			}();
-			if (useClip) {
+			for (std::size_t index = 0; index < pushed; ++index) {
 				context->PopAxisAlignedClip();
 			}
 			// 只记"真的可能被看到"的组件：整段重录会连视区外的条目一起录，
@@ -887,9 +879,6 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		void RenderDynamicTask(ID2D1DeviceContext* context, const DrawDynamicControl& task, THost& host) {
 			if (!task.entry.component || !host.ComponentPaintsInViewport(*task.entry.component)) {
 				// 视区外（完全落在裁剪矩形之外）：不画、不重录、也不进分母。
-				// 以前这里只靠 PushAxisAlignedClip 让 D2D 在光栅化时丢弃图元，
-				// Render() 本身照样执行：文本排版、圆角矩形、DrawGeometry 一个不少，
-				// 不可缓存控件还会因为 cacheDirty_ 被算成"重录"。
 				if (task.entry.component) {
 					task.entry.component->AcknowledgeCulledDraw();
 				}
@@ -930,6 +919,20 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return true;
 		}
 
+		// 段当前的真值链（取首条目组件的当前裁剪链）。
+		static bool SegmentClipNow(const StaticSegment& segment, std::array<D2D1_RECT_F, 4>& clips, std::uint8_t& depth) {
+			if (segment.entries.empty() || segment.entries[0].component == nullptr
+				|| !segment.entries[0].component->Visible()) {
+				return false;
+			}
+			const auto chain = segment.entries[0].component->ClipChainView();
+			depth = static_cast<std::uint8_t>(chain.size());
+			for (std::size_t index = 0; index < chain.size(); ++index) {
+				clips[index] = chain[index].clip;
+			}
+			return depth > 0;
+		}
+
 		bool SegmentNeedsRebuild(const StaticSegment& segment) const {
 			if (!segment.commandList) {
 				return true;
@@ -940,26 +943,33 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			if (!SegmentCacheGenerationsMatch(segment)) {
 				return true;
 			}
-			// 整段共用一个裁剪框时，滚动是"整段一起平移"，
-			// 用录制时的位置加滚动差值就能核对——对得上就平移重放，不重录。
+			// 段内共用同一条链时，滚动是"整段一起平移"，用录制时的滚动和核对。
 			bool uniformClip = true;
 			for (const auto& entry : segment.entries) {
-				if (entry.clipOwner != segment.entries[0].clipOwner) {
+				if (!ChainsEqual(entry, segment.entries[0])) {
 					uniformClip = false;
 					break;
 				}
 			}
-			const float scrollDelta = (uniformClip && segment.clipOwner)
-				? (segment.clipOwner->ScrollOffset() - segment.recordedScroll)
+			const float scrollDelta = uniformClip
+				? (ChainScrollY(segment.entries[0].component) - segment.recordedScroll)
 				: 0.0f;
-			// R27：clip 变了必须重录（视口/滚动条槽位/主题几何 token 都会改它）。
-			D2D1_RECT_F clipNow{};
-			const bool hasClipNow = uniformClip && SegmentClipNow(segment, clipNow);
-			if (hasClipNow != segment.hasRecordedClip) {
+			// R27：clip 链变了必须重录（视口/滚动条槽位/主题几何 token 都会改它）。
+			std::array<D2D1_RECT_F, 4> clipsNow{};
+			std::uint8_t depthNow = 0;
+			const bool hasClipNow = uniformClip && SegmentClipNow(segment, clipsNow, depthNow);
+			if (hasClipNow != (segment.recordedDepth > 0)) {
 				return true;
 			}
-			if (hasClipNow && !ClipRectsEqual(clipNow, segment.recordedClip)) {
-				return true;
+			if (hasClipNow) {
+				if (depthNow != segment.recordedDepth) {
+					return true;
+				}
+				for (std::uint8_t index = 0; index < depthNow; ++index) {
+					if (!ClipRectsEqual(clipsNow[index], segment.recordedClips[index])) {
+						return true;
+					}
+				}
 			}
 			for (const auto& entry : segment.entries) {
 				if (!entry.component || !entry.component->Visible()) {
@@ -986,7 +996,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		}
 
 		// 段录制期间的裁剪配对计数：D2D 没有 GetAxisAlignedClip，只能自己记账。
-		// 录制一个段必须恰好推一次/弹一次；归零才说明没把裁剪泄漏给下一段。
+		// 录制一个段必须每层恰好推一次/弹一次；归零才说明没把裁剪泄漏给下一段。
 		void PushSegmentClip(ID2D1DeviceContext* context, const D2D1_RECT_F& rect) {
 			context->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 			++segmentClipDepth_;
@@ -1011,23 +1021,25 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			++host.lastFrameSegmentRebuilds_;
 			context->SetTarget(segment.commandList.Get());
-			// 一整段通常共用同一个卡片裁剪框。以前每个条目各 push/pop 一次，
+			// 一整段通常共用同一条裁剪链。以前每个条目各 push/pop 一次，
 			// 滚动时整段重录就是 30 多次裁剪切换（实测 3.18ms/帧，超预算）。
-			// 同属一个裁剪框时只推一次。
+			// 同一条链时只推一次（相邻同链只切换一次）。
 			bool uniformClip = !segment.entries.empty();
 			for (size_t index = 1; index < segment.entries.size(); ++index) {
-				if (segment.entries[index].clipOwner != segment.entries[0].clipOwner) {
+				if (!ChainsEqual(segment.entries[index], segment.entries[0])) {
 					uniformClip = false;
 					break;
 				}
 			}
-			const bool clipPushed = uniformClip && segment.entries[0].clipOwner && segment.entries[0].clipOwner->Visible();
-			D2D1_RECT_F recordedClip{};
-			bool hasRecordedClip = false;
+			const bool clipPushed = uniformClip && segment.entries[0].depth > 0;
+			std::array<D2D1_RECT_F, 4> recordedClips{};
+			std::uint8_t recordedDepth = 0;
 			if (clipPushed) {
-				recordedClip = SnapClipRect(context, segment.entries[0].clipOwner->ContentClipBounds());
-				hasRecordedClip = true;
-				PushSegmentClip(context, recordedClip);
+				recordedDepth = segment.entries[0].depth;
+				for (std::uint8_t index = 0; index < recordedDepth; ++index) {
+					recordedClips[index] = SnapClipRect(context, segment.entries[0].clips[index]);
+					PushSegmentClip(context, recordedClips[index]);
+				}
 			}
 			for (const auto& entry : segment.entries) {
 				// 整段重录时视区外的条目也会被重新录制（命令列表没法只录一半），
@@ -1037,12 +1049,10 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					++host.lastFrameCacheRebuildCount_;
 				}
 			}
-			if (clipPushed) {
+			for (std::uint8_t index = 0; index < recordedDepth; ++index) {
 				PopSegmentClip(context);
 			}
 			// 这一段已按当前内容录完，内容是新的；此时才允许清 cacheDirty_。
-			// 若在动态直画分支里提前清，下一次悬停结束复用旧段时
-			// SegmentNeedsRebuild 会被骗过，重放注入前的旧文字。
 			for (const auto& entry : segment.entries) {
 				if (entry.component) {
 					entry.component->AcknowledgeStaticRecording();
@@ -1057,30 +1067,16 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			}
 			context->SetTarget(previousTarget.Get());
 			segment.commandList->Close();
-			// 记下这一段的"基准状态"：所属卡片、当时的滚动量、每个控件当时的位置。
-			// 之后滚动只改这些值的差值，命令列表原地重放。
-			segment.clipOwner = dominantClipOwner(segment);
-			segment.recordedScroll = segment.clipOwner ? segment.clipOwner->ScrollOffset() : 0.0f;
-			// R27：clip 写进段 key（与 commandList 同一时刻录制）。
-			segment.recordedClip = recordedClip;
-			segment.hasRecordedClip = hasRecordedClip;
+			// 记下这一段的"基准状态"：裁剪链、当时的滚动和、每个控件当时的位置。
+			segment.recordedClips = recordedClips;
+			segment.recordedDepth = recordedDepth;
+			segment.uniformClip = uniformClip;
+			segment.recordedScroll = (uniformClip && !segment.entries.empty())
+				? ChainScrollY(segment.entries[0].component)
+				: 0.0f;
 			for (auto& entry : segment.entries) {
 				entry.recordedBounds = entry.component ? entry.component->Bounds() : D2D1::RectF();
 			}
-		}
-
-		// 段内裁剪框不统一时不认"滚动平移"，退化成每次重录。
-		static CardSurface* dominantClipOwner(const StaticSegment& segment) {
-			if (segment.entries.empty()) {
-				return nullptr;
-			}
-			auto* owner = segment.entries[0].clipOwner;
-			for (const auto& entry : segment.entries) {
-				if (entry.clipOwner != owner) {
-					return nullptr;
-				}
-			}
-			return owner;
 		}
 
 		// 换页时把之前录好的整段拿回来。
@@ -1092,15 +1088,28 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				if (!SameSegmentEntries(candidate.entries, entries)) {
 					continue;
 				}
-				// R27：段 key 必须包含 clip——视口变了（重排/主题几何 token）的旧段
-				// 不许复用；recordedClip 与当前真值不一致就跳过，等下面重录。
-				D2D1_RECT_F clipNow{};
-				const bool hasClipNow = SegmentClipNow(candidate, clipNow);
-				if (hasClipNow != candidate.hasRecordedClip) {
+				// R27：段 key 必须包含 clip 链——视口变了（重排/主题几何 token）的旧段
+				// 不许复用；记录链与当前真值不一致就跳过，等下面重录。
+				std::array<D2D1_RECT_F, 4> clipsNow{};
+				std::uint8_t depthNow = 0;
+				const bool hasClipNow = SegmentClipNow(candidate, clipsNow, depthNow);
+				if (hasClipNow != (candidate.recordedDepth > 0)) {
 					continue;
 				}
-				if (hasClipNow && !ClipRectsEqual(clipNow, candidate.recordedClip)) {
-					continue;
+				if (hasClipNow) {
+					if (depthNow != candidate.recordedDepth) {
+						continue;
+					}
+					bool same = true;
+					for (std::uint8_t clipIndex = 0; clipIndex < depthNow; ++clipIndex) {
+						if (!ClipRectsEqual(clipsNow[clipIndex], candidate.recordedClips[clipIndex])) {
+							same = false;
+							break;
+						}
+					}
+					if (!same) {
+						continue;
+					}
 				}
 				// 归档段的命令列表引用的是录制时的控件缓存；控件缓存换代后
 				// 它不是"稍后重录"就能用，而是**内容已错**。直接跳过，
@@ -1135,7 +1144,7 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				StaticSegment segment;
 				while (index < host.sortedComponents_.size() && host.sortedComponents_[index] && !IsDrawTimeDynamic(*host.sortedComponents_[index])) {
 					auto* staticComponent = host.sortedComponents_[index];
-					segment.entries.push_back(RenderEntry{ staticComponent, ClipOwnerForComponent(staticComponent) });
+					segment.entries.push_back(MakeRenderEntry(staticComponent));
 					++index;
 				}
 
@@ -1194,10 +1203,6 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 		std::vector<StaticSegment> staticSegments_;
 		// 段录制期间的 Push/Pop 配对计数（D2D 没有 GetAxisAlignedClip，只能自己记账）。
 		int segmentClipDepth_ = 0;
-		std::unordered_map<UIComponent*, CardSurface*> componentClipOwners_;
-		// R27：componentClipOwners_ 被清空后，下一帧必须无条件重建（可见集合没变时
-		// NeedsRenderOrderRefresh 为 false，不能靠它）。
-		bool clipOwnersDirty_ = true;
 		size_t cacheGeneration_ = 1;
 	};
 
@@ -2667,6 +2672,14 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 				}
 				item->parent = card;
 				item->SetLayoutManaged(true);
+				// 过渡桥（M3/M4 删卡片时一并删除）：卡片路径也写内联裁剪链，
+				// 这样渲染引擎不再需要 componentClipOwners_ 映射表。
+				{
+					fusion::ui::ClipViewport viewport;
+					viewport.clip = card->ContentClipBounds();
+					viewport.scrollY = card->ScrollOffset();
+					item->SetClipChain(std::span<const fusion::ui::ClipViewport>(&viewport, 1));
+				}
 				if (item->Visible()) {
 					cardVisibleItems_.push_back(item);
 				}

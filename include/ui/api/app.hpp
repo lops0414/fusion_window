@@ -1769,7 +1769,16 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 
 	inline void Container::WriteClipChains(const ClipChain& inherited) {
 		ClipChain chain = inherited;
-		if (kind_ != ContainerKind::ScrollView && IsScrollContainer()) {
+		if (kind_ == ContainerKind::ScrollView && scrollRaw_ != nullptr) {
+			// ScrollView 的历史口径：内容区 = 内部 ScrollArea 的 2px 内缩（+条预留）。
+			fusion::ui::ClipViewport viewport;
+			viewport.clip = scrollRaw_->ContentClipBounds();
+			viewport.scrollX = 0.0f;
+			viewport.scrollY = scrollRaw_->ScrollOffset();
+			viewport.generation = clipGeneration_++;
+			chain.Push(viewport);
+		}
+		else if (kind_ != ContainerKind::ScrollView && IsScrollContainer()) {
 			fusion::ui::ClipViewport viewport;
 			viewport.clip = ContentClipRect();
 			viewport.scrollX = scrollOffsetXValue_;

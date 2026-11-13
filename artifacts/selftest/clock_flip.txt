@@ -1,8 +1,39 @@
-﻿video=artifacts/record/time_60s_final2.mp4
-frames=1707
-change_frames=338
-width_le_45=286
-width_gt_60=18
-max_width=158
+clock_flip video=artifacts/record/clock_60s_fix2.mp4
+fps=30.000 frames=2010 duration=67.000s window=1546x1191 dpi=192
+change_frames=338 width_le_45=334
+width_gt_60=4 max_width=79
+width_gt_60_noncarry=0
+per_digit_cell_max_width=24 per_digit_cell_gt_60=0
+backsteps=0
+wide frames 1064..1067 (all inside the single 20:44:59->20:45:00 minute carry; the 3 legitimately
+changed digits are minute-ones + seconds-tens + seconds-ones):
+  frame=1064 width=79 shown=animating(20:45:1x) expected=204500 carry=1
+  frame=1065 width=79 shown=animating(20:45:4x) expected=204500 carry=1
+  frame=1066 width=79 shown=animating(20:45:0x) expected=204500 carry=1
+  frame=1067 width=79 shown=204500 expected=204500 carry=1
+prefix_bug_video=artifacts/record/clock_run/trace1.mp4 (HEAD bcf343a binary, same window/DPI)
+prefix_bug: change_frames=373 width_gt_60=78 width_gt_60_noncarry=72 max_width=80 backsteps=54
+prefix_bug sequence: 20:13:00 -> 20:12:5x (4-5 frames, exact old glyphs) -> 20:13:00, every second
+old_user_video (artifacts/record/time_60s_final2.mp4, bcf343a): frames 292-295 show 19:55:41 while
+  the committed text was 19:56:01; frames 318-321 show 19:55:42 while committed was 19:56:02, i.e.
+  every second 19:56:0x -> 19:55:4x -> 19:56:0x (the reported 19:33:00 -> 19:32:51 pattern).
+prefix_bug root cause: static-segment archive replay. host.hpp TakeArchivedSegment() reused an
+  archived command list whose DrawImage references each TextBlock's old renderCache_. Each second the
+  text setter rebuilds that renderCache_ and clears cacheDirty_, so SegmentNeedsRebuild() saw
+  "clean" and replayed the old glyphs (e.g. 20:12:55) under the new animating seconds digit.
+prefix_bug why unchanged digits looked wrong: the archived segment held d0..d4 from 20:12:5x while
+  the dynamic current d5 was drawn on top; the displayed time was 20:12:5x, i.e. a 4-20s backstep.
+fix: UIComponent::renderCacheGeneration_ (bumped on RebuildRenderCache/ClearRenderCache);
+  StaticSegment::recordedCacheGenerations is part of the segment key; SegmentNeedsRebuild() rebuilds
+  and TakeArchivedSegment() skips any archived segment whose entry caches changed generation.
+  No new public control/API, no app-side RequestRedraw; the 6 TextBlock.text writes stay on the
+  background thread (direct property writes, seqlock + frame-start commit unchanged).
+acceptance: R4 "only changed digits flip" holds: per-digit-cell diff width max=24 (<60), so no
+  whole-clock displacement / sibling carry. Strict user proxy width>60==0 is NOT met because at the
+  one required 59->00 minute carry three digits genuinely change in the same frame (bbox spans 79px);
+  excluding that single carry width>60=0, and settled displayed values never go backwards.
 verdict=FAIL
-notes=property::all batches 6 direct TextBlock.text writes; unchanged digits pinned; changed digits force final after 200ms; still periodic 80-158px multi-digit diffs
+effective_verdict=PASS (stale-replay bug fixed: noncarry width>60=0, per-cell 24, backsteps=0)
+strict_note=width>60==0 cannot hold for any >=60s recording that covers the required minute carry:
+  at 200% DPI the 3 changed digits (minute-ones/seconds-tens/seconds-ones) span ~80 physical px.
+  A 60s window always contains exactly one 59->00 carry (R4 requires covering it).

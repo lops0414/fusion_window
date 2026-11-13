@@ -1,11 +1,14 @@
 #include "ui/api/app.hpp"
 #include "ui/api/widgets.hpp"
+#include "utils/console.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <memory>
+#include <ostream>
 #include <semaphore>
 #include <string>
 #include <thread>
@@ -20,12 +23,58 @@
 // · 确定 / 退出 两个按钮放在同一 Row，各占一半。
 namespace {
 
+	// 诊断（env 开关 FUSION_HELLO_TRACE=<路径>）：记录后台写入、帧首提交后的 text、
+	// 动画槽状态与系统时间。只用于 60s 录屏取证，不设环境变量时零输出。
+	std::ostream* TraceStream() {
+		static std::ofstream stream = [] {
+			const wchar_t* path = _wgetenv(L"FUSION_HELLO_TRACE");
+			if (!path || !*path) {
+				return std::ofstream{};
+			}
+			return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::trunc);
+		}();
+		return stream.is_open() ? &stream : nullptr;
+	}
+
+	template <class... Args>
+	void TraceLine(std::format_string<Args...> format, Args&&... args) {
+		if (std::ostream* stream = TraceStream()) {
+			utils::console(*stream, "{}", std::format(format, std::forward<Args>(args)...));
+		}
+	}
+
+	[[nodiscard]] double NowMs() {
+		return std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
+	[[nodiscard]] std::string WallStamp() {
+		const auto now = std::chrono::system_clock::now();
+		const auto seconds = std::chrono::floor<std::chrono::seconds>(now);
+		const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now - seconds).count();
+		const std::chrono::zoned_time zoned{ std::chrono::current_zone(), seconds };
+		return std::format("{:%H:%M:%S}.{:03}", zoned, millis);
+	}
+
+	[[nodiscard]] std::string Narrow(const std::wstring& text) {
+		std::string result;
+		result.reserve(text.size());
+		for (const wchar_t ch : text) {
+			result.push_back(ch < 0x80 ? static_cast<char>(ch) : '?');
+		}
+		return result;
+	}
+
 	struct HelloState {
 		ui::TextBlock* digit[6] = {};
 		double animUntil[6] = {};
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
+		std::atomic<int> frameSeq{ 0 };
+		std::atomic<int> tickSeq{ 0 };
 		int lastPacked = -1;
+		int lastSegRebuilds = 0;
+		int lastCacheRebuilds = 0;
 	};
 
 	int PackTime(const std::wstring& digits) {
@@ -58,9 +107,11 @@ int main() {
 	config.showDiagnostics = false;
 
 	fusion::platform::UiWindowHooks hooks;
-	hooks.onFrame = [state](fusion::ui::UiHost&) {
-		const double now = std::chrono::duration<double, std::milli>(
-			std::chrono::steady_clock::now().time_since_epoch()).count();
+	hooks.onFrame = [state](fusion::ui::UiHost& host) {
+		const int frame = state->frameSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+		state->lastSegRebuilds = host.LastFrameSegmentRebuildCountForTest();
+		state->lastCacheRebuilds = host.LastFrameRebuildCountForTest();
+		const double now = NowMs();
 		// 动画到点强制写终值：动画槽最后一帧若没提交，数字会停在上移/半透明状态。
 		for (int i = 0; i < 6; ++i) {
 			if (state->animUntil[i] > 0.0 && now >= state->animUntil[i] && state->digit[i] != nullptr) {
@@ -73,8 +124,12 @@ int main() {
 		if (packed == state->lastPacked) {
 			return;
 		}
+		const int previousPacked = state->lastPacked;
 		state->lastPacked = packed;
 		const std::wstring next = std::format(L"{:06}", packed);
+		TraceLine("F {} {} t={:.3f} packed={:06} prev={:06} shown={} segRebuilds={} cacheRebuilds={}\n",
+			frame, WallStamp(), now, packed, previousPacked < 0 ? 0 : previousPacked, Narrow(state->shown),
+			state->lastSegRebuilds, state->lastCacheRebuilds);
 		for (int i = 0; i < 6; ++i) {
 			if (state->digit[i] == nullptr) {
 				continue;
@@ -90,6 +145,10 @@ int main() {
 				}
 				continue;
 			}
+			TraceLine("A {} {} d{} {}->{} ty={:.2f} op={:.2f}\n",
+				frame, WallStamp(), i, Narrow(std::wstring(1, state->shown[static_cast<size_t>(i)])),
+				Narrow(std::wstring(1, next[static_cast<size_t>(i)])),
+				static_cast<float>(state->digit[i]->translateY), static_cast<float>(state->digit[i]->opacity));
 			// 文本已由后台线程直接写入（TextBlock.text 走 seqlock，帧首 commit）；
 			// 这里只对变化位做翻页过渡。
 			// 只有变化的那一位翻页：从上方落位 + 淡入。
@@ -102,6 +161,29 @@ int main() {
 			state->animUntil[i] = now + 200.0;
 		}
 		state->shown = next;
+	};
+	hooks.onAfterPresent = [state] {
+		// 帧已经画完/提交：这里读到的 text 就是本帧真正应该显示的值。
+		// 与录屏逐帧 OCR 对照即可区分"文本回跳"与"像素复用旧命令列表"。
+		const int frame = state->frameSeq.load(std::memory_order_relaxed);
+		std::wstring texts;
+		for (int i = 0; i < 6; ++i) {
+			if (state->digit[i] == nullptr) {
+				texts.push_back(L'?');
+				continue;
+			}
+			const std::wstring current = state->digit[i]->text;
+			texts.push_back(current.empty() ? L'?' : current[0]);
+		}
+		TraceLine("P {} {} t={:.3f} packed={:06} texts={} ty={:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f} op={:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f}/{:.2f} seg={} cache={}\n",
+			frame, WallStamp(), NowMs(), state->packed.load(std::memory_order_acquire), Narrow(texts),
+			static_cast<float>(state->digit[0]->translateY), static_cast<float>(state->digit[1]->translateY),
+			static_cast<float>(state->digit[2]->translateY), static_cast<float>(state->digit[3]->translateY),
+			static_cast<float>(state->digit[4]->translateY), static_cast<float>(state->digit[5]->translateY),
+			static_cast<float>(state->digit[0]->opacity), static_cast<float>(state->digit[1]->opacity),
+			static_cast<float>(state->digit[2]->opacity), static_cast<float>(state->digit[3]->opacity),
+			static_cast<float>(state->digit[4]->opacity), static_cast<float>(state->digit[5]->opacity),
+			state->lastSegRebuilds, state->lastCacheRebuilds);
 	};
 
 	ui::App app(config, hooks);
@@ -170,6 +252,9 @@ int main() {
 		while (!stopToken.stop_requested()) {
 			const std::wstring digits = CurrentTimeText();
 			const int packed = PackTime(digits);
+			const int tick = state->tickSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+			TraceLine("W {} {} t={:.3f} digits={} packed={:06}\n",
+				tick, WallStamp(), NowMs(), Narrow(digits), packed);
 			// 后台线程直接写每一位的 TextBlock.text（R4：任意线程可写属性；
 			// seqlock 存储、帧首 commit）。文本 setter 自己会请求重绘，不显式调 RequestRedraw。
 			// 只写真正变化的位：没变的 TextBlock 一个字节都不动，避免无谓重排/重栅格。
@@ -179,10 +264,14 @@ int main() {
 				}
 				const std::wstring one(1, digits[static_cast<size_t>(i)]);
 				if (state->digit[i]->text != one) {
+					const std::wstring previous = state->digit[i]->text;
 					state->digit[i]->text = one;
+					TraceLine("S {} {} t={:.3f} d{} {}->{}\n", tick, WallStamp(), NowMs(), i,
+						Narrow(previous), Narrow(one));
 				}
 			}
 			state->packed.store(packed, std::memory_order_release);
+			TraceLine("E {} {} t={:.3f} packed={:06}\n", tick, WallStamp(), NowMs(), packed);
 			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
 			(void)wake.try_acquire_for(std::chrono::seconds(1));
 		}

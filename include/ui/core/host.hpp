@@ -686,6 +686,11 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			// 必须重录；不能拿旧 clip 的命令列表继续重放。
 			D2D1_RECT_F recordedClip{};
 			bool hasRecordedClip = false;
+			// 录制时每个条目 renderCache_ 的代数。归档段被拿回来重放时，命令列表里
+			// 引用的是**录制那一刻**的控件缓存；控件之后重建过缓存（文字变了），
+			// cacheDirty_ 已在别处清掉，仅靠 NeedsCacheRefresh() 发现不了，
+			// 会把旧字形画回来（ui_hello 时钟回跳 20 秒的根因）。
+			std::vector<std::uint64_t> recordedCacheGenerations;
 		};
 
 		// 一个控件只有在"允许缓存"且"当前不是动态"时才能被扫进静态命令列表。
@@ -908,12 +913,32 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 			return true;
 		}
 
+		// 段 key 必须包含每个条目控件缓存的代数：段命令列表里引用的是
+		// 录制时的 renderCache_；控件之后重建过缓存（例如文字每秒变化），
+		// cacheDirty_ 已被清掉，只查 NeedsCacheRefresh() 会漏掉这种"内容换代"，
+		// 归档段一旦被复用就会重放旧字形（时钟回跳）。
+		bool SegmentCacheGenerationsMatch(const StaticSegment& segment) const {
+			if (segment.recordedCacheGenerations.size() != segment.entries.size()) {
+				return false;
+			}
+			for (size_t index = 0; index < segment.entries.size(); ++index) {
+				const auto& entry = segment.entries[index];
+				if (entry.component && entry.component->RenderCacheGeneration() != segment.recordedCacheGenerations[index]) {
+					return false;
+				}
+			}
+			return true;
+		}
+
 		bool SegmentNeedsRebuild(const StaticSegment& segment) const {
 			if (!segment.commandList) {
 				return true;
 			}
 			if (segment.entries.empty()) {
 				return false;
+			}
+			if (!SegmentCacheGenerationsMatch(segment)) {
+				return true;
 			}
 			// 整段共用一个裁剪框时，滚动是"整段一起平移"，
 			// 用录制时的位置加滚动差值就能核对——对得上就平移重放，不重录。
@@ -1023,6 +1048,13 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					entry.component->AcknowledgeStaticRecording();
 				}
 			}
+			// 段 key 的记录时刻 = 刚录完的这一刻：此后任何控件缓存换代都必须重录。
+			segment.recordedCacheGenerations.clear();
+			segment.recordedCacheGenerations.reserve(segment.entries.size());
+			for (const auto& entry : segment.entries) {
+				segment.recordedCacheGenerations.push_back(
+					entry.component ? entry.component->RenderCacheGeneration() : 0);
+			}
 			context->SetTarget(previousTarget.Get());
 			segment.commandList->Close();
 			// 记下这一段的"基准状态"：所属卡片、当时的滚动量、每个控件当时的位置。
@@ -1068,6 +1100,12 @@ inline constexpr UINT kWmAppImeGrantQueuedLock = WM_APP + 0x57;
 					continue;
 				}
 				if (hasClipNow && !ClipRectsEqual(clipNow, candidate.recordedClip)) {
+					continue;
+				}
+				// 归档段的命令列表引用的是录制时的控件缓存；控件缓存换代后
+				// 它不是"稍后重录"就能用，而是**内容已错**。直接跳过，
+				// 让本帧新建/重录段，避免每秒都先取回旧段再重录。
+				if (!SegmentCacheGenerationsMatch(candidate)) {
 					continue;
 				}
 				out = std::move(candidate);

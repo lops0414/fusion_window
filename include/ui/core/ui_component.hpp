@@ -1743,8 +1743,17 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		void ClearRenderCache() {
 			renderCache_.Reset();
+			++renderCacheGeneration_;
 			cacheDirty_ = true;
 			dirty_ = true;
+		}
+
+		// 静态段缓存键：每次本控件的 renderCache_ 命令列表被重建/清空就 +1。
+		// 静态段命令列表里保存的是对旧 renderCache_ 的引用（DrawImage），
+		// 归档段被换页/结构变化重放时，仅看 cacheDirty_ 会漏掉"控件缓存已换代"，
+		// 于是重放 20 秒前的旧字形。宿主把它写进段 key，见 host.hpp。
+		[[nodiscard]] std::uint64_t RenderCacheGeneration() const {
+			return renderCacheGeneration_;
 		}
 
 		bool NeedsCacheRefresh() const {
@@ -2271,6 +2280,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		float cacheWidth_ = -1.0f;
 		float cacheHeight_ = -1.0f;
 		std::string debugId_;
+		std::uint64_t renderCacheGeneration_ = 0;
 		ComPtr<ID2D1CommandList> renderCache_;
 
 	private:
@@ -2308,6 +2318,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			context->SetTransform(previousTransform);
 			context->SetTarget(previousTarget.Get());
 			renderCache_->Close();
+			++renderCacheGeneration_;
 			cacheWidth_ = bounds_.right - bounds_.left;
 			cacheHeight_ = bounds_.bottom - bounds_.top;
 			cacheDirty_ = false;

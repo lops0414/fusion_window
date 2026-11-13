@@ -138,9 +138,10 @@ namespace demo {
 		body.minHeight = 200.0f;
 
 		auto& left = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
-		// 双栏等分：两侧都 stretch，宽度由 Row 的剩余空间按权重分（不再猜宿主的
-		// 卡片宽度公式——卡片概念已经从宿主删除）。
-		left.stretch = 1.0f;
+		// R8/R49 像素基线：98670b6 的左栏是"定宽 337.5 + 右栏 stretch 吃剩余"。
+		// 这里必须保留显式宽度，否则左栏会以内容固有宽度为基准、把右栏挤窄（不是等分）。
+		left.preferredWidth = 337.5f;
+		left.stretch = 0.0f;
 		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
 		right.stretch = 1.0f;
 
@@ -157,7 +158,9 @@ namespace demo {
 		subtitle.accentColor = theme.mutedTextColor;
 
 		auto& preview = left.Add<ui::ImageFrame>({});
-		// 宽度由容器决定（不再写死"卡片内容宽度夹过之后的实测值"）。
+		// R8/R49 像素基线：98670b6 的 ImageFrame 是 267.5 固定宽（卡片内容宽夹过之后的
+		// 实测值），恢复它才能与基线逐像素一致。
+		preview.preferredWidth = 267.5f;
 		preview.preferredHeight = 110.0f;
 
 		auto& previewButton = left.Add<ui::ImageButton>({ .text = L"Open Preview" });

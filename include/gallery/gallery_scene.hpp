@@ -1562,7 +1562,10 @@ namespace gallery {
 			// 左栏宽度 291 + 栏间 gap 33 复现迁移前"定宽 300 + 右缘收进 9DIP"的几何
 			// 把左卡右缘收进 9DIP 的组合（kSplitMargin*2 + kSplitLineWidth = 33）。
 			rootContainer_ = std::make_unique<ui::Container>(nullptr, ui::ContainerKind::Row, ui::Column{});
-			rootContainer_->SetRowOptions(ui::Row{ .gap = 33.0f, .padding = 24.0f });
+			// 与 98670b6 一致：左栏定宽 300、栏间 gap 24；"分隔线两侧各 16DIP"由
+			// UpdateSplitLayout 只收窄**表面** bounds 实现（迁移前也是只改卡片 bounds，
+			// 内容早已按 300 宽排好），这样像素与自检 gap 读数同时成立。
+			rootContainer_->SetRowOptions(ui::Row{ .gap = 24.0f, .padding = 24.0f });
 			rootContainer_->SetRedrawCallback([this]() {
 				if (requestRedraw_) {
 					requestRedraw_();
@@ -1570,7 +1573,7 @@ namespace gallery {
 			});
 			navColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
 				.overflowY = ui::Overflow::Auto });
-			navColumn_->preferredWidth = 291.0f;
+			navColumn_->preferredWidth = 300.0f;
 			pageColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
 				.overflowY = ui::Overflow::Auto });
 			pageColumn_->stretch = 1.0f;
@@ -2016,6 +2019,12 @@ namespace gallery {
 			const D2D1_RECT_F right = pageScroll_->Bounds();
 			if (right.right - right.left <= 1.0f || left.bottom - left.top <= 1.0f) {
 				return;
+			}
+			// 与 98670b6 逐像素一致：内容按 300 宽布局（不受影响），只把左栏**表面**
+			// 右缘收进 33DIP → 表面右缘与分隔线 16DIP、分隔线与右栏 16DIP。
+			const float leftRight = right.left - (kSplitMargin * 2.0f + kSplitLineWidth);
+			if (std::fabs(left.right - leftRight) > 0.01f) {
+				navScroll_->bounds = D2D1::RectF(left.left, left.top, leftRight, left.bottom);
 			}
 			const float dividerLeft = right.left - kSplitMargin - kSplitLineWidth;
 			splitDivider_->bounds = D2D1::RectF(dividerLeft, left.top + kSplitMargin,

@@ -244,9 +244,16 @@ int main() {
 	hint.accentColor = ui::rgb(0x7A2E2E);
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
 	page.Add<ui::Spacer>({ .grow = 0.60f });
-	auto& buttons = page.Add(ui::Row{ .gap = 12, .padding = 0 });
 	// 两个按钮各缩到原来的 2/3：整行 442.7 DIP（原 664），每个约 215.3（原 326）。
-	buttons.preferredWidth = (760.0f - 2.0f * 48.0f) * 2.0f / 3.0f;
+	// 左右各加一个等宽 Spacer，让整行在页面内容宽内水平居中（两侧各 110.7 DIP）。
+	constexpr float kPageContentWidth = 760.0f - 2.0f * 48.0f;
+	constexpr float kButtonRowWidth = kPageContentWidth * 2.0f / 3.0f;
+	constexpr float kButtonSide = (kPageContentWidth - kButtonRowWidth) * 0.5f;
+	auto& buttonCenter = page.Add(ui::Row{ .gap = 0, .padding = 0 });
+	buttonCenter.Add<ui::Spacer>({ .width = kButtonSide });
+	auto& buttons = buttonCenter.Add(ui::Row{ .gap = 12, .padding = 0 });
+	buttons.preferredWidth = kButtonRowWidth;
+	buttonCenter.Add<ui::Spacer>({ .width = kButtonSide });
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
 	state->okBtn = &ok;

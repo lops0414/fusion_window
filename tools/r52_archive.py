@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("AGENTS.md")
 t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
 old = "- 交付：`examples/caption_canvas_window.cpp`（单文件、可复制）+ CMake target `ui_caption_canvas`"

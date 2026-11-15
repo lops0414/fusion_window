@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\fusion_window.exe',
     [string]$RecordDir = 'D:\contribute\fusion_window\artifacts\record',
     [string]$OutTxt = 'D:\contribute\fusion_window\artifacts\selftest\band_state.txt',

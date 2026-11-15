@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''			// 后台线程直接写每一位的 TextBlock.text（任意线程可写属性）。
 			for (int i = 0; i < 6; ++i) {

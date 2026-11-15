@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("docs/TEMPLATE_CAPTION_CANVAS.md")
 t = p.read_text(encoding="utf-8") if p.exists() else ""
 add = """

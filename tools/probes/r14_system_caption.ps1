@@ -1,4 +1,4 @@
-﻿Add-Type @"
+Add-Type @"
 using System; using System.Runtime.InteropServices;
 public class R14 {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
@@ -31,7 +31,7 @@ function Probe([string]$label) {
     $codes += ("x=-{0}dip:{1}" -f (10 + $k*50), $hit)
   }
   "$label dpi=$dpi hwnd=$h " + ($codes -join '  ')
-  # 鐐瑰叧闂細WM_NCLBUTTONDOWN/UP + HTCLOSE锛堟ā鎷熺湡瀹炵偣鍑昏矾寰勶級
+  # 点关闭：WM_NCLBUTTONDOWN/UP + HTCLOSE（模拟真实点击路径）
   $cx = $r.right - [int](30 * $s); $cy = $y
   $lp = [IntPtr](($cy -shl 16) -bor ($cx -band 0xFFFF))
   [void][R14]::PostMessage($h, 0x00A1, [IntPtr]20, $lp)   # WM_NCLBUTTONDOWN HTCLOSE

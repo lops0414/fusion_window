@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $root = 'D:\contribute\fusion_window'
 $log = "$root\artifacts\selftest_debug.txt"
 Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue

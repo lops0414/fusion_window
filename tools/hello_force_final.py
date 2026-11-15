@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''	struct HelloState {
 		ui::TextBlock* digit[6] = {};''','''	struct HelloState {

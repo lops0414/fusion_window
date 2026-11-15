@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("AGENTS.md")
 t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
 old = "- **外部独立核验（必做）**：静置 3s 内进程 CPU 时间增量 ≤30ms（Release）、窗口 HUD `Dirty redraws` 不变、"

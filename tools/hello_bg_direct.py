@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''			// 只在 UI 线程改文本：TextBlock.text 的 setter 会直接改组件里的
 			// std::wstring 并要求重排，从后台线程写会与渲染线程竞争（录屏里出现

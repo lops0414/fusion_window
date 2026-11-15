@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("AGENTS.md"); t=p.read_text(encoding="utf-8").replace("\r\n","\n")
 old="- 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1"
 new=("- **config 最小化**：`resizable/manageTextService/noRedirectionBitmap` 默认 true、尺寸 960×600、`className` 自动、\n"

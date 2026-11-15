@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("AGENTS.md"); t=p.read_text(encoding="utf-8").replace("\r\n","\n")
 old="- **config 最小化**：`resizable/manageTextService/noRedirectionBitmap` 默认 true、尺寸 960×600、`className` 自动、"
 new=("- **惰性建窗**：`ui::App` 构造不得立即 `CreateWindow`；`|` 装饰器先写 frame（System/Frameless、extend、caption）\n"

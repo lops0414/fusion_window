@@ -1,4 +1,4 @@
-﻿# 巨量文本 + caret 跟随 专项：粘贴/连打/滚动后校验 caret 是否仍在可视区且跟随光标
+# 巨量文本 + caret 跟随 专项：粘贴/连打/滚动后校验 caret 是否仍在可视区且跟随光标
 param([int]$Lines = 4000)
 $ErrorActionPreference = 'Continue'
 Add-Type @"

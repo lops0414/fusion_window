@@ -1,4 +1,4 @@
-﻿param([string]$Tag = 'repro')
+param([string]$Tag = 'repro')
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;

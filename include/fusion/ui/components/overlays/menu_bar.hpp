@@ -1,20 +1,20 @@
 #ifndef FUSION_UI_COMPONENTS_OVERLAYS_MENU_BAR_HPP
 #define FUSION_UI_COMPONENTS_OVERLAYS_MENU_BAR_HPP
 
-// MenuBar锛氭暟鎹┍鍔ㄧ殑鑿滃崟鏉?+ 涓嬫媺锛?f-2锛夈€?
+// MenuBar：数据驱动的菜单条 + 下拉（f-2）。
 //
-// 鍒嗗眰锛圧31锛夛細鑿滃崟鏉″拰涓嬫媺閮芥槸鏅€氭帶浠讹紝涓嶆柊閫?Layer 绫诲瀷銆備笅鎷夌敾鍦ㄨ嚜韬?
-// bounds 涔嬪锛坆and 涔嬩笅锛夛紝瀹夸富閫氳繃 HasOpenPopup/PopupHitTest 鎶婂畠褰撳脊灞傚鐞嗭紱
-// 鎺т欢鏈韩鏀捐繘 ui::Overlay 瀹瑰櫒锛岄潬灞傚唴 z 搴忥紙鏈€楂?z锛夊帇鍦ㄥ唴瀹逛笂銆?
+// 分层（R31）：菜单条和下拉都是普通控件，不新增 Layer 类型。下拉画在自身
+// bounds 之外（band 之下），宿主通过 HasOpenPopup/PopupHitTest 把它当弹层处理；
+// 控件本身放进 ui::Overlay 容器，靠层内 z 序（最高 z）压在内容上。
 //
-// 鏁版嵁锛歁enuEntry{ text / shortcut / enabled / separator / checked /
-//                 accelerator / command / children }锛涘瓙椤瑰湪涓嬫媺閲岀缉杩涙樉绀恒€?
+// 数据：MenuEntry{ text / shortcut / enabled / separator / checked /
+//                 accelerator / command / children }；子项在下拉里缩进显示。
 //
-// 浜や簰锛氱偣鍑婚《绾ч」鎵撳紑锛涘凡灞曞紑鏃剁Щ鍒板埆鐨勯《绾ч」鐩存帴鍒囨崲锛涒啈鈫?閫夐」銆佲啇鈫?鍒囬《绾с€?
-// Enter 瑙﹀彂銆丒sc 鍏抽棴锛岀鐢ㄩ」涓庡垎闅旂嚎璺宠繃锛汚lt+瀛楁瘝 鍔犻€熼敭銆?
+// 交互：点击顶级项打开；已展开时移到别的顶级项直接切换；↑↓ 选项、←→ 切顶级。
+// Enter 触发、Esc 关闭，禁用项与分隔线跳过；Alt+字母 加速键。
 //
-// 绾跨▼濂戠害锛圧27锛夛細items 灞炴€ц蛋 Property锛堜换鎰忕嚎绋嬪啓锛屼笅涓€甯х敓鏁堬級锛涗氦浜掔姸鎬?
-// 鍙湪鍦烘櫙绾跨▼璇诲啓锛涘洖璋冨湪瑙﹀彂绾跨▼鎵ц锛屼笉鎸佷换浣?GUI 閿併€?
+// 线程契约（R27）：items 属性走 Property（任意线程写，下一帧生效）；交互状态
+// 只在场景线程读写；回调在触发线程执行，不持任何 GUI 锁。
 
 #include "fusion/ui/components/data/text_layout_cache.hpp"
 
@@ -127,8 +127,8 @@ namespace fusion::ui {
 
 			bool HasOpenPopup() const override { return open_ >= 0; }
 
-			// 5f-2b锛圧35锛夛細鑿滃崟榛樿涓嶇敾锛坴1 鐨?caption 甯﹂潤姝㈡椂鍙樉绀烘爣棰橈級锛?
-			// 鎮仠/灞曞紑鏃舵墠鍑虹幇锛涙爣棰樺眰璇昏繖涓€兼贰鍑烘爣棰樸€?
+			// 5f-2b（R35）：菜单默认不画（v1 的 caption 带静止时只显示标题），
+			// 悬停 / 展开时才出现；标题层读这个值淡出标题。
 			[[nodiscard]] bool IsActive() const { return active_ || open_ >= 0; }
 			bool CapturePointerOutsidePopup() const override { return true; }
 
@@ -209,8 +209,8 @@ namespace fusion::ui {
 				if (!Visible() || !bandActiveValue_) {
 					return false;
 				}
-				// 鏁存潯鑿滃崟甯﹂兘鍙懡涓細闈欐鏃舵爣绛句笉鍙锛屼絾榧犳爣杩涘叆浠绘剰浣嶇疆閮芥縺娲昏彍鍗?
-				//锛坴1 鐨勮涓猴級锛涘叿浣撶偣鍑讳粛鐢?TopItemIndexAt/RowIndexAt 鍐冲畾銆?
+				// 整条菜单带都可命中：静止时标签不可见，但鼠标进入任意位置都激活菜单
+				//（v1 的行为）；具体点击仍由 TopItemIndexAt/RowIndexAt 决定。
 				return ContainsPoint(point) || RowIndexAt(point) >= 0
 					|| PointInRect(FlyoutRect(), point);
 			}
@@ -589,7 +589,7 @@ namespace fusion::ui {
 				const float popupAlpha = AnimationSlotValue(L"popupAlpha", open_ >= 0 ? 1.0f : 0.0f);
 				const float flyoutAlpha = AnimationSlotValue(L"flyoutAlpha", openChild_ >= 0 ? 1.0f : 0.0f);
 				if (menuAlpha <= 0.01f && open_ < 0) {
-					return;  // 闈欐锛氬彧鏄剧ず鏍囬锛坴1 鐨?caption 甯︼級锛岃彍鍗曚笉鍗犲儚绱?
+					return;  // 静止：只显示标题（v1 的 caption 带），菜单不占像素
 				}
 				for (size_t index = 0; index < items_.size(); ++index) {
 					const float left = bounds_.left + topLefts_[index];

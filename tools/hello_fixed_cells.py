@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 old='''	for (int i = 0; i < 6; ++i) {
 		auto& digit = clockRow.Add<ui::TextBlock>({

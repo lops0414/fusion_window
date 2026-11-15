@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path(r'D:\contribute\fusion_window\src\scrollbar_controls_test.cpp')
 t = p.read_text(encoding='utf-8-sig').replace('\r\n', '\n')
 
@@ -6,7 +6,7 @@ old = "\t\tdefault:\n\t\t\tbreak;\n\t\t}\n\t};"
 new = """\t\tdefault:
 \t\t\tbreak;
 \t\t}
-\t\t// R44锛氳嚜鍔ㄦā寮忓繀椤昏嚜椹卞姩甯р€斺€斾笉鑳界瓑 OS 榧犳爣绉诲姩鎵嶇户缁紱瓒?60s 鍒ゅけ璐ュ苟鍏崇獥銆?\t\tif (!g_finished) {
+\t\t// R44：自动模式必须自驱动帧——不能等 OS 鼠标移动才继续；超 60s 判失败并关窗。\t\tif (!g_finished) {
 \t\t\tif (g_autoStartMs <= 0.0) {
 \t\t\t\tg_autoStartMs = now;
 \t\t\t}
@@ -26,7 +26,7 @@ assert t.count(old) == 1, ('block', t.count(old))
 t = t.replace(old, new)
 
 old2 = "double g_closeRequestedMs = -1.0;"
-new2 = "double g_closeRequestedMs = -1.0;\ndouble g_autoStartMs = 0.0;   // R44锛氳嚜鍔ㄦā寮忚嚜椹卞姩甯?+ 60s 瓒呮椂"
+new2 = "double g_closeRequestedMs = -1.0;\ndouble g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时"
 assert t.count(old2) == 1
 t = t.replace(old2, new2)
 

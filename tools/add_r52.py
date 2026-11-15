@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("AGENTS.md")
 t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
 i = t.find("## R18 —"); j = t.find("## R19 —")

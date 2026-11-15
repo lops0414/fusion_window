@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Continue'
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;

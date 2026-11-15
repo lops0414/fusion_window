@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("docs/CHROME_WINDOW_SPEC.md"); t=p.read_text(encoding="utf-8")
 add="""
 ## 7. 最小 config（默认值原则）

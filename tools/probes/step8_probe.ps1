@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_step8_test.exe',
     [string]$OutDir = 'D:\contribute\fusion_window\artifacts\step8',
     [string]$Config = 'release',

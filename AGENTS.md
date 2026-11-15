@@ -683,15 +683,16 @@
 ## R54 — 源码目录与文件归属（`include/` 平级，`fusion/` 只放 `ui/`）
 
 - `include/fusion/` **只允许 `ui/`**：`ui/{api,core,components/{data,inputs,overlays,primitives,text},detail,gfx,theme}`。
-- 与 `fusion` 平级：`include/platform/`、`include/gallery/`、`include/demo/`、`include/export/`（4 个 `.cppm`）、
-  `include/prelude/`（`{win32,std,legacy}_prelude.hpp`）；`deps/utils/` 不动。
+- 与 `fusion` 平级：`include/platform/`、`include/gallery/`、`include/demo/`、`include/export/`、
+  `include/prelude/`；`deps/utils/` 不动。
 - 搜索根只有 `include/` + `deps/`；引号 include 写**以 include/ 为根的规范路径**
   （`"fusion/ui/core/host.hpp"`、`"platform/dwm.hpp"`、`"prelude/legacy_prelude.hpp"`），**禁止 `../` 爬升**。
 - 每份头必须 include guard（路径派生 `FUSION_<路径>_HPP`），禁 `#pragma once`；禁 `.ixx`、禁 `modules/`。
 - **一个概念一个文件**：布局只有 `ui/api/layout.hpp`（ContentRoot/LayoutBase/栈布局/Container）；
   事件+拖拽只有 `ui/core/events.hpp`；弹层只有 `ui/detail/popup.hpp`（placement+shadow）；
   主题颜色映射 `ui/theme/theme_color_map.hpp`；demo 场景只有 `demo/demo_scene.hpp`（**含实现，禁 `src/demo_scene.cpp`**）。
-- 非 inline 定义写进对应 `include/export/*.cppm` 的 purview，**禁在 `src/` 放散文件**（`src/` 只允许 `demo/ gallery/ tests/` 三个目录）。
+- 非 inline 定义写进对应 `include/export/*.cppm` 的 purview；`src/` 只允许 `demo/ gallery/ tests/` 三个目录。
+- 源码/文档必须 UTF-8 无 BOM，禁止乱码：`python tools/check_encoding.py` 必须 0 命中。
 - 验收 `ui_tree.txt`：`fusionOnlyUi=1 siblings=5 relativeIncludes=0 guards=N/N build=1 gallery=pass pass=1`
   + `Get-ChildItem include/fusion -Directory` 只有 `ui` + `docs/UI_TREE.md` 与实际一致 + 双配置构建绿。
 

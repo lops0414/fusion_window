@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_hello.exe',
     [string]$Shot = 'D:\contribute\fusion_window\artifacts\tmp\ui_hello.png'
 )

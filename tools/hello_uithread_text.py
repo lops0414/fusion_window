@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''			// 只有变化的那一位翻页：从上方落位 + 淡入。
 			state->digit[i]->animate''','''			// 只在 UI 线程改文本：TextBlock.text 的 setter 会直接改组件里的

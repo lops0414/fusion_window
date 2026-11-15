@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Tag = 'after',
     [int[]]$Pages = @(0, 1, 2, 3, 4),
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_gallery.exe',

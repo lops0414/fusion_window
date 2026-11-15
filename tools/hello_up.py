@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 old='''	page.Add<ui::Spacer>({ .grow = 1.0f });
 	auto& block = page.Add(ui::Column{ .gap = 0, .padding = 0 });

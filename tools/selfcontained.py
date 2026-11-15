@@ -1,4 +1,4 @@
-﻿import os, subprocess, glob, sys
+import os, subprocess, glob, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INC = os.path.join(ROOT, "include", "fusion")
 DEPS = os.path.join(ROOT, "deps")

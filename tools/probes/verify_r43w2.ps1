@@ -1,4 +1,4 @@
-﻿Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -31,7 +31,7 @@ for ($i=0; $i -lt 12; $i++) {
   [void][W9]::SetForegroundWindow($h); Start-Sleep -Milliseconds 200
   if ([W9]::GetForegroundWindow() -eq $h) { $okFg = $true; break }
 }
-# 鎶婇敭鐩樼劍鐐瑰己鍒舵媺鍒颁富绐楀彛锛堣法绾跨▼ AttachThreadInput + SetFocus锛?$tid = [W9]::GetWindowThreadProcessId($h, [IntPtr]::Zero)
+# 把键盘焦点强制拉到主窗口（跨线程 AttachThreadInput + SetFocus）$tid = [W9]::GetWindowThreadProcessId($h, [IntPtr]::Zero)
 $cur = [W9]::GetCurrentThreadId()
 [void][W9]::AttachThreadInput($cur, $tid, $true)
 [void][W9]::SetFocus($h)

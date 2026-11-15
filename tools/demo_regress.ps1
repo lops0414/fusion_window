@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\fusion_window.exe',
     [string]$ShotDir = 'D:\contribute\fusion_window\artifacts\demo',
     [string]$Out = 'D:\contribute\fusion_window\artifacts\selftest\demo_regress.txt'

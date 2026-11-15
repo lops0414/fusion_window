@@ -1,4 +1,4 @@
-﻿param([string]$Page = '13', [int]$PasteChars = 4000, [int]$WheelNotches = 2, [string]$Dump = 'D:\contribute\fusion_window\artifacts\tmp\ui_dump.txt', [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_gallery.exe')
+param([string]$Page = '13', [int]$PasteChars = 4000, [int]$WheelNotches = 2, [string]$Dump = 'D:\contribute\fusion_window\artifacts\tmp\ui_dump.txt', [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_gallery.exe')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"

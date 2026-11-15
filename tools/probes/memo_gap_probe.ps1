@@ -118,7 +118,7 @@ $bmp.Save($outPng, [System.Drawing.Imaging.ImageFormat]::Png)
 if ($box -ne '') {
   try {
     $parts = $box.Split(',') | ForEach-Object { [double]$_ }
-    $sc = 2.0                      # 192 DPI：布局�?DIP，截图是物理像素
+    $sc = 2.0                      # 192 DPI：布局按 DIP，截图是物理像素
     $ox = $o.x - $wr.left; $oy = $o.y - $wr.top
     $x0 = [int]($ox + $parts[0] * $sc) - 24
     $y0 = [int]($oy + $parts[1] * $sc) - 40

@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("docs/POPUP_SHADOW.md")
 t = p.read_text(encoding="utf-8")
 add = """

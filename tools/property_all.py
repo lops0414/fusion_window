@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('include/ui/core/property.hpp'); s=p.read_text(encoding='utf-8-sig')
 add = '''
 

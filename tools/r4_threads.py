@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("AGENTS.md"); t=p.read_text(encoding="utf-8").replace("\r\n","\n")
 old="- 结构变更（Add/Remove）投递到帧边界合并；文本唯一副本在 `TextInput::text_`，见 R5。"
 new=("- **结构变更（Add / Remove / Clear）必须允许任意线程直接调用**：调用线程只构造 facade/登记意图，\n"

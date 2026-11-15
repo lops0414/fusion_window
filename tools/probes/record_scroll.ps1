@@ -1,4 +1,4 @@
-﻿param([string]$Tag = 'before', [int]$WheelNotches = 6, [int]$PasteChars = 6000, [int]$RecordSeconds = 18)
+param([string]$Tag = 'before', [int]$WheelNotches = 6, [int]$PasteChars = 6000, [int]$RecordSeconds = 18)
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;

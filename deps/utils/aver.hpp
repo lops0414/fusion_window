@@ -1,4 +1,4 @@
-﻿// Assertion helper of the ThreadTimer suite, used verbatim so the tests read the
+// Assertion helper of the ThreadTimer suite, used verbatim so the tests read the
 // same way: aver::verify(condition, "message") captures the call site itself.
 #ifndef UTILS_AVER_HPP
 #define UTILS_AVER_HPP

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Tag = 'pw',
     [int[]]$Pages = @(0),
     [string]$Exe = 'D:\contribute\fusion_window\build\Release\ui_gallery.exe',

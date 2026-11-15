@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [string]$Screenshot = '',
     [int]$Page = -1,

@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("AGENTS.md")
 t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
 old = "- 模板窗口：`WindowFrame::System` + `extendIntoClientArea` + band 标题/MenuBar + 右侧止于三键 +\n  整条带可拖 + 三键区优先；内容区**一个 Canvas**（默认静态，不常驻动画）。"

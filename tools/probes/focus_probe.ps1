@@ -1,4 +1,4 @@
-﻿param([int]$Tabs = 0, [string]$Dump = 'D:\contribute\fusion_window\artifacts\tmp\ui_dump2.txt')
+param([int]$Tabs = 0, [string]$Dump = 'D:\contribute\fusion_window\artifacts\tmp\ui_dump2.txt')
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;

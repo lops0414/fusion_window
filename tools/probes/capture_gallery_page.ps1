@@ -1,4 +1,4 @@
-﻿param(
+param(
     [int]$Page = 17,
     [string]$Out = "D:\contribute\fusion_window\artifacts\gallery\page.png",
     [string]$Exe = "D:\contribute\fusion_window\build\Release\ui_gallery.exe"

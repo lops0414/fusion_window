@@ -1,4 +1,4 @@
-﻿#ifndef FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_HPP
+#ifndef FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_HPP
 #define FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_HPP
 
 // R21：大列表共用的**虚拟滚动**基类（TreeView / ListBox / Table / Select / 日志列表）。

@@ -1,4 +1,4 @@
-﻿# 录屏：把「全折腾输入框」压测的关键相位录下来（demo / gallery）
+# 录屏：把「全折腾输入框」压测的关键相位录下来（demo / gallery）
 # 用法： powershell -File record_torture.ps1 -App gallery|demo
 param(
   [string]$App = 'gallery'

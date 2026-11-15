@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("AGENTS.md"); t=p.read_text(encoding="utf-8").replace("\r\n","\n")
 i=t.find("## R23 —"); j=t.find("## R24 —")
 new="""## R23 — 所有控件必须有过渡与动画（禁止瞬变）

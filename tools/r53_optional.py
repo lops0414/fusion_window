@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path("AGENTS.md"); t=p.read_text(encoding="utf-8").replace("\r\n","\n")
 old="- **惰性建窗**：`ui::App` 构造不得立即 `CreateWindow`；`|` 装饰器先写 frame（System/Frameless、extend、caption）"
 new=("- **装饰器可选、缺省不变**：不写 `|` 时 `ui::App app(config, hooks);` 行为与现状完全一致——\n"

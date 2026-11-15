@@ -1,4 +1,4 @@
-﻿param([int]$PasteChars = 6000, [int]$WheelNotches = 3, [int]$WheelDelta = -120)
+param([int]$PasteChars = 6000, [int]$WheelNotches = 3, [int]$WheelDelta = -120)
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;

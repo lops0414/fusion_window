@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''			const int packed = PackTime(CurrentTimeText());
 			// 后台线程直接写每一位的 text（R4：Property 任意线程可写），

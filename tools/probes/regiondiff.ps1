@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Before,
     [string]$After,
     [string]$DynBox = ''   # "l,t,r,b" optional

@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('include/ui/api/widgets.hpp'); s=p.read_text(encoding='utf-8-sig')
 s=s.replace('''		void RequestLayoutAfterPropertyChange() const {
 			if (requestLayout_) {

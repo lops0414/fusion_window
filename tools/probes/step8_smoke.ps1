@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$BuildDir = 'D:\contribute\fusion_window\build\Release',
     [string]$OutDir = 'D:\contribute\fusion_window\artifacts\step8',
     [int]$SettleMs = 2200

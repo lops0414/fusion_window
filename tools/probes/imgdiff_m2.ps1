@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$A,
     [string]$B,
     [string]$Out = 'D:\contribute\fusion_window\artifacts\m2\diff_p0.png',

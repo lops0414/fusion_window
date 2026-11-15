@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('#include <ctime>\n','')
 s=s.replace('#include <memory>','#include <memory>\n#include <semaphore>')

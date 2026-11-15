@@ -1,4 +1,4 @@
-﻿# 「全折腾输入框」压测：把输入链路能遇到的操作全跑一遍，每步都校验不卡死、状态自洽。
+# 「全折腾输入框」压测：把输入链路能遇到的操作全跑一遍，每步都校验不卡死、状态自洽。
 # 用法： powershell -File torture_input.ps1 -App gallery|demo [-Launches 3]
 param(
   [string]$App = 'gallery',

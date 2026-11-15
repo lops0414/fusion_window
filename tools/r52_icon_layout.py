@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p = pathlib.Path("AGENTS.md")
 t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
 old = "  **禁止**系统 caption 行 + 自绘 band 行叠成两行（曾因未处理 NCCALCSIZE/未清窗口文本被判不合格）。"

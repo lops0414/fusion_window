@@ -1,4 +1,4 @@
-﻿# 附加控制台：静默最小化
+# 附加控制台：静默最小化
 
 两个 WIN32 可执行文件都要一个控制台来收日志：demo 直接 `AllocConsole`，gallery 先试 `AttachConsole(ATTACH_PARENT_PROCESS)`（挂到父 shell 时**不分配**新的），失败才 `AllocConsole`。它不该出现在屏幕上，
 也不该在启动时被人看见"一冒一收"，但用户又要能手动找到它看日志。

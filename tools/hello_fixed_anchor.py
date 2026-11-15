@@ -1,4 +1,4 @@
-﻿import pathlib
+import pathlib
 p=pathlib.Path('src/hello_app.cpp'); s=p.read_text(encoding='utf-8')
 s=s.replace('''	auto& topRow = page.Add(ui::Row{ .gap = 8, .padding = 0 });
 	topRow.Add<ui::Spacer>({ .grow = 1.0f });''','''	auto& topRow = page.Add(ui::Row{ .gap = 8, .padding = 0 });

@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ============================================================================
 // examples/caption_canvas_window.cpp —— 标题+菜单 band + DWM 三键 + 一个 Canvas
 // 复制本文件 → CMakeLists 加一行 target（照抄 ui_caption_canvas）→ 改两处常量：
@@ -23,22 +32,7 @@
 // 1 - menuAlpha（两者永远同一个 alpha）。NC 消息一律不吞（R51）。
 // 坑位与逐条对应见 docs/TEMPLATE_CAPTION_CANVAS.md。
 // ============================================================================
-#include "ui/api/app.hpp"
-#include "ui/gfx/canvas.hpp"
-#include "ui/components/primitives/caption_button.hpp"
-#include "ui/api/menu_bar.hpp"
-#include "ui/api/widgets.hpp"
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <ostream>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 	constexpr wchar_t kAppTitle[] = L"Caption Canvas";

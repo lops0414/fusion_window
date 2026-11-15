@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // v2 9a/9b/9c 验收窗口：动画 API（animate + UIAnimation 后端 + 帧尾派发 + 视觉通道）。
 //
 // 自检在渲染线程的帧首跑（hooks.onFrame），全部结论写数值 trace：
@@ -9,26 +18,12 @@
 //   · over=0（逐帧 CPU 预算判据，取自 host.LastFramePhases 的上一帧分阶段耗时）
 // trace 文件：FUSION_ANIM_TRACE 指定；未指定时写当前目录 anim_trace.txt。
 
-#include "ui/core/animation.hpp"
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include "utils/console.hpp"
 
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <wrl.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <fstream>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 

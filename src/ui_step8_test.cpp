@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // v2 第 8 步验收窗口：8a 拖拽 / 8b SizeHint / 8c 富文本 run 命中 / 8d Overlay z-order。
 //
 // 真实 HWND + 真实窗口消息（tools/probes/step8_probe.ps1 注入 WM_*），所有结论
@@ -11,20 +20,8 @@
 //
 // 窗口坐标 = 客户端 DIP；Overlay 子项写显式 bounds 时就是客户端绝对坐标。
 
-#include "ui/core/animation.hpp"
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <string>
-#include <vector>
 
 #ifndef NDEBUG
 #include <crtdbg.h>

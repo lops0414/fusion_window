@@ -1,4 +1,13 @@
-﻿// 命中索引验收 6 条（控制台，hit/4 架构：同步动画发布 + 异步 worker 大改动发布）。
+﻿#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
+// 命中索引验收 6 条（控制台，hit/4 架构：同步动画发布 + 异步 worker 大改动发布）。
 //
 // 输出：artifacts/selftest/hitindex_accept.txt，每行
 //   criterion=<name> target=<...> actual=<...> pass=<0|1>
@@ -7,25 +16,9 @@
 // 第 5 条是**真证据**：worker 连续构建 10 万控件索引时，场景线程帧耗时 p99 与空闲帧
 // 的比值 ≤1.2；另附 8 读线程在异步发布期间的 gen 单调 / 与暴力遍历 mismatches=0。
 
-#include "ui/core/hit_index_async.hpp"
 
-#include "utils/console.hpp"
 #include <crtdbg.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <limits>
-#include <memory>
-#include <random>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 

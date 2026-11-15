@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // R31/R26 数值探针：AnimationRuntime 按宿主分区。
 //
 // 说明：平台层目前是**进程级单窗口**（`ui_window.hpp:350 StatePtr()` 静态 WindowState、
@@ -9,17 +18,7 @@
 //
 // 落 artifacts/selftest/multi_app.txt。不截图、不注入鼠标。
 
-#include "ui/core/animation.hpp"
-#include "ui/core/ui_component.hpp"
-#include "utils/console.hpp"
 
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <format>
-#include <fstream>
-#include <string>
-#include <thread>
 
 namespace {
 

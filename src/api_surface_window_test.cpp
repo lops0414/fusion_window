@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_api_surface_window_test —— api/1b 的真实窗口验收（控制台工具，App + ShadowHost）。
 //
 // 为什么单独一个 exe：它必须 include ui/api/app.hpp（静态初始化会占 CRT 块），
@@ -17,24 +26,8 @@
 // 结果写 api_surface_window.txt（窗口关闭后不再用 utils::console：其后台写线程已收口），
 // 退出用 std::_Exit（与 src/lifecycle_test.cpp 同一取舍）。
 
-#include "ui/api/app.hpp"
-#include "ui/gfx/color.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/core/events.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <memory>
-#include <string>
-#include <thread>
-#include <utility>
-#include <vector>
 
-#include <format>
 
 namespace {
 

@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_theme_window_test —— R19 阶段 2 真实窗口验收（受控场景，补充 ui_gallery/demo 截图）。
 //
 // 真实窗口 + 真实点击验证：
@@ -13,23 +22,8 @@
 //
 // 输出：FUSION_THEME_WINDOW_TRACE 指定文件；默认 artifacts/selftest/ui_theme_window.txt。
 
-#include "ui/api/app.hpp"
-#include "ui/api/facades.hpp"
-#include "ui/api/widgets.hpp"
 
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <format>
-#include <memory>
-#include <string>
 
 #include <windows.h>
 

@@ -211,6 +211,12 @@ namespace fusion::ui::detail {
 	//
 	// 线程契约（R4）：渲染线程独占；thread_local 只缓存阴影位图（按 target 失效），
 	// 画刷每次现建（D2D 画刷同样是目标资源，跨目标复用会 WRONG_RESOURCE_DOMAIN）。
+	// MSVC C++20 modules：函数内 `thread_local` 在 importer 重新展开 inline 函数体时，会把
+	// TLS 析构辅助函数按 C++ 链接引用（`?__tlregdtor@@YAHXZ`），而 CRT 只有 C 链接版本 → LNK2019。
+	// 把线程局部缓存的**定义**挪进模块实现单元（modules/fusion.ui.impl.cpp）：每个线程仍是
+	// 独立一个 PopupShadowRenderer（语义不变），importer 只调用这个非 inline 访问器。
+	PopupShadowRenderer& ThreadLocalPopupShadow();
+
 	inline void DrawPopupSurface(ID2D1RenderTarget* context, const D2D1_RECT_F& panel,
 		float radius, const ::ui::ThemeTokens& tokens, float alpha = 1.0f) {
 		if (context == nullptr || alpha <= 0.001f) {
@@ -222,7 +228,7 @@ namespace fusion::ui::detail {
 		const float a = (std::clamp)(alpha, 0.0f, 1.0f);
 		const float r = (std::min)((std::max)(0.0f, radius),
 			0.5f * (std::min)(panel.right - panel.left, panel.bottom - panel.top));
-		thread_local PopupShadowRenderer shadow;
+		PopupShadowRenderer& shadow = ThreadLocalPopupShadow();
 		shadow.Warmup(context, tokens);
 		shadow.Draw(context, panel, r, tokens, a);
 		const D2D1_ROUNDED_RECT rounded = D2D1::RoundedRect(panel, r, r);

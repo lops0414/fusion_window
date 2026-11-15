@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_split_view_test —— R22 SplitView 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–10 / docs/SPLIT_VIEW.md §3）：
@@ -15,30 +24,7 @@
 // 真实窗口：App(config, hooks) + 真实消息派发（host.HandleWin32Message/HandleKeyDown），
 // 抓图用 PrintWindow(PW_RENDERFULLCONTENT)，不整屏抓图（R6）。
 
-#include "ui/api/app.hpp"
-#include "ui/gfx/color.hpp"
-#include "ui/components/data/split_view_facade.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/detail/test_mode.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <cwchar>
-#include <fstream>
-#include <format>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 #if defined(_DEBUG)
 #include <crtdbg.h>

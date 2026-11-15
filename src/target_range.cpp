@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_target_range —— 极简打靶场（v2 10/10-mvp → 10b 多轨迹 + 多目标）。
 //
 // 只用公开 facade / ui::animate：不出现框架内部实现类型。
@@ -10,27 +19,7 @@
 //
 // 运行：build\Release\ui_target_range.exe；关闭走正常 WM_CLOSE。
 
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <numeric>
-#include <ostream>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace {
 

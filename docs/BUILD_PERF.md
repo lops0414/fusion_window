@@ -1,4 +1,12 @@
-# 构建性能（fusion_window，2026-11-14，阶段 2/3/4 结论）
+# 构建性能（fusion_window，2026-11-15，整库模块化版）
+
+> **2026-11-15 更新（当前默认）**：PCH 已**整体退役**，构建改走 **C++20 modules**（`fusion.ui`）。
+> 干净全量（删 `build/` 重配 + `cmake --build build --config Release`）实测
+> **107.0 s / 0 error / 39 exe**；`fusion.ui.ifc` **35.9 MiB**；40/40 TU 全部 `import fusion.ui;`。
+> 详见文末 §9。以下 §1–§8 是 2026-11-14 的 PCH 时代记录，保留作历史对照。
+>
+> 旧结论（2026-11-14）：PCH 共享一份，干净全量 152.3 s；串行 560.1 s。
+
 
 > **结论先行**
 >
@@ -327,3 +335,87 @@ cmake --build build-ninja -j 22 --clean-first     # 实测 147.8 s（PCH）/ 161
 | `build/_regress.ps1` | `ui_gallery --auto` + 起停回归（结果写 `build/`） |
 | `build/perf2_final2.*` | 最终验收构建的 stdout/binlog/log |
 | `.ninja_log`（临时目录） | Ninja 逐 edge 时间线（§4.2/§4.3 的来源；临时目录已删，命令见 §7） |
+
+
+---
+
+## 9. 2026-11-15：PCH 退役，整库 C++20 模块落地（当前默认）
+
+### 9.1 一条命令
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026"   # 首次/换工具链；9–10 s
+cmake --build build --config Release             # 日常构建（本文件所有“模块墙钟”都是这一条）
+```
+
+不需要 `build.ps1`、不需要 preset、不需要开发者命令行；产物在 `build\Release\*.exe`（R10 路径不变）。
+`build.ps1` / `cmake --preset release` 仍可用，但只是便捷入口。
+
+### 9.2 实测（干净全量：删 build → CMake 4.5 重配 → 一条命令）
+
+| 项 | 数字 |
+|---|---|
+| 配置（首次，含工具链探测） | 6.4–10.0 s |
+| **干净全量构建墙钟** | **107.0 s = 1.78 min**（对照：PCH 152.3 s / 串行 560.1 s） |
+| 错误 / 产物 | **0 error / 39 个 exe** |
+| `fusion.ui.ifc` | **35.9 MiB（37,691,556 B）** |
+| 模块接口编译（`cl /interface`，C++20） | **32.4 s** |
+| CMake 模块目标（扫描+编译+lib） | ~35–39 s（串行前置） |
+| `MultiToolTask`（扫描+编译）合计 | 1007.6 s / 40 次 |
+| `SetModuleDependencies`（消费端模块扫描）合计 | 369.4 s / 40 次 |
+| `Link` 合计 | 106.3 s / 39 次 |
+| avg CPU | 44% |
+
+**40/40 TU 验证**（新工具链直接编，逐 TU 计时）：
+
+| 项 | 数字 |
+|---|---|
+| 通过 | **40 / 40**（36 个 src + 4 个 examples；0 失败） |
+| 单 TU | min 1.84 s / avg 5.61 s（不含进程启动约 4–5 s）/ max 15.19 s（gallery） |
+| 40 TU 串行合计 | 247.4 s（并行构建下被 22 路摊薄） |
+
+### 9.3 做了什么
+
+* 删除 PCH 全套：`fusion_pch` OBJECT 库、`target_precompile_headers(... REUSE_FROM ...)`、
+  `cmake/ui_pch.hpp`、`cmake/pch_stub.cpp`、`FUSION_PCH` 选项与所有分支注释（`git grep` 在代码里为 0，
+  仅本文件/历史文档保留说明）。
+* `fusion_ui_module`（STATIC）+ `FILE_SET CXX_MODULES FILES modules/fusion.ui.ixx`；
+  另加 **模块实现单元** `modules/fusion.ui.impl.cpp`（见 9.4）。
+* 40 个 TU 机械迁移：删项目头/std 头，保留系统头（`windows.h / windowsx.h / stdio.h / d2d1*.h /
+  dwrite.h / wrl.h`）+ `import fusion.ui;`。**没有改任何 facade 内部写法/公开 API**（lambda 原样保留）。
+* 39 个 exe：`target_link_libraries(<t> PRIVATE fusion_ui_module)`；CMake 自动做模块扫描 + `/reference`。
+
+### 9.4 两个必须记住的坑
+
+1. **`__tlregdtor`（已修）**：`popup_shadow.hpp` 的 `inline` 函数里有 `thread_local`；模块 importer
+   重新展开该 inline 体时，把 TLS 辅助函数按 C++ 链接引用（`?__tlregdtor@@YAHXZ`），CRT 只有 C 链接
+   版本 → `ui_overlay_test` LNK2019。修法：把线程局部缓存的**定义**搬进模块实现单元
+   （`ThreadLocalPopupShadow()` 非 inline 访问器），语义仍是每线程一个缓存。
+2. **不要在模块里 `#include` std 头到 purview 之外的地方**：本工程把 std 头放在导出块里（GMF 只放系统头），
+   importer 因此不允许再文本包含 std 头——这就是 40 个 TU 必须删 std include 的原因。
+
+### 9.5 与 50–70 s 目标的差距（下一步）
+
+当前 107 s，未达 50–70 s。已定位的大头：
+
+* 模块接口单元是**串行前置**（扫描 + 编译 ≈ 35–39 s，其中 `cl /interface` 本身 32 s）；
+* 39 个消费端各自还会跑一次模块扫描（`SetModuleDependencies` 369 s 合计，每次要加载 35.9 MiB ifc）；
+* 剩下的 `Link` 106 s 合计（39 次）。
+
+候选优化（按性价比）：
+1. 消费端跳过模块扫描、改显式 `/reference`（本轮试过 `CXX_SCAN_FOR_MODULES OFF` + `/reference`，
+   与 CMake 注入的引用冲突报 C7684，需要更细的方案）；
+2. 拆分 `fusion.ui` 模块（例如把 3D/gallery 私有头拆出去）以缩小 ifc 和扫描量；
+3. 链接侧（`/OPT:REF`、减少静态库重复对象）。
+
+### 9.6 回归（HEAD 二进制）
+
+| 项 | 结果 |
+|---|---|
+| `ui_gallery --auto` | exit=0 **pass=1**（leafSwitch=54/54） |
+| `fusion_window` 起停 | exit=0，WM_CLOSE 后 **9 ms** |
+| `ui_hello` 起停 | exit=0，WM_CLOSE 后 **9 ms** |
+| R1（gallery 自检 2 次） | `firstMs=0.45/0.47`、`peakMs=2.22–2.34`、`wallPeak=2.36–2.62`、**over=0** |
+
+> 注：本机自动化环境里 gallery 自检的滚轮注入没被窗口接住（`scroll sweep offset=0→0`），所以“滚动”
+> 单独口径没测到；`peakMs` 是包含切页的全局峰值，仍 < 3 ms 且 over=0。R1 静止基线 0.63–0.85 ms 未退化。

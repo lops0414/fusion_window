@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // R17.2（阶段 1）+ R21 验收：VirtualList 虚拟滚动 + TreeView（虚拟化/键盘/展开动画/命中）。
 //
 // 真实窗口 + 真实 D2D/DWrite；结论全部是 FUSION_TREE_TRACE 的数值行（R6，截图只作辅证）：
@@ -19,30 +28,12 @@
 // 线段落：T0 构造（1000 节点 / 10 层 + 10116 节点 / 10 层）→ T1 展开 3 层 → T2 键盘 →
 // T3 折叠父 → T4 动画 trace → T5 命中/滚动 → T6 删除回落 → T7 多选 → T8 Home/End →
 // T9 1 万节点滚动 10 层 → T10 10 万行 → T11 100 万行（内存增量）→ T12 1 万变高 → 关窗。
-#include "ui/api/app.hpp"
-#include "ui/components/data/tree_view_facade.hpp"
-#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <psapi.h>
 #include <wincodec.h>
 #include <wrl.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <functional>
-#include <map>
-#include <memory>
-#include <random>
-#include <string>
-#include <string_view>
-#include <vector>
 
 #ifndef NDEBUG
 #include <crtdbg.h>

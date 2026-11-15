@@ -1,3 +1,13 @@
+#define _CRTDBG_MAP_ALLOC
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 四叉树命中索引「读快照 + 原子换根 + std::pmr 快照槽 + semaphore 环」验收（控制台）。
 //
 // 覆盖（docs/HIT_TEST_QUADTREE.md §9 阶段 B 的 MVP 口径 + 本轮补充硬验收）：
@@ -14,33 +24,12 @@
 // 输出走 utils::console（R2）；泄漏检查在第一次 console 之前完成，避免后台日志线程的
 // 进程级分配被当成泄漏。Debug 全量 CHECK_ALWAYS 档用 FUSION_HITINDEX_CRT_FULL=1 启动。
 
-#define _CRTDBG_MAP_ALLOC
-#include "ui/core/scene_graph.hpp"
-#include "../tests/hitindex_legacy.hpp"
 
-#include "utils/console.hpp"
 
 #include <windows.h>
 #include <psapi.h>
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <crtdbg.h>
-#include <format>
-#include <fstream>
-#include <limits>
-#include <memory>
-#include <random>
-#include <string>
-#include <thread>
-#include <unordered_set>
-#include <vector>
 
 #pragma comment(lib, "psapi.lib")
 

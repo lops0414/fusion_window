@@ -1,7 +1,14 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 最小复现：静态段被动态控件（Spinner）切开的绘制问题。
 // A/B/Spinner/C/D；若 Spinner 之后的 C/D 不显示，即命中。
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
 int main() {
 	ui::App app({ .title = L"segment repro", .size = { 640, 560 } });

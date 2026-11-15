@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_api_surface_test —— api/1a + api/1b 的 headless 验收（控制台工具，无窗口）。
 //
 // 覆盖：
@@ -18,25 +27,8 @@
 //
 // FUSION_PROPERTY_IMMEDIATE=1 可切回 api/1a 的"写线程立即派发"（A/B 对照，两种都 PASS）。
 
-#include "ui/gfx/color.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/core/events.hpp"
 
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <thread>
-#include <utility>
-#include <vector>
 
 #include <crtdbg.h>
 #include <d2d1.h>

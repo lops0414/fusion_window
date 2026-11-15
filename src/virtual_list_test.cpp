@@ -1,4 +1,13 @@
-﻿// R21 阶段 2 验收：ListBox / Table / VirtualScrollView 虚拟化（真实窗口）。
+﻿#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
+// R21 阶段 2 验收：ListBox / Table / VirtualScrollView 虚拟化（真实窗口）。
 //
 // 结论是 FUSION_VLIST_TRACE 的数值行（R6，截图只作辅证）：
 //   virt=ListBox rows=100000 visible=.. overscan=4 pool=.. p50=.. p99=.. drop=.. over=0 rebuilds=.. pass=1
@@ -8,28 +17,12 @@
 //   ensure: selectedRow=.. visible=1 shrinkRows=.. selectionClamped=1
 //   memory: rows=1000000 deltaBytes=..
 //   close: ms=.. under2s=1 exit=0
-#include "ui/api/app.hpp"
-#include "ui/components/data/virtual_list_view.hpp"
-#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <psapi.h>
 #include <wincodec.h>
 #include <wrl.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
 
 #ifndef NDEBUG
 #include <crtdbg.h>

@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_transition_test —— api/3 隐式过渡（transition）的真实窗口验收。
 //
 // 逐条对应 docs/ANIMATION_API.md §Transition 的语义：
@@ -12,21 +21,8 @@
 //
 // 结果写 ui_transition_trace.txt（窗口关闭后不再用 utils::console），退出用 std::_Exit。
 
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
-#include <format>
 
 namespace {
 

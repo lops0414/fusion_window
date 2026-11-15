@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 5e：DefaultUiHost 的场景用 facade 重建。
 // 全部控件都通过 ui::Container::Add<...> 创建；事件/状态一律走属性与回调，
 // 不出现 detail:: 构造（验收 grep 见提交信息）。
@@ -6,15 +15,8 @@
 // DefaultUiHost —— VerticalStackLayout(24, 8)、左卡 344、标题 20、正文 14、
 // 卡片表面 0.988 灰白。不要用控件默认值凑。
 
-#include "demo/demo_scene.hpp"
 
-#include "utils/console.hpp"
 
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <memory>
-#include <utility>
 
 namespace demo {
 	namespace {

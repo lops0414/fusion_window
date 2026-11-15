@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 第 7a 步验收：ui::Canvas（CanvasMode::Composited）真实窗口。
 //
 // 场景：网格 + 圆 + 线 + 文字 + 一个由帧回调驱动的动画方块。
@@ -7,16 +16,8 @@
 //
 // 线程：帧回调在渲染线程；它只改 ctx（无锁命令环 + 原子属性）并标脏。
 
-#include "ui/api/app.hpp"
-#include "ui/gfx/canvas.hpp"
 
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <fstream>
-#include <string>
 
-#include "utils/console.hpp"
 
 namespace {
 

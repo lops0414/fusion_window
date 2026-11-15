@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 5f-2g/6: menu edge cases on a real window.
 //
 // The menu bar sits in the bottom-right corner of the client area:
@@ -14,13 +23,7 @@
 // ("menu-test triggers=N") so the probe script can assert that clicking a
 // disabled row does not increase the count.
 
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <atomic>
-#include <format>
-#include <string>
-#include <vector>
 
 namespace {
 

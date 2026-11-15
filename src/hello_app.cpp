@@ -1,18 +1,13 @@
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
-#include "utils/console.hpp"
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <memory>
-#include <ostream>
-#include <semaphore>
-#include <string>
-#include <thread>
-#include <stop_token>
 
 // ui_hello：后台线程每秒改「时分秒」的每一位，只有变化的那一位做翻页过渡。
 //

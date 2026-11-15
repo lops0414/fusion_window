@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动
@@ -13,26 +22,7 @@
 
 #include <windows.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <ostream>
-#include <string>
-#include <utility>
-#include <vector>
 
-#include "gallery/gallery_scene.hpp"
-#include "platform/ui_window.hpp"
-#include "ui/api/app.hpp"
-#include "utils/console.hpp"
-#include "utils/aver.hpp"
 
 namespace {
 

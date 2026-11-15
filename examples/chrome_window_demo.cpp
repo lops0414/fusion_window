@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // R53：ChromeWindow facade 示例 —— App 先写，chrome 只是 pipe 装饰器。
 //
 //   ui::App app(config, hooks);            // config/hooks 自由
@@ -8,12 +17,7 @@
 // 内容故意不使用 Canvas：Label + TextInput + Button + ProgressBar，证明 Content/Root
 // 可以接任意自定义控件。
 
-#include "ui/api/chrome_window.hpp"
-#include "ui/api/facades.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <string>
-#include <vector>
 
 namespace {
 	std::vector<ui::MenuBar::Item> DemoMenus() {

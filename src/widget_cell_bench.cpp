@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 第 4 步 WidgetCell 的验收基准（不是产品入口）。
 // 输出要求（docs/API_DESIGN.md §7）：
 //   1) cell 写 p50/p99：单线程 / 4 线程争抢（wstring 走 seqlock，uint32 走 atomic）；
@@ -5,18 +14,8 @@
 //   3) 读者重试 p99/max（有界 3 次回落）。
 // 日志走 utils::console 异步队列；每条 .wait() 等写出，避免进程退出丢最后几行。
 
-#include "ui/core/widget_cell.hpp"
 
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstdint>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 

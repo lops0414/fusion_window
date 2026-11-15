@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_primitives_test - P0 primitives real-window acceptance (R37/R44).
 //
 // Components: Label / Kbd / Skeleton / Empty / Alert / Toast / Tooltip / Card /
@@ -13,25 +22,7 @@
 // Evidence: artifacts/selftest/primitives_accept.txt + primitives_motion.txt +
 // primitives_components.txt + primitives_auto.txt (text only, R12).
 
-#include "platform/ui_window.hpp"
-#include "ui/api/app.hpp"
-#include "ui/components/data/alert.hpp"
-#include "ui/detail/test_mode.hpp"
-#include "ui/api/facades_primitives.hpp"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <format>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace {
 

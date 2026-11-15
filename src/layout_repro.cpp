@@ -1,16 +1,19 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 第 5c 步布局复现：Row + ScrollView + Spacer 摆出「顶条 + 左列表 + 右内容」。
 // 判据（docs/ARCHITECTURE_V2.md §13.1）：嵌套容器归 facade 树，host 只认根容器。
 //   · 顶条 = Row{...}：标题 stretch=1 吃掉剩余宽度，两个按钮固定 96，中间 Spacer 占位；
 //   · 主体 = Row{...}：stretch=1 吃掉剩余高度，左 ScrollView(stretch 1) + 右 ScrollView(stretch 2)；
 //   · 两个 ScrollView 的内容都超过视口 → 滚轮可滚，内容被裁到各自视口里。
 
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <chrono>
-#include <cstdlib>
-#include <format>
-#include <thread>
 
 int main() {
 	ui::App app({ .title = L"layout repro", .size = { 960, 640 } });

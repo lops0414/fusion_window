@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_color_picker_test —— R17.5 ColorPicker 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–9）：
@@ -16,26 +25,7 @@
 // 真实窗口：ui::App(config, hooks) + 真实消息派发（host.HandleWin32Message/HandleKeyDown），
 // 只通过 facade 动作与真实输入驱动，不改内部状态。
 
-#include "ui/api/app.hpp"
-#include "ui/components/inputs/color_picker_facade.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <filesystem>
-#include <format>
-#include <functional>
-#include <random>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 #if defined(_DEBUG)
 #include <crtdbg.h>

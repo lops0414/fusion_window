@@ -1,9 +1,15 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // R53：装饰器可选——不写 `|` 时就是普通 App 窗口（原生 caption、客户区从 caption 下方开始）。
 // 这是默认路径回归用例：App 构造不建窗；Root()/WindowHandle()/Run() 首次需要时建窗。
 
-#include "ui/api/app.hpp"
-#include "ui/api/facades.hpp"
-#include "ui/api/widgets.hpp"
 
 int main() {
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

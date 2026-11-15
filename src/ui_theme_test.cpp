@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_theme_test —— R18/R19 主题 facade 的阶段 1 验收（headless，控制台工具）。
 //
 // 覆盖（对应 R19 a–g 中可在无窗口环境验证的部分）：
@@ -13,23 +22,8 @@
 //
 // 输出：控制台 + artifacts/selftest/ui_theme_accept.txt（文本，R12 允许进 git）。
 
-#include "ui/theme/theme.hpp"
-#include "ui/theme/theme_service.hpp"
 
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <utility>
-#include <vector>
 
 #include <windows.h>
 

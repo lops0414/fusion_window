@@ -1,19 +1,17 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // A6 横滚探针（--auto）：Row{overflowX=Auto} 三段 scrollOffsetX，打印
 // contentW/viewportW/offsetX/barVisible/barWidth/laneDraw，落
 // artifacts/selftest/scrollbar_horizontal.txt。不截图、不注入鼠标。
 
-#include "ui/api/app.hpp"
-#include "ui/api/facades.hpp"
-#include "ui/api/widgets.hpp"
-#include "utils/console.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <format>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <string>
 
 namespace {
 

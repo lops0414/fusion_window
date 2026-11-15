@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_input_test —— R17.5 输入族（Input / Textarea / Select / Combobox / Field）真实窗口验收。
 //
 //   ui_input_test.exe                  -> 交互模式（可输入/下拉/过滤，HUD 实时显示状态）
@@ -14,25 +23,7 @@
 // 自动模式只做内部注入（HandleWin32Message/HandleKeyDown/FocusComponentForTest），
 // 不移动/锁定真实指针（R44）。
 
-#include "ui/api/app.hpp"
-#include "ui/gfx/color.hpp"
-#include "ui/detail/test_mode.hpp"
-#include "ui/api/facades_input.hpp"
-#include "ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <format>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace {
 

@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // 第 5d 步验收：App(config, hooks) 组合模式 —— App 拥有场景，hooks 只做平台胶水。
 //
 // 与 ui_hello 的区别：
@@ -9,18 +18,11 @@
 //       - config.manageTextService = true：TSF/IME 由平台托管。
 // 场景里放一个 TextInput，聚焦后用 WM_CHAR 写入中文，验证文本/caret/关窗。
 
-#include "ui/api/app.hpp"
-#include "ui/api/widgets.hpp"
 
-#include "utils/console.hpp"
 
 #include <d2d1_1.h>
 #include <wrl.h>
 
-#include <atomic>
-#include <cstdlib>
-#include <format>
-#include <fstream>
 
 namespace {
 

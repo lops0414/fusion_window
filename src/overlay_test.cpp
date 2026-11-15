@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_overlay_test：Popover / Dialog / AlertDialog / DropdownMenu / ContextMenu / Command
 // 的真实窗口验收（R7 Popup lane、R23 动画、R32 焦点作用域、R37 测试模式、R44 自驱动帧）。
 //
@@ -7,26 +16,10 @@
 // 自动化只走内部路径：UiHost::HandleWin32Message / HandleKeyDown / 组件 OnPointer*，
 // 不使用 SetCursorPos / ClipCursor / SendInput / mouse_event。
 
-#include "ui/api/app.hpp"
-#include "ui/api/facades_overlay.hpp"
 
 #include <windows.h>
 #include <wincodec.h>
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <cwchar>
-#include <filesystem>
-#include <fstream>
-#include <format>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 

@@ -16,7 +16,7 @@
 
 | 项 | 状态 |
 |---|---|
-| 默认构建 | **PCH**（`fusion_pch` OBJECT + 39 exe `REUSE_FROM`），Release 干净全量 **152.3 s = 2.54 min**，0 error |
+| 默认构建 | **整库 C++20 模块**（`fusion_ui_module` + `FILE_SET CXX_MODULES`），Release 干净全量 **107.0 s = 1.78 min**，0 error，39 exe |
 | 构建命令 | `.\build.ps1 -Config Release -Clean`，或 `cmake --build --preset release --clean-first` |
 | 串行原样 | 560.1 s（对照） |
 | 单 TU | plain 14.03→6.58 s；tree_view 20.45→10.60 s；gallery 29.31→25.91 s |
@@ -75,3 +75,19 @@
 2. 40/40 绿后按 §1.3 接主工程（`FILE_SET CXX_MODULES`，一条 `cmake --build build --config Release`）。
 3. 并行推进 §2.1/§2.2（lane 坐标系），这一条同时修掉 R36 的已知失败。
 4. 每次改动后至少跑：Release 干净全量（≤3 min 可接受）、`ui_gallery --auto`、demo/hello 起停。
+
+
+## 5. 2026-11-15 已落地：整库模块化（PCH 退役）
+
+* **一条命令**：`cmake -S . -B build -G "Visual Studio 18 2026"` → `cmake --build build --config Release`；
+  不需要 `build.ps1`/preset/vcvars，产物在 `build\Release\*.exe`。
+* **数字**：干净全量 **107.0 s / 0 error / 39 exe**；`fusion.ui.ifc` 35.9 MiB；模块接口 `cl /interface` 32.4 s；
+  40/40 TU 全部 `import fusion.ui;`。
+* **PCH 已删干净**：`fusion_pch`、`target_precompile_headers`、`cmake/ui_pch.hpp`、`cmake/pch_stub.cpp`、
+  `FUSION_PCH` 全部移除（`git ls-files cmake` 只剩 `gen_version.cmake`）。
+* **lambda 原样保留**（工具链 19.52 已修 C2440，不做 functor 改造）。
+* **`__tlregdtor` 坑**：popup 阴影的 `thread_local` 定义搬进模块实现单元 `modules/fusion.ui.impl.cpp`
+  （`ThreadLocalPopupShadow()`），语义不变。
+* **回归**：gallery --auto pass=1；fusion_window/ui_hello 关窗 9 ms；R1 peak 2.22–2.34 ms、over=0。
+* **下一步（性能，非阻塞）**：107 s → 目标 50–70 s。大头是模块串行前置（35–39 s）+ 消费端模块扫描
+  （369 s 合计）+ Link（106 s 合计）。详见 `docs/BUILD_PERF.md` §9.5。

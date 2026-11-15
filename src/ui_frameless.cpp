@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // ui_frameless —— 5f-4/6：WindowFrame::Frameless + Win11 原生风格 ui::TitleBar。
 //
 // 真实窗口（DComp + swapchain + 输入路径）：
@@ -16,15 +25,7 @@
 //   FUSION_CAPTION_TRACE=<path>       TitleBar 发布给平台的 icon/三键 bounds（DIP）
 //   FUSION_CAPTION_ANIM_TRACE=<path>  hover/press 的 UIAnimation 中间值（R6）
 
-#include "ui/api/title_bar.hpp"
 
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <fstream>
-#include <string>
 
 namespace {
 

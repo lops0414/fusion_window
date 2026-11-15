@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // R24/R35/R38 验收：五控件（ListBox / Table / VirtualScrollView / ScrollArea / ComboBox）
 // 统一 ScrollBar —— 自动隐藏 + 淡入淡出、thumb 比例、拖动/滚轮/翻页同步、hover 10→12、
 // 预留 10 DIP、overlay 命中穿透、100 万行拖条 5s 的 p99/over。
@@ -9,35 +18,10 @@
 // 结果行（R24/R38 合并口径）：
 //   scrollbar=ListBox idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=.. drag=ok
 //   wheel=ok page=ok reserve=10 overlayPass=1 over=0 pass=1
-#include "ui/api/app.hpp"
-#include "ui/api/facades.hpp"
-#include "ui/components/inputs/combobox.hpp"
-#include "ui/components/data/list_box.hpp"
-#include "ui/components/data/scroll_surface.hpp"
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/data/scroll_lane.hpp"
-#include "ui/components/data/table.hpp"
-#include "ui/components/data/virtual_list_view.hpp"
-#include "ui/api/widgets.hpp"
 
 #include <d2d1_1.h>
 #include <windows.h>
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 #ifndef NDEBUG
 #include <crtdbg.h>

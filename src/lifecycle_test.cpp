@@ -1,3 +1,12 @@
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 // v2(api/2) 验收窗口：无限循环 iterations + 动态 Remove/Clear（真实窗口、真实帧边界）。
 //
 // 自检全部在渲染线程的 onFrame 里推进（与用户回调同一线程、同一 API 路径），结论写数值 trace：
@@ -25,26 +34,10 @@
 //   FUSION_LIFECYCLE_CROSS_THREAD  cross-thread 证据路径（默认 artifacts/selftest/lifecycle_cross_thread.txt）
 //   FUSION_ANIM_LOOP_MODE=rebuild  强制"周期重建"fallback（原生 repeat 的对照路径）
 
-#include "ui/api/app.hpp"
 
 #include <crtdbg.h>
 #include <windows.h>
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <cstdint>
-#include <cstring>
-#include <fstream>
-#include <format>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <vector>
 
 namespace {
 

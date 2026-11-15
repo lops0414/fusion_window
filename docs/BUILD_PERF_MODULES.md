@@ -173,3 +173,25 @@ R37 交互/`--auto`、R48 静止零重绘）。这也是本轮**没有直接动*
 - 因此「lambda 批 1/批 2」的**命名 functor 改造全部放弃**：`widgets.hpp` / `theme_service.hpp` 保持原 lambda 写法（基底不动），`wip/modules-lambda` 分支已删除。
 - 保留物只有 `modules/fusion.ui.ixx`（模块接口原型，已收进 main）。
 - 下一步：用新工具链直接验证 **40/40 TU** 可 `import fusion.ui;`，然后按「主工程最小接法」接入 `FILE_SET CXX_MODULES`，一条 `cmake --build build --config Release` 出二进制。
+
+
+---
+
+## 2026-11-15（最终）：已落地，PCH 退役
+
+* 工具链：MSVC **19.52.37029**（14.52.37025）+ CMake **4.5.0**。C2440 已被工具链修复，
+  因此 **lambda 原样保留**（不做 functor 改造，`widgets.hpp`/`theme_service.hpp` 未动）。
+* 主工程接法（已提交）：
+  ```cmake
+  add_library(fusion_ui_module STATIC)
+  target_link_libraries(fusion_ui_module PUBLIC fusion_ui)
+  target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES FILES modules/fusion.ui.ixx)
+  target_sources(fusion_ui_module PRIVATE modules/fusion.ui.impl.cpp)   # 模块实现单元
+  # 39 个 exe：target_link_libraries(<t> PRIVATE fusion_ui_module)，源码 import fusion.ui;
+  ```
+* 40 个 TU（36 src + 4 examples）全部迁移为 `import fusion.ui;`（去项目头/std 头，保留系统头）。
+* **一条命令**：`cmake -S . -B build -G "Visual Studio 18 2026"` → `cmake --build build --config Release`；
+  产物 `build\Release\*.exe`，不需要任何脚本/preset。
+* 实测：干净全量 **107.0 s / 0 error / 39 exe**；ifc **35.9 MiB**；40/40 TU 通过；
+  `__tlregdtor` 坑用模块实现单元修掉（popup 阴影 thread_local）。
+* 未达 50–70 s 的原因与下一步见 `docs/BUILD_PERF.md` §9.5（模块串行前置 + 消费端扫描 + Link）。

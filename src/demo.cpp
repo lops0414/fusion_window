@@ -1,25 +1,13 @@
-#include <atomic>
-#include <format>
-#include <iostream>
-#include <optional>
-#include <ranges>
-#include <sstream>
-#include <string_view>
-#include <vector>
-#include <thread>
-#include <chrono>
-#include <cmath>
-#include <functional>
-#include <fstream>
-#include <filesystem>
-#include <mutex>
-#include <syncstream>
-#include <source_location>
-#include <type_traits>
-#include <bit>
-#include <cstdlib>
+#include <windows.h>
+#include <windowsx.h>
+#include <stdio.h>
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <wrl.h>
+import fusion.ui;
 
-#include "utils/console.hpp"
 
 
 
@@ -28,13 +16,10 @@
 #include <windows.h>
 // TSF（ITextStoreACP）已抽到 platform/text_service.hpp，这里只做别名，
 // 避免同一份协议实现存在两处、行为慢慢走偏。
-#include "platform/text_service.hpp"
 // 层：窗口创建/设备/交换链/DComp/Present/渲染线程循环/DPI/消息泵全部改用
 // platform/ui_window.hpp 的 RunUiWindow + RenderThreadMain；demo 只留业务。
-#include "platform/ui_window.hpp"
 // v2 第 3 步：入口经 ui::App 门面建窗；配置与 hooks 仍由本文件给，
 // App 只接管窗口创建/消息循环/生命周期。
-#include "ui/api/app.hpp"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -43,15 +28,6 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <avrt.h>
-#include <iostream>
-#include <thread>
-#include <atomic>
-#include <variant>
-#include <vector>
-#include <array>
-#include <memory>
-#include <chrono>
-#include <memory_resource>
 
 #include <d3d11.h>
 #include <dxgi1_3.h>
@@ -85,9 +61,7 @@ namespace uiwin = fusion::platform;
 
 constexpr UINT WM_UPDATE_PROGRESS = WM_USER + 100;
 
-#include "ui/api/native_ui.hpp"
 // 默认演示场景不在库聚合头里（库本体不依赖它），demo 自己拿。
-#include "demo/demo_scene.hpp"
 
 // 5e：场景在 src/demo_scene.cpp（facade）；这里只做平台胶水。
 

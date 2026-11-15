@@ -20,6 +20,12 @@ else()
 	set(_fusion_build_apps_default OFF)
 endif()
 option(FUSION_BUILD_APPS "Build demo/gallery/tests executables" ${_fusion_build_apps_default})
+option(FUSION_ASAN "Enable MSVC AddressSanitizer" OFF)
+if(FUSION_ASAN)
+	# MSVC ASan：只在编译端插桩；运行时 DLL 由 clang_rt 自动链接，需在 PATH 或复制到 exe 旁。
+	add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/fsanitize=address>" "/Zi" "/Oy-")
+	add_link_options("/DEBUG")
+endif()
 
 # ==================== 目录级编译定义 ====================
 # 各测试用 FUSION_SOURCE_DIR 定位 artifacts/ 与自身源码；值就是仓库根，全 target 一致。

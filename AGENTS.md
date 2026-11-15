@@ -696,8 +696,8 @@
 - 每份 `.cppm` **自己就是模块接口**：`module;`（系统头）→ `export module fusion.X;`（或分区 `:part`）→ 公开声明前加 `export`；
   **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
 - 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
-- **实现单元例外**：MSVC 无法在接口分区编译的实现（如协程）可放 `.cpp` 实现单元（`module fusion:X;`），登记 `docs/TODO.md`。
-- **文本包含例外**：模板协程 `utils/console.cppm` 不进 `CXX_MODULES`，按文本头被 `export { #include ... }` 包含（模板定义必须对实例化点可见），登记 `docs/TODO.md`。
+- **编译限制例外**：MSVC 不支持在接口分区编译的实现可放 `.cpp` 实现单元（`module fusion:X;`），或退化为**全局模块头**
+  （如 `utils/console.cppm`：不进 `CXX_MODULES`，在 `module;` 区 `#include`），均须登记 `docs/TODO.md`。
 - 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
 - 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
   + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空

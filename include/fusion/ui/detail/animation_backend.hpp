@@ -34,7 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
-#include <mutex>
+#include <semaphore>
 #include <new>
 #include <ostream>
 #include <string>
@@ -237,6 +237,15 @@ namespace ui {
 	} // namespace detail
 
 	// 进程级单例：一个宿主窗口绑定一次；宿主销毁时 Unbind 掉全部 track（不派发用户回调）。
+	// R4：短临界区用 binary_semaphore，替代互斥量；不参与属性读写路径。
+	struct AnimationSemaphoreGuard {
+		explicit AnimationSemaphoreGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
+		~AnimationSemaphoreGuard() { semaphore_.release(); }
+		AnimationSemaphoreGuard(const AnimationSemaphoreGuard&) = delete;
+		AnimationSemaphoreGuard& operator=(const AnimationSemaphoreGuard&) = delete;
+		std::binary_semaphore& semaphore_;
+	};
+
 	class AnimationRuntime {
 	public:
 		static AnimationRuntime& Instance();
@@ -610,14 +619,14 @@ namespace ui {
 		std::vector<std::unique_ptr<SlotPageTable>> retiredSlotTables_;
 		std::vector<std::unique_ptr<SlotPage>> slotPages_;
 		std::vector<uint32_t> freeSlots_;
-		std::mutex slotMutex_;
+		std::binary_semaphore slotMutex_{ 1 };
 		std::atomic<uint32_t> nextSlot_{ 0 };
 		std::atomic<uint32_t> slotHighWater_{ 0 };
 		// R26：请求队列/终态事件队列改为无界 deque + 短锁；Submit 任意线程，Pump/Dispatch 单消费。
 		std::deque<detail::AnimationRequest> requests_;
-		std::mutex requestsMutex_;
+		std::binary_semaphore requestsMutex_{ 1 };
 		std::deque<FinishEvent> finishEvents_;
-		std::mutex finishEventsMutex_;
+		std::binary_semaphore finishEventsMutex_{ 1 };
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<size_t> internalActive_{ 0 };
 		std::vector<Track> tracks_{};
@@ -720,13 +729,13 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::PushFinishEvent(FinishEvent&& event) {
-		std::lock_guard lock(finishEventsMutex_);
+		AnimationSemaphoreGuard lock(finishEventsMutex_);
 		finishEvents_.push_back(std::move(event));
 	}
 
 	// Bind/Unbind 的整池复位：旧句柄的 (slot,generation) 全部失效；页表/页内存保留复用。
 	inline void AnimationRuntime::ResetAllSlotsLocked() {
-		std::lock_guard lock(slotMutex_);
+		AnimationSemaphoreGuard lock(slotMutex_);
 		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
 		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
 		if (table != nullptr) {
@@ -761,7 +770,7 @@ namespace ui {
 
 	// 帧尾（终态事件派发完）统一回收 finished 槽，供下一次 animate 复用。
 	inline void AnimationRuntime::ReclaimFinishedSlotsLocked() {
-		std::lock_guard lock(slotMutex_);
+		AnimationSemaphoreGuard lock(slotMutex_);
 		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
 		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
 		if (table == nullptr) {
@@ -820,11 +829,11 @@ namespace ui {
 
 	inline void AnimationRuntime::DiscardPendingRequests() {
 		{
-			std::lock_guard lock(requestsMutex_);
+			AnimationSemaphoreGuard lock(requestsMutex_);
 			requests_.clear();
 		}
 		{
-			std::lock_guard lock(finishEventsMutex_);
+			AnimationSemaphoreGuard lock(finishEventsMutex_);
 			finishEvents_.clear();
 		}
 	}
@@ -910,7 +919,7 @@ namespace ui {
 		// R26：不再有固定 32/224 分区。所有槽都可增长、按需复用；infinite 动画只要不结束
 		// 就一直是 active（不会被短动画轮转掉），分区已无必要。
 		uint32_t slot = 0;
-		std::lock_guard lock(slotMutex_);
+		AnimationSemaphoreGuard lock(slotMutex_);
 		if (!freeSlots_.empty()) {
 			slot = freeSlots_.back();
 			freeSlots_.pop_back();
@@ -963,7 +972,7 @@ namespace ui {
 		}
 		// R26：队列无界（deque + 短锁），不再因容量 Rejected；只有分配失败才显式失败。
 		try {
-			std::lock_guard lock(requestsMutex_);
+			AnimationSemaphoreGuard lock(requestsMutex_);
 			requests_.push_back(std::move(request));
 		}
 		catch (const std::bad_alloc&) {
@@ -1927,7 +1936,7 @@ namespace ui {
 		for (;;) {
 			detail::AnimationRequest request;
 			{
-				std::lock_guard lock(requestsMutex_);
+				AnimationSemaphoreGuard lock(requestsMutex_);
 				if (requests_.empty()) {
 					break;
 				}
@@ -1990,7 +1999,7 @@ namespace ui {
 		for (;;) {
 			FinishEvent event;
 			{
-				std::lock_guard lock(finishEventsMutex_);
+				AnimationSemaphoreGuard lock(finishEventsMutex_);
 				if (finishEvents_.empty()) {
 					break;
 				}

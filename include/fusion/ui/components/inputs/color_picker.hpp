@@ -43,13 +43,13 @@
 //
 // 文本：hex 编辑缓冲区是本控件唯一副本（≤10 字符），不做整篇拷贝（R5）。
 
-#include "ui/gfx/color.hpp"
-#include "ui/components/data/common.hpp"
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/detail/popup_shadow.hpp"
-#include "ui/core/events.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/gfx/color.hpp"
+#include "fusion/ui/components/data/common.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/detail/popup.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <array>

@@ -9,7 +9,7 @@
 //   · destructive=true ：确认按钮 destructive（#EF4444 / dark #7F1D1D）。
 // 对外的 OnConfirm/OnCancel 由 facade 用 action 下标映射。
 
-#include "ui/components/overlays/dialog.hpp"
+#include "fusion/ui/components/overlays/dialog.hpp"
 
 #include <functional>
 #include <string>

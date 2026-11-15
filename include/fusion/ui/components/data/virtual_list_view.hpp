@@ -14,12 +14,12 @@
 // 滚动条范围来自 VirtualList::TotalHeight()。
 // R23：hover/选中 2 槽交叉淡入（100/120ms）；loading 骨架 160ms 淡入。
 
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/components/data/virtual_list.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/components/data/virtual_list.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <array>

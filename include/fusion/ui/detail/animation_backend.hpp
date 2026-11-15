@@ -20,9 +20,9 @@
 //     （M2 升 Manager2 后补），M1 只用 Win7 的 `AddTransition(variable, transition)`。
 //   · iterations 只在单个关键帧对内退化为 1 轮；direction/fill 的有限轮次同样走 M2。
 
-#include "ui/core/ui_component.hpp"
-#include "ui/core/events.hpp"
-#include "ui/core/property.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/core/property.hpp"
 
 #include <array>
 #include <atomic>

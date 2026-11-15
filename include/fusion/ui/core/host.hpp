@@ -3,13 +3,13 @@
 
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
-#include "ui/components/data/expandable_note.hpp"
+#include "fusion/ui/components/data/expandable_note.hpp"
 
-#include "ui/core/scene_graph.hpp"
-#include "ui/detail/font_registry.hpp"
-#include "ui/detail/animation_backend.hpp"
-#include "ui/detail/popup_placement.hpp"
-#include "ui/detail/theme_color_map.hpp"
+#include "fusion/ui/core/scene_graph.hpp"
+#include "fusion/ui/detail/font_registry.hpp"
+#include "fusion/ui/detail/animation_backend.hpp"
+#include "fusion/ui/detail/popup.hpp"
+#include "fusion/ui/theme/theme_color_map.hpp"
 
 #include <algorithm>
 #include <array>

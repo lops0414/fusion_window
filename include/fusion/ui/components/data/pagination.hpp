@@ -5,7 +5,7 @@
 // Current page uses the primary token; boundary buttons are disabled; hover is a
 // 100ms AnimateSlot transition and hit testing goes through LocalPoint (R15).
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

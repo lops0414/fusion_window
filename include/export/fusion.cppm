@@ -6,7 +6,7 @@
 // （引用命名空间级 static 的 D2D1::FloatMax）。导入方若手里没有这些定义，
 // MSVC 会报 C2129「静态函数已声明但未定义」——本单元自己先文本包含一遍即可。
 module;
-#include "../detail/win32_prelude.hpp"
+#include "prelude/win32_prelude.hpp"
 export module fusion;
 export import :base;
 export import :core;

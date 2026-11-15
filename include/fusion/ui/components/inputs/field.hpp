@@ -17,7 +17,7 @@
 //   · htmlFor 语义：`activateLabel()` 调 `OnLabelActivate` 注册的聚焦动作（宿主侧
 //     FocusComponentForTest / 自建焦点请求），Field 自身不越权改宿主焦点。
 
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <cstddef>
 #include <functional>

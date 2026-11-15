@@ -780,4 +780,65 @@ namespace ui {
 
 } // namespace ui
 
+
+// ==== 拖拽事件（原 ui/core/drag_event.hpp，R58 合并进本文件） ====
+
+namespace ui {
+
+	// 与 Web DragEvent/PointEvent 字段对齐。坐标单位是 DIP（客户端坐标），
+	// offset 相对控件 bounds 左上角，start 是按下点，delta 相对上一次 move。
+	struct DragEvent {
+		// 标准字段（与 PointerEvent 同名）：position 是当前客户端坐标，
+		// startPosition 是按下点，delta 是相对**上一次**派发的增量（DIP）。
+		// x/y 分量保留为 clientX/… ，方便现有回调与文档公式直接使用。
+		D2D1_POINT_2F position{};
+		D2D1_POINT_2F startPosition{};
+		D2D1_POINT_2F delta{};
+		float clientX = 0.0f;
+		float clientY = 0.0f;
+		float offsetX = 0.0f;
+		float offsetY = 0.0f;
+		float startX = 0.0f;
+		float startY = 0.0f;
+		float deltaX = 0.0f;
+		float deltaY = 0.0f;
+		float totalX = 0.0f;
+		float totalY = 0.0f;
+		// Web MouseEvent.button：0=左键、1=中键、2=右键；
+		// buttons：位掩码 1=左键、2=右键、4=中键。
+		int button = 0;
+		int buttons = 0;
+		int pointerId = 1;
+		bool ctrlKey = false;
+		bool shiftKey = false;
+		bool altKey = false;
+		bool metaKey = false;
+		// 由 Esc / 捕获丢失 / 控件销毁终止。
+		bool cancelled = false;
+		// 捕获是被别人抢走/目标销毁（OnDragEnd 里据此区分"用户松开"）。
+		bool captureLost = false;
+	};
+
+	// 控件的拖拽契约（facade 实现；UIComponent 转发）。返回值语义：
+	//   DragStart 返回 false = 取消本次拖拽（不派发 OnDrag / OnDragEnd）；
+	//   DragMove 返回值当前不参与路由（保留与 Web 的 preventDefault 对齐）。
+	class DragTarget {
+	public:
+		virtual ~DragTarget() = default;
+		[[nodiscard]] virtual bool WantsDrag() const = 0;
+		[[nodiscard]] virtual float DragThreshold() const = 0;
+		virtual bool DragStart(const DragEvent& event) = 0;
+		virtual bool DragMove(const DragEvent& event) = 0;
+		virtual void DragEnd(const DragEvent& event) = 0;
+	};
+
+	// TextBlock 富文本命中结果（v2 第 8c 步）：runIndex 是 styledRanges 下标，
+	// -1 = 该点不在任何 run 内；charOffset 是全文内的字符偏移。
+	struct TextHitResult {
+		int runIndex = -1;
+		std::size_t charOffset = 0;
+	};
+
+} // namespace ui
+
 #endif  // FUSION_UI_CORE_EVENTS_HPP

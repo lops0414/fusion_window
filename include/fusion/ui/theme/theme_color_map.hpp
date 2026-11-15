@@ -1,5 +1,5 @@
-#ifndef FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP
-#define FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP
+#ifndef FUSION_UI_THEME_THEME_COLOR_MAP_HPP
+#define FUSION_UI_THEME_THEME_COLOR_MAP_HPP
 
 // 主题颜色解析（R19 阶段 2）：控件在构造时拿走的是**语义颜色**（来自 tokens），
 // 绘制时把"构造期的颜色"映射成"当前生效主题的同角色 token"，从而做到
@@ -27,7 +27,7 @@
 // 每窗口一条渲染线程 → thread_local 天然隔离多窗口；没有跨线程共享，不加锁、不分配
 // （源表固定容量，溢出时静默丢弃并可用 OverflowCount() 观察）。
 
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -198,4 +198,4 @@ namespace ui::detail {
 
 } // namespace ui::detail
 
-#endif  // FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP
+#endif  // FUSION_UI_THEME_THEME_COLOR_MAP_HPP

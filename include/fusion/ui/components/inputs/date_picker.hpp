@@ -32,11 +32,11 @@
 //
 // 文本：编辑缓冲区是本控件**唯一**副本（≤22 字符、无 IME/TSF），不做整篇拷贝（R5）。
 
-#include "ui/components/inputs/calendar.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/detail/popup_shadow.hpp"
-#include "ui/core/events.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/inputs/calendar.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/detail/popup.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <chrono>

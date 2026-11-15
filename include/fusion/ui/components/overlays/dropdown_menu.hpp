@@ -7,7 +7,7 @@
 // 菜单本体与 ContextMenu 共用（ContextMenu 只换锚点与边缘翻转）。整个菜单是
 // 一个整窗浮层组件：surface 矩形由锚点算，子菜单画在 surface 之外（不裁）。
 
-#include "ui/components/overlays/popover.hpp"
+#include "fusion/ui/components/overlays/popover.hpp"
 
 #include <functional>
 #include <string>

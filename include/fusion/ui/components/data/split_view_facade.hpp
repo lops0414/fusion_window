@@ -33,9 +33,9 @@
 // 生命周期：SplitView 本身不拥有控件/容器（宿主与父容器持有）；Run() 期间必须
 // 存活（分隔条组件通过裸指针回调本对象）。Run() 结束后可安全析构。
 
-#include "ui/api/app.hpp"
-#include "ui/components/data/split_view.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/api/app.hpp"
+#include "fusion/ui/components/data/split_view.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <cmath>

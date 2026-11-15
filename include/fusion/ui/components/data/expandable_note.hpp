@@ -3,8 +3,8 @@
 
 // ExpandableNote：可折叠说明块。
 
-#include "ui/components/text/text_block.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/text/text_block.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

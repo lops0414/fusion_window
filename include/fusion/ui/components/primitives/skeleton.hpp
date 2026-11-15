@@ -7,8 +7,8 @@
 // `ui::animate` 无限轮次）；可设宽高/圆角。动画只改视觉（一条移动高光），不动布局。
 // reduced-motion 时静态灰块（R23 唯一允许的瞬时终值）。
 
-#include "ui/core/animation.hpp"
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/core/animation.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

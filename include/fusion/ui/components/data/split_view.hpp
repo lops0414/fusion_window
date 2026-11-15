@@ -21,10 +21,10 @@
 //   | 拖拽/键盘/命中/Render    | 渲染线程        | 普通成员            | O(panes) |
 //   | AddPane                 | Run() 之前      | 无（结构未提交）     | O(panes) |
 
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/api/layout.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/api/layout.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <chrono>

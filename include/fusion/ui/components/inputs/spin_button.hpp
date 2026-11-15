@@ -23,8 +23,8 @@
 // 颜色：构造时只拿 tokens 的语义色，绘制期一律经 PrepareSharedBrush /
 // DrawSurfaceBorder（内部 ResolveThemeColor）解析，因此运行期切主题不需要重建。
 
-#include "ui/components/inputs/text_input.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/inputs/text_input.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 #include <algorithm>
 #include <cerrno>

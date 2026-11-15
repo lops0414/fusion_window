@@ -7,7 +7,7 @@
 //     所以它必须进 purview；又因为它要从这里**导出**，:core 才不会拿到第二份
 //     std::coroutine_handle（两份会让协程句柄跨分区变成不同类型）。
 module;
-#include "../detail/std_prelude.hpp"
+#include "prelude/std_prelude.hpp"
 export module fusion:base;
 export {
 #include <coroutine>

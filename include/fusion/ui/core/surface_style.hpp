@@ -16,7 +16,7 @@
 #include <array>
 #include <algorithm>
 
-#include "ui/detail/theme_color_map.hpp"
+#include "fusion/ui/theme/theme_color_map.hpp"
 
 namespace fusion::ui {
 

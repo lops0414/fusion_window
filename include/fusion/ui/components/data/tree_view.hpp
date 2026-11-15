@@ -24,11 +24,11 @@
 //   | Render / 命中 / 键盘         | 渲染线程        | 普通成员                         | O(可见行)            |
 //   | OnSelectionChanged          | 选择变化线程    | Signal 快照 + 令牌复查            | 0（不持锁）          |
 
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/components/data/virtual_list.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/components/data/virtual_list.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <array>
@@ -573,6 +573,6 @@ namespace fusion::ui {
 } // namespace fusion::ui
 
 // 实现（header-heavy 项目惯例：声明与实现同文件可见；拆成 impl 头只为控制单文件体积）。
-#include "ui/components/data/tree_view_impl.hpp"
+#include "fusion/ui/components/data/tree_view_impl.hpp"
 
 #endif  // FUSION_UI_COMPONENTS_DATA_TREE_VIEW_HPP

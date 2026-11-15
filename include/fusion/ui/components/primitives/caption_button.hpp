@@ -28,10 +28,10 @@
 //   | onClick 回调     | 输入派发线程   | 不持 GUI 锁        | 0 |
 
 #include "platform/icon.hpp"
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <dwrite.h>
 

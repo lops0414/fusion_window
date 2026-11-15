@@ -13,10 +13,10 @@
 //     facade 置 `popupLane=true` 让宿主把它画在诊断浮层之后（R7/R36）。
 //   · 选中项画 `check` 字体图标；行文本 CharacterEllipsis（R28）。
 
-#include "ui/components/inputs/input_field.hpp"
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/detail/popup_placement.hpp"
-#include "ui/detail/popup_shadow.hpp"
+#include "fusion/ui/components/inputs/input_field.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/detail/popup.hpp"
+#include "fusion/ui/detail/popup.hpp"
 
 #include <algorithm>
 #include <cmath>

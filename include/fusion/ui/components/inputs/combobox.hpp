@@ -15,11 +15,11 @@
 //   · allowCustom=true 时「无匹配 + Enter」保留输入并提交 selectedIndex=-1；
 //   · 点外部关闭（CapturePointerOutsidePopup）。
 
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/inputs/input_field.hpp"
-#include "ui/components/inputs/select.hpp"
-#include "ui/components/primitives/chip_strip.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/inputs/input_field.hpp"
+#include "fusion/ui/components/inputs/select.hpp"
+#include "fusion/ui/components/primitives/chip_strip.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 #include <algorithm>
 #include <cstddef>

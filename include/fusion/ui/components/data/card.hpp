@@ -6,7 +6,7 @@
 // 规格（shadcn card）：p24、圆角 12、1px border；槽位内容纵向堆叠，文字按可用宽度
 // 换行并裁剪在卡片内（R27/R28）。颜色/间距/圆角全部来自 ThemeTokens。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

@@ -18,9 +18,9 @@
 // 弹层打开时把焦点迁到自己，关闭时还给打开者；Tab 由组件内部作用域循环。
 // 宿主侧 R32 落地后，把 FocusBridge 换成宿主 API 即可，组件逻辑不变。
 
-#include "ui/core/ui_component.hpp"
-#include "ui/detail/popup_shadow.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/detail/popup.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <d2d1.h>
 #include <d2d1helper.h>

@@ -6,9 +6,9 @@
 // R24/R38：横/竖两条滚动条都是 `ui::ScrollBar`（自动隐藏、预留 10 DIP、统一拖动/翻页）；
 // 本控件不再自绘 thumb/track，只提供 ScrollableContent 量。
 
-#include "ui/components/primitives/button.hpp"
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/primitives/button.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

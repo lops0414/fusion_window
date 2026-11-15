@@ -45,15 +45,35 @@
 #include <wrl.h>
 
 // 8a：拖拽事件与 DragTarget 契约（facade 实现，组件只转发）。
-#include "ui/core/drag_event.hpp"
+#include "fusion/ui/core/events.hpp"
 // api/1a：Property::OnChanged 返回 ui::Connection / 绑定 ui::LifetimeToken。
-#include "ui/core/events.hpp"
+#include "fusion/ui/core/events.hpp"
 // R16：字体值类型。TextStyle 只描述字体 spec，format 由 FontRegistry 缓存。
-#include "ui/gfx/font.hpp"
+#include "fusion/ui/gfx/font.hpp"
 // R19：主题值类型（子树作用域 / 绘制期颜色角色）。
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/theme/theme.hpp"
+
+namespace ui::detail {
+	class LayerHost;
+}
 
 namespace fusion::ui {
+
+	// 场景内容根契约（宿主只认识“一棵内容根”，不认识具体布局）：
+	//   · ArrangeViewport(viewport) —— 排整棵树，返回内容高度；
+	//   · SyncScrollState()        —— 滚动条/滚轮改了自己的偏移、需要下一帧重排。
+	// 由 ui::Container 实现、UiHost 调用（R58：原在 ui/core/layout.hpp；下沉到这里
+	// 是为了断开 layout -> host 的包含环）。
+	class ContentRoot {
+	public:
+		virtual ~ContentRoot() = default;
+		virtual float ArrangeViewport(const D2D1_RECT_F& viewport) = 0;
+		virtual bool SyncScrollState() = 0;
+		// 可选：把 ScrollBar Lane 的合成分层下发给内容根（默认不支持 = 空实现）。
+		virtual void SetScrollBarLaneHost(::ui::detail::LayerHost*) {}
+	};
+
+
 namespace detail {
 		// 9d（R15）：几何版本号。任一"提交值"改变几何（bounds/x/y/preferred*/transform）就自增，
 // 宿主在帧首 commit 后比较它 → hitIndex 失效 → Arrange 之后重建，保证命中与渲染同帧。

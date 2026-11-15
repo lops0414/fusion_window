@@ -680,20 +680,20 @@
 - 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1
   dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1` + 两个 demo 截图 + 默认路径回归（demo/gallery）双配置绿。
 
-## R54 — 源码统一放 `include/fusion/`，扩展名统一 `.cppm`，禁止 `modules/`
+## R54 — 源码目录与文件归属（`include/` 平级，`fusion/` 只放 `ui/`）
 
-- 框架所有源码统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**；**扩展名统一 `.cppm`**
-  （原 `.hpp` 全部 `git mv`，规则/文档里的 `.hpp` 路径按 `.cppm` 读）。
-- 目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
-  `components/` 下只允许 `primitives/ inputs/ overlays/ data/ text/`。
-- 每份 `.cppm` **自己就是模块接口**：`module;`（系统头）→ `export module fusion.X;`（或分区 `:part`）→ 公开声明前加 `export`；
-  **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
-- 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
-- **例外**：MSVC 编不了的实现（协程等）放非模块 TU 或全局头，登记 `docs/TODO.md`。
-- 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
-- 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
-  + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空
-  + `docs/UI_TREE.md` 与 `git ls-files include/fusion` 一致 + 双配置构建绿 + demo/gallery 回归。
+- `include/fusion/` **只允许 `ui/`**：`ui/{api,core,components/{data,inputs,overlays,primitives,text},detail,gfx,theme}`。
+- 与 `fusion` 平级：`include/platform/`、`include/gallery/`、`include/demo/`、`include/export/`（4 个 `.cppm`）、
+  `include/prelude/`（`{win32,std,legacy}_prelude.hpp`）；`deps/utils/` 不动。
+- 搜索根只有 `include/` + `deps/`；引号 include 写**以 include/ 为根的规范路径**
+  （`"fusion/ui/core/host.hpp"`、`"platform/dwm.hpp"`、`"prelude/legacy_prelude.hpp"`），**禁止 `../` 爬升**。
+- 每份头必须 include guard（路径派生 `FUSION_<路径>_HPP`），禁 `#pragma once`；禁 `.ixx`、禁 `modules/`。
+- **一个概念一个文件**：布局只有 `ui/api/layout.hpp`（ContentRoot/LayoutBase/栈布局/Container）；
+  事件+拖拽只有 `ui/core/events.hpp`；弹层只有 `ui/detail/popup.hpp`（placement+shadow）；
+  主题颜色映射 `ui/theme/theme_color_map.hpp`；demo 场景只有 `demo/demo_scene.hpp`（**含实现，禁 `src/demo_scene.cpp`**）。
+- 例外：MSVC 编不了的实现（协程/thread_local）放 `src/fusion_impl.cpp`（模块实现单元）。
+- 验收 `ui_tree.txt`：`fusionOnlyUi=1 siblings=5 relativeIncludes=0 guards=N/N build=1 gallery=pass pass=1`
+  + `Get-ChildItem include/fusion -Directory` 只有 `ui` + `docs/UI_TREE.md` 与实际一致 + 双配置构建绿。
 
 ## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
 
@@ -729,5 +729,5 @@
 ## R57 — 真·3 模块分区（`fusion:base` / `fusion:core` / `fusion:testing`）
 
 - `export/fusion.cppm`：`export module fusion;` + `export import :base;` + `export import :core;`；分区在 `fusion.base.cppm`（utils）与 `fusion.core.cppm`（其余），`fusion.testing` 独立模块（仅 `ui/detail/test_mode.hpp`，产品程序禁止 import）。
-- **std/Win32 头只进 GMF**（`detail/{win32,std}_prelude.hpp` 两支）；`<coroutine>` 只由 `:base` 在 purview 导出；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端首行包含 `detail/legacy_prelude.hpp` 再 `import fusion;`。
+- **std/Win32 头只进 GMF**（`prelude/{win32,std}_prelude.hpp` 两支）；`<coroutine>` 只由 `:base` 在 purview 导出；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端首行包含 `prelude/legacy_prelude.hpp` 再 `import fusion;`。
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。

@@ -3,8 +3,8 @@
 // 这些是老式头：内部大量 #ifdef 宏分支 + 命名空间级 static 函数，与"导出为模块接口"
 // 天然冲突（d2d1helper.h 的 static FLOAT FloatMax 若同时出现在两个 BMI 里会 C2129）。
 // 因此它们只允许出现在全局模块片段里。
-#ifndef FUSION_DETAIL_WIN32_PRELUDE_HPP
-#define FUSION_DETAIL_WIN32_PRELUDE_HPP
+#ifndef FUSION_PRELUDE_WIN32_PRELUDE_HPP
+#define FUSION_PRELUDE_WIN32_PRELUDE_HPP
 
 #include <windows.h>
 #include <windowsx.h>
@@ -28,4 +28,4 @@
 #include <wrl.h>
 #include <wrl/client.h>
 
-#endif // FUSION_DETAIL_WIN32_PRELUDE_HPP
+#endif // FUSION_PRELUDE_WIN32_PRELUDE_HPP

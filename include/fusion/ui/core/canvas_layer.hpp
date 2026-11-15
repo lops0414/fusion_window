@@ -15,7 +15,7 @@
 // 释放 swapchain/D2D target（日志 "swapchain release"）→ 层内控件随宿主销毁。
 // 最后才拆窗口自己的 Layer 0（由 platform 负责）。
 
-#include "ui/gfx/canvas.hpp"
+#include "fusion/ui/gfx/canvas.hpp"
 #include "platform/ui_window.hpp"
 
 #include <atomic>

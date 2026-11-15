@@ -35,8 +35,8 @@
 //
 // 颜色/矩形：TransitionLerp 对算术类型 / D2D1_COLOR_F / D2D1_RECT_F 做分量插值。
 
-#include "ui/core/animation.hpp"
-#include "ui/core/property.hpp"
+#include "fusion/ui/core/animation.hpp"
+#include "fusion/ui/core/property.hpp"
 
 #include <algorithm>
 #include <atomic>

@@ -3,9 +3,9 @@
 // 只包含 windows.h（test_mode.hpp 用 GetAsyncKeyState/VK_*），不拉整套 Win32 预置：
 // 与 :core 的 GMF 重叠面越小越好（两套 Win32 头各进一个 BMI 会 C2129）。
 module;
-#include "../detail/std_prelude.hpp"
+#include "prelude/std_prelude.hpp"
 #include <windows.h>
 export module fusion.testing;
 export {
-#include "../ui/detail/test_mode.hpp"
+#include "fusion/ui/detail/test_mode.hpp"
 }

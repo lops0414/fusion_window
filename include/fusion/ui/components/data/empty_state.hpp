@@ -6,7 +6,7 @@
 // 规格：图标 + 标题 + 描述 + 可选 Action 按钮，整体居中；Action 可点击/键盘触发；
 // 出现 120ms 淡入、hover 100ms（R23），全部走 AnimateSlot，不动布局。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

@@ -15,16 +15,16 @@
 //
 // 新控件请放 ui/components/ 下，并在这里按依赖顺序追加一行。
 
-#include "ui/components/primitives/knob.hpp"
-#include "ui/components/primitives/switch_toggle.hpp"
-#include "ui/components/primitives/badge.hpp"
-#include "ui/components/primitives/separator.hpp"
-#include "ui/components/data/tabs.hpp"
-#include "ui/components/primitives/spinner.hpp"
-#include "ui/components/primitives/avatar.hpp"
-#include "ui/components/primitives/toggle_button.hpp"
-#include "ui/components/data/table.hpp"
-#include "ui/core/host.hpp"
-#include "ui/api/menu_bar.hpp"
+#include "fusion/ui/components/primitives/knob.hpp"
+#include "fusion/ui/components/primitives/switch_toggle.hpp"
+#include "fusion/ui/components/primitives/badge.hpp"
+#include "fusion/ui/components/primitives/separator.hpp"
+#include "fusion/ui/components/data/tabs.hpp"
+#include "fusion/ui/components/primitives/spinner.hpp"
+#include "fusion/ui/components/primitives/avatar.hpp"
+#include "fusion/ui/components/primitives/toggle_button.hpp"
+#include "fusion/ui/components/data/table.hpp"
+#include "fusion/ui/core/host.hpp"
+#include "fusion/ui/api/menu_bar.hpp"
 
 #endif  // FUSION_UI_API_NATIVE_UI_HPP

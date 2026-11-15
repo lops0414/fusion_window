@@ -17,8 +17,8 @@
 // 生命周期：Run() 之后 facade 不再持有组件（ReleaseComponent 已交给宿主），
 // 所有方法都通过 component_（Raw()）访问底层组件，属性 getter/setter 同理。
 
-#include "ui/components/data/tree_view.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/data/tree_view.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <cstddef>
 #include <cstdint>

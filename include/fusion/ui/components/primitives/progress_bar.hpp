@@ -3,8 +3,8 @@
 
 // ProgressBar：由 UIAnimation 驱动的进度条。
 
-#include "ui/components/primitives/slider.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/primitives/slider.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

@@ -3,8 +3,8 @@
 
 // Tabs：横向标签页，选中项 accent 文字 + 下划线（Radix Tabs）。
 
-#include "ui/components/primitives/separator.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/primitives/separator.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

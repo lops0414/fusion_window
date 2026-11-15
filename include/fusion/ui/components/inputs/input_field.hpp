@@ -15,10 +15,10 @@
 //
 // 线程契约：只在渲染/输入线程使用（与所有控件一致）。
 
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/components/inputs/text_input.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/components/inputs/text_input.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <cmath>

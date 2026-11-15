@@ -23,8 +23,8 @@
 // 生命周期：Run() 之后 facade 不再持有组件（ReleaseComponent 已交给宿主），
 // 所有方法都通过 component_（Raw()）访问底层组件。
 
-#include "ui/components/inputs/date_picker.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/inputs/date_picker.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <functional>
 #include <memory>

@@ -28,13 +28,13 @@
 #include <vector>
 
 #include "gallery/catalog.hpp"
-#include "ui/components/inputs/input_field.hpp"
-#include "ui/components/overlays/popover.hpp"
-#include "ui/components/primitives/label.hpp"
-#include "ui/components/inputs/select.hpp"
-#include "ui/detail/theme_color_map.hpp"
-#include "ui/api/facades_overlay.hpp"
-#include "ui/api/native_ui.hpp"
+#include "fusion/ui/components/inputs/input_field.hpp"
+#include "fusion/ui/components/overlays/popover.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
+#include "fusion/ui/components/inputs/select.hpp"
+#include "fusion/ui/theme/theme_color_map.hpp"
+#include "fusion/ui/api/facades_overlay.hpp"
+#include "fusion/ui/api/native_ui.hpp"
 
 namespace gallery {
 

@@ -1,12 +1,12 @@
 #ifndef FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
 #define FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
 
 // Switch：Radix 风格的开关（轨道 + thumb，accent 表示开启）。
 
-#include "ui/components/data/common.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/data/common.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

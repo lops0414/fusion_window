@@ -13,8 +13,8 @@
 // 动作带括号：stepUp / stepDown / commitEdit。
 // 实现是 `fusion::ui::detail::SpinButton`（内嵌 detail::TextInput + 两枚 20×18 按钮）。
 
-#include "ui/components/inputs/spin_button.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/inputs/spin_button.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <memory>
 #include <string>

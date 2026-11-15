@@ -20,9 +20,9 @@
 #include <memory>
 #include <string>
 
-#include "ui/gfx/canvas.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/detail/theme_color_map.hpp"
+#include "fusion/ui/gfx/canvas.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme_color_map.hpp"
 
 namespace gallery {
 

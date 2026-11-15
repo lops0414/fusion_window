@@ -28,20 +28,20 @@
 //   Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
 //   Checkbox 32 / Switch 32。
 
-#include "ui/core/animation.hpp"
-#include "ui/detail/font_registry.hpp"
-#include "ui/components/primitives/button.hpp"
-#include "ui/components/primitives/checkbox.hpp"
-#include "ui/components/data/list_box.hpp"
-#include "ui/components/primitives/switch_toggle.hpp"
-#include "ui/components/text/text_block.hpp"
-#include "ui/components/inputs/text_input.hpp"
-#include "ui/core/drag_event.hpp"
-#include "ui/core/events.hpp"
-#include "ui/core/property.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/core/transition.hpp"
-#include "ui/core/widget_cell.hpp"
+#include "fusion/ui/core/animation.hpp"
+#include "fusion/ui/detail/font_registry.hpp"
+#include "fusion/ui/components/primitives/button.hpp"
+#include "fusion/ui/components/primitives/checkbox.hpp"
+#include "fusion/ui/components/data/list_box.hpp"
+#include "fusion/ui/components/primitives/switch_toggle.hpp"
+#include "fusion/ui/components/text/text_block.hpp"
+#include "fusion/ui/components/inputs/text_input.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/core/property.hpp"
+#include "fusion/ui/theme/theme.hpp"
+#include "fusion/ui/core/transition.hpp"
+#include "fusion/ui/core/widget_cell.hpp"
 
 #include <dwrite.h>
 #include <wrl.h>
@@ -1433,6 +1433,6 @@ namespace ui {
 } // namespace ui
 
 // 其余 18 个控件 facade（Avatar/Badge/…/ToggleButton）；include 本文件即可拿到 24 个。
-#include "ui/api/facades.hpp"
+#include "fusion/ui/api/facades.hpp"
 
 #endif  // FUSION_UI_API_WIDGETS_HPP

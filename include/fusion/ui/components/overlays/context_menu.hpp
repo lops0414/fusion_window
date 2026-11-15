@@ -6,7 +6,7 @@
 // 复用 detail::overlay::MenuOverlay 的全部行/子菜单/键盘行为，只把锚点改成
 // "右键点"并在超出视口右侧/底部时翻转到左/上（shadcn context menu 行为）。
 
-#include "ui/components/overlays/dropdown_menu.hpp"
+#include "fusion/ui/components/overlays/dropdown_menu.hpp"
 
 #include <functional>
 #include <utility>

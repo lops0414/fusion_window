@@ -7,7 +7,7 @@
 // 位置由外层 Overlay 的显式 bounds 决定（堆叠 = 多个 Toast 的 bounds 依次上移），
 // 动画只改视觉（透明度 + 8px 位移），不动布局。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 #include <chrono>
 

@@ -11,9 +11,9 @@
 // 同一套"圆角填充 / 描边 / 文本测量 / 颜色混合"实现，避免每个控件各写一份。
 // 这些工具只做纯绘制，不引入新的状态或布局。
 
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <string>

@@ -35,10 +35,10 @@
 // 变化才允许重排 —— 这是阶段 2 的验收项（R19.4b），本文件只提供 `GeometryChanged`
 // 判定用的工具：`ChangedTokensAreGeometryOnly(before, after)`。
 
-#include "ui/core/events.hpp"
-#include "ui/core/property.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/core/widget_cell.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/core/property.hpp"
+#include "fusion/ui/theme/theme.hpp"
+#include "fusion/ui/core/widget_cell.hpp"
 
 #pragma comment(lib, "advapi32.lib")   // RegGetValueW（Applications use light theme）
 

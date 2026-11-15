@@ -4,8 +4,8 @@
 // <coroutine> 必须出现在某个模块单元的 purview 里；而它一旦同时出现在两个分区，
 // std::coroutine_handle<T> 就会变成两个不同的类型 → 协程句柄跨分区不兼容。
 // 所以 <coroutine> 只由 :base 导出一次，:core 通过 import :base 拿到同一份。
-#ifndef FUSION_DETAIL_STD_PRELUDE_HPP
-#define FUSION_DETAIL_STD_PRELUDE_HPP
+#ifndef FUSION_PRELUDE_STD_PRELUDE_HPP
+#define FUSION_PRELUDE_STD_PRELUDE_HPP
 
 #include <algorithm>
 #include <array>
@@ -61,4 +61,4 @@
 #include <variant>
 #include <vector>
 
-#endif // FUSION_DETAIL_STD_PRELUDE_HPP
+#endif // FUSION_PRELUDE_STD_PRELUDE_HPP

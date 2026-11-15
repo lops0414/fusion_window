@@ -7,11 +7,11 @@
 // 全部由它负责），本控件只提供 `ScrollableContent` 量并转发指针。
 // R35：默认给滚动条预留 10 DIP（内容不画到条底下）；`overlay=true` 才允许浮层覆盖内容。
 
-#include "ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
 // 兼容既有传递包含：image_frame.hpp 等旧控件历史上依赖本头带来旧 ScrollBar 声明。
 // （ScrollSurface 自己已不用旧 ScrollBar，见下。）
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

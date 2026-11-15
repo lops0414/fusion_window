@@ -40,10 +40,10 @@
 //   | Render / 命中 / 键盘    | 渲染线程 | 普通成员              | O(42)         |
 //   | DateActivated           | 输入线程 | Signal 快照 + 令牌复查| 回调执行时间  |
 
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/core/events.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <array>

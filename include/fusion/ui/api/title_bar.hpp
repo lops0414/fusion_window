@@ -26,8 +26,8 @@
 
 #include "platform/dwm.hpp"
 #include "platform/icon.hpp"
-#include "ui/api/app.hpp"
-#include "ui/components/primitives/caption_button.hpp"
+#include "fusion/ui/api/app.hpp"
+#include "fusion/ui/components/primitives/caption_button.hpp"
 
 
 #include <string>

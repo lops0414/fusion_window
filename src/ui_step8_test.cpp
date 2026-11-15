@@ -1,4 +1,4 @@
-#include "detail/legacy_prelude.hpp"
+#include "prelude/legacy_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>

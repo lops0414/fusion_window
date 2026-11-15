@@ -8,10 +8,10 @@
 // 兼容项：画廊动画探针仍读 RowHoverKey(2)/RowSelectedKey(2)；前 64 行保留逐行
 // 动画槽（数量有界，不随 items 增长），第 65 行起走 2 槽交叉淡入（池固定）。
 
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/inputs/text_input.hpp"
-#include "ui/components/data/virtual_list.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/inputs/text_input.hpp"
+#include "fusion/ui/components/data/virtual_list.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

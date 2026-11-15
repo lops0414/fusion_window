@@ -23,7 +23,7 @@ add_compile_definitions(FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 #   deps/     外部来源代码（utils/：console.hpp、diagnostics/aver.hpp），deps 也是搜索根
 #   src/      所有 .cpp（src/demo.cpp、src/gallery.cpp）
 # 头文件包含写法不变（"ui/core/host.hpp"），只是搜索根从工程根换成 include/。
-set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion")
+set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(FUSION_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps")
 set(FUSION_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -77,15 +77,15 @@ target_compile_definitions(fusion_ui_module PUBLIC UNICODE _UNICODE)
 # 每个 .cppm 只有一条模块声明（MSVC 一个 TU 只能有一条，C2237）。
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
     FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.cppm"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.base.cppm"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.core.cppm"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.testing.cppm")
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.base.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.core.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm")
 # 模块实现单元（非 inline 定义；当前是 popup 阴影的线程局部缓存，见该文件头注释）。
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/fusion_impl.cpp")
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
-add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" "${FUSION_SRC_DIR}/demo_scene.cpp")
+add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp")
 target_link_libraries(fusion_window PRIVATE fusion_ui)
 
 # ==================== 控件画廊（仿 WinUI Gallery） ====================

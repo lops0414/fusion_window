@@ -4,8 +4,8 @@
 
 // 文本 layout 缓存（控件共用，避免同帧悬垂）。
 
-#include "ui/components/data/common.hpp"
-#include "ui/detail/theme_color_map.hpp"
+#include "fusion/ui/components/data/common.hpp"
+#include "fusion/ui/theme/theme_color_map.hpp"
 
 namespace fusion::ui {
 	namespace detail {

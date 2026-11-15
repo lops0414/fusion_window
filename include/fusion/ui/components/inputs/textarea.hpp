@@ -11,8 +11,8 @@
 //     ContentRect()，条不会压到内容。
 //   · resize 手柄：右下角 12×12 的视觉/命中区（可选，默认开），只改 preferredHeight。
 
-#include "ui/components/inputs/input_field.hpp"
-#include "ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/inputs/input_field.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
 
 #include <algorithm>
 #include <cmath>

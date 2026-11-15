@@ -9,7 +9,7 @@
 //   · 分组标题按分组变化插入，滚动按行高前缀和，不全量测量；
 //   · 键盘输入过滤（子串、忽略大小写），Backspace 删除，滚轮滚动。
 
-#include "ui/components/overlays/popover.hpp"
+#include "fusion/ui/components/overlays/popover.hpp"
 
 #include <algorithm>
 #include <cmath>

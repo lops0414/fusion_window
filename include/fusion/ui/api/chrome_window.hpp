@@ -26,10 +26,10 @@
 
 #include "platform/dwm.hpp"
 #include "platform/icon.hpp"
-#include "ui/api/app.hpp"
-#include "ui/components/primitives/caption_button.hpp"
-#include "ui/api/menu_bar.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/api/app.hpp"
+#include "fusion/ui/components/primitives/caption_button.hpp"
+#include "fusion/ui/api/menu_bar.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <algorithm>
 #include <atomic>

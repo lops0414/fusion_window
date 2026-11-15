@@ -9,9 +9,9 @@
 // Fade/hover motion uses ui::animate (AnimationRuntime), i.e. the same R23 backend as
 // Skeleton; no per-frame manual interpolation and no std::this_thread.
 
-#include "ui/core/animation.hpp"
-#include "ui/components/primitives/label.hpp"
-#include "ui/detail/popup_shadow.hpp"
+#include "fusion/ui/core/animation.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
+#include "fusion/ui/detail/popup.hpp"
 
 #include <chrono>
 

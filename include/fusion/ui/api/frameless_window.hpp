@@ -23,8 +23,8 @@
 //   不设也能运行，但 TitleBar/三键会按默认 RootViewport 偏移 2DIP。
 // 标题/菜单/双态/空白段逻辑与 ChromeWindow 一致。
 
-#include "ui/api/chrome_window.hpp"
-#include "ui/api/title_bar.hpp"
+#include "fusion/ui/api/chrome_window.hpp"
+#include "fusion/ui/api/title_bar.hpp"
 
 #include <algorithm>
 #include <atomic>

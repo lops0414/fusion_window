@@ -3,8 +3,8 @@
 
 // TextBlock：分段文本、对齐、换行。
 
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/detail/font_registry.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/detail/font_registry.hpp"
 
 namespace fusion::ui {
 	namespace detail {

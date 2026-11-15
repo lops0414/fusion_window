@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "ui/api/native_ui.hpp"
+#include "fusion/ui/api/native_ui.hpp"
 
 namespace gallery {
 

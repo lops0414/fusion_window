@@ -7,10 +7,10 @@
 // 百万行也只实现可见窗口；悬停动画前 64 行保留逐行槽（兼容画廊探针），
 // 其余走 2 槽交叉淡入，槽数不随 rows 增长。
 
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/primitives/toggle_button.hpp"
-#include "ui/components/data/virtual_list.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/primitives/toggle_button.hpp"
+#include "fusion/ui/components/data/virtual_list.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

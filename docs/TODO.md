@@ -98,3 +98,31 @@
   ui/detail/test_mode.* 走独立模块 usion.testing（不导出到产品程序）。
 - 迁移完成后 3 个工作日内必须收口：生成 include/fusion/public-api.txt（+ public-api.testing.txt），按清单删掉多余 export，并回填 R56 的 source_purity.txt。
 - 原因：public-api.txt 初稿尚不存在，而 components/、core/ 的公开面被 20+ 个测试直接使用；先迁移再收口，避免一边迁移一边维护清单造成两次返工。
+
+## TODO-2026-11-15 — 真·逐文件模块（"改一个头只重编一个文件"）
+
+**状态**：未做，等用户发话。
+
+**目标**：把 `fusion:core` 那 111 个头的聚合分区拆成"每个头一个模块单元"，
+让改一个框架头只重编它自己 + 直接依赖它的 TU，而不是像现在这样重编整份 `:core`
+（实测：改 1 个头 = 全链路 229.8 s；干净全量 149.6 s）。
+
+**历史阻塞（必须先在代码里解决，不是构建参数能绕的）**：
+
+1. **ifc 体量爆炸**：112 个 per-file 分区实测产生 **94 个 ifc / 1.31 GB**，
+   单个最大 52.7 MB，全量构建 **>20 分钟**（用户红线 300 s，直接判死）。
+2. **头文件不自包含**：项目头现在是"靠包含顺序"的老式头（例如 `text_layout_cache.hpp`
+   需要调用方先包含 `common.hpp` 的 `NearlyEqual`）。逐文件模块要求每个头**自包含**，
+   否则每个模块单元都要自己凑一堆前置 include，等于把顺序依赖搬到 112 个文件里。
+3. **std/CRT 只准进 GMF**：见 R57。逐文件模块同样要守住"std 不导出"，否则
+   C2011/C2572/C1117。要用 `import std;` 来替代文本包含，得先把 111 个头里的
+   `<...>` 全部换成 `import std;`（并且消费端也要一致）。
+4. **协程**：`<coroutine>` 只能由单一模块单元在 purview 导出（否则 `coroutine_handle<T>`
+   跨分区变成不同类型）；逐文件模块必须给协程相关头（`console.hpp` / `host.hpp` /
+   `ui_component.hpp`）单独设计归属。
+
+**结论**：先做"头自包含"（`tools/selfcontained.py` 全绿），再谈逐文件模块；
+顺序反了必然回到 1.31 GB / 20 分钟那条死路。
+
+**参考数据**：per-file 分区试运行证据在 `build/`（未入库），R57 验收数字在
+`artifacts/selftest/three_parts.txt`。

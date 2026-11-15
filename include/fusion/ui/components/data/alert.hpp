@@ -8,7 +8,7 @@
 // 说明：ThemeTokens 没有 success/warning 角色，因此这两个语义用 token 混合出的
 // 中性/警示色 + 不同图标形状表达，绝不引入写死颜色。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

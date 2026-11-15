@@ -7,10 +7,10 @@
 // 消费端（src/*.cpp）也必须自己包含本文件，才能用 std::string 这类类型。
 //
 // 维护：新增系统头只改 win32_prelude.hpp / std_prelude.hpp 两支。
-#ifndef FUSION_DETAIL_LEGACY_PRELUDE_HPP
-#define FUSION_DETAIL_LEGACY_PRELUDE_HPP
+#ifndef FUSION_PRELUDE_LEGACY_PRELUDE_HPP
+#define FUSION_PRELUDE_LEGACY_PRELUDE_HPP
 
-#include "win32_prelude.hpp"
-#include "std_prelude.hpp"
+#include "prelude/win32_prelude.hpp"
+#include "prelude/std_prelude.hpp"
 
-#endif // FUSION_DETAIL_LEGACY_PRELUDE_HPP
+#endif // FUSION_PRELUDE_LEGACY_PRELUDE_HPP

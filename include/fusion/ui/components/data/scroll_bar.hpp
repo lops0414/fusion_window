@@ -23,10 +23,10 @@
 //
 // 线程契约：只在渲染/输入线程使用（与所有控件一致）；无锁、无跨线程投递。
 
-#include "ui/components/data/common.hpp"
-#include "ui/components/data/text_layout_cache.hpp"
-#include "ui/core/ui_component.hpp"
-#include "ui/theme/theme.hpp"
+#include "fusion/ui/components/data/common.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/theme/theme.hpp"
 
 #include <algorithm>
 #include <chrono>

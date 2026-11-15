@@ -16,7 +16,7 @@
 // 绾跨▼濂戠害锛圧27锛夛細items 灞炴€ц蛋 Property锛堜换鎰忕嚎绋嬪啓锛屼笅涓€甯х敓鏁堬級锛涗氦浜掔姸鎬?
 // 鍙湪鍦烘櫙绾跨▼璇诲啓锛涘洖璋冨湪瑙﹀彂绾跨▼鎵ц锛屼笉鎸佷换浣?GUI 閿併€?
 
-#include "ui/components/data/text_layout_cache.hpp"
+#include "fusion/ui/components/data/text_layout_cache.hpp"
 
 #include <algorithm>
 #include <cwctype>

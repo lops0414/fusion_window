@@ -19,12 +19,12 @@
 //     （与现有 facade 的 bool/enum 属性同契约），下一帧渲染/命中生效。
 //   · 事件订阅：`OnChanged` 在输入线程/帧线程触发，回调时不持 GUI 锁。
 
-#include "ui/api/widgets.hpp"
-#include "ui/components/inputs/input_field.hpp"
-#include "ui/components/inputs/textarea.hpp"
-#include "ui/components/inputs/select.hpp"
-#include "ui/components/inputs/combobox.hpp"
-#include "ui/components/inputs/field.hpp"
+#include "fusion/ui/api/widgets.hpp"
+#include "fusion/ui/components/inputs/input_field.hpp"
+#include "fusion/ui/components/inputs/textarea.hpp"
+#include "fusion/ui/components/inputs/select.hpp"
+#include "fusion/ui/components/inputs/combobox.hpp"
+#include "fusion/ui/components/inputs/field.hpp"
 
 #include <memory>
 #include <string>

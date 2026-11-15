@@ -8,7 +8,7 @@
 //
 // 依赖 label.hpp 里的 prims 绘制工具（P0 primitives 公共实现）。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

@@ -44,17 +44,17 @@
 #include "platform/dwm.hpp"
 #include "platform/ui_window.hpp"
 
-#include "ui/core/canvas_layer.hpp"
-#include "ui/gfx/color.hpp"
-#include "ui/core/events.hpp"
-#include "ui/core/layer.hpp"
-#include "ui/api/layout.hpp"
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/api/menu_bar.hpp"
-#include "ui/core/property.hpp"
-#include "ui/theme/theme.hpp"
-#include "ui/theme/theme_service.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/core/canvas_layer.hpp"
+#include "fusion/ui/gfx/color.hpp"
+#include "fusion/ui/core/events.hpp"
+#include "fusion/ui/core/layer.hpp"
+#include "fusion/ui/api/layout.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/api/menu_bar.hpp"
+#include "fusion/ui/core/property.hpp"
+#include "fusion/ui/theme/theme.hpp"
+#include "fusion/ui/theme/theme_service.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 
 #include <algorithm>

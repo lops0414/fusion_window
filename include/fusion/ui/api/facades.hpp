@@ -1,7 +1,7 @@
 #ifndef FUSION_UI_API_FACADES_HPP
 #define FUSION_UI_API_FACADES_HPP
-#include "ui/api/facades.hpp"
-#include "ui/components/primitives/avatar.hpp"
+#include "fusion/ui/api/facades.hpp"
+#include "fusion/ui/components/primitives/avatar.hpp"
 
 // 24 个控件的 facade（第 5a 步）：只做**属性 + PreferredHeight + 最小事件**。
 //
@@ -16,24 +16,24 @@
 //   · 事件本轮只接 OnClick / OnInput（OnFocus/OnBlur 留 5b 事件矩阵）。
 //   · text / accentColor / value(float) 等仍走 WidgetCell，帧首统一 commit。
 
-#include "ui/api/widgets.hpp"
-#include "ui/components/data/expandable_note.hpp"
-#include "ui/components/data/scroll_surface.hpp"
-#include "ui/components/primitives/badge.hpp"
-#include "ui/components/primitives/chip_strip.hpp"
-#include "ui/components/inputs/combobox.hpp"
-#include "ui/components/primitives/image_button.hpp"
-#include "ui/components/data/image_frame.hpp"
-#include "ui/components/primitives/knob.hpp"
-#include "ui/components/primitives/progress_bar.hpp"
-#include "ui/components/primitives/radio_button.hpp"
-#include "ui/components/data/scroll_bar.hpp"
-#include "ui/components/primitives/separator.hpp"
-#include "ui/components/primitives/slider.hpp"
-#include "ui/components/primitives/spinner.hpp"
-#include "ui/components/data/table.hpp"
-#include "ui/components/data/tabs.hpp"
-#include "ui/components/primitives/toggle_button.hpp"
+#include "fusion/ui/api/widgets.hpp"
+#include "fusion/ui/components/data/expandable_note.hpp"
+#include "fusion/ui/components/data/scroll_surface.hpp"
+#include "fusion/ui/components/primitives/badge.hpp"
+#include "fusion/ui/components/primitives/chip_strip.hpp"
+#include "fusion/ui/components/inputs/combobox.hpp"
+#include "fusion/ui/components/primitives/image_button.hpp"
+#include "fusion/ui/components/data/image_frame.hpp"
+#include "fusion/ui/components/primitives/knob.hpp"
+#include "fusion/ui/components/primitives/progress_bar.hpp"
+#include "fusion/ui/components/primitives/radio_button.hpp"
+#include "fusion/ui/components/data/scroll_bar.hpp"
+#include "fusion/ui/components/primitives/separator.hpp"
+#include "fusion/ui/components/primitives/slider.hpp"
+#include "fusion/ui/components/primitives/spinner.hpp"
+#include "fusion/ui/components/data/table.hpp"
+#include "fusion/ui/components/data/tabs.hpp"
+#include "fusion/ui/components/primitives/toggle_button.hpp"
 
 namespace ui {
 

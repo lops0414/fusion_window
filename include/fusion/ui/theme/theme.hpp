@@ -27,8 +27,8 @@
 // token 同步成这组旧字段（`SyncLegacyColors`）。阶段 2 接完控件后删除桥接字段。
 // 注意：`operator==` 只比较 name + tokens，旧桥接字段不参与相等判断。
 
-#include "ui/gfx/color.hpp"
-#include "ui/core/widget_cell.hpp"
+#include "fusion/ui/gfx/color.hpp"
+#include "fusion/ui/core/widget_cell.hpp"
 
 #include <d2d1.h>
 

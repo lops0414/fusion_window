@@ -15,8 +15,8 @@
 //   · iterations 非整数（2.5）  → Rejected（不 ceil）
 //   · iterations > 16           → Rejected（有限轮次在构建期展开，超过展开上限显式拒绝）
 
-#include "ui/detail/animation_backend.hpp"
-#include "ui/core/property.hpp"
+#include "fusion/ui/detail/animation_backend.hpp"
+#include "fusion/ui/core/property.hpp"
 
 #include <algorithm>
 #include <cmath>

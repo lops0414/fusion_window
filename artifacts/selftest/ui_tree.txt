@@ -1,32 +1,52 @@
-ui_tree topLevelFiles=0 componentRootFiles=0 moved=89 dupRemoved=1 build=1 regress=1 pass=1
+# R54 目录重组验收（2026-11-15）
 
-# —— R54 验收证据（HEAD 二进制，Release+Debug 全量构建后实测） ——
-topDirs=api,components,core,detail,gfx,theme
-componentSubDirs=data,inputs,overlays,primitives,text
-trackedHeaders=101 (+api/ui.hpp aggregator)
-include/ui 顶层文件数 = 0
-include/ui/components 根下文件数 = 0
-moved = 89（顶层 25 + components 64；其中 combo_box.hpp 移动后合并删除）
-dupRemoved = 1（combo_box.hpp 并入 components/inputs/combobox.hpp）
-oldIncludeLeftovers = 0（git grep -n '#include "ui/[a-z_]*\.hpp"' -- include src examples）
-componentFlatLeftovers = 0（git grep -n '#include "ui/components/[a-z_]*\.hpp"' -- include src examples）
-docTreeConsistency = 1（docs/UI_TREE.md 双向一致：无缺项、无指向不存在文件的行）
+ui_tree.txt:
+  fusionOnlyUi=1 siblings={platform,gallery,demo,export,prelude} relativeIncludes=0
+  guards=113/113 build_clean_s=152.7 build_errors=0 exes=39 gallery=pass hello=pass demo=pass
+  demo_scene_cpp=0 popup_split=0 drag_event_split=0 layout_split=0 pass=1
 
-# build
-build Release = 1（cmake --build build --config Release → exit 0）
-build Debug   = 1（cmake --build build --config Debug   → exit 0）
+## 1. 目录（`include/fusion/` 现在只有 `ui/`）
 
-# regress
-demo_regress Release           = 1：demo leftPanel=1 dwmButtons=1 maxRestore=1 minimize=1 close=0 pass=1
-demo_regress Debug             = 1：demo leftPanel=1 dwmButtons=1 maxRestore=1 minimize=1 close=0 pass=1
-ui_gallery --auto Release      = 1：exit=0 gallery_nav/gallery_pages/gallery_scroll/gallery_theme_pos/gallery_split 全 pass=1
-ui_gallery --auto Debug        = 1：exit=0 同上五项 pass=1
-ui_menu_test WM_CLOSE          = 1：window=1 exit=0（该程序无 --auto，交互模式手测关窗）
-ui_chrome_demo                 = 1：window=1 exit=0（WM_CLOSE）
-ui_frameless_demo              = 1：window=1 exit=0（WM_CLOSE）
-ui_caption_canvas              = 1：window=1 exit=0（WM_CLOSE）
+```
+include/fusion/ui/{api,core,components/{data,inputs,overlays,primitives,text},detail,gfx,theme}
+include/platform/   include/gallery/   include/demo/   include/export/   include/prelude/
+deps/utils/         （不动）
+```
 
-# 结构
-topLevelFiles=0
-componentRootFiles=0
-pass=1
+- `fusion/{platform,gallery,demo,export,detail}` 全部 `git mv` 到 `include/` 平级；
+  `fusion/detail` 改名 `include/prelude`（与 `fusion/ui/detail` 不再重名）。
+- include 搜索根从 `include/fusion` 变成 `include`；479 处引号 include 已改写成
+  `"fusion/ui/..."` / `"platform/..."` / `"prelude/..."` 规范路径，`../` 爬升 = 0。
+
+## 2. 合并（一个概念一个文件）
+
+| 唯一文件 | 吸收 |
+|---|---|
+| `fusion/ui/api/layout.hpp` | 旧 `ui/core/layout.hpp`（LayoutBase + 三种栈布局）；`ContentRoot` 下沉到 `ui/core/ui_component.hpp` |
+| `fusion/ui/core/events.hpp` | 旧 `ui/core/drag_event.hpp` |
+| `fusion/ui/detail/popup.hpp` | 旧 `ui/detail/popup_placement.hpp` + `popup_shadow.hpp` |
+| `fusion/ui/theme/theme_color_map.hpp` | 旧 `ui/detail/theme_color_map.hpp` |
+| `demo/demo_scene.hpp` | 旧 `src/demo_scene.cpp`（实现并入头；匿名命名空间改 `demo::scene_detail`，否则导出报 C2291/C2294） |
+
+- `components/data/common.hpp` 改为依赖 `ui/core/ui_component.hpp`（它本就不需要 layout），
+  这条边是 layout ↔ scroll_bar ↔ common 的包含环的根，改完环断掉。
+
+## 3. 排查记录（真踩到的坑，供后来者）
+
+1. `common.hpp` 原来 include layout；把 core/layout 并进 api/layout 后形成
+   `common → layout → scroll_lane → scroll_bar → common` 环，`scroll_bar.hpp` 在
+   `common.hpp` 半解析状态下被包含 → `image_frame.hpp` 里 `ScrollableContent`/`UnifiedScrollBar`
+   全部找不到（104 error）。断环方式见上。
+2. `host.hpp` 需要 `ContentRoot`，原来靠传递包含。直接让 host include layout 会变成
+   `host → layout → scroll_lane → canvas_layer → ui_window → native_ui → host` 环。
+   最终把 `ContentRoot` 放进 `ui/core/ui_component.hpp`（无依赖、所有头都包含）。
+3. `demo_scene.cpp` 合并后，export 块里不能再有匿名命名空间（C2291 无法导出匿名命名空间、
+   C2294 无法导出内部链接符号）→ 改成具名 `demo::scene_detail` + `using namespace scene_detail;`。
+
+## 4. 复现命令
+
+```
+python tools/check_includes.py        # unresolved 只允许 src/demo.cpp 的 3 行 imgui（#if 0 内）
+cmake --build build --config Release --clean-first
+build\Release\ui_gallery.exe --auto --exit-after-tests
+```

@@ -8,7 +8,7 @@
 //   · Tab 只在对话框内部循环（actions 至少 3 个时可验证），Shift+Tab 反向；
 //   · 内部 action 支持 hover（100ms）与焦点环；Enter 触发当前焦点项。
 
-#include "ui/components/overlays/popover.hpp"
+#include "fusion/ui/components/overlays/popover.hpp"
 
 #include <functional>
 #include <string>

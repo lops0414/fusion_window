@@ -15,8 +15,8 @@
 // 只做一次 map 查找；未命中时创建 format 也在锁内（避免同 spec 并发建两份），
 // 最坏阻塞 = 一次 CreateTextFormat（只可能发生在初始化/首次排版）。
 
-#include "ui/gfx/font.hpp"
-#include "ui/core/ui_component.hpp"
+#include "fusion/ui/gfx/font.hpp"
+#include "fusion/ui/core/ui_component.hpp"
 
 #include <algorithm>
 #include <atomic>

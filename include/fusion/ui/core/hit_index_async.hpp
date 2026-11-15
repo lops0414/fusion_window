@@ -15,7 +15,7 @@
 //   - FUSION_HITINDEX_SYNC=1 强制全同步（A/B 对比用，不建 worker 线程）。
 //   - Quiesce()：request_stop + 唤醒 + join（<2s），随后清空两个索引。
 
-#include "ui/core/scene_graph.hpp"
+#include "fusion/ui/core/scene_graph.hpp"
 
 #include <array>
 #include <atomic>

@@ -21,9 +21,9 @@
 // 瑙?docs/WINDOW_LAYER.md 搂3锛氳繖鏉¤鐮村潖鍗抽獙鏀朵笉鍚堟牸銆?
 
 #include "platform/dwm.hpp"
-#include "text_service.hpp"
-#include "ui/core/concurrency.hpp"
-#include "ui/api/native_ui.hpp"
+#include "platform/text_service.hpp"
+#include "fusion/ui/core/concurrency.hpp"
+#include "fusion/ui/api/native_ui.hpp"
 
 #include <windows.h>
 #include <windowsx.h>

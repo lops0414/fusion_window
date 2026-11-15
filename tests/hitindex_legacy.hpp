@@ -1,8 +1,8 @@
-﻿#pragma once
+#pragma once
 
 // 测试专用：HEAD 版（单树 / 同步 / 原地 Upsert）QuadtreeHitIndex 的原样拷贝，
 // 仅用于 src/hitindex_concurrency_test.cpp 的新旧对比，不参与产品实现。
-#include "ui/core/scene_graph.hpp"
+#include "fusion/ui/core/scene_graph.hpp"
 
 namespace fusion::ui::legacy {
 	class LegacyQuadtreeHitIndex {

@@ -6,7 +6,7 @@
 // 规格：分隔符 + 末项 foreground、其余 muted-foreground、可点击；
 // hover 100ms 颜色过渡（R23 AnimateSlot），键盘 ←/→/Enter，命中走 LocalPoint（R15）。
 
-#include "ui/components/primitives/label.hpp"
+#include "fusion/ui/components/primitives/label.hpp"
 
 namespace fusion::ui {
 	namespace detail {

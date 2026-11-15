@@ -20,13 +20,13 @@
 // 交互模式：OverlayTrigger 在弹层打开时 IsFocusable=false，因此 Tab 遍历只剩
 // Dialog 自己，WM_CHAR('\t') 到达 Dialog → 内部作用域循环。
 
-#include "ui/components/overlays/popover.hpp"
-#include "ui/components/overlays/dialog.hpp"
-#include "ui/components/overlays/alert_dialog.hpp"
-#include "ui/components/overlays/dropdown_menu.hpp"
-#include "ui/components/overlays/context_menu.hpp"
-#include "ui/components/overlays/command.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/overlays/popover.hpp"
+#include "fusion/ui/components/overlays/dialog.hpp"
+#include "fusion/ui/components/overlays/alert_dialog.hpp"
+#include "fusion/ui/components/overlays/dropdown_menu.hpp"
+#include "fusion/ui/components/overlays/context_menu.hpp"
+#include "fusion/ui/components/overlays/command.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <functional>
 #include <string>

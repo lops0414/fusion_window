@@ -3,8 +3,8 @@
 
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
-#include "ui/components/primitives/progress_bar.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/primitives/progress_bar.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 #include <fstream>
 #include <ostream>

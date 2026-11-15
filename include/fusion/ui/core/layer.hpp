@@ -18,7 +18,7 @@
 // 命中测试仍走宿主场景树：层内控件的 bounds 由 LayerHost 在帧首换算成窗口坐标，
 // 跨层按 z 从高到低派发。
 
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <functional>
 #include <memory>

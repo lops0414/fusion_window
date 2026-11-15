@@ -3,8 +3,8 @@
 
 // Slider：连续值滑杆。
 
-#include "ui/components/primitives/radio_button.hpp"
-#include "ui/core/surface_style.hpp"
+#include "fusion/ui/components/primitives/radio_button.hpp"
+#include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
 	namespace detail {

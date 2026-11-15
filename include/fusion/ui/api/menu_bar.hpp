@@ -19,8 +19,8 @@
 //   | 回调            | 触发线程 | 不持 GUI 锁          | 0 |
 //   | 键盘/指针       | 场景线程 | 单线程状态           | 0 |
 
-#include "ui/components/overlays/menu_bar.hpp"
-#include "ui/api/widgets.hpp"
+#include "fusion/ui/components/overlays/menu_bar.hpp"
+#include "fusion/ui/api/widgets.hpp"
 
 #include <string>
 #include <utility>

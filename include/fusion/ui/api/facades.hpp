@@ -1,5 +1,7 @@
 #ifndef FUSION_UI_API_FACADES_HPP
 #define FUSION_UI_API_FACADES_HPP
+#include "ui/api/facades.hpp"
+#include "ui/components/primitives/avatar.hpp"
 
 // 24 个控件的 facade（第 5a 步）：只做**属性 + PreferredHeight + 最小事件**。
 //
@@ -16,6 +18,22 @@
 
 #include "ui/api/widgets.hpp"
 #include "ui/components/data/expandable_note.hpp"
+#include "ui/components/data/scroll_surface.hpp"
+#include "ui/components/primitives/badge.hpp"
+#include "ui/components/primitives/chip_strip.hpp"
+#include "ui/components/inputs/combobox.hpp"
+#include "ui/components/primitives/image_button.hpp"
+#include "ui/components/data/image_frame.hpp"
+#include "ui/components/primitives/knob.hpp"
+#include "ui/components/primitives/progress_bar.hpp"
+#include "ui/components/primitives/radio_button.hpp"
+#include "ui/components/data/scroll_bar.hpp"
+#include "ui/components/primitives/separator.hpp"
+#include "ui/components/primitives/slider.hpp"
+#include "ui/components/primitives/spinner.hpp"
+#include "ui/components/data/table.hpp"
+#include "ui/components/data/tabs.hpp"
+#include "ui/components/primitives/toggle_button.hpp"
 
 namespace ui {
 

@@ -1,5 +1,7 @@
 #ifndef FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
 #define FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
+#include "ui/components/data/text_layout_cache.hpp"
+#include "ui/core/ui_component.hpp"
 
 // Switch：Radix 风格的开关（轨道 + thumb，accent 表示开启）。
 

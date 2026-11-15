@@ -1,0 +1,60 @@
+# R58 首帧可见性验收（2026-11-16，HEAD 前一笔 167f9e0 + 本改动）
+
+实现：窗口以隐藏状态创建（CreateWindowExW 不带 WS_VISIBLE，随后 SW_HIDE）；
+渲染线程在 EndDraw -> Present/Commit 成功之后调用 ShowWindow + SetForegroundWindow，
+并重下发一次 DWM frame；ShowWindow 只执行一次。
+
+## 5 次连续 ui_gallery --auto（Release）
+
+```
+create        t=41663625 visible=0 rect=343,343,2665,1804
+first-present t=41663781 visible=0 rect=343,343,2665,1804
+show          t=41663796 visible=1 rect=343,343,2665,1804
+create        t=41670562 visible=0 ...
+first-present t=41670671 visible=0 ...
+show          t=41670687 visible=1 ...
+create        t=41677609 visible=0 ...
+first-present t=41677734 visible=0 ...
+show          t=41677750 visible=1 ...
+create        t=41684531 visible=0 ...
+first-present t=41684656 visible=0 ...
+show          t=41684671 visible=1 ...
+create        t=41691437 visible=0 ...
+first-present t=41691578 visible=0 ...
+show          t=41691609 visible=1 ...
+```
+
+顺序 5/5：`ShowWindow >= firstPresent`；first-present 时 `IsWindowVisible=0`，show 后 =1；
+rect 在 show 前后不变（无先弹小窗再 resize）。present -> show 11–31 ms。
+
+## 高负载（8 个 CPU 忙循环 job，22 逻辑核）
+
+```
+create        t=41778140 visible=0 rect=343,343,2665,1804
+first-present t=41778296 visible=0 rect=343,343,2665,1804
+show          t=41778312 visible=1 rect=343,343,2665,1804
+gallery exit=0
+```
+
+create -> first-present 156 ms（负载下变慢），但 first-present 时仍不可见，show 在其后 16 ms。
+
+## DWM 三键 / 边框（显示后重下发 frame）
+
+`ui_chrome_demo`：`DwmGetWindowAttribute(DWMWA_CAPTION_BUTTON_BOUNDS)` hr=0x0，
+caption bounds 宽 292 物理像素（146 DIP = 3×48），说明 System 三键区域仍存在；
+`ui_plain_demo`、`ui_chrome_demo` 起停 exit=0。
+
+## 回归
+
+- ui_gallery --auto --exit-after-tests：5/5 exit=0
+- ui_gallery --auto --idle 3 --exit-after-tests：exit=0，idle 证据
+  `window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 pass=1`
+- ui_animation_test --auto --exit-after-tests：exit=0
+- ui_scrollbar_controls_test --auto --exit-after-tests：exit=0
+- ui_hello / ui_plain_demo / ui_chrome_demo：起停 exit=0，关窗 0.06–0.07 s
+
+## 说明
+
+- 首帧之前窗口不可见，因此不会出现"高负载下先弹出空白/未绘制窗口"。
+- 显示与首帧上屏在同一条渲染线程路径（RenderFrame 的 Present 分支），没有 sleep/定时器。
+- 关窗 <2s：实测 0.06–0.07 s（WM_CLOSE 到进程退出）。

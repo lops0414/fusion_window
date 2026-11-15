@@ -254,6 +254,8 @@ namespace fusion::platform {
 
 		struct WindowState {
 			HWND hwnd = nullptr;
+			// 首帧成功 Present 之后才 ShowWindow（见 ShowAfterFirstPresent）。
+			bool shown = false;
 			UiWindowConfig config;
 			UiWindowHooks hooks;
 			// 当前生效的窗口外观（窗口线程读写；运行期用 kApplyFrameMessage 更新）。
@@ -469,6 +471,60 @@ namespace fusion::platform {
 				return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
 			}();
 			return stream.is_open() ? &stream : nullptr;
+		}
+
+		// 首帧可见性探针：FUSION_WINDOW_SHOW_TRACE=<path> 时记录
+		// create / first-present / show 三个时刻及 ShowWindow 前后的 IsWindowVisible。
+		inline std::ostream* ShowTraceStream() {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const char* path = std::getenv("FUSION_WINDOW_SHOW_TRACE")) {
+					file.open(path, std::ios::binary | std::ios::app);
+				}
+				return file;
+			}();
+			return stream.is_open() ? &stream : nullptr;
+		}
+
+		inline void ShowTrace(const char* phase, const WindowState& state) {
+			if (std::ostream* stream = ShowTraceStream()) {
+				RECT rc{};
+				if (state.hwnd) {
+					GetWindowRect(state.hwnd, &rc);
+				}
+				*stream << phase << " t=" << GetTickCount64()
+					<< " visible=" << (state.hwnd && IsWindowVisible(state.hwnd) ? 1 : 0)
+					<< " rect=" << rc.left << ',' << rc.top << ',' << rc.right << ',' << rc.bottom
+					<< '\n';
+				stream->flush();
+			}
+		}
+
+		// 窗口以隐藏状态创建；第一次成功 Present（或 DComp Commit）之后才显示。
+		// 必须由渲染线程在 Present 路径上调用，不能用 sleep/定时器猜。
+		inline void ShowAfterFirstPresent(WindowState& state) {
+			if (state.shown) {
+				return;
+			}
+			state.shown = true;
+			if (!state.hwnd) {
+				return;
+			}
+			ShowWindow(state.hwnd, state.config.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+			SetForegroundWindow(state.hwnd);
+			// 扩展帧/黑色 hack 在隐藏时已下发；显示后再强制一次非客户区重算，
+			// 保证 System 的 DWM 三键第一帧就按最终几何绘制（R13/R14/R51）。
+			SetWindowPos(state.hwnd, nullptr, 0, 0, 0, 0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+			dwm::ApplyFrameStyle(state.hwnd, state.frame, state.dpiScale);
+			// 首帧是在隐藏状态录的：显示后作废静态段/控件缓存并再出一帧，
+			// 避免只把隐藏帧里已录的部分内容露出来。
+			if (state.host) {
+				state.host->InvalidateRenderCachesForTheme();
+			}
+			state.redrawRequested.store(true, std::memory_order_release);
+			state.wake.Notify();
+			ShowTrace("show", state);
 		}
 
 		inline float QueryDpiScale(HWND hwnd) {
@@ -987,6 +1043,7 @@ namespace fusion::platform {
 					break;
 				}
 			}
+			bool presented = false;
 			if (hasSwapChainLayer) {
 				HRESULT presentResult = S_OK;
 				if (state.swapChainComposition) {
@@ -998,12 +1055,20 @@ namespace fusion::platform {
 					DXGI_PRESENT_PARAMETERS present{};
 					presentResult = state.swapChain->Present1(1, 0, &present);
 				}
+				presented = SUCCEEDED(presentResult);
 				if (FAILED(presentResult)) {
 					Trace("present: hr=0x{:08X}\n", static_cast<unsigned>(presentResult));
 				}
 			}
 			if (state.dcompDevice) {
 				state.dcompDevice->Commit();
+				presented = true;
+			}
+			if (presented && !state.shown) {
+				// 首帧内容已经上屏：立刻显示窗口。顺序：EndDraw -> Present/Commit -> Show，
+				// 高负载下也不会先弹出空白窗口。
+				ShowTrace("first-present", state);
+				ShowAfterFirstPresent(state);
 			}
 			PublishCaret(state);
 			if (state.hooks.onAfterPresent) {
@@ -2337,13 +2402,9 @@ namespace fusion::platform {
 			dwm::detail::Pending().Store(state.frame);
 			dwm::ApplyFrameStyle(hwnd, state.frame, state.dpiScale);
 
-			if (state.config.startMaximized) {
-				ShowWindow(hwnd, SW_MAXIMIZE);
-			}
-			else {
-				ShowWindow(hwnd, SW_SHOW);
-			}
-			UpdateWindow(hwnd);
+			// 以隐藏状态创建：首帧 Present 之前绝不显示，避免高负载下先弹空白窗口。
+			ShowWindow(hwnd, SW_HIDE);
+			ShowTrace("create", state);
 
 			// 先让应用把子窗口建出来（demo 的 DComp 目标就是画布子窗口），
 			// 再起渲染线程：否则渲染线程会拿着还没创建的 HWND 去建交换链。
@@ -2351,7 +2412,8 @@ namespace fusion::platform {
 				state.hooks.onCreated(hwnd);
 			}
 
-			// 渲染线程要在窗口可见且子窗口就绪之后再起：swapchain 绑定的客户区尺寸才稳定。
+			// 渲染线程在隐藏状态启动：首帧真正上屏后才由渲染线程 ShowWindow，
+			// 子窗口已就绪，swapchain 绑定的客户区尺寸稳定。
 			state.renderThread = std::thread(RenderThreadMain);
 			return hwnd;
 		}

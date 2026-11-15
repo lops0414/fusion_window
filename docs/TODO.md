@@ -43,25 +43,16 @@
 5. **`split_accept.txt` 偶发 `pass=0`**：需在干净 HEAD 上复跑并归因（环境还是回归）。
 6. **`ui_scrollbar_controls_test` 的 R36 静态段断言**：现在量的是「有动画的 5s」；
    若后续改回静止窗口，需要同时改断言口径（见 `docs/SCROLLBAR.md`）。
-7. **R4 mutex 欠账清单（2026-11-16）**：本轮已清掉 `TransitionPump::driverMutex_` 与
-   `App::sceneMutex_/sceneCv_`，下列仍存在，属既有技术债，未在本次顺手改：
-   - `include/fusion/ui/core/host.hpp:2931` `scheduleMutex_`：保护 `schedule_/deadlineOf_`；
-     渲染线程帧首读写，`Post`/`Cancel` 跨线程投递也碰；暂留因调度队列与 deadline 需要一致快照。
-   - `include/fusion/ui/detail/animation_backend.hpp:613/618/620`
-     `slotMutex_/requestsMutex_/finishEventsMutex_`：分别保护槽页表、入队 deque、完成事件 deque；
-     `animate()`（任意线程）与 `Pump()`（渲染线程）并发；**R26 提交 `47c83ae` 引入**
-     (“无界 deque + 短锁”)，属 R4 欠账；替换优先 `seqlock`/双缓冲 + 无锁 MPSC。
-   - `include/fusion/ui/detail/font_registry.hpp:636` `mutex_`：保护 `IDWriteTextFormat` 缓存；
-     `Resolve` 任意线程并发，渲染线程也查；暂留因 DWrite 对象创建不可重入，需一次性初始化。
-   - `include/fusion/ui/core/ui_component.hpp:110` `static std::mutex`：`UIComponent` 静态诊断/计数
-     的单例锁；仅测试/诊断路径，低频；替换为 `std::atomic` 计数即可。
-   - `src/demo/demo.cpp:244/524` `g_AnimationSnapshot.mutex` 与 `g_titleBarSnapshot.mutex`：
-     demo 的 Win32 左栏快照与渲染线程交换；demo 非产品路径，低频。
-   - **R4 白名单**：只允许 `text_input.hpp` 的 `textMutex_`/`std::shared_mutex` 与 TSF `callMutex_`
-     （须注释理由）；其余按 **atomic → seqlock/双缓冲 → semaphore → mutex** 顺序替换。
+7. **R4 mutex 欠账已清（2026-11-16）**：`TransitionPump::driverMutex_`、`App::sceneMutex_/sceneCv_`
+   以及原清单中的 `host scheduleMutex_`、`animation_backend slotMutex_/requestsMutex_/finishEventsMutex_`、
+   `font_registry mutex_`、`ui_component static mutex`、`demo.cpp` 两个 snapshot mutex 全部改为
+   `std::binary_semaphore` 短临界区（见提交 `6758be8`/`e4810be`）；没有新增自旋锁。
+   - 线程矩阵：`animate` 任意线程写请求、`Pump` 渲染线程读；槽页表只在扩容/回收碰；
+     完成事件 Pump 写、帧尾读。host 调度表渲染线程读、任意线程登记；font 缓存读多写少；
+     demo snapshot 仅 Win32 面板/渲染线程交换。
+   - **R4 白名单**：只允许 `text_input.hpp` 的 `textMutex_`/`std::shared_mutex` 与 TSF `callMutex_`。
    - **验收口径**：`git grep -n "std::mutex|scoped_lock|lock_guard|unique_lock|condition_variable" -- include src`
-     只剩上述白名单与本条明确豁免；每清一项删除对应豁免并跑 `ui_animation_test`、
-     `ui_gallery --auto`、`ui_scrollbar_controls_test --auto`、`ui_transition_test` 全 exit=0。
+     只剩上述白名单；`ui_gallery`/`ui_animation_test`/`ui_scrollbar_controls_test`/`ui_transition_test` 全 exit=0。
 
 8. **启动第 2 个计数帧偶发超 3ms（用户决定先记账，不继续追 10/10）**：
    修前 4.6–6.9ms（`Show` 时 `InvalidateRenderCachesForTheme` 导致 14 个 TextBlock `#2` 全量重录）；

@@ -1364,16 +1364,6 @@ template <typename THost>
 
 		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }
 
-		// 任意线程：把 animate() 绑到本宿主的 runtime（等价于帧内直接调 ui::animate）。
-		// 后台线程写属性/起动画时不需要自己碰 ScopedCurrentRuntime 这类线程局部状态。
-		template <typename T>
-		::ui::Animation Animate(::ui::Property<T>& target,
-			std::initializer_list<::ui::KeyframeOf<T>> keyframes,
-			::ui::Timing timing = {}) {
-			::ui::AnimationRuntime::ScopedCurrentRuntime scope{ &animationRuntime_ };
-			return ::ui::animate_for(nullptr, target, keyframes, timing);
-		}
-
 		// 动画帧尾：平台在 EndDraw 之后调用（不在 BeginDraw..EndDraw 内）。
 		void DispatchAnimationFrameEnd() {
 			if (animationEngine_) {

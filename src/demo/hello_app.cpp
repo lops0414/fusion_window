@@ -13,9 +13,8 @@ import fusion;
 // ui_hello：后台线程每秒更新「时分秒」，只有变化的那一位做翻页过渡。
 //
 // · 标题栏三键下方（客户区右上）一行等宽数字：HH : MM : SS，字体不加粗。
-// · 后台线程直接写 TextBlock.text（Property 任意线程可写，R4），并对变化位调用
-//   facade animate：新数字从 -12DIP 落位、opacity 0.25→1，140ms EaseOut。
-//   animate 任意线程可调用，这里显式绑定宿主 runtime；onFrame 只做取数/日志，不写动画。
+// · 后台线程只写 TextBlock.text；transition 在 main 里一次挂好，帧首只写
+//   translateY/opacity 的起点/终值，补间交给 transition；不手写 animate。
 // · 确定 / 退出两个按钮居中，左留白 = 中间 gap = 右留白。
 namespace {
 
@@ -65,7 +64,7 @@ namespace {
 		ui::TextBlock* digit[6] = {};
 		ui::Button* okBtn = nullptr;
 		ui::Button* quitBtn = nullptr;
-		std::atomic<fusion::ui::UiHost*> host{ nullptr };
+		bool transitionsReady = false;
 		bool buttonsTraced = false;
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
@@ -107,10 +106,26 @@ int main() {
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onFrame = [state](fusion::ui::UiHost& host) {
-		state->host.store(&host, std::memory_order_release);
 		const int frame = state->frameSeq.fetch_add(1, std::memory_order_relaxed) + 1;
 		state->lastSegRebuilds = host.LastFrameSegmentRebuildCountForTest();
 		state->lastCacheRebuilds = host.LastFrameRebuildCountForTest();
+		// 只做一次：给每位数字挂 transition，并监听 text 变化。
+		// 之后后台线程只写 text，translateY/opacity 的过渡由属性 hook 触发。
+		if (!state->transitionsReady) {
+			state->transitionsReady = true;
+			for (auto* digit : state->digit) {
+				if (digit == nullptr) {
+					continue;
+				}
+				// transition 已在 main 挂接；配置后第一次外部写是初值直落：prime 到终态并激活帧钟。
+				digit->translateY = 0.0f;
+				digit->opacity = 1.0f;
+				digit->translateY = 0.01f;
+				digit->opacity = 0.99f;
+				digit->translateY = 0.0f;
+				digit->opacity = 1.0f;
+			}
+		}
 		const double now = NowMs();
 		const int packed = state->packed.load(std::memory_order_acquire);
 		if (packed == state->lastPacked) {
@@ -118,10 +133,23 @@ int main() {
 		}
 		const int previousPacked = state->lastPacked;
 		state->lastPacked = packed;
-		state->shown = std::format(L"{:06}", packed);
+		const std::wstring next = std::format(L"{:06}", packed);
 		TraceLine("F {} {} t={:.3f} packed={:06} prev={:06} shown={} segRebuilds={} cacheRebuilds={}\n",
 			frame, WallStamp(), now, packed, previousPacked < 0 ? 0 : previousPacked, Narrow(state->shown),
 			state->lastSegRebuilds, state->lastCacheRebuilds);
+		for (int i = 0; i < 6; ++i) {
+			if (state->digit[i] == nullptr || next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
+				continue;
+			}
+			// 只写视觉起点/终值，补间交给 transition（在 onFrame 内启动帧钟）。
+			state->digit[i]->Component()->SetVisualTranslate(0.0f, -12.0f);
+			state->digit[i]->Component()->SetVisualOpacity(0.25f);
+			state->digit[i]->translateY = -12.0f;
+			state->digit[i]->opacity = 0.25f;
+			state->digit[i]->translateY = 0.0f;
+			state->digit[i]->opacity = 1.0f;
+		}
+		state->shown = next;
 	};
 	hooks.onAfterPresent = [state] {
 		// 帧已经画完/提交：这里读到的 text 就是本帧真正应该显示的值。
@@ -201,7 +229,17 @@ int main() {
 	// 竖直方向三段弹性空间：time 与红区之间 0.73、红区与按钮之间 0.43、
 	// 按钮下方 1.0。这样红区大致落在“时间底边”和“按钮顶边”的垂直中点，
 	// 且按钮位置不动。
-	page.Add<ui::Spacer>({ .grow = 0.45f });
+	// 动画在 main 里一次挂好：text 变化只写视觉起点/终值，transition 负责补间。
+	for (auto* digit : state->digit) {
+		if (digit == nullptr) {
+			continue;
+		}
+		digit->transition(ui::TransitionSpec{
+			.opacity = ui::TransitionTiming{ .duration = 0.14, .easing = ui::Easing::EaseOut },
+			.translateY = ui::TransitionTiming{ .duration = 0.14, .easing = ui::Easing::EaseOut },
+		});
+	}
+
 	auto& hint = page.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
 	hint.accentColor = ui::rgb(122, 46, 46);
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
@@ -250,16 +288,6 @@ int main() {
 					state->digit[i]->text = one;
 					TraceLine("S {} {} t={:.3f} d{} {}->{}\n", tick, WallStamp(), NowMs(), i,
 						Narrow(previous), Narrow(one));
-					// 门面 API 展示：后台线程只写 text + 调宿主 Animate，
-					// 不碰线程局部 runtime / 帧回调；动画由宿主帧首推进。
-					if (auto* host = state->host.load(std::memory_order_acquire)) {
-						host->Animate(state->digit[i]->translateY, {
-							{ 0.0f, -12.0f }, { 1.0f, 0.0f },
-						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
-						host->Animate(state->digit[i]->opacity, {
-							{ 0.0f, 0.25f }, { 1.0f, 1.0f },
-						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
-					}
 				}
 			}
 			state->packed.store(packed, std::memory_order_release);

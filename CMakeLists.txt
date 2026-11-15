@@ -1,5 +1,5 @@
 # CMake最低版本要求（适配C++20）
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 
 # ==================== VS工程美化配置 ====================
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)

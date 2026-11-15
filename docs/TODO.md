@@ -10,6 +10,7 @@
 - 因此 **「lambda → 命名 functor」改造全部作废**，不采用；`widgets.hpp` / `theme_service.hpp` **保持原 lambda 写法（基底不动）**。
 - 作废的改造分支 `wip/modules-lambda` 已删除（本地 + 远端），其中唯一保留物是 `modules/fusion.ui.ixx` 原型（已收进 main）。
 - 下一步不是改写法，而是**用新工具链直接验证 40/40**，再按 §1.3 接进 CMake。
+- **工程已把 `cmake_minimum_required` 提到 4.5**（`CMakeLists.txt`，presets 同步 `4.5.0`）：旧 `build/` 缓存是 CMake 3.x 生成的，**首次必须重配**（`cmake -S . -B build -G "Visual Studio 18 2026"` 或删 `build/CMakeCache.txt`+`CMakeFiles`）；新配一次实测 **18.3 s**，并自动选中 toolset `14.52.37025`（cl 19.52.37029）。
 
 ## 0. 当前能力与构建现状
 

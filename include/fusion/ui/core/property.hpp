@@ -1,4 +1,5 @@
 #pragma once
+#include <thread>
 
 // ui::Property<T> —— 对外状态的唯一写法（AGENTS.md R29）。
 //

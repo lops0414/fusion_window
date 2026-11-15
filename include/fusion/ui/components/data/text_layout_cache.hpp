@@ -1,4 +1,5 @@
 #pragma once
+#include <d2d1_1helper.h>
 
 // 文本 layout 缓存（控件共用，避免同帧悬垂）。
 

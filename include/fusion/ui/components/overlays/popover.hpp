@@ -1,4 +1,5 @@
 #pragma once
+#include <d2d1_1helper.h>
 
 // Overlay lane（R7 Popup lane）的共享底座 + Popover。
 //

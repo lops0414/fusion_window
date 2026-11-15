@@ -48,7 +48,7 @@
 ```powershell
 .\build.ps1 -Config Release -Clean
 # 等价：cmake --build build --config Release --clean-first --parallel 22
-# 或：  cmake --build --preset release --clean-first
+# （已删除 CMakePresets.json：统一用 cmake --build build --config Release）
 ```
 
 回退到无 PCH（A/B 或怀疑 PCH 时）：
@@ -349,7 +349,7 @@ cmake --build build --config Release             # 日常构建（本文件所�
 ```
 
 不需要 `build.ps1`、不需要 preset、不需要开发者命令行；产物在 `build\Release\*.exe`（R10 路径不变）。
-`build.ps1` / `cmake --preset release` 仍可用，但只是便捷入口。
+`build.ps1` / `CMakePresets.json` 已于 2026-11-15 删除，唯一入口就是 CMakeLists.txt。
 
 ### 9.2 实测（干净全量：删 build → CMake 4.5 重配 → 一条命令）
 

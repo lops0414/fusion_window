@@ -137,7 +137,7 @@ namespace {
 				state.primary->opacity = 0.0f;
 				break;
 			}
-			StartOpacityPhase(1, 0.0f, 0.195);
+			StartOpacityPhase(1, 0.0f, 0.185);
 			break;
 		}
 		case 1: {

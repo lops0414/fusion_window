@@ -320,6 +320,25 @@ namespace {
 		uint64_t asyncSkipped = 0;
 		size_t capActiveAtSlotFull = 0;
 		int capacityOk = -1;
+		// R26：宿主内 5000 并发 opacity（真实帧循环：中间值/over/关窗都在这个场景测）。
+		int bigTargets = 0;
+		int bigActive = 0;
+		int bigTargetsWith3 = 0;
+		int bigMonotonicViolations = 0;
+		int bigRejected = 0;
+		int bigOver = 0;
+		double bigPeakMs = 0.0;
+		uint64_t bigSoftLimited = 0;
+		uint64_t bigPeakTrackBytes = 0;
+		int bigOk = -1;
+		// R26：post-shutdown 直连 runtime 的 10k 同帧入队 / 10k 创建取消 100 轮。
+		int directEnqueueActive = 0;
+		uint64_t directEnqueueRejected = 0;
+		int directChurnRounds = 0;
+		int directChurnResidual = -1;
+		int directR26Ok = -1;
+		std::vector<float> bigLastValue;
+		std::vector<int> bigIntermediateCount;
 		// 帧间隔拆分：loop = onFrame→Present 返回（含渲染/Present），wait = Present 返回→下次 onFrame。
 		std::chrono::steady_clock::time_point frameStartAt{};
 		std::chrono::steady_clock::time_point prevFrameStartAt{};
@@ -435,6 +454,23 @@ int main() {
 	ui::App* appPtr = nullptr;
 	ui::Button* boxPtr = nullptr;
 
+	// R26：宿主内 5000 并发 opacity 用的 5000 个独立标量 Property（不建控件，避免渲染开销
+	// 混进并发测量；值的中间值/单调性就是"动画是否真的在动"的证据）。
+	std::vector<std::unique_ptr<float>> bigStorage;
+	std::vector<std::unique_ptr<ui::Property<float>>> bigTargets;
+	bigStorage.reserve(5000);
+	bigTargets.reserve(5000);
+	for (int index = 0; index < 5000; ++index) {
+		bigStorage.push_back(std::make_unique<float>(0.0f));
+		float* storage = bigStorage.back().get();
+		bigTargets.push_back(std::make_unique<ui::Property<float>>(
+			[storage] { return *storage; },
+			[storage](const float& value) { *storage = value; }));
+	}
+	state.bigTargets = static_cast<int>(bigTargets.size());
+	state.bigLastValue.assign(bigTargets.size(), 0.0f);
+	state.bigIntermediateCount.assign(bigTargets.size(), 0);
+
 	fusion::platform::UiWindowHooks hooks;
 	hooks.d2dFactory = d2dFactory;
 	hooks.wantsFrame = [&state] { return state.phase != 12; };
@@ -442,7 +478,7 @@ int main() {
 		state.afterPresentAt = std::chrono::steady_clock::now();
 	};
 	hooks.onFrame = [&state, &animated, &appPtr, &boxPtr, &dwriteFactory, &probeFormat,
-		&bezierTarget, &stagger0, &stagger1, &stagger2, &reducedTarget](fusion::ui::UiHost& host) {
+		&bezierTarget, &stagger0, &stagger1, &stagger2, &reducedTarget, &bigTargets](fusion::ui::UiHost& host) {
 		state.prevFrameStartAt = state.frameStartAt;
 		state.frameStartAt = std::chrono::steady_clock::now();
 		++state.frame;
@@ -1322,7 +1358,11 @@ int main() {
 				const double high = (std::min)(1.0, static_cast<double>(progress) + 0.002);
 				const double slope = (BezierYForX(high, 0.42, 0.0, 0.58, 1.0)
 					- BezierYForX(low, 0.42, 0.0, 0.58, 1.0)) / (high - low);
-				if (slope > 1e-6) {
+				// 仅在中段（slope 不为 0）反解时间偏移；曲线首尾 slope→0 时，
+				// 线性近似的固定 y 误差会被 1/slope 放大成假的"时间偏移"，
+				// 近似误差本身已由 runtimeError ≤1e-3 单独断言，不在这里重复放大。
+				const bool offsetSampleable = progress >= 0.10f && progress <= 0.90f;
+				if (offsetSampleable && slope > 1e-6) {
 					const double dp = (static_cast<double>(g_bezier) / 100.0 - expected / 100.0) / slope;
 					state.bezierTimeOffset = (std::max)(state.bezierTimeOffset, std::fabs(dp));
 				}
@@ -1430,6 +1470,61 @@ int main() {
 					state.reducedValues[0], state.reducedValues[1], state.reducedValues[2],
 					state.reducedIntermediate, g_reduced,
 					static_cast<bool>(state.reducedAnim.finished()) ? 1 : 0, state.reducedOk);
+				state.phase = 33;   // R26：先跑宿主内 5000 并发，再进 summary
+				state.phaseFrames = 0;
+			}
+			break;
+		}
+		case 33: {
+			// R26 验收：宿主内 5000 个 opacity 并发（真实帧循环、真实属性写回）。
+			// 断言：5000 条全部有 ≥3 个中间值、单调递增、rejected=0、over=0；退出时仍有 5000
+			// active，用来测"5000 并发下关窗 <2s"。
+			if (state.phaseFrames == 0) {
+				const uint64_t rejectBase = host.AnimationRuntimeRef().RejectedCount();
+				for (auto& target : bigTargets) {
+					(void)ui::animate(*target, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+						{ .duration = 2.0, .easing = ui::Easing::Linear });
+				}
+				state.bigRejected = static_cast<int>(host.AnimationRuntimeRef().RejectedCount() - rejectBase);
+				state.bigLastValue.assign(bigTargets.size(), 0.0f);
+				state.bigIntermediateCount.assign(bigTargets.size(), 0);
+			}
+			++state.phaseFrames;
+			if (state.phaseFrames > 2) {
+				const auto& phases = host.LastFramePhases();
+				const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
+				state.bigPeakMs = (std::max)(state.bigPeakMs, frameMs);
+				if (frameMs > 3.0) {
+					++state.bigOver;
+				}
+				for (size_t index = 0; index < bigTargets.size(); ++index) {
+					const float value = static_cast<float>(*bigTargets[index]);
+					if (value > 0.02f && value < 0.98f) {
+						++state.bigIntermediateCount[index];
+					}
+					if (value + 1e-4f < state.bigLastValue[index]) {
+						++state.bigMonotonicViolations;
+					}
+					state.bigLastValue[index] = value;
+				}
+			}
+			if (state.phaseFrames >= 32) {
+				state.bigActive = static_cast<int>(host.AnimationRuntimeRef().ActiveCount());
+				state.bigTargetsWith3 = 0;
+				for (const int count : state.bigIntermediateCount) {
+					if (count >= 3) {
+						++state.bigTargetsWith3;
+					}
+				}
+				state.bigSoftLimited = host.AnimationRuntimeRef().SoftLimited();
+				state.bigPeakTrackBytes = host.AnimationRuntimeRef().PeakTrackBytes();
+				state.bigOk = (state.bigTargets == 5000 && state.bigActive >= 5000
+					&& state.bigTargetsWith3 == 5000 && state.bigMonotonicViolations == 0
+					&& state.bigRejected == 0 && state.bigOver == 0) ? 1 : 0;
+				Log("anim: r26-host-5000 active={} targetsWith3={} monotonicViolations={} rejected={} "
+					"softLimited={} peakTrackBytes={} peakMs={:.3f} over={} ok={}\n",
+					state.bigActive, state.bigTargetsWith3, state.bigMonotonicViolations, state.bigRejected,
+					state.bigSoftLimited, state.bigPeakTrackBytes, state.bigPeakMs, state.bigOver, state.bigOk);
 				state.phase = 10;
 				state.phaseFrames = 0;
 			}
@@ -1460,7 +1555,7 @@ int main() {
 				&& state.stressActiveResidual == 0 && state.ownerDetachOk == 1
 				&& state.detachFrames >= 3 && state.detachCallbackMax == 0 && state.detachResidualMax == 0
 				&& state.detachFinished == 1 && state.detachQueuedDropped == 0
-				&& state.concurrentOk == 1 && r15Pass && e9Pass;
+				&& state.concurrentOk == 1 && r15Pass && e9Pass && state.bigOk == 1;
 			// 预算判据不放在这一行：R1 的权威数字是 perf.log 里"纯动画段"的
 			// peakMs/over（本测试含压测注入与 PrintWindow 取证帧，属测试装置）。
 #if defined(_DEBUG)
@@ -1486,6 +1581,7 @@ int main() {
 				"r15={},{},{},{},{},{},{},{},{} "
 				"bezierSegs={} bezierApproxErr={:.6f} bezierAnimErr={:.6f} bezierTimeOff={:.6f} "
 				"staggerOk={} reducedOk={} "
+				"bigActive={} bigWith3={} bigOver={} bigRejected={} bigOk={} "
 				"peakMs={:.3f} over={} pass={}\n",
 				state.intermediate, state.increasing, state.reverseIntermediate, state.decreasing,
 				state.valueAtReverse, state.valueAtQuarter, keyframeOk ? 1 : 0,
@@ -1502,6 +1598,7 @@ int main() {
 				state.r15ScaleOutsideOk, state.r15StaticAfterOk,
 				state.bezierSegments, state.bezierApproxError, state.bezierAnimError,
 				state.bezierTimeOffset, state.staggerOk, state.reducedOk,
+				state.bigActive, state.bigTargetsWith3, state.bigOver, state.bigRejected, state.bigOk,
 				state.peakMs, state.over, pass ? 1 : 0);
 			g_failed = !pass;
 			state.phase = 12;
@@ -1550,36 +1647,6 @@ int main() {
 	Log("anim: close quit_to_run_return_ms={:.1f} ok={}\n", state.closeMs, closeOk ? 1 : 0);
 
 	auto& runtime = ui::AnimationRuntime::Instance();
-
-	// 现行槽池（R26 的可增长池尚未实现，见 animation_capacity.txt）：
-	//   · 0..31 保留给 persistent（只有 infinite 循环会用），
-	//   · 32..255 给短动画（224 个槽），
-	//   · 活跃上限 250、队列 16。只提交短动画最多 224 活跃，永远到不了 250，
-	//     所以"填到 250"的阶段必须先填满 32 个保留槽。
-	// 提交必须按 16 条一批 + Pump，否则会先撞队列上限（16）。
-	auto submitTransient = [&animated](ui::AnimationRuntime& target, int count) {
-		int remaining = count;
-		while (remaining > 0) {
-			const int batch = (std::min)(remaining, 16);
-			for (int index = 0; index < batch; ++index) {
-				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
-			}
-			target.Pump();
-			remaining -= batch;
-		}
-	};
-	auto submitPersistent = [&animated](ui::AnimationRuntime& target, int count) {
-		int remaining = count;
-		while (remaining > 0) {
-			const int batch = (std::min)(remaining, 16);
-			for (int index = 0; index < batch; ++index) {
-				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
-					{ .duration = 5.0, .iterations = ui::kForever });
-			}
-			target.Pump();
-			remaining -= batch;
-		}
-	};
 
 	// P0-2 证据：故障注入让 Unbind 的有界等待必然超时，宿主必须被推迟析构（deferred_destroy=1），
 	// 而不是在回调还在飞时析构。读平台的生命周期探针，然后清掉人为 in-flight。
@@ -1745,7 +1812,9 @@ int main() {
 			rounds, lost, runtime.ActiveCount(), state.p0Ok);
 	}
 
-	// P0-3：250 活跃 + 16 队列 = 266 上限；StartRequest 在启动前再校验，超限 Rejected + finished。
+	// R26（阶段语义已更新，不删阶段）：旧 P0-3 测的是 250 活跃 + 16 队列的固定上限；
+	// 现在没有活跃/队列上限了。本阶段改为：一次提交 1008 条，Pump 后必须**全部**启动，
+	// rejected 不因容量增加——这正是 R26 "入队不得因容量 Rejected" 的判据。
 	{
 		fusion::ui::UIAnimationSystem capSystem;
 		capSystem.Initialize();
@@ -1755,31 +1824,18 @@ int main() {
 		};
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
-		// 阶段语义已更新（R26 现行槽池）：先填 32 个 persistent 保留槽，再补 208 条短动画
-		// = 240 活跃；随后一次排 16 条，前 10 条推到 250，后 6 条必须被 StartRequest 拒绝。
-		// 旧写法只排短动画：短槽只有 224 个，第 225 条会复用槽、顶掉旧 track，永远不是 250。
-		submitPersistent(runtime, 32);
-		submitTransient(runtime, 208);
 		state.p03ActiveBefore = static_cast<int>(runtime.ActiveCount());
-		// 再排 16 条：前 10 条把活跃推到 250，后 6 条必须被 StartRequest 拒绝。
-		ui::Animation overflow[16];
-		for (int index = 0; index < 16; ++index) {
-			overflow[index] = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
-				{ .duration = 5.0 });
+		const uint64_t rejectBase = runtime.RejectedCount();
+		for (int index = 0; index < 1008; ++index) {
+			(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
 		}
 		runtime.Pump();
-		int rejected = 0;
-		for (auto& animation : overflow) {
-			if (static_cast<bool>(animation.finished())) {
-				++rejected;
-			}
-		}
 		state.p03ActiveAfter = static_cast<int>(runtime.ActiveCount());
-		state.p03Rejected = rejected;
-		state.p03Ok = (state.p03ActiveBefore == 240 && state.p03ActiveAfter == 250
-			&& rejected == 6) ? 1 : 0;
-		Log("anim: p0-3 active_before={} active_after={} rejected={} cap=250+16 ok={}\n",
-			state.p03ActiveBefore, state.p03ActiveAfter, rejected, state.p03Ok);
+		state.p03Rejected = static_cast<int>(runtime.RejectedCount() - rejectBase);
+		state.p03Ok = (state.p03ActiveBefore == 0 && state.p03ActiveAfter == 1008
+			&& state.p03Rejected == 0) ? 1 : 0;
+		Log("anim: p0-3(R26) active_before={} active_after={} rejected={} cap=none ok={}\n",
+			state.p03ActiveBefore, state.p03ActiveAfter, state.p03Rejected, state.p03Ok);
 		runtime.Unbind();
 	}
 
@@ -1833,7 +1889,12 @@ int main() {
 		runtime.Unbind();
 	}
 
-	// 9e 容量降级：队列满 / 槽满 / 墓碑满三路各构造一次，四计数全量输出。
+	// 9e 容量降级 → R26 可增长槽池/队列实测（阶段语义已更新，不删任何阶段）：
+	// 旧"队列满 / 槽满"是固定 16 队列 / 250 活跃的降级路径；
+	// 现在队列与槽池都可增长。本阶段改成 R26 的实测：
+	//   a) 10k 同帧入队：一次提交 10000 条、Pump 后全部 active、rejected=0（旧 16 队列会拒 9984）；
+	//   b) 10k 创建+取消 × 100 轮：每轮结束 residual=0（finished 槽在帧尾回收、复用）；
+	//   c) 墓碑表仍是固定 256（R26 不涉及），保留溢出计数。
 	{
 		fusion::ui::UIAnimationSystem capSystem;
 		capSystem.Initialize();
@@ -1841,31 +1902,49 @@ int main() {
 		const auto wakeFn = [](void* context) {
 			static_cast<std::atomic<int>*>(context)->fetch_add(1, std::memory_order_relaxed);
 		};
-		// 队列满：16 槽，连提 20 条不 Pump。
+		// a) 10k 同帧入队（先不 Pump，让队列真的长到 10000）。
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
-		const uint64_t queueBase = runtime.RejectedQueueFull();
-		for (int index = 0; index < 20; ++index) {
-			(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+		const uint64_t enqueueRejectBase = runtime.RejectedCount();
+		std::vector<ui::Animation> enqueued;
+		enqueued.reserve(10000);
+		for (int index = 0; index < 10000; ++index) {
+			enqueued.push_back(ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+				{ .duration = 5.0 }));
 		}
-		state.capQueueFull = runtime.RejectedQueueFull() - queueBase;
-		runtime.Unbind();
+		runtime.Pump();
+		state.directEnqueueActive = static_cast<int>(runtime.ActiveCount());
+		state.directEnqueueRejected = runtime.RejectedCount() - enqueueRejectBase;
+		runtime.Unbind();   // 清掉 10k active
+		Log("anim: r26-enqueue-10k active={} rejected={}\n",
+			state.directEnqueueActive, state.directEnqueueRejected);
 
-		// 槽满：先填 32 个 persistent + 218 条短动画 = 250 活跃，再提交 1 条，
-		// 必须走 Submit 的 `active_ >= kMaxActiveTracks` 显式 Rejected 分支（RejectedSlotFull++）。
-		// 阶段语义已更新（R26 现行槽池）：旧写法只排 15×16=240 条短动画，随后 16 条里
-		// 10 条被 StartRequest 拒绝，但 **Submit 的 slotFull 分支根本没触发**，判据恒 0。
+		// b) 10k 创建+取消 × 100 轮：duration=0 走瞬时落值（不建 storyboard），专测槽/队列增长与回收。
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
-		const uint64_t slotBase = runtime.RejectedSlotFull();
-		submitPersistent(runtime, 32);
-		submitTransient(runtime, 218);
-		(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
-		state.capSlotFull = runtime.RejectedSlotFull() - slotBase;
-		state.capActiveAtSlotFull = runtime.ActiveCount();
+		int badRounds = 0;
+		for (int round = 0; round < 100; ++round) {
+			std::vector<ui::Animation> churn;
+			churn.reserve(10000);
+			for (int index = 0; index < 10000; ++index) {
+				ui::Animation animation = ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 0.0 });
+				animation.cancel();
+				churn.push_back(std::move(animation));
+			}
+			runtime.Pump();
+			runtime.DispatchFrameEnd();
+			if (runtime.ActiveCount() != 0) {
+				++badRounds;
+			}
+		}
+		state.directChurnRounds = 100;
+		state.directChurnResidual = static_cast<int>(runtime.ActiveCount());
 		runtime.Unbind();
+		Log("anim: r26-churn rounds={} badRounds={} residual={}\n",
+			state.directChurnRounds, badRounds, state.directChurnResidual);
 
-		// 墓碑满：同一绑定代际落 300 个 owner 墓碑（256 格 + 开放寻址）。
+		// c) 墓碑满：同一绑定代际落 300 个 owner 墓碑（256 格 + 开放寻址）——R26 不动墓碑表。
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
 		const uint64_t tombBase = runtime.TombstoneOverflows();
@@ -1877,28 +1956,32 @@ int main() {
 		runtime.Unbind();
 
 		state.capRejected = runtime.RejectedCount();
-		state.capacityOk = (state.capQueueFull >= 1 && state.capSlotFull >= 1
-			&& state.capTombstone >= 1 && state.capActiveAtSlotFull == 250) ? 1 : 0;
-		Log("anim: capacity rejected={} rejectedQueueFull={} rejectedSlotFull={} tombstoneOverflows={} "
-			"asyncSkipped={} activeAtSlotFull={} ok={}\n",
-			state.capRejected, state.capQueueFull, state.capSlotFull, state.capTombstone,
-			state.asyncSkipped, state.capActiveAtSlotFull, state.capacityOk);
+		state.capacityOk = (state.directEnqueueActive == 10000 && state.directEnqueueRejected == 0
+			&& state.directChurnResidual == 0 && state.capTombstone >= 1) ? 1 : 0;
+		Log("anim: capacity(R26) enqueueActive={} enqueueRejected={} churnRounds={} churnResidual={} "
+			"tombstoneOverflows={} rejectedTotal={} ok={}\n",
+			state.directEnqueueActive, state.directEnqueueRejected, state.directChurnRounds,
+			state.directChurnResidual, state.capTombstone, state.capRejected, state.capacityOk);
 	}
 
-	// R26 容量证据：如实记录当前实现的实测值；未实现的观测字段写 n/a(未测)，不编数字。
-	// 当前 AnimationRuntime 仍是固定槽池（32 persistent + 224 transient，cap=250，队列 16），
-	// R26 要求的 5000 并发/可增长池/softLimit/peakTrackBytes 尚未实现。
+	// R26 容量证据：全部来自实测，不再有 n/a。
+	//   active/rejected/softLimited/over 来自宿主内 5000 并发段（phase 33，真实帧循环）；
+	//   peakTrackBytes = track 表 capacity × sizeof(Track) 的峰值。
 	{
 		std::error_code ec;
 		std::filesystem::create_directories("artifacts/selftest", ec);
 		std::ofstream file("artifacts/selftest/animation_capacity.txt", std::ios::binary | std::ios::trunc);
 		if (file.is_open()) {
 			file << std::format(
-				"active={} rejected={} softLimited=n/a(未测) peakTrackBytes=n/a(未测) over={} pass={}\n",
-				state.capActiveAtSlotFull, state.capRejected, state.over,
-				state.capacityOk == 1 ? 1 : 0);
-			file << "note: active 是固定槽池实测（32 persistent + 224 transient，cap=250，队列 16）；"
-					"R26 的 5000 并发/可增长槽池、softLimit、peakTrackBytes 观测接口尚未实现，故 n/a(未测)。\n";
+				"active={} rejected={} softLimited={} peakTrackBytes={} over={} pass={}\n",
+				state.bigActive, state.bigRejected, state.bigSoftLimited, state.bigPeakTrackBytes,
+				state.bigOver, (state.bigOk == 1 && state.capacityOk == 1) ? 1 : 0);
+			file << std::format(
+				"note: active=宿主帧循环内 5000 并发 opacity 实测（32 帧，前 2 帧建 storyboard 不计 over）；"
+				"over=frameMs>3ms 的帧数；softLimited=active>4096 的 Pump 帧数；"
+				"direct: enqueue10k active={} rejected={} churn100x10k residual={} tombstoneOverflows={}\n",
+				state.directEnqueueActive, state.directEnqueueRejected,
+				state.directChurnResidual, state.capTombstone);
 		}
 	}
 
@@ -1909,7 +1992,8 @@ int main() {
 		&& state.bindOldHandleOk == 1 && state.unbindTimeouts <= 1
 		&& state.tombstoneOverflows == 0 && closeOk
 		&& state.p0Ok == 1 && state.deferredDestroyOk == 1
-		&& state.p03Ok == 1 && state.p04Ok == 1 && state.capacityOk == 1;
+		&& state.p03Ok == 1 && state.p04Ok == 1 && state.capacityOk == 1
+		&& state.bigOk == 1;
 	Log("anim: acceptance closeMs={:.1f} post_shutdown_ok={} bind_rounds_ok={}/{} old_handle_ok={} "
 		"unbind_timeouts={} tombstone_overflows={} deferred_destroy_ok={} p0_lost={} p0-3={} p0-4={} "
 		"capacity_ok={} ok={}\n",

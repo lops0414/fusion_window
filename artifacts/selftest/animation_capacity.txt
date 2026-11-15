@@ -1,2 +1,2 @@
-active=250 rejected=11 softLimited=n/a(未测) peakTrackBytes=n/a(未测) over=0 pass=1
-note: active 是固定槽池实测（32 persistent + 224 transient，cap=250，队列 16）；R26 的 5000 并发/可增长槽池、softLimit、peakTrackBytes 观测接口尚未实现，故 n/a(未测)。
+active=5000 rejected=0 softLimited=31 peakTrackBytes=1381120 over=0 pass=1
+note: active=宿主帧循环内 5000 并发 opacity 实测（32 帧，前 2 帧建 storyboard 不计 over）；over=frameMs>3ms 的帧数；softLimited=active>4096 的 Pump 帧数；direct: enqueue10k active=10000 rejected=0 churn100x10k residual=0 tombstoneOverflows=44

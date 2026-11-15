@@ -30,9 +30,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <new>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -346,9 +349,9 @@ namespace ui {
 				items.push_back("owner=" + std::to_string(reinterpret_cast<uintptr_t>(track.owner))
 					+ " slot=" + std::to_string(track.slot)
 					+ " gen=" + std::to_string(track.generation)
-					+ " slotGen=" + std::to_string(slots_[track.slot].generation.load(std::memory_order_acquire))
-					+ " state=" + std::to_string(slots_[track.slot].state.load(std::memory_order_acquire))
-					+ " action=" + std::to_string(slots_[track.slot].action.load(std::memory_order_acquire))
+					+ " slotGen=" + std::to_string(SlotAt(track.slot).generation.load(std::memory_order_acquire))
+					+ " state=" + std::to_string(SlotAt(track.slot).state.load(std::memory_order_acquire))
+					+ " action=" + std::to_string(SlotAt(track.slot).action.load(std::memory_order_acquire))
 					+ " infinite=" + std::to_string(track.infinite ? 1 : 0)
 					+ " start=" + std::to_string(static_cast<long long>(track.start * 1000.0))
 					+ " dur=" + std::to_string(static_cast<long long>(track.duration * 1000.0)));
@@ -388,6 +391,31 @@ namespace ui {
 		}
 		[[nodiscard]] uint64_t RejectedSlotFull() const {
 			return rejectedSlotFull_.load(std::memory_order_acquire);
+		}
+		// R26：不再有固定槽池/队列上限。这两个计数保留给旧测试读取（恒 0）；
+		// 唯一允许的失败是分配失败（OutOfMemory），单独计数、不静默。
+		[[nodiscard]] uint64_t RejectedOutOfMemory() const {
+			return rejectedOutOfMemory_.load(std::memory_order_acquire);
+		}
+		// R26：软预算。超过 softLimit 时允许合并/降频；当前实现选择"全速推进 + 计数 + 日志"，
+		// 绝不 Rejected/静默停。softLimited() = 处于软预算以上的 Pump 帧数。
+		static constexpr size_t kDefaultSoftLimit = 4096;
+		[[nodiscard]] size_t SoftLimit() const {
+			return softLimit_.load(std::memory_order_acquire);
+		}
+		void SetSoftLimit(size_t limit) {
+			softLimit_.store(limit == 0 ? kDefaultSoftLimit : limit, std::memory_order_release);
+		}
+		[[nodiscard]] uint64_t SoftLimited() const {
+			return softLimited_.load(std::memory_order_acquire);
+		}
+		// R26：track 表峰值字节（capacity × sizeof(Track)，含已 reaped 预留空间）。
+		[[nodiscard]] uint64_t PeakTrackBytes() const {
+			return peakTrackBytes_.load(std::memory_order_acquire);
+		}
+		// 诊断：当前槽高水位（句柄索引空间的已分配上界）。
+		[[nodiscard]] uint32_t SlotHighWater() const {
+			return slotHighWater_.load(std::memory_order_acquire);
 		}
 		// 9e：CubicBezier 线性近似的段数与 256 点最大误差（最近一次构建）。
 		[[nodiscard]] uint32_t CubicBezierSegments() const {
@@ -467,6 +495,8 @@ namespace ui {
 			std::atomic<uint8_t> called[4]{};
 			std::atomic<uint8_t> lastReason{ 0 };
 			std::atomic<uint8_t> lastByUser{ 0 };
+			// R26：槽回收表标记（防止同一已结束槽被重复压入 freeSlots_）。
+			std::atomic<uint8_t> inFreeList{ 0 };
 			std::function<void(const AnimationFinish&)> callbacks[4];
 			std::shared_ptr<detail::ConnectionToken> tokens[4];
 		};
@@ -479,77 +509,11 @@ namespace ui {
 			uint8_t onlyIndex = 0xFF;   // 0xFF = 广播给全部已注册回调；否则只补发该槽位
 		};
 
-		// Vyukov 有界 MPSC：多写者入队（任意线程）→ 场景线程单消费者。
-		template <typename T, size_t Capacity>
-		class BoundedQueue {
-		public:
-			BoundedQueue() {
-				for (size_t index = 0; index < Capacity; ++index) {
-					cells_[index].sequence.store(index, std::memory_order_relaxed);
-				}
-			}
+		// R26：请求/终态事件队列见下方 requests_/finishEvents_（无界 deque + 短锁），
+		// 旧的 Vyukov 有界环（16/64）已删除——队列满不再 Rejected。
 
-			bool Push(T&& value) {
-				size_t position = enqueue_.load(std::memory_order_relaxed);
-				for (;;) {
-					Cell& cell = cells_[position % Capacity];
-					const size_t sequence = cell.sequence.load(std::memory_order_acquire);
-					const auto difference = static_cast<std::ptrdiff_t>(sequence) - static_cast<std::ptrdiff_t>(position);
-					if (difference == 0) {
-						if (enqueue_.compare_exchange_weak(position, position + 1, std::memory_order_relaxed)) {
-							cell.value = std::move(value);
-							cell.sequence.store(position + 1, std::memory_order_release);
-							return true;
-						}
-					}
-					else if (difference < 0) {
-						return false;   // 满
-					}
-					else {
-						position = enqueue_.load(std::memory_order_relaxed);
-					}
-				}
-			}
-
-			bool Pop(T& out) {
-				size_t position = dequeue_.load(std::memory_order_relaxed);
-				for (;;) {
-					Cell& cell = cells_[position % Capacity];
-					const size_t sequence = cell.sequence.load(std::memory_order_acquire);
-					const auto difference = static_cast<std::ptrdiff_t>(sequence) - static_cast<std::ptrdiff_t>(position + 1);
-					if (difference == 0) {
-						if (dequeue_.compare_exchange_weak(position, position + 1, std::memory_order_relaxed)) {
-							out = std::move(cell.value);
-							cell.sequence.store(position + Capacity, std::memory_order_release);
-							return true;
-						}
-					}
-					else if (difference < 0) {
-						return false;   // 空
-					}
-					else {
-						position = dequeue_.load(std::memory_order_relaxed);
-					}
-				}
-			}
-
-		private:
-			struct Cell {
-				std::atomic<size_t> sequence{ 0 };
-				T value{};
-			};
-
-			std::array<Cell, Capacity> cells_{};
-			std::atomic<size_t> enqueue_{ 0 };
-			std::atomic<size_t> dequeue_{ 0 };
-		};
-
-		static constexpr uint32_t kMaxSlots = 256;
-		// P0-3：250 条活跃 track + 16 条队列 = 266 上限。Submit 查 `active_`（可能陈旧），
-		// StartRequest 在真正启动前再查一次 `tracks_.size()`，保证 Pump 冲不过 250。
-		static constexpr size_t kMaxActiveTracks = 250;
-		static constexpr size_t kMaxQueuedRequests = 16;
-		static constexpr size_t kMaxTotalRequests = kMaxActiveTracks + kMaxQueuedRequests;
+		// R26：旧的 kMaxSlots=256 / kMaxActiveTracks=250 / kMaxQueuedRequests=16 全部删除。
+		// 槽池按页增长、队列无界；唯一容量失败是分配失败（OutOfMemory，显式计数）。
 		// P0-B1：持久墓碑表（开放寻址线性探测；256 格，正常场景只用到个位数）。
 		static constexpr size_t kMaxTombstones = 256;
 		// 墓碑"正在插入"占位位：owner 指针至少 4 字节对齐，低 2 位空闲。
@@ -604,18 +568,54 @@ namespace ui {
 		void RequestFrame();
 		bool ClearFrameRequest();
 
-		std::array<HandleSlot, kMaxSlots> slots_{};
-		BoundedQueue<detail::AnimationRequest, kMaxQueuedRequests> requests_;
-		BoundedQueue<FinishEvent, 64> finishEvents_;
+		// R26：槽池不再是固定数组，也不再分 32/224 两个固定池。
+		//   · 每个 HandleSlot 独立堆分配、地址稳定；页表用 RCU 方式发布（读端只 load 原子指针，
+		//     增长时换新表、旧表延迟到 Unbind 才释放）；
+		//   · 分配/回收用 slotMutex_ 保护（只发生在 animate()/帧尾 GC，不在属性读写路径上，
+		//     符合 R4 的"禁止在属性路径加锁"）；句柄读写仍然只碰原子字段。
+		//   · 回收表 freeSlots_ 在 DispatchFrameEnd 事件派发完后统一填充（避免回收正在派发
+		//     终态事件的槽）；只有 finished 且不在回收表的槽会被回收。
+		static constexpr uint32_t kSlotPageSize = 64;
+		struct SlotPage {
+			std::array<HandleSlot, kSlotPageSize> items{};
+		};
+		struct SlotPageTable {
+			uint32_t pageCapacity = 0;
+			std::vector<SlotPage*> pages;
+		};
+		HandleSlot& SlotAt(uint32_t slot);
+		const HandleSlot& SlotAt(uint32_t slot) const;
+		[[nodiscard]] bool ValidSlot(uint32_t slot) const {
+			return slot < slotHighWater_.load(std::memory_order_acquire);
+		}
+		// 以下两个必须在 slotMutex_ 内调用。
+		void EnsureSlotLocked(uint32_t slot);
+		void ReclaimFinishedSlotsLocked();
+		void ResetAllSlotsLocked();
+		void PushFinishEvent(FinishEvent&& event);
+
+		std::atomic<SlotPageTable*> slotTable_{ nullptr };
+		std::vector<std::unique_ptr<SlotPageTable>> retiredSlotTables_;
+		std::vector<std::unique_ptr<SlotPage>> slotPages_;
+		std::vector<uint32_t> freeSlots_;
+		std::mutex slotMutex_;
+		std::atomic<uint32_t> nextSlot_{ 0 };
+		std::atomic<uint32_t> slotHighWater_{ 0 };
+		// R26：请求队列/终态事件队列改为无界 deque + 短锁；Submit 任意线程，Pump/Dispatch 单消费。
+		std::deque<detail::AnimationRequest> requests_;
+		std::mutex requestsMutex_;
+		std::deque<FinishEvent> finishEvents_;
+		std::mutex finishEventsMutex_;
 		std::atomic<size_t> active_{ 0 };
-		// 槽分两池：0..kReservedSlots-1 给 persistent（无限循环等常驻动画），
-		// 其余给短动画。两个计数器独立，短动画再多也不会把 loop 的槽轮转掉。
-		static constexpr uint32_t kReservedSlots = 32;
-		std::atomic<uint32_t> nextReserved_{ 0 };
-		std::atomic<uint32_t> nextTransient_{ kReservedSlots };
 		std::vector<Track> tracks_{};
 		OwnerVisibilityPredicate ownerVisibility_ = nullptr;
 		const void* ownerContext_ = nullptr;
+
+		// R26：软预算 + track 峰值字节观测。
+		std::atomic<size_t> softLimit_{ kDefaultSoftLimit };
+		std::atomic<uint64_t> softLimited_{ 0 };
+		std::atomic<uint64_t> peakTrackBytes_{ 0 };
+		std::atomic<uint64_t> rejectedOutOfMemory_{ 0 };
 
 		// P0-B1：持久墓碑表；tombstoneCount_ 让"没有墓碑"的常见路径只花一次 load。
 		std::array<Tombstone, kMaxTombstones> tombstones_{};
@@ -654,24 +654,131 @@ namespace ui {
 		return runtime;
 	}
 
-	inline AnimationRuntime::AnimationRuntime() {
-		// P0-4：每个槽位预建 4 个持久 ConnectionToken（之后只改 active 位，不在 dispatch
-		// 并发路径上搬 shared_ptr），让 Connection 可观察/可退订且不会与派发竞争。
-		for (auto& slot : slots_) {
-			for (auto& token : slot.tokens) {
-				token = std::make_shared<detail::ConnectionToken>();
+	inline AnimationRuntime::AnimationRuntime() = default;
+
+	inline AnimationRuntime::HandleSlot& AnimationRuntime::SlotAt(uint32_t slot) {
+		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
+		aver::verify(table != nullptr && slot / kSlotPageSize < table->pageCapacity
+			&& table->pages[slot / kSlotPageSize] != nullptr,
+			"动画句柄槽表损坏：slot 没有对应页（句柄索引越界或页表未发布）");
+		return table->pages[slot / kSlotPageSize]->items[slot % kSlotPageSize];
+	}
+
+	inline const AnimationRuntime::HandleSlot& AnimationRuntime::SlotAt(uint32_t slot) const {
+		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
+		aver::verify(table != nullptr && slot / kSlotPageSize < table->pageCapacity
+			&& table->pages[slot / kSlotPageSize] != nullptr,
+			"动画句柄槽表损坏：slot 没有对应页（句柄索引越界或页表未发布）");
+		return table->pages[slot / kSlotPageSize]->items[slot % kSlotPageSize];
+	}
+
+	// 只在 slotMutex_ 内调用：分配/扩容页表。旧表（retiredSlotTables_）不立刻释放，
+	// 因为无锁读者可能还拿着旧表指针做索引；延迟到 Bind/Unbind 才回收。
+	inline void AnimationRuntime::EnsureSlotLocked(uint32_t slot) {
+		const uint32_t pageIndex = slot / kSlotPageSize;
+		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
+		if (table == nullptr) {
+			auto fresh = std::make_unique<SlotPageTable>();
+			fresh->pageCapacity = 8;
+			fresh->pages.assign(8, nullptr);
+			table = fresh.get();
+			retiredSlotTables_.push_back(std::move(fresh));
+			slotTable_.store(table, std::memory_order_release);
+		}
+		if (pageIndex >= table->pageCapacity) {
+			uint32_t capacity = table->pageCapacity;
+			while (capacity <= pageIndex) {
+				capacity *= 2;
+			}
+			auto fresh = std::make_unique<SlotPageTable>();
+			fresh->pageCapacity = capacity;
+			fresh->pages = table->pages;
+			fresh->pages.resize(capacity, nullptr);
+			SlotPageTable* published = fresh.get();
+			retiredSlotTables_.push_back(std::move(fresh));
+			slotTable_.store(published, std::memory_order_release);
+		}
+		table = slotTable_.load(std::memory_order_relaxed);
+		if (table->pages[pageIndex] == nullptr) {
+			auto page = std::make_unique<SlotPage>();
+			table->pages[pageIndex] = page.get();
+			slotPages_.push_back(std::move(page));
+		}
+	}
+
+	inline void AnimationRuntime::PushFinishEvent(FinishEvent&& event) {
+		std::lock_guard lock(finishEventsMutex_);
+		finishEvents_.push_back(std::move(event));
+	}
+
+	// Bind/Unbind 的整池复位：旧句柄的 (slot,generation) 全部失效；页表/页内存保留复用。
+	inline void AnimationRuntime::ResetAllSlotsLocked() {
+		std::lock_guard lock(slotMutex_);
+		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
+		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
+		if (table != nullptr) {
+			for (uint32_t slot = 0; slot < high; ++slot) {
+				const uint32_t pageIndex = slot / kSlotPageSize;
+				if (pageIndex >= table->pageCapacity || table->pages[pageIndex] == nullptr) {
+					continue;
+				}
+				HandleSlot& target = table->pages[pageIndex]->items[slot % kSlotPageSize];
+				target.state.store(0, std::memory_order_relaxed);
+				target.action.store(0, std::memory_order_relaxed);
+				target.progress.store(0.0f, std::memory_order_relaxed);
+				target.iterationsCompleted.store(0, std::memory_order_relaxed);
+				target.callbackCount.store(0, std::memory_order_release);
+				target.lastReason.store(0, std::memory_order_release);
+				target.lastByUser.store(0, std::memory_order_release);
+				target.inFreeList.store(0, std::memory_order_relaxed);
+				for (uint32_t index = 0; index < 4; ++index) {
+					target.ready[index].store(0, std::memory_order_relaxed);
+					target.called[index].store(0, std::memory_order_relaxed);
+					if (target.tokens[index]) {
+						target.tokens[index]->active.store(false, std::memory_order_release);
+					}
+				}
+				target.generation.fetch_add(1, std::memory_order_acq_rel);
+			}
+		}
+		freeSlots_.clear();
+		nextSlot_.store(0, std::memory_order_relaxed);
+		slotHighWater_.store(0, std::memory_order_relaxed);
+	}
+
+	// 帧尾（终态事件派发完）统一回收 finished 槽，供下一次 animate 复用。
+	inline void AnimationRuntime::ReclaimFinishedSlotsLocked() {
+		std::lock_guard lock(slotMutex_);
+		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
+		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
+		if (table == nullptr) {
+			return;
+		}
+		for (uint32_t slot = 0; slot < high; ++slot) {
+			const uint32_t pageIndex = slot / kSlotPageSize;
+			if (pageIndex >= table->pageCapacity || table->pages[pageIndex] == nullptr) {
+				continue;
+			}
+			HandleSlot& target = table->pages[pageIndex]->items[slot % kSlotPageSize];
+			if (target.state.load(std::memory_order_acquire) < 2) {
+				continue;
+			}
+			uint8_t expected = 0;
+			if (target.inFreeList.compare_exchange_strong(expected, 1,
+				std::memory_order_acq_rel, std::memory_order_relaxed)) {
+				freeSlots_.push_back(slot);
 			}
 		}
 	}
 
 	inline void AnimationRuntime::RejectSlot(uint32_t slot, uint32_t generation, uint64_t bindToken) {
-		if (slot >= kMaxSlots || bindToken == 0) {
+		if (!ValidSlot(slot) || bindToken == 0) {
 			return;
 		}
 		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return;   // 令牌已失效（宿主换了/已解绑）：不许写新宿主的槽
 		}
-		auto& target = slots_[slot];
+		auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return;
 		}
@@ -685,25 +792,27 @@ namespace ui {
 		event.slot = slot;
 		event.generation = generation;
 		event.reason = static_cast<uint8_t>(FinishReason::Rejected);
-		(void)finishEvents_.Push(std::move(event));
+		PushFinishEvent(std::move(event));
 		RequestFrame();
 	}
 
 	inline AnimationRuntime::HandleSlot& AnimationRuntime::SlotOf(uint32_t slot) {
-		aver::verify(slot < kMaxSlots, "动画句柄槽越界：slot 超出 kMaxSlots，句柄存储已损坏");
-		return slots_[slot];
+		aver::verify(ValidSlot(slot), "动画句柄槽越界：slot 不在已发布的高水位内，句柄存储已损坏");
+		return SlotAt(slot);
 	}
 
 	inline uint32_t AnimationRuntime::GenerationOf(uint32_t slot) const {
-		return slot < kMaxSlots ? slots_[slot].generation.load(std::memory_order_acquire) : 0;
+		return ValidSlot(slot) ? SlotAt(slot).generation.load(std::memory_order_acquire) : 0;
 	}
 
 	inline void AnimationRuntime::DiscardPendingRequests() {
-		detail::AnimationRequest request;
-		while (requests_.Pop(request)) {
+		{
+			std::lock_guard lock(requestsMutex_);
+			requests_.clear();
 		}
-		FinishEvent event;
-		while (finishEvents_.Pop(event)) {
+		{
+			std::lock_guard lock(finishEventsMutex_);
+			finishEvents_.clear();
 		}
 	}
 
@@ -711,29 +820,11 @@ namespace ui {
 		system_ = system;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
-		nextReserved_.store(0, std::memory_order_relaxed);
-		nextTransient_.store(kReservedSlots, std::memory_order_relaxed);
+		// R26：不再有固定槽池；整池复位只清状态，页表/页内存留给新宿主复用。
+		ResetAllSlotsLocked();
 		// 上一宿主残留的队列/墓碑一律清掉（新宿主是全新场景，旧 owner 指针不再有效）。
 		DiscardPendingRequests();
 		ClearTombstones();
-		// P0-A2 ①：换**槽代际**——旧句柄的 (slot,generation) 全部失效，控制不到新宿主。
-		for (auto& slot : slots_) {
-			slot.state.store(0, std::memory_order_relaxed);
-			slot.action.store(0, std::memory_order_relaxed);
-			slot.progress.store(0.0f, std::memory_order_relaxed);
-			slot.iterationsCompleted.store(0, std::memory_order_relaxed);
-			slot.callbackCount.store(0, std::memory_order_release);
-			slot.lastReason.store(0, std::memory_order_release);
-			slot.lastByUser.store(0, std::memory_order_release);
-			for (uint32_t index = 0; index < 4; ++index) {
-				slot.ready[index].store(0, std::memory_order_relaxed);
-				slot.called[index].store(0, std::memory_order_relaxed);
-				if (slot.tokens[index]) {
-					slot.tokens[index]->active.store(false, std::memory_order_release);
-				}
-			}
-			slot.generation.fetch_add(1, std::memory_order_acq_rel);
-		}
 		// P0-A2 ②：只登记待发布代际，令牌保持无效；SetFrameRequest 先写 fn/context 再 release 发布。
 		const uint64_t next = nextBindGeneration_.fetch_add(1, std::memory_order_relaxed);
 		pendingBindGeneration_ = next;
@@ -769,19 +860,7 @@ namespace ui {
 		active_.store(0, std::memory_order_release);
 		DiscardPendingRequests();
 		ClearTombstones();
-		for (auto& slot : slots_) {
-			slot.action.store(0, std::memory_order_relaxed);
-			slot.state.store(2, std::memory_order_release);
-			slot.iterationsCompleted.store(0, std::memory_order_release);
-			slot.callbackCount.store(0, std::memory_order_release);
-			for (uint32_t index = 0; index < 4; ++index) {
-				slot.ready[index].store(0, std::memory_order_relaxed);
-				slot.called[index].store(0, std::memory_order_relaxed);
-				if (slot.tokens[index]) {
-					slot.tokens[index]->active.store(false, std::memory_order_release);
-				}
-			}
-		}
+		ResetAllSlotsLocked();
 		return drained;
 	}
 
@@ -812,12 +891,29 @@ namespace ui {
 		frameRequestInFlight_.fetch_sub(1, std::memory_order_release);
 	}
 
-	inline uint32_t AnimationRuntime::AcquireSlot(bool persistent) {
-		const uint32_t span = kMaxSlots - kReservedSlots;
-		const uint32_t slot = persistent
-			? nextReserved_.fetch_add(1, std::memory_order_relaxed) % kReservedSlots
-			: kReservedSlots + nextTransient_.fetch_add(1, std::memory_order_relaxed) % span;
-		auto& target = slots_[slot];
+	inline uint32_t AnimationRuntime::AcquireSlot(bool /*persistent*/) {
+		// R26：不再有固定 32/224 分区。所有槽都可增长、按需复用；infinite 动画只要不结束
+		// 就一直是 active（不会被短动画轮转掉），分区已无必要。
+		uint32_t slot = 0;
+		std::lock_guard lock(slotMutex_);
+		if (!freeSlots_.empty()) {
+			slot = freeSlots_.back();
+			freeSlots_.pop_back();
+			EnsureSlotLocked(slot);
+			SlotAt(slot).inFreeList.store(0, std::memory_order_relaxed);
+		}
+		else {
+			slot = nextSlot_.fetch_add(1, std::memory_order_relaxed);
+			EnsureSlotLocked(slot);
+			// 先发布页、再发布高水位：读者 acquire 到高水位时页一定可见（release/acquire）。
+			const uint32_t want = slot + 1;
+			uint32_t current = slotHighWater_.load(std::memory_order_relaxed);
+			while (current < want
+				&& !slotHighWater_.compare_exchange_weak(current, want,
+					std::memory_order_release, std::memory_order_relaxed)) {
+			}
+		}
+		auto& target = SlotAt(slot);
 		// P0-B：先撤 ready 再换 generation，派发端"generation→count→ready→fn"就不会读到半新槽。
 		// P0-4：called[] 一起清；旧 Connection 全部失效（token active=false），Dispatch 不会误派。
 		for (uint32_t index = 0; index < 4; ++index) {
@@ -850,18 +946,15 @@ namespace ui {
 			RejectSlot(slot, generation, token);
 			return false;
 		}
-		// P0-3/9e：活跃上限（256）与队列满都走显式 Rejected（finished=true + 一件事件），不静默；
-// 两路各自计数并写容量日志（FUSION_ANIM_CAPACITY_LOG 指定文件时）。
-		if (active_.load(std::memory_order_acquire) >= kMaxActiveTracks) {
-			const uint64_t total = rejectedSlotFull_.fetch_add(1, std::memory_order_acq_rel) + 1;
-			detail::CapacityLog("anim-capacity: reason=slotFull active={} rejectedSlotFull={}\n",
-				active_.load(std::memory_order_acquire), total);
-			RejectSlot(slot, generation, token);
-			return false;
+		// R26：队列无界（deque + 短锁），不再因容量 Rejected；只有分配失败才显式失败。
+		try {
+			std::lock_guard lock(requestsMutex_);
+			requests_.push_back(std::move(request));
 		}
-		if (!requests_.Push(std::move(request))) {
-			const uint64_t total = rejectedQueueFull_.fetch_add(1, std::memory_order_acq_rel) + 1;
-			detail::CapacityLog("anim-capacity: reason=queueFull rejectedQueueFull={}\n", total);
+		catch (const std::bad_alloc&) {
+			const uint64_t total = rejectedOutOfMemory_.fetch_add(1, std::memory_order_acq_rel) + 1;
+			detail::CapacityLog("anim-capacity: reason=outOfMemory rejectedOutOfMemory={} active={}\n",
+				total, active_.load(std::memory_order_acquire));
 			RejectSlot(slot, generation, token);
 			return false;
 		}
@@ -878,14 +971,14 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::RequestControl(uint32_t slot, uint32_t generation, uint64_t bindToken, int action) {
-		if (slot >= kMaxSlots || bindToken == 0) {
+		if (!ValidSlot(slot) || bindToken == 0) {
 			return;
 		}
 		// 旧绑定代际的句柄不许控制新宿主。
 		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return;
 		}
-		auto& target = slots_[slot];
+		auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return;
 		}
@@ -897,13 +990,13 @@ namespace ui {
 
 	inline ui::Connection AnimationRuntime::RegisterFinishCallback(uint32_t slot, uint32_t generation,
 		uint64_t bindToken, std::function<void(const AnimationFinish&)> callback) {
-		if (slot >= kMaxSlots || bindToken == 0) {
+		if (!ValidSlot(slot) || bindToken == 0) {
 			return {};
 		}
 		if (bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return {};
 		}
-		auto& target = slots_[slot];
+		auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return {};
 		}
@@ -938,21 +1031,21 @@ namespace ui {
 			event.reason = target.lastReason.load(std::memory_order_acquire);
 			event.byUser = target.lastByUser.load(std::memory_order_acquire);
 			event.onlyIndex = static_cast<uint8_t>(index);
-			(void)finishEvents_.Push(std::move(event));
+			PushFinishEvent(std::move(event));
 			RequestFrame();
 		}
 		return ui::Connection(std::move(token));
 	}
 
 	inline float AnimationRuntime::ProgressOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
-		if (slot >= kMaxSlots) {
+		if (!ValidSlot(slot)) {
 			return 0.0f;
 		}
 		// 令牌 0 / 令牌不符（宿主已换）→ 旧句柄一律报"已结束"。
 		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return 1.0f;
 		}
-		const auto& target = slots_[slot];
+		const auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return 1.0f;   // 已被回收：旧句柄一律报"已结束"
 		}
@@ -960,13 +1053,13 @@ namespace ui {
 	}
 
 	inline bool AnimationRuntime::FinishedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
-		if (slot >= kMaxSlots) {
+		if (!ValidSlot(slot)) {
 			return true;
 		}
 		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return true;
 		}
-		const auto& target = slots_[slot];
+		const auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return true;
 		}
@@ -974,13 +1067,13 @@ namespace ui {
 	}
 
 	inline uint64_t AnimationRuntime::IterationsCompletedOf(uint32_t slot, uint32_t generation, uint64_t bindToken) const {
-		if (slot >= kMaxSlots) {
+		if (!ValidSlot(slot)) {
 			return 0;
 		}
 		if (bindToken == 0 || bindGeneration_.load(std::memory_order_acquire) != bindToken) {
 			return 0;
 		}
-		const auto& target = slots_[slot];
+		const auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return 0;
 		}
@@ -1369,7 +1462,7 @@ namespace ui {
 		event.generation = track.generation;
 		event.reason = static_cast<uint8_t>(reason);
 		event.byUser = byUser ? 1 : 0;
-		(void)finishEvents_.Push(std::move(event));
+		PushFinishEvent(std::move(event));
 	}
 
 	inline void AnimationRuntime::StartRequest(detail::AnimationRequest&& request, double now) {
@@ -1379,20 +1472,15 @@ namespace ui {
 		if (request.bindToken != token || token == 0) {
 			return;
 		}
-		if (request.slot >= kMaxSlots
-			|| slots_[request.slot].generation.load(std::memory_order_acquire) != request.generation) {
+		if (!ValidSlot(request.slot)
+			|| SlotAt(request.slot).generation.load(std::memory_order_acquire) != request.generation) {
 			return;
 		}
 		if (request.owner != nullptr && Tombstoned(request.owner, token)) {
 			MarkSlotDetached(request.slot, request.generation);
 			return;
 		}
-		// P0-3：真正启动前再查一次活跃上限（Submit 的 active_ 可能陈旧）。
-		// 超限 → Rejected + finished=true，绝不把 Pump 冲到 250 以上。
-		if (tracks_.size() >= kMaxActiveTracks) {
-			RejectSlot(request.slot, request.generation, token);
-			return;
-		}
+		// R26：活跃数不再有上限（只有 softLimit 计数）；这里只保留启动前的令牌/槽校验。
 		Track track;
 		track.slot = request.slot;
 		track.generation = request.generation;
@@ -1666,10 +1754,10 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::MarkSlotDetached(uint32_t slot, uint32_t generation) {
-		if (slot >= kMaxSlots) {
+		if (!ValidSlot(slot)) {
 			return;
 		}
-		auto& target = slots_[slot];
+		auto& target = SlotAt(slot);
 		if (target.generation.load(std::memory_order_acquire) != generation) {
 			return;
 		}
@@ -1820,8 +1908,17 @@ namespace ui {
 
 		// P0-B1：墓碑**持久**（不再 exchange 清空）。逐条消费请求时按实时墓碑 + 代际双重校验；
 		// 死 owner 的未消费请求直接丢弃（= 清空该 owner 队列），不 re-push，避免挤丢别人的请求。
-		detail::AnimationRequest request;
-		while (requests_.Pop(request)) {
+		// R26：队列无界，一次 Pump 会把当前所有请求都启动（不再受 16 条环限制）。
+		for (;;) {
+			detail::AnimationRequest request;
+			{
+				std::lock_guard lock(requestsMutex_);
+				if (requests_.empty()) {
+					break;
+				}
+				request = std::move(requests_.front());
+				requests_.pop_front();
+			}
 			if (request.bindToken != token) {
 				continue;
 			}
@@ -1853,18 +1950,42 @@ namespace ui {
 		}
 		ReapFinishedTracks();
 		active_.store(tracks_.size(), std::memory_order_release);
+		// R26 软预算：超过 softLimit 只做计数 + 日志（env 开关），仍全速推进——绝不 Rejected/静默停。
+		// R26 允许合并/降频；当前实现选择"不降频"，因为 5000 并发仍能满足 60fps 中间值要求。
+		const size_t activeTracks = tracks_.size();
+		const size_t soft = softLimit_.load(std::memory_order_acquire);
+		if (activeTracks > soft) {
+			const uint64_t frames = softLimited_.fetch_add(1, std::memory_order_acq_rel) + 1;
+			detail::CapacityLog("anim-soft: active={} softLimit={} softLimitedFrames={}\n",
+				activeTracks, soft, frames);
+		}
+		// R26 观测：track 表峰值字节（capacity × sizeof(Track)），给 animation_capacity.txt 用。
+		const uint64_t trackBytes = static_cast<uint64_t>(tracks_.capacity()) * sizeof(Track);
+		uint64_t previousPeak = peakTrackBytes_.load(std::memory_order_relaxed);
+		while (trackBytes > previousPeak
+			&& !peakTrackBytes_.compare_exchange_weak(previousPeak, trackBytes,
+				std::memory_order_acq_rel, std::memory_order_relaxed)) {
+		}
 	}
 
 	inline void AnimationRuntime::DispatchFrameEnd() {
 		// 已完成的 track 早在 Pump 里从活跃表摘除（先摘表、再派发），
 		// 所以 finished 只会派一次，回调里再 cancel 也不会二次触发。
 		// 派发顺序固定（P0-B/P0-D/P0-4）：generation → count → ready → called/token → fn。
-		FinishEvent event;
-		while (finishEvents_.Pop(event)) {
-			if (event.slot >= kMaxSlots) {
+		for (;;) {
+			FinishEvent event;
+			{
+				std::lock_guard lock(finishEventsMutex_);
+				if (finishEvents_.empty()) {
+					break;
+				}
+				event = finishEvents_.front();
+				finishEvents_.pop_front();
+			}
+			if (!ValidSlot(event.slot)) {
 				continue;
 			}
-			auto& slot = slots_[event.slot];
+			auto& slot = SlotAt(event.slot);
 			if (slot.generation.load(std::memory_order_acquire) != event.generation) {
 				continue;
 			}
@@ -1894,6 +2015,8 @@ namespace ui {
 				}
 			}
 		}
+		// R26：终态事件派发完再回收 finished 槽；下一次 animate 从这里复用。
+		ReclaimFinishedSlotsLocked();
 	}
 
 } // namespace ui

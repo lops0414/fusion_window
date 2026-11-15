@@ -243,9 +243,8 @@
 
 ## R20 — 以 shadcn PDF 设计稿为像素基准（27 页）
 
-- 基准 `docs/shadcn ui/pdf/...pdf`，LibreOffice Kit 144dpi 渲染到 `artifacts/shadcn_ref/`。
-- 每页同结构（大标题+描述+View docs+分隔线+演示区），逻辑画布 1056×736；`ui_gallery` parity 页同构。
-- 逐页验收：`page=NN component=.. bbox_delta=0 color_delta=0 radius_delta=0 text_baseline_delta=0 diff_px=0 pass=1`；
+- 基准 `docs/shadcn ui/pdf/...pdf`，LibreOffice Kit 144dpi → `artifacts/shadcn_ref/`；每页逻辑画布 1056×736，`ui_gallery` parity 页同构。
+- 逐页验收：`page=NN bbox_delta=0 color_delta=0 radius_delta=0 text_baseline_delta=0 diff_px=0 pass=1`；
   任一页 `diff_px>0` 即整体失败。工具 `tools/shadcn_parity.py`；状态写 `docs/SHADCN_PARITY_PAGES.md`。
 
 ## R21 — 一切大列表必须虚拟滚动（O(可见)）
@@ -384,13 +383,12 @@
 
 ## R30 — 终极验收目标只有三个：Markdown 编辑器、空当接龙、注册表编辑器
 
-- **U1 Markdown**：`TextInput` 多行（R5）、富文本 run（R16）、`SplitView`（R22）、`ScrollArea`+`ScrollBar`（R24/R35）、
-  IME、撤销/查找、1MB 虚拟化、主题；输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、`caretVis=1`、关窗 <2s。
+- **U1 Markdown**：多行 `TextInput`（R5）、富文本 run（R16）、`SplitView`（R22）、`ScrollBar`（R24/R35）、IME、撤销/查找、
+  1MB 虚拟化、主题；输入 p50≤8ms/max≤30ms、1MB 滚动 `over=0`、`caretVis=1`、关窗 <2s。
 - **U2 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消）、布局/z、发牌/移动/翻牌动画、撤销 ≥100 步、与 Windows
   FreeCell 规则对拍；发牌 52 张 `p99≤18/drop=0/over=0`、回弹 ≤200ms、拖拽误差 ≤1px。
 - **U3 regedit**：真实注册表（R29）、全控件实战、0 差异、万级展开、roundtrip。
-- 其余程序（demo/gallery/canvas/target range/lifecycle/step8/font/theme/hitindex）是回归测试，不是终极目标；
-  任何控件/框架改动后三个终极目标必须重跑。逐项清单见 `docs/ULTIMATE_ACCEPTANCE.md`。
+- 其余程序（demo/gallery/canvas/lifecycle/step8/font/theme 等）是回归测试，不是终极目标；任何控件/框架改动后三个终极目标必须重跑。清单见 `docs/ULTIMATE_ACCEPTANCE.md`。
 
 ## R31 — 同一进程必须支持**多个 App/窗口**（窗口类重复注册不得 abort）
 
@@ -677,14 +675,11 @@
 
 ## R52 — 标题+菜单 band + DWM 三键 必须提供可复制模板示例（Canvas 内容）
 
-- **行为必须遵守 `docs/RULES_ARCHIVE.md` 标题菜单栏全套 R35–R47**（双态 band/整宽可拖/点击语义/
-  flyout 折叠与 hover/拖拽即收菜单/同 alpha/压诊断），模板只是它的可复制封装。
-- 交付：`examples/caption_canvas_window.cpp`（单文件、可复制）+ CMake target `ui_caption_canvas`
-  + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法、关键代码、坑位）。
+- **行为遵守 `docs/RULES_ARCHIVE.md` 标题菜单栏全套 R35–R47**（双态 band/整宽可拖/点击语义/flyout/同 alpha/压诊断），模板只是可复制封装。
+- 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ CMake target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法/关键代码/坑位）。
 - 模板窗口：`WindowFrame::System` + `extendIntoClientArea` + band 标题/MenuBar + 右侧止于三键 +
   整条带可拖 + 三键区优先；内容区**一个 Canvas**（默认静态，不常驻动画）。
-- **标题与菜单必须同一行**（二合一）：band 顶在客户区 y=0，标题与菜单同一水平线；
-  **禁止**系统 caption 行 + 自绘 band 行叠成两行（曾因未处理 NCCALCSIZE/未清窗口文本被判不合格）。
+- **标题与菜单必须同一行**（band 顶在客户区 y=0）；**禁止**系统 caption 行 + 自绘 band 行两行叠（曾判不合格）。
 - band 左端顺序固定：**应用图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左，不许把菜单甩到中间；
   图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
 - 验收 `template_caption.txt`：`caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=1 close=0 pass=1`
@@ -692,10 +687,9 @@
 
 ## R53 — 窗口 chrome 必须是 `App` 上的可选装饰器（pipe），不许另起构造参数
 
-- **App 必须先写**：`ui::App app(config, hooks);`；标题来自 `config.title`；菜单来自 `app.menus`
+- **App 必须先写**：`ui::App app(config, hooks);`；标题来自 `config.title`，菜单来自 `app.menus`
   （`Property<std::vector<MenuBar::Item>>`，帧边界重建；空则只显示图标+标题）。禁止 `ChromeWindow({.title,.menus})`。
-- facade 是**空 tag**，只用 pipe：`auto& form = app.Root(ui::Column{...}) | ui::ChromeWindow;`
-  `operator|` 返回 content 容器（可继续 `.Add<T>()`）；band 在 content 上方、不继承用户 padding。
+- facade 是**空 tag**，只用 pipe：`auto& form = app.Root(ui::Column{...}) | ui::ChromeWindow;`，返回 content 容器，band 在 content 上方、不继承 padding。
 - `ChromeWindow` = System + 扩展帧 + DWM 三键（R14/R51）+ 真实 HICON + band 双态；`FramelessWindow` = 自绘三键（R13）+ 其余同 Chrome。
 - core 只允许 `Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时）与 `App::AddWindowProcHook/AddFrameCallback`；不改 platform/components。
 - **缺省不变**：不写 `|` 时行为与现状完全一致（原生 caption、无 band、不要求 `app.menus`）；`App` 构造不得 `CreateWindow`，
@@ -705,21 +699,20 @@
 - 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1
   dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1` + 两个 demo 截图 + 默认路径回归（demo/gallery）双配置绿。
 
-## R54 — `include/ui` 目录必须分类收口，禁止裸文件
+## R54 — 源码统一放 `include/fusion/`，禁止 `modules/` 目录
 
-- **顶层只允许目录**：`api/ core/ components/ detail/ gfx/ theme/`；`include/ui/*.hpp` 一个都不许有。
-  新增顶层目录必须先在 `docs/UI_TREE.md` 登记职责，否则视为违规。
-- **`components/` 根下只允许子目录**：`primitives/ inputs/ overlays/ data/ text/`（可按需增加子目录，
-  但组件文件一律进子目录）；`primitives` 放基础件、`inputs` 放输入类、`overlays` 放弹层/菜单、
-  `data` 放列表/表格/树/滚动/分栏等数据展示、`text` 放纯文本展示。
-- **一个概念一个文件**：同义重复（如 `combo_box.hpp` vs `combobox.hpp`）必须合并成一个并改所有引用；
-  禁止两份同名类/复制变体。
-- **include 规范**：`#include "ui/<dir>/<file>.hpp"`；禁止旧路径（`ui/app.hpp` 等）、禁止 `../` 跨目录相对包含；
+- 框架所有源码（头文件 + 模块接口 `.cppm`）统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**（仓库根、`include/` 下都不许出现）。
+- `include/fusion/` 下按职责分目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
+  模块接口 `.cppm` 直接放 `include/fusion/` 根（如 `fusion.core.cppm`）；`include/fusion/*.hpp` 裸文件一个都不许有。
+- **`components/` 根下只允许子目录**：`primitives/ inputs/ overlays/ data/ text/`；`primitives` 放基础件、
+  `inputs` 放输入类、`overlays` 放弹层/菜单、`data` 放列表/表格/树/滚动/分栏等、`text` 放纯文本展示。
+- **一个概念一个文件**：同义重复（如 `combo_box.hpp` vs `combobox.hpp`）必须合并成一个并改所有引用。
+- **include 规范**：`#include "ui/<dir>/<file>.hpp"`（include 根 = `include/fusion`，既有路径不迁移）；禁止 `../` 跨目录相对包含；
   `detail/` 只允许被 `ui/` 内部包含。
 - **新增文件流程**：先归目录 → 在 `docs/UI_TREE.md` 写归属 → 再提交；没归属目录的源文件一律退回。
-- 验收 `ui_tree.txt`：`topLevelFiles=0 componentRootFiles=0 moved=N dupRemoved=.. build=1 regress=1 pass=1`
-  + `docs/UI_TREE.md` 与 `git ls-files include/ui` 一致 + Release/Debug 全量构建绿
-  + `demo_regress`/`ui_gallery --auto` 回归 + 各 demo 能启动。
+- 验收 `ui_tree.txt`：`modulesDir=0 topLevelFiles=0 componentRootFiles=0 moved=N dupRemoved=.. build=1 regress=1 pass=1`
+  + `git ls-files | grep -E '(^|/)modules/'` 为空 + `docs/UI_TREE.md` 与 `git ls-files include/fusion` 一致
+  + Release/Debug 全量构建绿 + `demo_regress`/`ui_gallery --auto` 回归 + 各 demo 能启动。
 
 ## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
 
@@ -741,12 +734,14 @@
 
 ## R56 — 禁止中间件生成与二次开销（源码纯净度）
 
-- **禁止生成源码**：不许 `configure_file`/`file(GENERATE)`/脚本生成 `.ixx`/`.cppm`/`.h` 包装层、模块清单或导出表；
-  模块接口必须是仓库里**手写的 `.cppm`**，`export` 直接写在定义上（`export class/struct/function/template`）。
-- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；不许"头文件 + 生成接口"两份同义实现；
-  `export { #include ... }` 只允许作为迁移过渡，且必须在 `docs/TODO.md` 登记下一批迁移项，不许长期停留。
-- **禁止二次解析/二次开销**：不许让编译器为同一批声明解析两遍（PCH 已否决，R55 之前）；
-  不许为构建引入运行期间接层、重复包装、或"先生成再包含"的中间文件。
-- **源码纯净**：`include/` 与 `modules/` 不得存在同义重复；新增文件按 R54 归位并在 `docs/UI_TREE.md` 登记。
-- 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 cppm=N build=1 regress=1 pass=1`；
-  `git ls-files '*.ixx'` 为空；`git grep -n "file(GENERATE)"`、`configure_file(.*\.cppm` 为空；一条命令构建仍成立。
+- **禁止生成源码**：不许 `configure_file`/`file(GENERATE)`/脚本生成 `.ixx`/`.cppm`/`.h` 包装层或导出表；
+  模块接口必须是仓库里**手写的 `.cppm`**（放 `include/fusion/`），`export` 直接写在定义上。
+- **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
+  `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
+  `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。
+- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；`export { #include ... }` 只允许作迁移过渡，
+  且必须在 `docs/TODO.md` 登记下一批迁移项，不许长期停留。
+- **禁止二次解析/二次开销**：不许让编译器为同一批声明解析两遍（PCH 已否决）；不许"先生成再包含"的中间文件或运行期间接层。
+- 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 publicOnly=1 build=1 regress=1 pass=1`；
+  `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、
+  `git grep "file(GENERATE)"` 为空；一条命令构建仍成立。

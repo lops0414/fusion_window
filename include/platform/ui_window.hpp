@@ -1314,8 +1314,18 @@ namespace fusion::platform {
 					state.host.reset();
 				}
 			}
+			// R31：每个宿主一个 runtime，in-flight 必须问**该宿主自己的** runtime。
+			// 问进程级 Instance() 恒为 0，会在回调还在飞时提前销毁宿主（UAF）；
+			// 也正因如此 P0-2 的 deferred_destroy 注入必须落到宿主 runtime 上。
 			for (int attempt = 0; attempt < 50 && !state.pendingHosts.empty(); ++attempt) {
-				if (!::ui::AnimationRuntime::Instance().FrameRequestInFlight()) {
+				bool anyInFlight = false;
+				for (const auto& host : state.pendingHosts) {
+					if (host && host->AnimationRuntimeRef().FrameRequestInFlight()) {
+						anyInFlight = true;
+						break;
+					}
+				}
+				if (!anyInFlight) {
 					state.pendingHosts.clear();
 					break;
 				}

@@ -222,6 +222,11 @@ namespace {
 		int cancelFirstOk = 0;
 		int stressActiveAfter = -1;
 		int stressActiveResidual = -1;
+		// 修复后 ui::animate 在帧回调里登记到**宿主自己的** runtime；压测/owner-detach/
+		// bezier 观测必须读同一个对象，不能再读进程级 Instance()（它从未 Bind）。
+		// onFrame 首帧写入；Run() 返回后仍可用于 p0-2 的 in-flight 清理与超时读数
+		// （平台把延迟析构的宿主留在 pendingHosts，宿主对象仍然存活）。
+		ui::AnimationRuntime* hostRuntime = nullptr;
 		int ownerDetachOk = -1;
 		// P0-D：两线程并发注册 4 个回调，finish 后必须恰好 4 次（CAS 占位不互相覆盖）。
 		int concurrentHits = 0;
@@ -441,6 +446,9 @@ int main() {
 		state.prevFrameStartAt = state.frameStartAt;
 		state.frameStartAt = std::chrono::steady_clock::now();
 		++state.frame;
+		// 与下面 ui::animate 落进的对象完全一致：宿主 runtime（见文件头"帧回调归宿主"）。
+		state.hostRuntime = &host.AnimationRuntimeRef();
+		ui::AnimationRuntime& hostRuntime = *state.hostRuntime;
 		const auto& phases = host.LastFramePhases();
 		const double frameMs = phases.animate + phases.layout + phases.engine + phases.diagnostics + phases.endDraw;
 		const bool budgetPhase = state.phase <= 6 || state.phase == 8 || state.phase == 10;
@@ -625,7 +633,10 @@ int main() {
 				// 之后看活跃 track 是否收敛到 0（不崩、无残留）。
 				std::thread workers[2];
 				for (auto& worker : workers) {
-					worker = std::thread([&animated] {
+					// 压测线程也显式挂到宿主 runtime：修复后帧回调归宿主，
+					// 不这样做 worker 会回退到未 Bind 的 Instance()，等于没测到并发提交。
+					worker = std::thread([&animated, &hostRuntime] {
+						ui::AnimationRuntime::ScopedCurrentRuntime workerScope(&hostRuntime);
 						for (int index = 0; index < 100; ++index) {
 							ui::Animation animation = ui::animate(animated,
 								{ { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 0.20, .easing = ui::Easing::Linear });
@@ -636,12 +647,12 @@ int main() {
 				for (auto& worker : workers) {
 					worker.join();
 				}
-				state.stressActiveAfter = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+				state.stressActiveAfter = static_cast<int>(hostRuntime.ActiveCount());
 				Log("anim: stress submitted=200 threads=2 active_after_join={}\n", state.stressActiveAfter);
 				state.phaseFrames = 8;   // 再等几帧让 pump 把残留收干净
 				break;
 			}
-			state.stressActiveResidual = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+			state.stressActiveResidual = static_cast<int>(hostRuntime.ActiveCount());
 			Log("anim: stress residual_active={}\n", state.stressActiveResidual);
 			if (state.concurrentExpected == 0) {
 				// P0-D 取证：两个线程并发注册 4 个回调（每线程 2 个）。旧实现 load+store 会读到
@@ -658,8 +669,8 @@ int main() {
 				second.join();
 				state.concurrentExpected = 4;
 				concurrent.finish();
-				ui::AnimationRuntime::Instance().Pump();
-				ui::AnimationRuntime::Instance().DispatchFrameEnd();
+				hostRuntime.Pump();
+				hostRuntime.DispatchFrameEnd();
 				state.concurrentOk = (state.concurrentHits == state.concurrentExpected) ? 1 : 0;
 				Log("anim: concurrent-register expected={} hits={} ok={}\n",
 					state.concurrentExpected, state.concurrentHits, state.concurrentOk);
@@ -683,7 +694,7 @@ int main() {
 			}
 			// perf 的 32 条 track 还没跑完时先等干净：owner-detach 的 residual 判据只数本 owner，
 			// 不能被别的动画污染（这不是性能段，空闲帧不计预算）。
-			if (ui::AnimationRuntime::Instance().ActiveCount() != 0) {
+			if (hostRuntime.ActiveCount() != 0) {
 				break;
 			}
 			boxPtr->translateX = 24.0f;   // 同时验证变换：整体右移 24 DIP
@@ -695,13 +706,13 @@ int main() {
 				state.detachedAnim = owned;
 				owned.OnFinish([&state](const ui::AnimationFinish&) { ++state.ownedCallbacks; });
 				// 测试装置：先手动 Pump 一次，保证 track 真的 active（而不是还躺在请求队列里）。
-				ui::AnimationRuntime::Instance().Pump();
-				state.detachActiveBefore = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+				hostRuntime.Pump();
+				state.detachActiveBefore = static_cast<int>(hostRuntime.ActiveCount());
 				// 再提交一条本 owner 的请求、故意不 Pump：墓碑清理必须把它一起丢掉。
 				(void)boxPtr->animate(boxPtr->opacity, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
 					{ .duration = 0.50, .easing = ui::Easing::Linear });
 				// DetachOwner 只落墓碑 + 请求一帧，不碰队列/track/属性 setter（析构期任意线程安全）。
-				ui::AnimationRuntime::Instance().DetachOwner(static_cast<void*>(boxPtr->Component()));
+				hostRuntime.DetachOwner(static_cast<void*>(boxPtr->Component()));
 				Log("anim: owner-detach marked active_before={} callbacks={} finished_before={} (cleanup at Pump)\n",
 					state.detachActiveBefore, state.ownedCallbacks,
 					static_cast<bool>(state.detachedAnim.finished()) ? 1 : 0);
@@ -713,7 +724,7 @@ int main() {
 		case 16: {
 			// P0-B：Detached 后连续 3 帧（callbacks=0 / residual=0 / state=Detached）。
 			++state.detachFrames;
-			const int residual = static_cast<int>(ui::AnimationRuntime::Instance().ActiveCount());
+			const int residual = static_cast<int>(hostRuntime.ActiveCount());
 			state.detachResidualMax = (std::max)(state.detachResidualMax, residual);
 			state.detachCallbackMax = (std::max)(state.detachCallbackMax, state.ownedCallbacks);
 			state.detachFinished = static_cast<bool>(state.detachedAnim.finished()) ? 1 : 0;
@@ -1320,7 +1331,8 @@ int main() {
 					state.phaseFrames, progress, g_bezier, expected, deviation);
 			}
 			if (static_cast<bool>(state.bezierAnim.finished())) {
-				auto& runtime = ui::AnimationRuntime::Instance();
+				// 这条 bezier 动画在帧回调里创建 → 归宿主 runtime，段数/误差也从它读。
+				auto& runtime = hostRuntime;
 				state.bezierSegments = runtime.CubicBezierSegments();
 				const double runtimeError = runtime.CubicBezierMaxError();
 				const double sampledError16 = Bezier16Error(0.42, 0.0, 0.58, 1.0);
@@ -1506,9 +1518,10 @@ int main() {
 			}
 			if (appPtr != nullptr) {
 				state.quitAt = std::chrono::steady_clock::now();
-				// P0-2 故障注入：人为让 in-flight 计数 >0，Unbind 的 2ms 有界等待必然超时。
+				// P0-2 故障注入：人为让**宿主 runtime** 的 in-flight 计数 >0（修复后
+				// 动画归宿主，注入到 Instance() 只会让 Unbind 看到 0 → 假通过）。
 				// 正确实现必须"不析构宿主"（deferred_destroy=1），Run 返回后由测试清零。
-				ui::AnimationRuntime::Instance().BeginFrameRequestForTest();
+				hostRuntime.BeginFrameRequestForTest();
 				appPtr->Quit();   // WM_CLOSE：关窗 <2s
 			}
 		}
@@ -1538,10 +1551,45 @@ int main() {
 
 	auto& runtime = ui::AnimationRuntime::Instance();
 
+	// 现行槽池（R26 的可增长池尚未实现，见 animation_capacity.txt）：
+	//   · 0..31 保留给 persistent（只有 infinite 循环会用），
+	//   · 32..255 给短动画（224 个槽），
+	//   · 活跃上限 250、队列 16。只提交短动画最多 224 活跃，永远到不了 250，
+	//     所以"填到 250"的阶段必须先填满 32 个保留槽。
+	// 提交必须按 16 条一批 + Pump，否则会先撞队列上限（16）。
+	auto submitTransient = [&animated](ui::AnimationRuntime& target, int count) {
+		int remaining = count;
+		while (remaining > 0) {
+			const int batch = (std::min)(remaining, 16);
+			for (int index = 0; index < batch; ++index) {
+				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
+			}
+			target.Pump();
+			remaining -= batch;
+		}
+	};
+	auto submitPersistent = [&animated](ui::AnimationRuntime& target, int count) {
+		int remaining = count;
+		while (remaining > 0) {
+			const int batch = (std::min)(remaining, 16);
+			for (int index = 0; index < batch; ++index) {
+				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } },
+					{ .duration = 5.0, .iterations = ui::kForever });
+			}
+			target.Pump();
+			remaining -= batch;
+		}
+	};
+
 	// P0-2 证据：故障注入让 Unbind 的有界等待必然超时，宿主必须被推迟析构（deferred_destroy=1），
 	// 而不是在回调还在飞时析构。读平台的生命周期探针，然后清掉人为 in-flight。
+	// 注意：注入/清理/超时计数都在**宿主 runtime** 上——修复后每个宿主一个 runtime，
+	// 进程级 Instance() 的 in-flight 恒 0（注入到它只会假通过）。
 	{
-		const uint64_t timeoutsAfterShutdown = runtime.UnbindTimeouts();
+		ui::AnimationRuntime* const hostRuntimeAfterRun = state.hostRuntime;
+		aver::verify(hostRuntimeAfterRun != nullptr,
+			"animation_test: onFrame 未记录宿主 runtime，无法验证 P0-2 延迟析构");
+		const uint64_t timeoutsAfterShutdown = hostRuntimeAfterRun->UnbindTimeouts();
 		std::string lifecycle;
 		{
 			std::ifstream file("artifacts/selftest/_lifecycle_probe.txt", std::ios::binary);
@@ -1552,12 +1600,12 @@ int main() {
 			}
 		}
 		const bool deferred = lifecycle.find("deferred_destroy=1") != std::string::npos;
-		runtime.EndFrameRequestForTest();
+		hostRuntimeAfterRun->EndFrameRequestForTest();
 		state.deferredDestroyOk = (deferred && timeoutsAfterShutdown >= 1
-			&& !runtime.FrameRequestInFlight()) ? 1 : 0;
+			&& !hostRuntimeAfterRun->FrameRequestInFlight()) ? 1 : 0;
 		Log("anim: p0-2 deferred_destroy={} unbind_timeouts_after_shutdown={} in_flight_after_clear={} ok={}\n",
-			deferred ? 1 : 0, timeoutsAfterShutdown, runtime.FrameRequestInFlight() ? 1 : 0,
-			state.deferredDestroyOk);
+			deferred ? 1 : 0, timeoutsAfterShutdown,
+			hostRuntimeAfterRun->FrameRequestInFlight() ? 1 : 0, state.deferredDestroyOk);
 	}
 
 	// P0-A2 验收①：宿主/窗口销毁后 4 线程并发 Submit 100 次 → 不崩、无死 owner 启动、ActiveCount=0。
@@ -1707,12 +1755,11 @@ int main() {
 		};
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
-		for (int batch = 0; batch < 15; ++batch) {
-			for (int index = 0; index < 16; ++index) {
-				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
-			}
-			runtime.Pump();
-		}
+		// 阶段语义已更新（R26 现行槽池）：先填 32 个 persistent 保留槽，再补 208 条短动画
+		// = 240 活跃；随后一次排 16 条，前 10 条推到 250，后 6 条必须被 StartRequest 拒绝。
+		// 旧写法只排短动画：短槽只有 224 个，第 225 条会复用槽、顶掉旧 track，永远不是 250。
+		submitPersistent(runtime, 32);
+		submitTransient(runtime, 208);
 		state.p03ActiveBefore = static_cast<int>(runtime.ActiveCount());
 		// 再排 16 条：前 10 条把活跃推到 250，后 6 条必须被 StartRequest 拒绝。
 		ui::Animation overflow[16];
@@ -1804,20 +1851,15 @@ int main() {
 		state.capQueueFull = runtime.RejectedQueueFull() - queueBase;
 		runtime.Unbind();
 
-		// 槽满：分批凑到 250 活跃，再提交 1 条走 Submit 的 active 上限分支。
+		// 槽满：先填 32 个 persistent + 218 条短动画 = 250 活跃，再提交 1 条，
+		// 必须走 Submit 的 `active_ >= kMaxActiveTracks` 显式 Rejected 分支（RejectedSlotFull++）。
+		// 阶段语义已更新（R26 现行槽池）：旧写法只排 15×16=240 条短动画，随后 16 条里
+		// 10 条被 StartRequest 拒绝，但 **Submit 的 slotFull 分支根本没触发**，判据恒 0。
 		runtime.Bind(&capSystem);
 		runtime.SetFrameRequest(&wake, wakeFn);
 		const uint64_t slotBase = runtime.RejectedSlotFull();
-		for (int batch = 0; batch < 15; ++batch) {
-			for (int index = 0; index < 16; ++index) {
-				(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
-			}
-			runtime.Pump();
-		}
-		for (int index = 0; index < 16; ++index) {
-			(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
-		}
-		runtime.Pump();   // 240 + 10 = 250，余 6 条由 StartRequest 再校验拒绝
+		submitPersistent(runtime, 32);
+		submitTransient(runtime, 218);
 		(void)ui::animate(animated, { { 0.0f, 0.0f }, { 1.0f, 1.0f } }, { .duration = 5.0 });
 		state.capSlotFull = runtime.RejectedSlotFull() - slotBase;
 		state.capActiveAtSlotFull = runtime.ActiveCount();
@@ -1841,6 +1883,23 @@ int main() {
 			"asyncSkipped={} activeAtSlotFull={} ok={}\n",
 			state.capRejected, state.capQueueFull, state.capSlotFull, state.capTombstone,
 			state.asyncSkipped, state.capActiveAtSlotFull, state.capacityOk);
+	}
+
+	// R26 容量证据：如实记录当前实现的实测值；未实现的观测字段写 n/a(未测)，不编数字。
+	// 当前 AnimationRuntime 仍是固定槽池（32 persistent + 224 transient，cap=250，队列 16），
+	// R26 要求的 5000 并发/可增长池/softLimit/peakTrackBytes 尚未实现。
+	{
+		std::error_code ec;
+		std::filesystem::create_directories("artifacts/selftest", ec);
+		std::ofstream file("artifacts/selftest/animation_capacity.txt", std::ios::binary | std::ios::trunc);
+		if (file.is_open()) {
+			file << std::format(
+				"active={} rejected={} softLimited=n/a(未测) peakTrackBytes=n/a(未测) over={} pass={}\n",
+				state.capActiveAtSlotFull, state.capRejected, state.over,
+				state.capacityOk == 1 ? 1 : 0);
+			file << "note: active 是固定槽池实测（32 persistent + 224 transient，cap=250，队列 16）；"
+					"R26 的 5000 并发/可增长槽池、softLimit、peakTrackBytes 观测接口尚未实现，故 n/a(未测)。\n";
+		}
 	}
 
 	if (std::ofstream* stream = TraceStream()) {

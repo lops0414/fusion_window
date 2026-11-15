@@ -13,6 +13,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # ==================== 项目定义 ====================
 project(fusion_window)
 
+# 作为子工程被 add_subdirectory 时默认只建库，不建 39 个 exe；顶层保持原行为。
+if(PROJECT_IS_TOP_LEVEL)
+	set(_fusion_build_apps_default ON)
+else()
+	set(_fusion_build_apps_default OFF)
+endif()
+option(FUSION_BUILD_APPS "Build demo/gallery/tests executables" ${_fusion_build_apps_default})
+
 # ==================== 目录级编译定义 ====================
 # 各测试用 FUSION_SOURCE_DIR 定位 artifacts/ 与自身源码；值就是仓库根，全 target 一致。
 add_compile_definitions(FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -48,6 +56,8 @@ target_compile_features(fusion_ui INTERFACE cxx_std_20)
 target_compile_options(fusion_ui INTERFACE "/utf-8")
 # 动画 API 增大后 Debug 对象文件可能超过节数上限：统一加 /bigobj
 target_compile_options(fusion_ui INTERFACE "/bigobj")
+# 外部消费端链接 fusion_ui_module 时补齐系统库；内部 exe 仍可显式再列。
+target_link_libraries(fusion_ui INTERFACE d2d1 dwrite dcomp dwmapi windowscodecs ole32 user32 gdi32 shell32 d3d11 dxgi synchronization winmm)
 
 
 # ==================== 并行编译 ====================
@@ -88,6 +98,7 @@ target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.core.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm")
 
+if(FUSION_BUILD_APPS)
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
 add_executable(fusion_window WIN32 "${FUSION_DEMO_DIR}/demo.cpp")
 target_link_libraries(fusion_window PRIVATE fusion_ui)
@@ -495,3 +506,5 @@ if(TARGET fusion_ui_module)
         endif()
     endforeach()
 endif()
+
+endif() # FUSION_BUILD_APPS

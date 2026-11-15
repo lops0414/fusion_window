@@ -64,6 +64,7 @@ namespace {
 		ui::TextBlock* digit[6] = {};
 		ui::Button* okBtn = nullptr;
 		ui::Button* quitBtn = nullptr;
+		std::function<void()> stopWorker;
 		bool buttonsTraced = false;
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
@@ -151,6 +152,12 @@ int main() {
 				o.left, o.top, o.right, o.bottom, o.right - o.left,
 				q.left, q.top, q.right, q.bottom, q.right - q.left);
 			state->buttonsTraced = true;
+		}
+	};
+	hooks.onShutdown = [state] {
+		TraceLine("D shutdown enter\n");
+		if (state->stopWorker) {
+			state->stopWorker();
 		}
 	};
 
@@ -280,9 +287,15 @@ int main() {
 			}
 		}
 	});
+	state->stopWorker = [&worker, &wake] {
+		worker.request_stop();
+		wake.release();
+		if (worker.joinable()) {
+			worker.join();
+		}
+	};
 
 	app.Run();
-	worker.request_stop();
-	wake.release();
+	state->stopWorker();
 	return 0;
 }

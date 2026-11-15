@@ -1281,6 +1281,11 @@ template <typename THost>
 
 	} // namespace detail
 
+	inline std::uint64_t NextAnimationRuntimeSerial() {
+		static std::atomic<std::uint64_t> next{ 1 };
+		return next.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	class UiHost : public FrameScheduler {
 	public:
 	protected:
@@ -1343,6 +1348,9 @@ template <typename THost>
 		// P0-2：显式收尾。返回 false = frame-request 回调仍在飞行（2ms 超时），
 		// 平台必须把宿主移入 deferred 列表、等回调归零后再析构。
 		[[nodiscard]] bool Shutdown() {
+			// 先摘掉进程级 TransitionPump 对本宿主 runtime 的引用（serial 校验），
+			// 否则宿主的 animationRuntime_ 析构后 pump 仍可能持有裸指针。
+			::ui::detail::TransitionPump::Instance().DetachRuntime(&animationRuntime_, animationRuntimeSerial_);
 			if (animationEngine_ == nullptr) {
 				return !animationRuntime_.FrameRequestInFlight()
 					&& !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
@@ -1363,7 +1371,7 @@ template <typename THost>
 			}
 			// 隐式过渡由 TransitionPump 的 pulse 推进；把本宿主 runtime 登记给 pump，
 			// 后台线程写属性启动的过渡也会绑到本宿主，而不是进程 fallback runtime。
-			::ui::detail::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_);
+			::ui::detail::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_, animationRuntimeSerial_);
 		}
 
 		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }
@@ -2950,6 +2958,7 @@ template <typename THost>
 		UIAnimation progressAnimation_;
 		UIAnimationSystem animationSystem_;
 		::ui::AnimationRuntime animationRuntime_{};
+		std::uint64_t animationRuntimeSerial_ = NextAnimationRuntimeSerial();
 		::ui::AnimationRuntime* animationEngine_ = nullptr;
 		bool animationPumped_ = false;
 		std::uint64_t lastGeometryEpoch_ = 0;

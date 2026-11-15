@@ -1,0 +1,62 @@
+# ui_hello 关窗崩溃修复（2026-11-16）
+
+## 复现（HEAD=a63158d，Release）
+
+命令：每次启动、等 3s、`CloseMainWindow()`、等 5s。
+
+```
+run1 exit=0
+run2 exit=-1073741819
+run3 exit=0
+run4 exit=-1073741819
+run5 exit=0
+run6 exit=-1073741819
+run7 exit=-1073741819
+run8 exit=0
+run9 exit=0
+run10 exit=0
+crashes=4/10
+```
+
+`-1073741819 = 0xC0000005 ACCESS_VIOLATION`。
+
+## 根因
+
+`ui_hello` 的 worker 线程在 `app.Run()` 返回、宿主/控件开始析构之后仍可能写
+`state->digit[i]->text`，进而触发 `ChangedInvolve` 回调，在已销毁的 facade/component 上
+写 `translateY/opacity` → 访问冲突。只发生在关窗竞态，所以间歇。
+
+最小证据：
+- 崩溃只发生在 close 窗口，正常运行时 trace 连续正常；
+- 修复为“`hooks.onShutdown` 里先 stop + join worker”，trace 最后一行固定为
+  `D shutdown enter`，之后不再出现 `W/S` 行；10/10 exit=0。
+- `D shutdown enter` 是在 `UiHost::Shutdown()` **之前**调用的（platform 渲染线程收尾），
+  因此 join 完成时宿主/控件仍存活。
+
+## 修法
+
+1. **worker 生命周期**：`hooks.onShutdown` 里 `worker.request_stop(); wake.release(); worker.join()`；
+   渲染线程销毁宿主之前 worker 已停。main 末尾再调一次（幂等）。
+2. **TransitionPump 不再长期持有裸 runtime**：`SetDefaultRuntime(runtime, serial)` +
+   `DetachRuntime(runtime, serial)`；`UiHost::Shutdown()` 先 Detach。
+   serial 由 `NextAnimationRuntimeSerial()` 生成，A 宿主清理不会误清 B 宿主（R31 多 App）。
+   pump 的 driver 也记录 `(runtime, serial)`，Detach 时 cancel/clear。
+3. `ChangedInvolve` 回调随 facade 生命周期存在；worker 已 join，回调不会在控件销毁后触发。
+
+## 修复后（HEAD + 本改动，Release）
+
+```
+run1..run10 exit=0
+crashes=0/10
+```
+
+`FUSION_HELLO_TRACE` 最后一行：`D shutdown enter`（无后续写）。
+
+## 回归
+
+- ui_gallery --auto --exit-after-tests：exit=0
+- ui_animation_test --auto --exit-after-tests：exit=0
+- ui_scrollbar_controls_test --auto --exit-after-tests：exit=0
+- ui_transition_test --auto --exit-after-tests：exit=0，`many_100 over=0 peakCpuMs=4.408 pass=1`
+- ui_hello 10 连跑：10/10 exit=0
+- Release 全量：0 error / 39 exe（123.6 s）

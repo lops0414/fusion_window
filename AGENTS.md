@@ -285,7 +285,7 @@
 - 一切可滚动控件（ScrollView/VirtualScrollView/TreeView/ListBox/Table/ComboBox/ScrollArea/日志/命令结果/
   下拉候选/颜色字体列表等）必须实现 `ScrollableContent{ContentHeight/ViewportHeight/ScrollY/SetScrollY}`
   并 `ScrollBar::Bind(content)`；外观、命中、拖动、翻页、淡入淡出、主题取色全由标准 ScrollBar 负责。
-- 尺寸/颜色/外观一律按 R35/R38/R39/R41–R43（8DIP 预留、thumb=primary、track=background、minThumb 24），本条不重复数值。
+- 尺寸/颜色/外观按 R35/R38/R39/R41–R43，此处不重复数值。
 - 交互：拖动捕获跟手（R34）、点轨道翻页、Shift+点击跳转、键盘 PageUp/Down/Home/End；命中区 ≥8DIP。
 - 显示/预留/隐藏：R35（默认预留 10DIP）、R36（独立 Layer）、R38（闲置隐藏、150/800/200ms 淡入出）。
 - **禁止**：自绘 thumb/track、自算 `viewport/content`、自管拖动；`TrackBounds/ThumbBounds/DrawThumb/scrollThumb`
@@ -728,7 +728,7 @@
   （`include/fusion/**/*.cppm`）的定义上；禁止另建 `.ixx` 副本；`export { #include ... }` 只许作过渡且登记 `docs/TODO.md`。
 - **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
   `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
-  `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。
+  `export` 行必须与清单一致，不在清单内的符号不得出现 `export`（迁移期例外见 `docs/TODO.md` 登记）。
 - **测试支撑例外**：`fusion.testing` 模块可 export 测试辅助（如 `ParseTestMode`/`KeyEdgeWatcher`），但必须单列
   `include/fusion/public-api.testing.txt`，且 gallery/demo/示例等产品程序不得 `import fusion.testing`。
 - **禁止镜像/影子副本**：同一类型/函数只允许一处定义。

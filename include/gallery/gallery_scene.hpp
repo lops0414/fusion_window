@@ -1618,7 +1618,10 @@ namespace gallery {
 				navSearch_ = field.get();
 				navSearchComponent_ = field.get();
 				field->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, 36.0f);
-				field->zIndex = 1;
+				// 命中/绘制同序（R15）：导航卡表面 z=1，栏内控件必须 z=2 才能压过表面。
+				// 之前这里是 1：命中索引同 z 时先命中的是卡片（后加入的控件被 `<= bestZ`
+				// 跳过），左栏的搜索框/树全部收不到 WM_LBUTTONDOWN（点击像"没反应"）。
+				field->zIndex = 2;
 				navColumn_->AddRaw(field.get(), 36.0f);
 				host_.AddSceneComponent("gallery.nav.search", std::move(field), SceneGraph::Lane::Default, true);
 			}
@@ -1658,7 +1661,7 @@ namespace gallery {
 			tree.selectedId = selectedLeafId_;
 			auto treeComponent = tree.ReleaseComponent();
 			treeComponent->bounds = D2D1::RectF(0.0f, 0.0f, gd::kGalleryColumnWidth - 48.0f, kNavTreeHeight);
-			treeComponent->zIndex = 1;
+			treeComponent->zIndex = 2;   // 与搜索框/页内容同规则：内容必须在滚动表面（z=1）之上
 			navTree_ = dynamic_cast<fusion::ui::detail::TreeView*>(treeComponent.get());
 			aver::verify(navTree_ != nullptr, "gallery nav: TreeView facade 的组件必须是 detail::TreeView");
 			// R45：左栏任何状态（idle/hover/focus）都不得有外圈边框/焦点环；

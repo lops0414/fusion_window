@@ -1,7 +1,7 @@
 idle_redraw window=3s drawDelta=0 presentDelta=0 rebuildsDelta=0 dirtyFrames=0 detail=none pass=1
 idle_hover window=3s drawDelta=0 detail=none hoverIdleDrawDelta=0 hoverDetail=none hoverCpuDeltaMs=0 pass=1
 idle_external cpuDeltaMs=0 dirtyBefore=0 dirtyAfter=0 redrawRequests=0 pass=1
-idle_scroll drawDelta=61 span=1500ms pass=1
+idle_scroll drawDelta=3 span=1500ms pass=1
 idle_after_scroll drawDelta=0 span=3000ms detail=none pass=1
-idle_page_switch drawDelta=2 span=1500ms pass=1
+idle_page_switch drawDelta=3 span=1500ms pass=1
 idle_after_page_switch drawDelta=0 span=3000ms detail=none pass=1

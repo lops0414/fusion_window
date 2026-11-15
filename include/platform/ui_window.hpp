@@ -1209,6 +1209,14 @@ namespace fusion::platform {
 					ResizeSwapChain(state);
 					(void)received;
 				}
+				// 动画红线：整帧（onFrame / wantsFrame / Render / onAfterPresent）都必须
+				// 挂在**本宿主**的 runtime 上。缺这层作用域时，帧回调里（以及由它派生的
+				// 任何模块/消费端 TU）调 ui::animate/transition/facade.animate 会回退到
+				// 从未 Bind 的进程级 AnimationRuntime::Instance()：Submit 因 bindToken==0
+				// 被静默丢弃，宿主既不 Pump 也不出帧，表现为"所有动画 API 都不动"。
+				// 每个窗口一个渲染线程、一个宿主，所以这一帧的作用域就是本线程的当前 runtime。
+				::ui::AnimationRuntime::ScopedCurrentRuntime frameRuntimeScope(
+					state.host ? &state.host->AnimationRuntimeRef() : nullptr);
 				if (state.host && state.hooks.onFrame) {
 					state.hooks.onFrame(*state.host);
 				}

@@ -254,7 +254,7 @@ namespace fusion::platform {
 
 		struct WindowState {
 			HWND hwnd = nullptr;
-			// 首帧成功 Present 之后才 ShowWindow（见 ShowAfterFirstPresent）。
+			// 前两帧成功 Present 后再 ShowWindow（见 ShowAfterFirstPresent）。
 			bool shown = false;
 			int presentedFrames = 0;
 			UiWindowConfig config;

@@ -1,47 +1,44 @@
-# 同步原语与生命周期（2026-11-16，HEAD 前 e1e072b + 本改动）
+# 同步原语与生命周期（2026-11-16）
 
 ## 线程契约矩阵（TransitionPump）
 
 | 数据 | 写 | 读 | 原语 |
 |---|---|---|---|
-| `startRequested_` | 任意线程（EnsureRunning） | 渲染线程（EnsureRunning/StartPending） | `std::atomic<bool>` |
-| `defaultRuntime_/defaultSerial_` | 渲染线程（SetDefaultRuntime） | 渲染线程（StartPending）/宿主 | 每个字段 `std::atomic` |
-| `driver_/driverRuntime_/driverSerial_` | 渲染线程（StartPending/Tick/Detach） | 渲染线程 | 渲染线程独占，无锁 |
-| `running_` | 渲染线程（StartPending/Tick/Detach） | 渲染线程 | `std::atomic<bool>` |
-| `managers_` | 任意线程 Register/Unregister | 渲染线程 Tick | `listBusy_` 有限自旋（前 1024 次 yield，之后 50us sleep） |
-| `driverLock_` | — | — | 已删除 `std::mutex`；不再需要 |
+| `startRequested_`/`pendingRuntime_`/`pendingSerial_` | 任意线程（EnsureRunning） | 渲染线程（StartPending） | 每个字段 `std::atomic` |
+| `defaultRuntime_/defaultSerial_` | 渲染线程（SetDefaultRuntime） | 渲染线程（StartPending） | `std::atomic` |
+| `driver_/driverRuntime_/driverSerial_/running_` | 渲染线程（StartPending/Tick/Detach） | 渲染线程 | 渲染线程独占 + `running_` 原子 |
+| `managers_` | 任意线程 Register/Unregister | 渲染线程 Tick | `listBusy_` 有限自旋（1024 次 yield，之后 50us sleep） |
 
-说明：早期 `driverMutex_` 保护的是 `driver_` 句柄与 `running_`；现在 `driver_` 只在渲染线程创建/取消，
-后台线程只置 `startRequested_`，因此不再需要互斥量。
+`driverMutex_` 已删除；后台线程不再直接创建 `driver_`，只置 `startRequested_`，由宿主帧首 `StartPending` 消费。
+pulse 运行的 `AnimationRuntime` 有 internal track 计数，`ActiveCount()` 不把它算进用户动画，避免
+`ui_animation_test` stress 的 `residual_active=1`。
 
 ## App 启动握手（sceneMutex_/sceneCv_ 已删除）
 
 | 数据 | 写 | 读 | 原语 |
 |---|---|---|---|
-| `sceneSignal_` | `Run()` / `AbortPendingScene()`（主线程） | `BuildHost()`（渲染线程） | `std::binary_semaphore` |
+| `sceneSignal_` | `Run()` / `AbortPendingScene()` | `BuildHost()` | `std::binary_semaphore` |
 | `abortPending_` | `AbortPendingScene()` | `BuildHost()` | `std::atomic<bool>` |
 | `sceneReady_` | `Run()`/`AbortPendingScene()` | 诊断 | `std::atomic<bool>` |
 
-`BuildHost` 阻塞 `acquire()`；`Run()` 与 `AbortPendingScene()` 都 `release()`，中止路径不会死等；
-每个 App 各自一份，互不影响（R31）。
+`BuildHost` 阻塞 `acquire()`；正常启动与中止两条路径都 `release()`，不会死等；每个 App 独立。
 
-## 验证
+## 验证（HEAD 64247f3 之后）
 
-- `ui_hello` 10 连跑（起 2s → CloseMainWindow → 等 5s）：
-  `codes=0,0,0,0,0,0,0,0,0,0`，`max_close_ms=61.8`，crashes=0/10。
-- ui_gallery --auto：exit=0
-- ui_animation_test --auto：exit=0（capacity pass=1）
-- ui_scrollbar_controls_test --auto：exit=0（scrollbar_layer pass=1）
-- ui_multi_app_probe：exit=0，`two_runtimes animA_mid=72 animB_mid=72 surviveA=1 aActiveAfterB=1 bActiveAfterB=0 pass=1`
+- `ui_hello` 10 连跑：`codes=0,0,0,0,0,0,0,0,0,0`，crashes=0/10，`max_close_ms=61.8`。
+- `ui_gallery --auto --exit-after-tests`：exit=0
+- `ui_animation_test --auto --exit-after-tests`：exit=0（capacity pass=1）
+- `ui_scrollbar_controls_test --auto --exit-after-tests`：exit=0，`scrollbar_layer lane=1 ... pass=1`
+- `ui_multi_app_probe`：exit=0，
+  `two_runtimes animA_mid=72 animB_mid=72 surviveA=1 aActiveAfterB=1 bActiveAfterB=0 pass=1`
 - Release `--clean-first --parallel`：143.8 s / 0 error / 39 exe
-- `ui_transition_test`：功能项全 pass；`many_100` 在本机 5 次中 2 次 `over=0`、3 次 `over=1`
-  （peakCpuMs 4.58–4.98，frames≈53）。这是 100 个 TextBlock 同帧重绘的帧 CPU 峰值，
-  并非 transition 状态错误；需要时单独立项优化绘制批次。
+- `ui_transition_test`：功能项全 pass；`many_100` 5 连跑 **1/5 over=0、4/5 over=1**，
+  peakCpuMs 4.35–5.78，frames≈53。该 phase 是 100 个 TextBlock 同帧重绘 + 100 条过渡写回，
+  over 是帧 CPU 峰值（4–6ms）造成的单帧超预算，不是过渡状态错误；尚未优化到 over=0。
 
 ## 备注：仍存在的 mutex（不在本次范围）
 
-`git grep "std::mutex|condition_variable|scoped_lock|lock_guard|unique_lock" -- include src` 仍会命中：
-`text_input.hpp` 的 `textMutex_/shared_mutex`、TSF `callMutex_`、以及既有的
-`host.hpp scheduleMutex_`、`animation_backend.hpp slotMutex_/requestsMutex_/finishEventsMutex_`、
-`ui_component.hpp` 静态 mutex、`font_registry.hpp mutex_`。
-本次只清掉 `TransitionPump::driverMutex_` 与 `App::sceneMutex_/sceneCv_`；其余属既有技术债，未顺手改。
+`git grep "std::mutex|condition_variable|scoped_lock|lock_guard|unique_lock" -- include src` 仍命中：
+`text_input.hpp textMutex_/shared_mutex`、TSF `callMutex_`、`host.hpp scheduleMutex_`、
+`animation_backend slotMutex_/requestsMutex_/finishEventsMutex_`、`ui_component` 静态 mutex、
+`font_registry mutex_`。本次只清掉 `TransitionPump::driverMutex_` 与 `App::sceneMutex_/sceneCv_`。

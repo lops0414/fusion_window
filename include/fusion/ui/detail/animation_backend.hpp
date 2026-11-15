@@ -237,13 +237,34 @@ namespace ui {
 	} // namespace detail
 
 	// 进程级单例：一个宿主窗口绑定一次；宿主销毁时 Unbind 掉全部 track（不派发用户回调）。
-	// R4：短临界区用 binary_semaphore，替代互斥量；不参与属性读写路径。
-	struct AnimationSemaphoreGuard {
-		explicit AnimationSemaphoreGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
-		~AnimationSemaphoreGuard() { semaphore_.release(); }
-		AnimationSemaphoreGuard(const AnimationSemaphoreGuard&) = delete;
-		AnimationSemaphoreGuard& operator=(const AnimationSemaphoreGuard&) = delete;
-		std::binary_semaphore& semaphore_;
+	// 无锁 MPSC 批量队列：生产者 CAS push，单消费者一次 exchange 取走整条链并反转 FIFO。
+	template <typename T>
+	class MpscBatchQueue {
+		struct Node { T value; Node* next = nullptr; };
+	public:
+		void Push(T&& value) {
+			auto node = std::make_unique<Node>();
+			node->value = std::move(value);
+			Node* raw = node.get();
+			Node* expected = head_.load(std::memory_order_relaxed);
+			do { raw->next = expected; }
+			while (!head_.compare_exchange_weak(expected, raw,
+				std::memory_order_acq_rel, std::memory_order_relaxed));
+			node.release();
+		}
+		void Drain(std::vector<T>& out) {
+			Node* list = head_.exchange(nullptr, std::memory_order_acquire);
+			std::vector<Node*> nodes;
+			while (list != nullptr) { nodes.push_back(list); list = list->next; }
+			for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
+				out.push_back(std::move((*it)->value));
+			}
+			for (Node* node : nodes) { std::unique_ptr<Node> owner(node); }
+		}
+		void Clear() { std::vector<T> discard; Drain(discard); }
+		[[nodiscard]] bool Empty() const { return head_.load(std::memory_order_acquire) == nullptr; }
+	private:
+		std::atomic<Node*> head_{ nullptr };
 	};
 
 	class AnimationRuntime {
@@ -516,8 +537,9 @@ namespace ui {
 			std::atomic<uint8_t> called[4]{};
 			std::atomic<uint8_t> lastReason{ 0 };
 			std::atomic<uint8_t> lastByUser{ 0 };
-			// R26：槽回收表标记（防止同一已结束槽被重复压入 freeSlots_）。
+			// R26：槽回收表标记（防止同一已结束槽被重复压入 回收栈）。
 			std::atomic<uint8_t> inFreeList{ 0 };
+			std::atomic<uint32_t> freeNext{ 0xFFFFFFFFu };
 			std::function<void(const AnimationFinish&)> callbacks[4];
 			std::shared_ptr<detail::ConnectionToken> tokens[4];
 		};
@@ -592,9 +614,9 @@ namespace ui {
 		// R26：槽池不再是固定数组，也不再分 32/224 两个固定池。
 		//   · 每个 HandleSlot 独立堆分配、地址稳定；页表用 RCU 方式发布（读端只 load 原子指针，
 		//     增长时换新表、旧表延迟到 Unbind 才释放）；
-		//   · 分配/回收用 slotMutex_ 保护（只发生在 animate()/帧尾 GC，不在属性读写路径上，
+		//   · 分配/回收用原子栈与 RCU 页表（只发生在 animate()/帧尾 GC，不在属性读写路径上，
 		//     符合 R4 的"禁止在属性路径加锁"）；句柄读写仍然只碰原子字段。
-		//   · 回收表 freeSlots_ 在 DispatchFrameEnd 事件派发完后统一填充（避免回收正在派发
+		//   · 回收栈 freeHead_ 在 DispatchFrameEnd 事件派发完后统一填充（避免回收正在派发
 		//     终态事件的槽）；只有 finished 且不在回收表的槽会被回收。
 		static constexpr uint32_t kSlotPageSize = 64;
 		struct SlotPage {
@@ -602,31 +624,28 @@ namespace ui {
 		};
 		struct SlotPageTable {
 			uint32_t pageCapacity = 0;
-			std::vector<SlotPage*> pages;
+			std::unique_ptr<std::atomic<SlotPage*>[]> pages;
+			SlotPageTable* retiredNext = nullptr;
 		};
 		HandleSlot& SlotAt(uint32_t slot);
 		const HandleSlot& SlotAt(uint32_t slot) const;
 		[[nodiscard]] bool ValidSlot(uint32_t slot) const {
 			return slot < slotHighWater_.load(std::memory_order_acquire);
 		}
-		// 以下两个必须在 slotMutex_ 内调用。
-		void EnsureSlotLocked(uint32_t slot);
-		void ReclaimFinishedSlotsLocked();
-		void ResetAllSlotsLocked();
+		// 以下均为无锁 RCU/原子栈路径。
+		void EnsureSlot(uint32_t slot);
+		void ReclaimFinishedSlots();
+		void ResetAllSlots();
 		void PushFinishEvent(FinishEvent&& event);
 
 		std::atomic<SlotPageTable*> slotTable_{ nullptr };
-		std::vector<std::unique_ptr<SlotPageTable>> retiredSlotTables_;
-		std::vector<std::unique_ptr<SlotPage>> slotPages_;
-		std::vector<uint32_t> freeSlots_;
-		std::binary_semaphore slotMutex_{ 1 };
+		std::atomic<SlotPageTable*> retiredTables_{ nullptr };
+		std::atomic<uint32_t> freeHead_{ 0xFFFFFFFFu };
 		std::atomic<uint32_t> nextSlot_{ 0 };
 		std::atomic<uint32_t> slotHighWater_{ 0 };
 		// R26：请求队列/终态事件队列改为无界 deque + 短锁；Submit 任意线程，Pump/Dispatch 单消费。
-		std::deque<detail::AnimationRequest> requests_;
-		std::binary_semaphore requestsMutex_{ 1 };
-		std::deque<FinishEvent> finishEvents_;
-		std::binary_semaphore finishEventsMutex_{ 1 };
+		MpscBatchQueue<detail::AnimationRequest> requests_;
+		MpscBatchQueue<FinishEvent> finishEvents_;
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<size_t> internalActive_{ 0 };
 		std::vector<Track> tracks_{};
@@ -681,70 +700,94 @@ namespace ui {
 	inline AnimationRuntime::HandleSlot& AnimationRuntime::SlotAt(uint32_t slot) {
 		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
 		aver::verify(table != nullptr && slot / kSlotPageSize < table->pageCapacity
-			&& table->pages[slot / kSlotPageSize] != nullptr,
+			&& table->pages[slot / kSlotPageSize].load(std::memory_order_acquire) != nullptr,
 			"动画句柄槽表损坏：slot 没有对应页（句柄索引越界或页表未发布）");
-		return table->pages[slot / kSlotPageSize]->items[slot % kSlotPageSize];
+		return table->pages[slot / kSlotPageSize].load(std::memory_order_acquire)->items[slot % kSlotPageSize];
 	}
 
 	inline const AnimationRuntime::HandleSlot& AnimationRuntime::SlotAt(uint32_t slot) const {
 		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
 		aver::verify(table != nullptr && slot / kSlotPageSize < table->pageCapacity
-			&& table->pages[slot / kSlotPageSize] != nullptr,
+			&& table->pages[slot / kSlotPageSize].load(std::memory_order_acquire) != nullptr,
 			"动画句柄槽表损坏：slot 没有对应页（句柄索引越界或页表未发布）");
-		return table->pages[slot / kSlotPageSize]->items[slot % kSlotPageSize];
+		return table->pages[slot / kSlotPageSize].load(std::memory_order_acquire)->items[slot % kSlotPageSize];
 	}
 
-	// 只在 slotMutex_ 内调用：分配/扩容页表。旧表（retiredSlotTables_）不立刻释放，
-	// 因为无锁读者可能还拿着旧表指针做索引；延迟到 Bind/Unbind 才回收。
-	inline void AnimationRuntime::EnsureSlotLocked(uint32_t slot) {
+	// RCU 式页表：读端 acquire load；写端建新表后 CAS release 发布，旧表进原子 retired 链，
+	// 永不回收（页数有界）。最坏阻塞 = 0。
+	inline void AnimationRuntime::EnsureSlot(uint32_t slot) {
 		const uint32_t pageIndex = slot / kSlotPageSize;
-		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
-		if (table == nullptr) {
-			auto fresh = std::make_unique<SlotPageTable>();
-			fresh->pageCapacity = 8;
-			fresh->pages.assign(8, nullptr);
-			table = fresh.get();
-			retiredSlotTables_.push_back(std::move(fresh));
-			slotTable_.store(table, std::memory_order_release);
-		}
-		if (pageIndex >= table->pageCapacity) {
-			uint32_t capacity = table->pageCapacity;
-			while (capacity <= pageIndex) {
-				capacity *= 2;
+		for (;;) {
+			SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
+			if (table == nullptr) {
+				auto fresh = std::make_unique<SlotPageTable>();
+				fresh->pageCapacity = 8;
+				fresh->pages = std::make_unique<std::atomic<SlotPage*>[]>(8);
+				SlotPageTable* expected = nullptr;
+				if (slotTable_.compare_exchange_strong(expected, fresh.get(),
+					std::memory_order_acq_rel, std::memory_order_acquire)) {
+					fresh.release();
+					continue;
+				}
+				continue;
 			}
-			auto fresh = std::make_unique<SlotPageTable>();
-			fresh->pageCapacity = capacity;
-			fresh->pages = table->pages;
-			fresh->pages.resize(capacity, nullptr);
-			SlotPageTable* published = fresh.get();
-			retiredSlotTables_.push_back(std::move(fresh));
-			slotTable_.store(published, std::memory_order_release);
-		}
-		table = slotTable_.load(std::memory_order_relaxed);
-		if (table->pages[pageIndex] == nullptr) {
-			auto page = std::make_unique<SlotPage>();
-			table->pages[pageIndex] = page.get();
-			slotPages_.push_back(std::move(page));
+			if (pageIndex >= table->pageCapacity) {
+				uint32_t capacity = table->pageCapacity;
+				while (capacity <= pageIndex) {
+					capacity *= 2;
+				}
+				auto fresh = std::make_unique<SlotPageTable>();
+				fresh->pageCapacity = capacity;
+				fresh->pages = std::make_unique<std::atomic<SlotPage*>[]>(capacity);
+				for (uint32_t index = 0; index < capacity; ++index) {
+					fresh->pages[index].store(index < table->pageCapacity
+						? table->pages[index].load(std::memory_order_acquire) : nullptr,
+						std::memory_order_relaxed);
+				}
+				SlotPageTable* expected = table;
+				if (slotTable_.compare_exchange_strong(expected, fresh.get(),
+					std::memory_order_acq_rel, std::memory_order_acquire)) {
+					SlotPageTable* retired = retiredTables_.load(std::memory_order_relaxed);
+					do {
+						table->retiredNext = retired;
+					} while (!retiredTables_.compare_exchange_weak(retired, table,
+						std::memory_order_acq_rel, std::memory_order_relaxed));
+					fresh.release();
+				}
+				continue;
+			}
+			SlotPage* existing = table->pages[pageIndex].load(std::memory_order_acquire);
+			if (existing == nullptr) {
+				auto page = std::make_unique<SlotPage>();
+				SlotPage* expected = nullptr;
+				if (table->pages[pageIndex].compare_exchange_strong(expected, page.get(),
+					std::memory_order_acq_rel, std::memory_order_acquire)) {
+					page.release();
+				}
+			}
+			return;
 		}
 	}
 
 	inline void AnimationRuntime::PushFinishEvent(FinishEvent&& event) {
-		AnimationSemaphoreGuard lock(finishEventsMutex_);
-		finishEvents_.push_back(std::move(event));
+		finishEvents_.Push(std::move(event));
 	}
 
 	// Bind/Unbind 的整池复位：旧句柄的 (slot,generation) 全部失效；页表/页内存保留复用。
-	inline void AnimationRuntime::ResetAllSlotsLocked() {
-		AnimationSemaphoreGuard lock(slotMutex_);
+	inline void AnimationRuntime::ResetAllSlots() {
 		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
-		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
+		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
 		if (table != nullptr) {
 			for (uint32_t slot = 0; slot < high; ++slot) {
 				const uint32_t pageIndex = slot / kSlotPageSize;
-				if (pageIndex >= table->pageCapacity || table->pages[pageIndex] == nullptr) {
+				if (pageIndex >= table->pageCapacity) {
 					continue;
 				}
-				HandleSlot& target = table->pages[pageIndex]->items[slot % kSlotPageSize];
+				SlotPage* page = table->pages[pageIndex].load(std::memory_order_acquire);
+				if (page == nullptr) {
+					continue;
+				}
+				HandleSlot& target = page->items[slot % kSlotPageSize];
 				target.state.store(0, std::memory_order_relaxed);
 				target.action.store(0, std::memory_order_relaxed);
 				target.progress.store(0.0f, std::memory_order_relaxed);
@@ -763,32 +806,39 @@ namespace ui {
 				target.generation.fetch_add(1, std::memory_order_acq_rel);
 			}
 		}
-		freeSlots_.clear();
+		freeHead_.store(0xFFFFFFFFu, std::memory_order_release);
 		nextSlot_.store(0, std::memory_order_relaxed);
 		slotHighWater_.store(0, std::memory_order_relaxed);
 	}
 
 	// 帧尾（终态事件派发完）统一回收 finished 槽，供下一次 animate 复用。
-	inline void AnimationRuntime::ReclaimFinishedSlotsLocked() {
-		AnimationSemaphoreGuard lock(slotMutex_);
-		const uint32_t high = slotHighWater_.load(std::memory_order_relaxed);
-		SlotPageTable* table = slotTable_.load(std::memory_order_relaxed);
+	inline void AnimationRuntime::ReclaimFinishedSlots() {
+		const uint32_t high = slotHighWater_.load(std::memory_order_acquire);
+		SlotPageTable* table = slotTable_.load(std::memory_order_acquire);
 		if (table == nullptr) {
 			return;
 		}
 		for (uint32_t slot = 0; slot < high; ++slot) {
 			const uint32_t pageIndex = slot / kSlotPageSize;
-			if (pageIndex >= table->pageCapacity || table->pages[pageIndex] == nullptr) {
+			if (pageIndex >= table->pageCapacity) {
 				continue;
 			}
-			HandleSlot& target = table->pages[pageIndex]->items[slot % kSlotPageSize];
+			SlotPage* page = table->pages[pageIndex].load(std::memory_order_acquire);
+			if (page == nullptr) {
+				continue;
+			}
+			HandleSlot& target = page->items[slot % kSlotPageSize];
 			if (target.state.load(std::memory_order_acquire) < 2) {
 				continue;
 			}
 			uint8_t expected = 0;
 			if (target.inFreeList.compare_exchange_strong(expected, 1,
 				std::memory_order_acq_rel, std::memory_order_relaxed)) {
-				freeSlots_.push_back(slot);
+				uint32_t head = freeHead_.load(std::memory_order_relaxed);
+				do {
+					target.freeNext.store(head, std::memory_order_relaxed);
+				} while (!freeHead_.compare_exchange_weak(head, slot,
+					std::memory_order_acq_rel, std::memory_order_relaxed));
 			}
 		}
 	}
@@ -828,14 +878,8 @@ namespace ui {
 	}
 
 	inline void AnimationRuntime::DiscardPendingRequests() {
-		{
-			AnimationSemaphoreGuard lock(requestsMutex_);
-			requests_.clear();
-		}
-		{
-			AnimationSemaphoreGuard lock(finishEventsMutex_);
-			finishEvents_.clear();
-		}
+		requests_.Clear();
+		finishEvents_.Clear();
 	}
 
 	inline void AnimationRuntime::Bind(fusion::ui::UIAnimationSystem* system) {
@@ -844,7 +888,7 @@ namespace ui {
 		active_.store(0, std::memory_order_release);
 		internalActive_.store(0, std::memory_order_release);
 		// R26：不再有固定槽池；整池复位只清状态，页表/页内存留给新宿主复用。
-		ResetAllSlotsLocked();
+		ResetAllSlots();
 		// 上一宿主残留的队列/墓碑一律清掉（新宿主是全新场景，旧 owner 指针不再有效）。
 		DiscardPendingRequests();
 		ClearTombstones();
@@ -884,7 +928,7 @@ namespace ui {
 		internalActive_.store(0, std::memory_order_release);
 		DiscardPendingRequests();
 		ClearTombstones();
-		ResetAllSlotsLocked();
+		ResetAllSlots();
 		return drained;
 	}
 
@@ -918,17 +962,23 @@ namespace ui {
 	inline uint32_t AnimationRuntime::AcquireSlot(bool /*persistent*/) {
 		// R26：不再有固定 32/224 分区。所有槽都可增长、按需复用；infinite 动画只要不结束
 		// 就一直是 active（不会被短动画轮转掉），分区已无必要。
-		uint32_t slot = 0;
-		AnimationSemaphoreGuard lock(slotMutex_);
-		if (!freeSlots_.empty()) {
-			slot = freeSlots_.back();
-			freeSlots_.pop_back();
-			EnsureSlotLocked(slot);
-			SlotAt(slot).inFreeList.store(0, std::memory_order_relaxed);
+		uint32_t slot = 0xFFFFFFFFu;
+		for (;;) {
+			uint32_t head = freeHead_.load(std::memory_order_acquire);
+			if (head == 0xFFFFFFFFu) {
+				break;
+			}
+			const uint32_t next = SlotAt(head).freeNext.load(std::memory_order_acquire);
+			if (freeHead_.compare_exchange_weak(head, next,
+				std::memory_order_acq_rel, std::memory_order_acquire)) {
+				slot = head;
+				SlotAt(slot).inFreeList.store(0, std::memory_order_relaxed);
+				break;
+			}
 		}
-		else {
+		if (slot == 0xFFFFFFFFu) {
 			slot = nextSlot_.fetch_add(1, std::memory_order_relaxed);
-			EnsureSlotLocked(slot);
+			EnsureSlot(slot);
 			// 先发布页、再发布高水位：读者 acquire 到高水位时页一定可见（release/acquire）。
 			const uint32_t want = slot + 1;
 			uint32_t current = slotHighWater_.load(std::memory_order_relaxed);
@@ -970,10 +1020,9 @@ namespace ui {
 			RejectSlot(slot, generation, token);
 			return false;
 		}
-		// R26：队列无界（deque + 短锁），不再因容量 Rejected；只有分配失败才显式失败。
+		// R26：无锁 MPSC 栈；消费者一次 Drain 反转成 FIFO，不因容量 Rejected。
 		try {
-			AnimationSemaphoreGuard lock(requestsMutex_);
-			requests_.push_back(std::move(request));
+			requests_.Push(std::move(request));
 		}
 		catch (const std::bad_alloc&) {
 			const uint64_t total = rejectedOutOfMemory_.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -1933,16 +1982,9 @@ namespace ui {
 		// P0-B1：墓碑**持久**（不再 exchange 清空）。逐条消费请求时按实时墓碑 + 代际双重校验；
 		// 死 owner 的未消费请求直接丢弃（= 清空该 owner 队列），不 re-push，避免挤丢别人的请求。
 		// R26：队列无界，一次 Pump 会把当前所有请求都启动（不再受 16 条环限制）。
-		for (;;) {
-			detail::AnimationRequest request;
-			{
-				AnimationSemaphoreGuard lock(requestsMutex_);
-				if (requests_.empty()) {
-					break;
-				}
-				request = std::move(requests_.front());
-				requests_.pop_front();
-			}
+		std::vector<detail::AnimationRequest> requestBatch;
+		requests_.Drain(requestBatch);
+		for (auto& request : requestBatch) {
 			if (request.bindToken != token) {
 				continue;
 			}
@@ -1996,16 +2038,9 @@ namespace ui {
 		// 已完成的 track 早在 Pump 里从活跃表摘除（先摘表、再派发），
 		// 所以 finished 只会派一次，回调里再 cancel 也不会二次触发。
 		// 派发顺序固定（P0-B/P0-D/P0-4）：generation → count → ready → called/token → fn。
-		for (;;) {
-			FinishEvent event;
-			{
-				AnimationSemaphoreGuard lock(finishEventsMutex_);
-				if (finishEvents_.empty()) {
-					break;
-				}
-				event = finishEvents_.front();
-				finishEvents_.pop_front();
-			}
+		std::vector<FinishEvent> finishBatch;
+		finishEvents_.Drain(finishBatch);
+		for (auto& event : finishBatch) {
 			if (!ValidSlot(event.slot)) {
 				continue;
 			}
@@ -2040,7 +2075,7 @@ namespace ui {
 			}
 		}
 		// R26：终态事件派发完再回收 finished 槽；下一次 animate 从这里复用。
-		ReclaimFinishedSlotsLocked();
+		ReclaimFinishedSlots();
 	}
 
 } // namespace ui

@@ -1342,6 +1342,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 	class UIComponent {
 	public:
+		// 宿主帧调度：任意线程 store 下一次到点绝对时刻（ns，0=未登记）。
+		// 渲染线程只做 acquire load + 扫描，最坏阻塞 0。
+		mutable std::atomic<int64_t> scheduledDeadlineNs{ 0 };
 		UIComponent()
 			: boundsProperty_(D2D1::RectF(), PropertyCallback::Bind(this, &UIComponent::OnBoundsPropertyChanged), RectEqualComparator{}),
 			zIndex_(0, PropertyCallback::Bind(this, &UIComponent::MarkGeometryChanged)),

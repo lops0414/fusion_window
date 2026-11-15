@@ -1287,15 +1287,6 @@ template <typename THost>
 		return next.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	// R4：调度表短临界区用 binary_semaphore；渲染线程读，任意线程登记。
-	struct ScheduleGuard {
-		explicit ScheduleGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
-		~ScheduleGuard() { semaphore_.release(); }
-		ScheduleGuard(const ScheduleGuard&) = delete;
-		ScheduleGuard& operator=(const ScheduleGuard&) = delete;
-		std::binary_semaphore& semaphore_;
-	};
-
 	class UiHost : public FrameScheduler {
 	public:
 	protected:
@@ -1305,9 +1296,6 @@ template <typename THost>
 				return component.get() != keep;
 			});
 			// 调度表里可能还有指向已删组件的条目：整表清掉，防止悬垂指针。
-			ScheduleGuard lk(scheduleMutex_);
-			schedule_.clear();
-			deadlineOf_.clear();
 		}
 
 	public:		UiHost(GraphicsContext graphics, HostCallbacks callbacks)
@@ -1752,62 +1740,26 @@ template <typename THost>
 		// 为什么不直接用 std::map<time_point, UIComponent*>：同一时刻可能有多个
 		// 组件（例如两个输入框同时聚焦是不可能的，但延时动作可以撞在一起），
 		// multimap 天然允许重复 key，且 begin() 就是最小值。
-		// deadlineOf_ 是反查表：撤销/重登记时用它 O(1) 找到旧 key，避免线性扫描。
 		void ScheduleFrameAt(const UIComponent* component, std::chrono::steady_clock::time_point deadline) override {
-			if (!component) {
-				return;
-			}
-			ScheduleGuard lk(scheduleMutex_);
-			if (const auto found = deadlineOf_.find(component); found != deadlineOf_.end()) {
-				if (found->second == deadline) {
-					return;   // 没变化：省掉一次 erase + insert
-				}
-				EraseScheduleEntryLocked(found->second, component);
-			}
-			schedule_.emplace(deadline, component);
-			deadlineOf_[component] = deadline;
+			if (component == nullptr) return;
+			const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline.time_since_epoch()).count();
+			component->scheduledDeadlineNs.store(ns, std::memory_order_release);
 		}
 
 		void CancelFrameAt(const UIComponent* component) override {
-			if (!component) {
-				return;
-			}
-			ScheduleGuard lk(scheduleMutex_);
-			const auto found = deadlineOf_.find(component);
-			if (found == deadlineOf_.end()) {
-				return;
-			}
-			EraseScheduleEntryLocked(found->second, component);
-			deadlineOf_.erase(found);
-		}
-
-		// 最早一个"到点事件"。陈旧条目（组件被删/隐藏/滚出视区）在这里顺手清掉。
-		// 注意：过滤用的 Visible()/Bounds() 都是无锁的纯内存读，持锁调用安全。
-		// 调用方必须已持有 scheduleMutex_。
-		void EraseScheduleEntryLocked(std::chrono::steady_clock::time_point deadline, const UIComponent* component) const {
-			const auto [first, last] = schedule_.equal_range(deadline);
-			for (auto it = first; it != last; ++it) {
-				if (it->second == component) {
-					schedule_.erase(it);
-					return;
-				}
-			}
+			if (component) component->scheduledDeadlineNs.store(0, std::memory_order_release);
 		}
 
 		std::optional<std::chrono::steady_clock::time_point> NextScheduledFrame() const {
-			// 持锁遍历只做两件事：读第一项、按需删陈旧项。不在锁内回调组件逻辑
-			// （只有 Visible()/Bounds() 这类无锁读取），避免与组件内部锁形成环。
-			ScheduleGuard lk(scheduleMutex_);
-			while (!schedule_.empty()) {
-				const auto it = schedule_.begin();
-				const UIComponent* component = it->second;
-				if (component && component->Visible() && ComponentPaintsInViewport(*component)) {
-					return it->first;
-				}
-				EraseScheduleEntryLocked(it->first, component);
-				deadlineOf_.erase(component);
+			int64_t earliest = 0;
+			for (const auto& component : components_) {
+				if (!component) continue;
+				const int64_t ns = component->scheduledDeadlineNs.load(std::memory_order_acquire);
+				if (ns <= 0 || !component->Visible() || !ComponentPaintsInViewport(*component)) continue;
+				if (earliest == 0 || ns < earliest) earliest = ns;
 			}
-			return std::nullopt;
+			if (earliest == 0) return std::nullopt;
+			return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(earliest));
 		}
 
 		// 有没有正在跑的补间（Windows UIAnimation 的统一时钟）。有就按帧间隔排队。
@@ -2145,8 +2097,11 @@ template <typename THost>
 		// 调度表里当前登记了几条"到点事件"。自检用它证明：聚焦时 1 条，
 		// 失焦/切页之后必须回到 0（不残留 = 不会拿悬垂指针唤醒，也不会白醒）。
 		size_t ScheduledFrameCountForTest() const {
-			ScheduleGuard lk(scheduleMutex_);
-			return schedule_.size();
+			size_t count = 0;
+			for (const auto& component : components_) {
+				if (component && component->scheduledDeadlineNs.load(std::memory_order_acquire) > 0) ++count;
+			}
+			return count;
 		}
 
 		// 场景里（含诊断浮层、含隐藏页）的组件总数。自检报"扫描代价"时要用它当分母。
@@ -2935,12 +2890,8 @@ template <typename THost>
 		std::unique_ptr<FontRegistry> ownedFonts_;
 
 		std::vector<std::unique_ptr<UIComponent>> components_;
-		// 帧调度表：组件登记"下一次到点"，宿主只取 multimap::begin()（最小 key）。
-		// scheduleMutex_ 保护 schedule_ 与 deadlineOf_：登记来自渲染线程（渲染、
 		// 事件分发）与 UI 线程（自检钩子）都可能，查询在渲染线程的循环里。
-		mutable std::binary_semaphore scheduleMutex_{ 1 };
-		mutable std::multimap<std::chrono::steady_clock::time_point, const UIComponent*> schedule_;
-		mutable std::unordered_map<const UIComponent*, std::chrono::steady_clock::time_point> deadlineOf_;		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
+		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
 		SceneGraph sceneGraph_{};
 		std::vector<UIComponent*> focusOrder_;
 		// 帧首布局入口（终稿 §四 4.2）：场景把自己的内容根交给宿主。

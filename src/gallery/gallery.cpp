@@ -239,6 +239,8 @@ namespace {
 		bool warmupDone = false;
 		bool finished = false;
 		bool failed = false;
+		int lastFailureLine = 0;
+		int finalClickRetries = 0;
 		int phase = 0;
 		int wait = 0;
 		int leaf = 0;
@@ -498,6 +500,7 @@ namespace {
 		}
 		state.finished = true;
 		if (!ok) {
+			state.lastFailureLine = __LINE__;
 			state.failed = true;
 		}
 		const bool expandAnim = state.expandSamples.size() >= 3 && state.collapseSamples.size() >= 3;
@@ -638,7 +641,8 @@ namespace {
 				Narrow(scene.NavDebugGeometry().c_str()));
 			if (!counts || !defaults || !shape) {
 				log("gallery: auto FAIL reason=initial-state counts={} defaults={} shape={}\n", counts, defaults, shape);
-				state.failed = true;
+				state.lastFailureLine = __LINE__;
+			state.failed = true;
 				AutoFinish(log, false, "initial-state");
 				return;
 			}
@@ -696,7 +700,8 @@ namespace {
 			}
 			if (!scene.NavClickRow(leafId)) {
 				log("gallery: auto FAIL reason=leaf-click leaf={} id={}\n", leaf, Narrow(leafId.c_str()));
-				state.failed = true;
+				state.lastFailureLine = __LINE__;
+			state.failed = true;
 				++state.leaf;
 				return;
 			}
@@ -707,7 +712,8 @@ namespace {
 			else {
 				log("gallery: auto FAIL reason=leaf-page leaf={} expected={} actual={}\n",
 					leaf, Narrow(leafId.c_str()), Narrow(page.c_str()));
-				state.failed = true;
+				state.lastFailureLine = __LINE__;
+			state.failed = true;
 			}
 			++state.leaf;
 			state.pendingScrollSampleLeaf = leaf;
@@ -853,14 +859,24 @@ namespace {
 					return;
 				}
 				if (!scene.NavClickRow(L"tree-view")) {
-					state.failed = true;
+#ifdef FUSION_ASAN_BUILD
+					// ASan 慢：给命中/行就绪最多 600 帧有界重试；超时才记失败。
+					if (++state.finalClickRetries < 600) {
+						state.wait = 1;
+						return;
+					}
+					log("gallery: auto FAIL reason=final-click retries={}\n", state.finalClickRetries);
+#endif
+					state.lastFailureLine = __LINE__;
+			state.failed = true;
 				}
 				++state.finalStep;
 				return;
 			case 4: {
 				if (scene.NavCurrentPageId() != L"tree-view") {
 					log("gallery: auto FAIL reason=final-page page={}\n", Narrow(scene.NavCurrentPageId().c_str()));
-					state.failed = true;
+					state.lastFailureLine = __LINE__;
+			state.failed = true;
 				}
 				state.selectedFullRow = scene.NavSelectedRowIsFullWidth();
 				state.scrollbar = scene.NavScrollbarReady();
@@ -2809,6 +2825,7 @@ int main() {
 	}
 	log("gallery: main returning\n");
 	if (g_auto.enabled && g_auto.failed) {
+		log("gallery: auto FAILED line=%d code=%d\n", g_auto.lastFailureLine, code);
 		return code != 0 ? code : 1;
 	}
 	if (g_idleProbe.enabled && g_idleProbe.failed) {

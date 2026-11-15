@@ -256,6 +256,7 @@ namespace fusion::platform {
 			HWND hwnd = nullptr;
 			// 首帧成功 Present 之后才 ShowWindow（见 ShowAfterFirstPresent）。
 			bool shown = false;
+			int presentedFrames = 0;
 			UiWindowConfig config;
 			UiWindowHooks hooks;
 			// 当前生效的窗口外观（窗口线程读写；运行期用 kApplyFrameMessage 更新）。
@@ -512,16 +513,17 @@ namespace fusion::platform {
 			}
 			ShowWindow(state.hwnd, state.config.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
 			SetForegroundWindow(state.hwnd);
-			// 扩展帧/黑色 hack 在隐藏时已下发；显示后再强制一次非客户区重算，
-			// 保证 System 的 DWM 三键第一帧就按最终几何绘制（R13/R14/R51）。
-			SetWindowPos(state.hwnd, nullptr, 0, 0, 0, 0,
-				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-			dwm::ApplyFrameStyle(state.hwnd, state.frame, state.dpiScale);
-			// 首帧是在隐藏状态录的：显示后作废静态段/控件缓存并再出一帧，
-			// 避免只把隐藏帧里已录的部分内容露出来。
-			if (state.host) {
-				state.host->InvalidateRenderCachesForTheme();
+			// 扩展帧用 SWP_FRAMECHANGED 逼 DWM 重算三键/客户区；普通 System 帧
+			// 隐藏时已按最终几何下发，Show 后再强制一次只会让首个可见帧重录段。
+			if (state.frame.extendIntoClientArea) {
+				SetWindowPos(state.hwnd, nullptr, 0, 0, 0, 0,
+					SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+				dwm::ApplyFrameStyle(state.hwnd, state.frame, state.dpiScale);
 			}
+			// 首帧在隐藏状态录制；Show 本身不改变客户区几何，缓存可复用。
+			// 若显示确实触发尺寸/DPI 变化，CommitFrame 的 geometry 脏位会按 #4
+			// 自动失效对应段，不需要在这里无条件全量清缓存（那会让第 2 个
+			// 计数帧重录 14 个控件并超 3ms）。
 			state.redrawRequested.store(true, std::memory_order_release);
 			state.wake.Notify();
 			ShowTrace("show", state);
@@ -1064,11 +1066,14 @@ namespace fusion::platform {
 				state.dcompDevice->Commit();
 				presented = true;
 			}
-			if (presented && !state.shown) {
-				// 首帧内容已经上屏：立刻显示窗口。顺序：EndDraw -> Present/Commit -> Show，
-				// 高负载下也不会先弹出空白窗口。
-				ShowTrace("first-present", state);
-				ShowAfterFirstPresent(state);
+			if (presented) {
+				++state.presentedFrames;
+				if (!state.shown && state.presentedFrames >= 2) {
+					// 第二帧内容已经上屏再显示：首帧负责暖 D2D/DWM，避免首个可见帧
+					// 同时承担管线/可见绑定的一次性成本。
+					ShowTrace("second-present", state);
+					ShowAfterFirstPresent(state);
+				}
 			}
 			PublishCaret(state);
 			if (state.hooks.onAfterPresent) {

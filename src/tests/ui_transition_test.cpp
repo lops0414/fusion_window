@@ -78,6 +78,20 @@ namespace {
 		int beforeOverFrameIndex = -1;
 		double manyPeakCpuMs = 0.0;
 		double peakCpuMs = 0.0;
+		double countedPeakCpuMs = 0.0;
+		double firstFrameCpuMs = -1.0;
+		bool budgetHookSet = false;
+		double startupOverCpuMs = -1.0;
+		double startupOverSegMs = -1.0;
+		double startupOverAnimateMs = -1.0;
+		double startupOverLayoutMs = -1.0;
+		double startupOverEngineMs = -1.0;
+		double startupOverEndDrawMs = -1.0;
+		int startupOverFrameIndex = -1;
+		int startupOverRebuilds = -1;
+		int startupOverRendered = -1;
+		int startupOverSegRebuilds = -1;
+		std::string startupOverIds;
 		int frames = 0;
 
 		Clock::time_point quitAt{};
@@ -108,9 +122,37 @@ namespace {
 	void OnFrame(fusion::ui::UiHost& host) {
 		State& state = g_state;
 		const float value = static_cast<float>(state.primary->opacity);
+		if (!state.budgetHookSet) {
+			state.budgetHookSet = true;
+			host.SetDrawBudgetViolationCallback([&host](double cpu, int rebuilds, int rendered,
+				int segRebuilds, double segMs, const std::string& ids) {
+				if (g_state.startupOverCpuMs >= 0.0) {
+					return;
+				}
+				const auto& phases = host.LastFramePhases();
+				g_state.startupOverCpuMs = cpu;
+				g_state.startupOverRebuilds = rebuilds;
+				g_state.startupOverRendered = rendered;
+				g_state.startupOverSegRebuilds = segRebuilds;
+				g_state.startupOverSegMs = segMs;
+				g_state.startupOverAnimateMs = phases.animate;
+				g_state.startupOverLayoutMs = phases.layout;
+				g_state.startupOverEngineMs = phases.engine;
+				g_state.startupOverEndDrawMs = phases.endDraw;
+				g_state.startupOverFrameIndex = host.LastOverBudgetFrameIndex();
+				g_state.startupOverIds = ids;
+			});
+		}
 		const double elapsed = MsSince(state.phaseStart);
 		const double frameCpuMs = host.LastFrameCpuMs();
 		state.peakCpuMs = (std::max)(state.peakCpuMs, frameCpuMs);
+		if (state.firstFrameCpuMs < 0.0 && host.RenderedFrameCount() >= 1) {
+			state.firstFrameCpuMs = host.FirstFrameCpuMs();
+		}
+		if (host.RenderedFrameCount() >= 2) {
+			// 首帧不计预算（R1）；从第 2 个计数帧起累计 runPeak。
+			state.countedPeakCpuMs = (std::max)(state.countedPeakCpuMs, frameCpuMs);
+		}
 		if (!state.manyDone && state.phase == 5) {
 			state.manyPeakCpuMs = (std::max)(state.manyPeakCpuMs, frameCpuMs);
 		}
@@ -373,7 +415,7 @@ namespace {
 			"criterion=retarget_40pct issued={} continuous={} final={:.6f} pass={}\n"
 			"criterion=explicit_animate_override issued={} implicitCancelled={} final={:.6f} pass={}\n"
 			"criterion=transition_cancel_freeze value={:.6f} frames={} pass={}\n"
-			"criterion=many_100 over={} overBefore={} beforeIdx={} frames={} manyPeakMs={:.3f} runPeakMs={:.3f} pass={}\n"
+			"criterion=many_100 over={} overBefore={} beforeIdx={} frames={} manyPeakMs={:.3f} runPeakMs={:.3f} firstFrameMs={:.3f} pass={}\n"
 			"criterion=close_under_2s actual={:.3f} pass={}\n"
 			"criterion=overall exitCode={} pass={}\n",
 			g_state.initialValueOk ? 1 : 0, g_state.initialNotAnimating ? 1 : 0, initialOk ? 1 : 0,
@@ -385,9 +427,17 @@ namespace {
 			static_cast<double>(g_state.explicitFinal), explicitOk ? 1 : 0,
 			static_cast<double>(g_state.cancelValue), g_state.freezeFrames, freezeOk ? 1 : 0,
 			g_state.overFrames, g_state.overBeforeMany, g_state.beforeOverFrameIndex,
-			g_state.frames, g_state.manyPeakCpuMs, g_state.peakCpuMs, manyOk ? 1 : 0,
+			g_state.frames, g_state.manyPeakCpuMs, g_state.countedPeakCpuMs,
+			g_state.firstFrameCpuMs, manyOk ? 1 : 0,
 			g_state.closeMs, closeOk ? 1 : 0,
 			g_state.exitCode, pass ? 1 : 0);
+		text += std::format(
+			"startup_over cpu={:.3f} frameIndex={} rebuilds={} rendered={} segRebuilds={} segMs={:.3f} "
+			"animate={:.3f} layout={:.3f} engine={:.3f} endDraw={:.3f} ids={}\n",
+			g_state.startupOverCpuMs, g_state.startupOverFrameIndex, g_state.startupOverRebuilds,
+			g_state.startupOverRendered, g_state.startupOverSegRebuilds, g_state.startupOverSegMs,
+			g_state.startupOverAnimateMs, g_state.startupOverLayoutMs, g_state.startupOverEngineMs,
+			g_state.startupOverEndDrawMs, g_state.startupOverIds);
 
 		// 追加帧级 trace（取证：数值连续/中间值/终值）。
 		text += "trace=opacity_1_to_0\n";

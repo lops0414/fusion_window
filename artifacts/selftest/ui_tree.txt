@@ -2,7 +2,7 @@
 
 ui_tree.txt:
   fusionOnlyUi=1 siblings={platform,gallery,demo,export,prelude} relativeIncludes=0
-  guards=113/113 build_clean_s=129.1 build_errors=0 exes=39 gallery=pass hello=pass demo=pass
+  guards=113/113 build_clean_s=155.6 build_errors=0 exes=39 gallery=pass hello=pass demo=pass
   demo_scene_cpp=0 popup_split=0 drag_event_split=0 layout_split=0 pass=1
 
 ## 1. 目录（`include/fusion/` 现在只有 `ui/`）

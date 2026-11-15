@@ -51,10 +51,11 @@ target_compile_options(fusion_ui INTERFACE "/bigobj")
 
 
 # ==================== 并行编译 ====================
-# 唯一构建入口：生成器 = Ninja Multi-Config（见 BUILD_PERF.md）。Ninja 默认按 CPU 核数
-# 并行编译不同 target/TU，不需要 Directory.Build.rsp，也不需要 --parallel。
-# /MP 是 cl 的"同工程多 .cpp"并行；Ninja 下每个 TU 已经是独立进程，再开 /MP 只会
-# 重复抢核，因此只在 Visual Studio 生成器下保留（/FS 同理，仅 MSBuild 并发写 PDB 需要）。
+# 并行编译：生成器 = Visual Studio 18 2026（见 BUILD_PERF.md §0）。
+# 项目级并行靠命令行 `cmake --build build --config Release --parallel`（映射 MSBuild /m）；
+# 根目录不再放 Directory.Build.rsp，也**不要漏掉 --parallel**（漏了就是串行 560 s）。
+# /MP 是 cl 的"同工程多 .cpp"并行（本工程每个 exe 只有一个 .cpp，主要靠 /m 的项目级并行）；
+# /FS 是 MSBuild 并发写 PDB 撞 C1041 的解药。
 if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
     cmake_host_system_information(RESULT FUSION_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP${FUSION_LOGICAL_CORES}>")

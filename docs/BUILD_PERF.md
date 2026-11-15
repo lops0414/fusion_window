@@ -1,32 +1,27 @@
 # 构建性能（fusion_window，2026-11-15，整库模块化版）
 
-## 0. 当前构建入口：Ninja Multi-Config（2026-11-15）
+## 0. 当前构建入口：Visual Studio 18 2026 + `--parallel`（2026-11-15 定稿）
 
-- 生成器 = **`Ninja Multi-Config`**：一个 `build/` 同时支持 `--config Release` / `--config Debug`；
-  根目录的 `Directory.Build.rsp` 已删除（Ninja 默认按 CPU 核数并行，不再需要 MSBuild 的 `/m`）。
-- **一次性 configure**（Ninja 不在 PATH，必须显式给 `CMAKE_MAKE_PROGRAM`；该值会写进
-  `build/CMakeCache.txt`，之后构建不用再带）：
-
-  ```powershell
-  # 先进入 VS 开发环境：Ninja+MSVC 需要 cl/rc/mt 与 INCLUDE/LIB（与 VS 生成器不同）
-  & "D:\Apps\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64
-  cmake -S . -B build -G "Ninja Multi-Config" `
-    -DCMAKE_MAKE_PROGRAM="D:\Apps\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
-  ```
-
-- 之后一条命令（同一类已带 VS 环境的 shell）：
+- 生成器 = **`Visual Studio 18 2026`**（多配置，一个 `build/` 同时支持 Release/Debug）。
+- 根目录**只有** `.gitignore`、`AGENTS.md`、`CMakeLists.txt` 三个文件：
+  `CMakePresets.json`、`build.ps1`、`Directory.Build.rsp` 全部删除。
+- 并行靠命令行开关（VS 生成器下 `--parallel` 映射为 MSBuild `/m`），不再靠 `.rsp` 文件：
 
   ```powershell
-  cmake --build build --config Release   # 或 --config Debug；默认并行，不需要 --parallel
+  cmake -S . -B build -G "Visual Studio 18 2026" -A x64   # 一次性
+  cmake --build build --config Release --parallel          # 之后每次
   ```
 
-- 实测（本机 22 逻辑核；`CMAKE_BUILD_PARALLEL_LEVEL` 未设、无 rsp、无 `--parallel`）：
-  Release `--clean-first` **129.1 s / 0 error / 39 exe**，构建期观测到最多 **24 个 cl.exe** 并发；
-  Debug 同目录 `--clean-first` **66.9 s / 0 error / 39 exe**。
-  对照：VS 生成器 + `Directory.Build.rsp`（`/m`）干净全量 **125.6 s**。
-- 注意：`cmake --build` 本身仍是唯一入口；但 Ninja+MSVC 的编译工具链来自 VS 开发环境，
-  普通 PowerShell 需要先执行上面的 `Launch-VsDevShell.ps1`（或 `cmd /c vcvars64.bat`）。
-  下面 §1–§8 是 2026-11-14 PCH 时代的历史记录，其 `build.ps1`/`--parallel` 命令已不适用。
+- **为什么不用 Ninja**（试过并回退）：Ninja Multi-Config 也能默认并行（干净全量 129.1 s），
+  但 Ninja+MSVC 的 `cl/rc/mt` 与 `INCLUDE/LIB` 来自 VS 开发环境——普通 PowerShell 里
+  真实编译会 `C1083: 打不开 windows.h`（no-op 构建还能过，最坑）。VS 生成器由 MSBuild
+  自己装配工具链，任何 shell 都能编。
+- 实测（本机 22 逻辑核）：
+  - `cmake --build build --config Release --parallel --clean-first`：**155.6 s / 0 error / 39 exe**
+  - 单 TU 增量（改 `hello_app.cpp` → `--target ui_hello`）：**11.8 s / exit=0**
+  - 对照：串行默认命令 **560.1 s（9.33 min）**；VS+`.rsp(/m)` 125.6 s；Ninja 129.1 s。
+  - 结论：`--parallel` 是**必须**的；漏加就退化成 9 分钟。
+- 下面 §1–§8 是 2026-11-14 PCH 时代的历史记录，其 `build.ps1` / `--preset` 命令已不适用。
 
 > **2026-11-15 更新（PCH 已退役）**：PCH 已**整体退役**，构建改走 **C++20 modules**（`fusion.ui`）。
 > 干净全量（删 `build/` 重配 + `cmake --build build --config Release`）实测

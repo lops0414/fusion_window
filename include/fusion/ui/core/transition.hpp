@@ -435,7 +435,12 @@ namespace ui {
 			static TransitionPump& Instance();
 
 			void EnsureRunning();
-			void Tick();
+			bool Tick();
+			// 宿主每帧登记自己的 runtime：后台线程启动过渡时，pulse 绑定到它，
+			// 不会落到进程 fallback runtime 上导致过渡冻结。
+			void SetDefaultRuntime(AnimationRuntime* runtime) {
+				defaultRuntime_.store(runtime, std::memory_order_release);
+			}
 			void Register(TransitionManager* manager);
 			void Unregister(TransitionManager* manager);
 
@@ -455,6 +460,7 @@ namespace ui {
 			Property<float> pulse_;
 			std::atomic<float> pulseValue_{ 0.0f };
 			std::atomic<bool> running_{ false };
+			std::atomic<AnimationRuntime*> defaultRuntime_{ nullptr };
 			Animation driver_{};
 			std::vector<TransitionManager*> managers_;
 			std::atomic<bool> listBusy_{ false };
@@ -499,7 +505,7 @@ namespace ui {
 		}
 
 		inline void TransitionPump::EnsureRunning() {
-			if (running_.load(std::memory_order_acquire)) {
+			if (running_.exchange(true, std::memory_order_acq_rel)) {
 				return;
 			}
 			// 无限循环 pulse：只用来当"帧钟"，值本身不参与插值。
@@ -510,11 +516,18 @@ namespace ui {
 			timing.iterations = kForever;
 			timing.fill = Fill::Forwards;
 			pulseValue_.store(0.0f, std::memory_order_relaxed);
-			driver_ = ui::animate_for(nullptr, pulse_, { KeyframeOf<float>{ 1.0f, 1.0f } }, timing);
-			running_.store(true, std::memory_order_release);
+			AnimationRuntime* runtime = defaultRuntime_.load(std::memory_order_acquire);
+			if (runtime != nullptr) {
+				// 后台线程启动的过渡：pulse 必须绑到宿主 runtime，宿主才会推进它。
+				AnimationRuntime::ScopedCurrentRuntime scope{ runtime };
+				driver_ = ui::animate_for(nullptr, pulse_, { KeyframeOf<float>{ 1.0f, 1.0f } }, timing);
+			}
+			else {
+				driver_ = ui::animate_for(nullptr, pulse_, { KeyframeOf<float>{ 1.0f, 1.0f } }, timing);
+			}
 		}
 
-		inline void TransitionPump::Tick() {
+		inline bool TransitionPump::Tick() {
 			const double now = std::chrono::duration<double>(
 				std::chrono::steady_clock::now().time_since_epoch()).count();
 			bool any = false;
@@ -530,6 +543,7 @@ namespace ui {
 					driver_ = Animation{};
 				}
 			}
+			return any;
 		}
 
 		inline void EnsureTransitionPumpRunning() {

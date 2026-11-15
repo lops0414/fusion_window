@@ -44,6 +44,9 @@ namespace ui {
 		// 写拦截器（facade 内部扩展点：隐式过渡 transition 用它接管外部写）。
 		// 返回 true = 已处理，不再调用 setter；返回 false 或未安装 = 正常写。
 		using WriteInterceptor = std::function<bool(const T&)>;
+		// 属性写完成后的变更回调（在 setter 之后、调用线程上执行）。
+		// 名字不带 hook：ChangedInvolve。
+		using ChangedCallback = std::function<void(const T&)>;
 
 		friend struct detail::PropertyAccess;
 
@@ -73,7 +76,15 @@ namespace ui {
 			if (setter_) {
 				setter_(typed);
 			}
+			if (changed_) {
+				changed_(typed);
+			}
 			return *this;
+		}
+
+		// 注册属性变更回调（例如 text 变化后写 translateY/opacity 触发 transition）。
+		void ChangedInvolve(ChangedCallback callback) {
+			changed_ = std::move(callback);
 		}
 
 		// facade 内部接口：安装/清除写拦截器（返回 true 表示拦截器已处理本次写）。
@@ -95,6 +106,7 @@ namespace ui {
 		Getter getter_;
 		Setter setter_;
 		WriteInterceptor interceptor_;
+		ChangedCallback changed_;
 	};
 
 	namespace detail {

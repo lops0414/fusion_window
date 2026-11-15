@@ -13,8 +13,8 @@ import fusion;
 // ui_hello：后台线程每秒更新「时分秒」，只有变化的那一位做翻页过渡。
 //
 // · 标题栏三键下方（客户区右上）一行等宽数字：HH : MM : SS，字体不加粗。
-// · 后台线程只写 TextBlock.text；transition 在 main 里一次挂好，帧首只写
-//   translateY/opacity 的起点/终值，补间交给 transition；不手写 animate。
+// · 后台线程只写 TextBlock.text；text 的 ChangedInvolve 回调写 translateY/opacity 起点/终值，
+//   补间交给 main 里一次挂好的 transition；onFrame 只放诊断。
 // · 确定 / 退出两个按钮居中，左留白 = 中间 gap = 右留白。
 namespace {
 
@@ -64,7 +64,6 @@ namespace {
 		ui::TextBlock* digit[6] = {};
 		ui::Button* okBtn = nullptr;
 		ui::Button* quitBtn = nullptr;
-		bool transitionsReady = false;
 		bool buttonsTraced = false;
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
@@ -106,26 +105,10 @@ int main() {
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onFrame = [state](fusion::ui::UiHost& host) {
+		// 只做诊断：帧计数、段/缓存重建数、换秒日志。不写控件/属性，不做渲染。
 		const int frame = state->frameSeq.fetch_add(1, std::memory_order_relaxed) + 1;
 		state->lastSegRebuilds = host.LastFrameSegmentRebuildCountForTest();
 		state->lastCacheRebuilds = host.LastFrameRebuildCountForTest();
-		// 只做一次：给每位数字挂 transition，并监听 text 变化。
-		// 之后后台线程只写 text，translateY/opacity 的过渡由属性 hook 触发。
-		if (!state->transitionsReady) {
-			state->transitionsReady = true;
-			for (auto* digit : state->digit) {
-				if (digit == nullptr) {
-					continue;
-				}
-				// transition 已在 main 挂接；配置后第一次外部写是初值直落：prime 到终态并激活帧钟。
-				digit->translateY = 0.0f;
-				digit->opacity = 1.0f;
-				digit->translateY = 0.01f;
-				digit->opacity = 0.99f;
-				digit->translateY = 0.0f;
-				digit->opacity = 1.0f;
-			}
-		}
 		const double now = NowMs();
 		const int packed = state->packed.load(std::memory_order_acquire);
 		if (packed == state->lastPacked) {
@@ -133,23 +116,10 @@ int main() {
 		}
 		const int previousPacked = state->lastPacked;
 		state->lastPacked = packed;
-		const std::wstring next = std::format(L"{:06}", packed);
+		state->shown = std::format(L"{:06}", packed);
 		TraceLine("F {} {} t={:.3f} packed={:06} prev={:06} shown={} segRebuilds={} cacheRebuilds={}\n",
 			frame, WallStamp(), now, packed, previousPacked < 0 ? 0 : previousPacked, Narrow(state->shown),
 			state->lastSegRebuilds, state->lastCacheRebuilds);
-		for (int i = 0; i < 6; ++i) {
-			if (state->digit[i] == nullptr || next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
-				continue;
-			}
-			// 只写视觉起点/终值，补间交给 transition（在 onFrame 内启动帧钟）。
-			state->digit[i]->Component()->SetVisualTranslate(0.0f, -12.0f);
-			state->digit[i]->Component()->SetVisualOpacity(0.25f);
-			state->digit[i]->translateY = -12.0f;
-			state->digit[i]->opacity = 0.25f;
-			state->digit[i]->translateY = 0.0f;
-			state->digit[i]->opacity = 1.0f;
-		}
-		state->shown = next;
 	};
 	hooks.onAfterPresent = [state] {
 		// 帧已经画完/提交：这里读到的 text 就是本帧真正应该显示的值。
@@ -237,6 +207,18 @@ int main() {
 		digit->transition(ui::TransitionSpec{
 			.opacity = ui::TransitionTiming{ .duration = 0.14, .easing = ui::Easing::EaseOut },
 			.translateY = ui::TransitionTiming{ .duration = 0.14, .easing = ui::Easing::EaseOut },
+		});
+		// 配置后第一次外部写是初值直落：prime 到终态。
+		digit->translateY = 0.0f;
+		digit->opacity = 1.0f;
+		// text 变化只写视觉起点/终值，补间交给 transition（在 worker 线程触发也可）。
+		digit->text.ChangedInvolve([digit](const std::wstring&) {
+			digit->Component()->SetVisualTranslate(0.0f, -12.0f);
+			digit->Component()->SetVisualOpacity(0.25f);
+			digit->translateY = -12.0f;
+			digit->opacity = 0.25f;
+			digit->translateY = 0.0f;
+			digit->opacity = 1.0f;
 		});
 	}
 

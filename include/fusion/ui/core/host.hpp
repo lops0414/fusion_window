@@ -6,6 +6,7 @@
 #include "fusion/ui/components/data/expandable_note.hpp"
 
 #include "fusion/ui/core/scene_graph.hpp"
+#include "fusion/ui/core/transition.hpp"
 #include "fusion/ui/detail/font_registry.hpp"
 #include "fusion/ui/detail/animation_backend.hpp"
 #include "fusion/ui/detail/popup.hpp"
@@ -1360,6 +1361,9 @@ template <typename THost>
 				animationEngine_->Pump();
 				animationPumped_ = true;
 			}
+			// 隐式过渡由 TransitionPump 的 pulse 推进；把本宿主 runtime 登记给 pump，
+			// 后台线程写属性启动的过渡也会绑到本宿主，而不是进程 fallback runtime。
+			::ui::detail::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_);
 		}
 
 		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }

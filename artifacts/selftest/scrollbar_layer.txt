@@ -1,4 +1,4 @@
-scrollbar_layer lane=1 z=content+1 hoverRebuilds=0 thumbDragRebuilds=48 over=0 pass=1
+scrollbar_layer lane=1 z=content+1 hoverRebuilds=0 thumbDragRebuilds=47 over=0 pass=1
 detail: mode=auto layerId=1 zValue=1 layerListHasLane=1 noBarNoLane=1 attachRefused=1 visibleNoPresent=1 detached=1 band=8.00 bandRect=(436.0,702.0)-(448.0,822.0) laneRect=(436.0,702.0)-(448.0,822.0)
-hit: bandHit=1 outsideHit=1 cursorIn=SizeWE cursorOut=Arrow rowInside=18446744073709551615 rowOutside=0 thumbDrag=1 dragMoved=1 dragRebuilds=48 laneDraws=356 contentBarPaints=49
-hover: frames=298 seconds=5.0 rebuilds=0 segmentRebuilds=0 segments=0..0 overFrames=0 doubleBar=(8x8) blank=1 lifecycle=scrollbar lane attach>scrollbar lane detach>layer release
+hit: bandHit=1 outsideHit=1 cursorIn=SizeWE cursorOut=Arrow rowInside=18446744073709551615 rowOutside=0 thumbDrag=1 dragMoved=1 dragRebuilds=47 laneDraws=150 contentBarPaints=48
+hover: frames=3255 seconds=5.0 rebuilds=0 segmentRebuilds=0 segments=0..0 overFrames=0 doubleBar=(8x8) blank=1 lifecycle=scrollbar lane attach>scrollbar lane detach>layer release

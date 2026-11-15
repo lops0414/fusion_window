@@ -513,6 +513,9 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 	int g_laneOverFrames = 0;
 	int g_laneDrawsAtHoverStart = 0;
 	int g_suppressedAtHoverStart = 0;
+	// R36 阶段 2 的 hover 脉冲（0=off/1=on 轮换）：静止 held-hover 没有动画，
+	// laneDraws=0 是正确行为；要量"条动画只重绘 Lane"就必须真的制造淡入淡出。
+	int g_laneHoverPulse = -1;
 	int g_dragRebuilds = 0;
 	int g_dragFrames = 0;
 	int g_dragLaneDrawDelta = 0;
@@ -1147,6 +1150,11 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 				g_suppressedAtHoverStart = bar.LaneSuppressedDrawsForTest();
 				g_hoverSettleStreak = 0;
 				g_hoverMeasureStart = 0.0;
+				// R36：静止 held-hover 没有任何动画，laneDraws=0 是正确行为；
+				// 先移出（淡出），测量期每 900ms 进/出一次，让条真的在淡入淡出。
+				g_laneHoverPulse = -1;
+				bar.SetHostHovered(false);
+				bar.OnHover(false);
 			}
 			const int frameRebuilds = g_host->LastFrameRebuildCountForTest();
 			if (g_hoverMeasureStart <= 0.0) {
@@ -1167,6 +1175,15 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 				g_hoverSegmentsMin = (std::min)(g_hoverSegmentsMin, segments);
 				g_hoverSegmentsMax = (std::max)(g_hoverSegmentsMax, segments);
 				++g_hoverFrames;
+				// 900ms 一次 hover 进/出：每次触发 150ms 淡入或 200ms 淡出。
+				// 0 先 off（淡出），900ms 后 on（淡入），如此往复。
+				const int pulse = static_cast<int>((NowMs() - g_hoverMeasureStart) / 900.0);
+				if (pulse != g_laneHoverPulse) {
+					g_laneHoverPulse = pulse;
+					const bool on = (pulse % 2) == 1;
+					bar.SetHostHovered(on);
+					bar.OnHover(on);
+				}
 			}
 			if (g_host->LastFrameCpuMs() > 3.0) {
 				++g_laneOverFrames;

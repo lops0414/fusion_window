@@ -512,15 +512,10 @@
   淡出后点原条区域命中内容行；`scrollbar_fade_<control>.txt`
   `idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=.. pass=1`。
 
-## R39 — 全库只能有一套 ScrollBar，且必须与 `ui_gallery` 里的滚动条像素一致
+## R39 — 全库只能有一套 ScrollBar，且与 `ui_gallery` 像素一致
 
-- 唯一实现：`ui::ScrollBar` 只在 `include/ui/components/data/scroll_bar.hpp`（R40）；禁止第二份同名类/复制变体。
-- gallery 是外观基准（R41/R43）：宽 8DIP（hover 不改宽）、full 圆角、track 0.14/0.18/0.22、thumb 0.62/0.74/0.84、
-  thumb 最小 24DIP、淡入 150/保持 800/淡出 200（R38）、预留 8DIP（R35）；`ScrollArea`/gallery 也必须用这套。
-- 像素对拍：控件条 vs gallery 条 light/dark × 静止/hover/淡入中 `diff_px=0`（抗锯齿掩码除外），
-  两边 `thumbPx/trackPx/band` 差 ≤1px，时序 trace 各 ≥3 中间值。
-- 验收：`git grep -n "class ScrollBar"` 只 1 处；`scrollbar_single_source.txt`：
-  `impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 pass=1`。
+- 唯一实现 `ui::ScrollBar`（见 R40）；gallery 为外观基准（R41/R43）：宽 8DIP、full 圆角、track .14/.18/.22、thumb .62/.74/.84、minThumb 24、淡入 150/800/200、预留 8DIP。
+- 验收 `scrollbar_single_source.txt`：`impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 pass=1`。
 
 ## R40 — 全库**只有一个滚动条文件：`include/ui/components/data/scroll_bar.hpp`**
 
@@ -731,9 +726,8 @@
   `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、
   `git grep "file(GENERATE)"` 为空；一条命令构建仍成立。
 
-## R57 — 单 `include/fusion/fusion.cppm` 承载 8 个子模块区块
+## R57 — 单 `include/fusion/fusion.cppm`，内含 8 个子模块区块
 
-- 唯一接口 `include/fusion/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），
-  每块 `export { #include "..." }`；禁止分区文件、禁止 `export/` 子目录（MSVC C2237：一个 TU 只能一个模块声明）。
-- 源文件 `include/fusion/**/*.hpp`，`deps/utils/*.hpp` 留根 `deps/`；每个头必须自包含（`#pragma once` + 自身系统头），`tools/selfcontained.py` 须 N/N。
-- 消费端只 `import fusion;`（测试辅助 `import fusion.testing;`）。验收 `single_iface.txt`：`iface=1 blocks=8 parts=0 selfContained=N/N build_s=.. tu40=ok over=0`。
+- 唯一接口 `include/fusion/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），每块一个 `export { #include "..." }`；禁止分区文件（MSVC C2237：一个 TU 只能一个模块声明）。
+- 源文件 `include/fusion/**/*.hpp` + `deps/utils/*.hpp`；每个头自包含（`#pragma once`+自身系统头），`tools/selfcontained.py` 须 N/N；消费端只 `import fusion;`。
+- 验收 `single_iface.txt`：`iface=1 blocks=8 parts=0 selfContained=N/N build_s=.. tu40=ok over=0`。

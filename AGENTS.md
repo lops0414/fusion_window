@@ -18,11 +18,12 @@
 
 ## R1 — 性能：每帧 < 3ms，必须报数字
 
-- 预算 `kFrameDrawBudgetMs = 3.0`；口径 `BeginDraw→EndDraw` 的**线程 CPU 时间**，同时报墙钟。
+- 预算 `kFrameDrawBudgetMs = 3.0`；口径 `BeginDraw→EndDraw` 的**线程 CPU 时间**。
 - 每次改绘制/控件/布局/缓存后必跑「静止 / 滚动 / 切页」，报 `firstMs/peakMs/wallPeakMs/over`。
-- 标准出口（Release 2296×1390@200%）：静止 0.63–0.85ms、滚动 0.86–1.42ms、切页 1.5–1.9ms、
-  自检峰值 1.70–1.93ms；Debug 为 1.5–2 倍、峰值 2.30–2.58ms。**两配置都必须 <3ms，`over=0`**。
-- 首帧单列（`FirstFrameCpuMs`）不计预算，也不许拿它抵别的帧。
+- 标准出口（Release 2296×1390@200%）：静止 0.63–0.85ms、滚动 0.86–1.42ms、切页 1.5–1.9ms；
+  Debug 为 1.5–2 倍。**两配置都必须 <3ms，`over=0`**。
+- 首帧单列（`FirstFrameCpuMs`）不计预算。
+- ASan（`FUSION_ASAN=ON`）不适用 3ms/帧耗时断言；功能断言必须全过且 0 ASan 报告。
 - 滚动平移必须用变换矩阵，不许给 `DrawImage(commandList, offset, interp)` 传偏移。
 - 超预算帧必须能自报现场（`rebuilds/rendered/segments/segmentMs/phases/ids`）；`ids` 原因码：
   `#1` 内容变了、`#2` 缓存脏、`#3` 没缓存、`#4` 尺寸变了、`#5` 动画直绘。

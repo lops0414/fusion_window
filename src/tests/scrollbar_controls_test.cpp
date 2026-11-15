@@ -1185,9 +1185,11 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 					bar.OnHover(on);
 				}
 			}
+#ifndef FUSION_ASAN_BUILD
 			if (g_host->LastFrameCpuMs() > 3.0) {
 				++g_laneOverFrames;
 			}
+#endif
 			if (g_hoverMeasureStart > 0.0 && NowMs() - g_hoverMeasureStart >= 5000.0) {
 				const int laneDraws = bar.LaneDrawsForTest() - g_laneDrawsAtHoverStart;
 				const int suppressed = bar.LaneSuppressedDrawsForTest() - g_suppressedAtHoverStart;
@@ -1281,9 +1283,11 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 				const float y = track.top + phase * track.bottom;
 				g_lane->OnPointerMove(D2D1::Point2F(g_laneBand.left + 4.0f, y));
 				g_dragRebuilds += g_host->LastFrameRebuildCountForTest();
+#ifndef FUSION_ASAN_BUILD
 				if (g_host->LastFrameCpuMs() > 3.0) {
 					++g_laneOverFrames;
 				}
+#endif
 				++g_dragFrames;
 			}
 			if (elapsed > 800.0) {
@@ -1701,10 +1705,12 @@ int main(int argc, char** argv) {
 		g_host = &host;
 		g_lastCpuMs = host.LastFrameCpuMs();
 		g_lastWallMs = host.LastFrameDrawMs();
+#ifndef FUSION_ASAN_BUILD
 		if (g_frame > 4 && step <= 3 && g_lastCpuMs > 3.0) {
 			++g_overFrames;
 			Log("over: frame={} step={} cpuMs={:.3f}", g_frame, step, g_lastCpuMs);
 		}
+#endif
 		if (g_frame <= 6) {
 			Log("frame: n={} cpuMs={:.3f} wallMs={:.3f}", g_frame, g_lastCpuMs, g_lastWallMs);
 		}
@@ -1773,7 +1779,11 @@ int main(int argc, char** argv) {
 			if (g_autoStartMs <= 0.0) {
 				g_autoStartMs = now;
 			}
+#ifdef FUSION_ASAN_BUILD
+			else if (now - g_autoStartMs > 180000.0) {
+#else
 			else if (now - g_autoStartMs > 60000.0) {
+#endif
 				++g_failures;
 				Log("scrollbar: AUTO TIMEOUT step={} elapsedMs={:.0f}", step, now - g_autoStartMs);
 				g_finished = true;

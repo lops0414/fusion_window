@@ -103,6 +103,7 @@ namespace {
 			utils::console(fmt, args...);
 			if (mirror != nullptr) {
 				utils::console(*mirror, fmt, args...);
+				mirror->flush();
 			}
 		}
 	};
@@ -594,7 +595,11 @@ namespace {
 		if (state.startedAt == 0) {
 			state.startedAt = GetTickCount64();
 		}
+#ifdef FUSION_ASAN_BUILD
+		if (GetTickCount64() - state.startedAt > 180000) {
+#else
 		if (GetTickCount64() - state.startedAt > 60000) {
+#endif
 			log("gallery: auto FAIL reason=watchdog-timeout elapsedMs={}\n", GetTickCount64() - state.startedAt);
 			AutoFinish(log, false, "watchdog-timeout");
 			return;
@@ -2448,10 +2453,14 @@ int main() {
 			log("gallery: phases anim={:.2f} layout={:.2f} engine={:.2f} diag={:.2f} endDraw={:.2f}\n",
 				lastPhases.animate, lastPhases.layout, lastPhases.engine, lastPhases.diagnostics, lastPhases.endDraw);
 		}
+#ifndef FUSION_ASAN_BUILD
 			if (overBudget > 0) {
 				++g_selftest.failures;
 				log("gallery: selftest FAIL reason=draw-over-budget frames={}\n", overBudget);
 			}
+#else
+			log("gallery: perf=skipped(asan) over={} budgetMs={:.2f}\n", overBudget, fusion::ui::UiHost::kFrameDrawBudgetMs);
+#endif
 			log("gallery: selftest summary pages={} navItems={} failures={}\n",
 				gallery->PageCount(), gallery->NavItemCount(), g_selftest.failures);
 			log("gallery: selftest {}\n", g_selftest.failures == 0 ? "PASS" : "FAIL");

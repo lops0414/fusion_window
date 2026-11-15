@@ -22,6 +22,8 @@ endif()
 option(FUSION_BUILD_APPS "Build demo/gallery/tests executables" ${_fusion_build_apps_default})
 option(FUSION_ASAN "Enable MSVC AddressSanitizer" OFF)
 if(FUSION_ASAN)
+	# ASan 插桩放大帧耗时：测试里只关闭性能类断言，功能断言保留。
+	add_compile_definitions(FUSION_ASAN_BUILD=1)
 	# MSVC ASan：只在编译端插桩；运行时 DLL 由 clang_rt 自动链接，需在 PATH 或复制到 exe 旁。
 	add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/fsanitize=address>" "/Zi" "/Oy-")
 	add_link_options("/DEBUG")

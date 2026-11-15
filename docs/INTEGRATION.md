@@ -52,6 +52,18 @@ int main() {
 构建：`cmake -S . -B build -G "Visual Studio 18 2026" -A x64`
 然后 `cmake --build build --config Release --parallel`。
 
+## ASan 构建
+
+```powershell
+cmake -S . -B build_asan -G "Visual Studio 18 2026" -A x64 -DFUSION_ASAN=ON
+cmake --build build_asan --config Release --parallel
+# 运行时 DLL（MSVC 安装目录）：
+# ...\VC\Tools\MSVC\<ver>\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll
+# 放到 PATH 或 exe 旁；否则 0xC0000135 缺 DLL。
+```
+
+ASan 只关闭性能/帧时长断言（`FUSION_ASAN_BUILD`），功能断言与 0 ASan 报告要求不变。
+
 ## 注意
 
 - `fusion_ui_module` 是 C++20 模块库；消费端也要开 `CMAKE_CXX_SCAN_FOR_MODULES=ON`，并包含

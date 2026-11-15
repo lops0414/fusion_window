@@ -45,11 +45,12 @@
    若后续改回静止窗口，需要同时改断言口径（见 `docs/SCROLLBAR.md`）。
 7. **R4 mutex 欠账已清（2026-11-16）**：`TransitionPump::driverMutex_`、`App::sceneMutex_/sceneCv_`
    以及原清单中的 `host scheduleMutex_`、`animation_backend slotMutex_/requestsMutex_/finishEventsMutex_`、
-   `font_registry mutex_`、`ui_component static mutex`、`demo.cpp` 两个 snapshot mutex 全部改为
-   `std::binary_semaphore` 短临界区（见提交 `6758be8`/`e4810be`）；没有新增自旋锁。
-   - 线程矩阵：`animate` 任意线程写请求、`Pump` 渲染线程读；槽页表只在扩容/回收碰；
-     完成事件 Pump 写、帧尾读。host 调度表渲染线程读、任意线程登记；font 缓存读多写少；
-     demo snapshot 仅 Win32 面板/渲染线程交换。
+   `font_registry mutex_`、`ui_component static mutex`、`demo.cpp` 两个 snapshot mutex 全部移除。
+   animation 三个结构改为真无锁：slot 页表 RCU（atomic/CAS + retired 链）、freeSlots 原子栈、
+   requests/finish 无锁 MPSC 批量栈 + 单消费者 Drain；host 调度改为组件 `scheduledDeadlineNs` 原子字段
+   + 渲染线程扫描取最早。其余 font/component/demo 仍用 `std::binary_semaphore` 短临界区。
+   - 线程矩阵：`animate` 任意线程 CAS push、`Pump` 单消费；slot 页表读 acquire/写 CAS release；
+     schedule 任意线程 atomic store、渲染线程 acquire load。最坏阻塞 = 0（animation/host）。
    - **R4 白名单**：只允许 `text_input.hpp` 的 `textMutex_`/`std::shared_mutex` 与 TSF `callMutex_`。
    - **验收口径**：`git grep -n "std::mutex|scoped_lock|lock_guard|unique_lock|condition_variable" -- include src`
      只剩上述白名单；`ui_gallery`/`ui_animation_test`/`ui_scrollbar_controls_test`/`ui_transition_test` 全 exit=0。

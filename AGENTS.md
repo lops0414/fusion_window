@@ -677,8 +677,7 @@
 
 - **行为遵守 `docs/RULES_ARCHIVE.md` 标题菜单栏全套 R35–R47**（双态 band/整宽可拖/点击语义/flyout/同 alpha/压诊断），模板只是可复制封装。
 - 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ CMake target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法/关键代码/坑位）。
-- 模板窗口：`WindowFrame::System` + `extendIntoClientArea` + band 标题/MenuBar + 右侧止于三键 +
-  整条带可拖 + 三键区优先；内容区**一个 Canvas**（默认静态，不常驻动画）。
+- 模板窗口：System + extendIntoClientArea + band（标题/MenuBar，右止于三键）+ 整带可拖 + 内容区一个 Canvas（默认静态）。
 - **标题与菜单必须同一行**（band 顶在客户区 y=0）；**禁止**系统 caption 行 + 自绘 band 行两行叠（曾判不合格）。
 - band 左端顺序固定：**应用图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左，不许把菜单甩到中间；
   图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
@@ -703,7 +702,8 @@
 
 - 框架所有源码（头文件 + 模块接口 `.cppm`）统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**（仓库根、`include/` 下都不许出现）。
 - `include/fusion/` 下按职责分目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
-  模块接口 `.cppm` 直接放 `include/fusion/` 根（如 `fusion.core.cppm`）；`include/fusion/*.hpp` 裸文件一个都不许有。
+  **模块接口就是这些源文件本身**（`.hpp` 顶部写 `export module fusion.X;`，公开声明前加 `export`），
+  **禁止另建 `.cppm`/`.ixx` 影子接口**；`include/fusion/*.hpp` 裸文件一个都不许有。
 - **`components/` 根下只允许子目录**：`primitives/ inputs/ overlays/ data/ text/`；`primitives` 放基础件、
   `inputs` 放输入类、`overlays` 放弹层/菜单、`data` 放列表/表格/树/滚动/分栏等、`text` 放纯文本展示。
 - **一个概念一个文件**：同义重复（如 `combo_box.hpp` vs `combobox.hpp`）必须合并成一个并改所有引用。
@@ -734,8 +734,8 @@
 
 ## R56 — 禁止中间件生成与二次开销（源码纯净度）
 
-- **禁止生成源码**：不许 `configure_file`/`file(GENERATE)`/脚本生成 `.ixx`/`.cppm`/`.h` 包装层或导出表；
-  模块接口必须是仓库里**手写的 `.cppm`**（放 `include/fusion/`），`export` 直接写在定义上。
+- **禁止生成源码/影子接口**：不许 `configure_file`/`file(GENERATE)`/脚本生成接口文件；**`export` 直接写在框架源码**
+  （`include/fusion/**/*.hpp`）的定义上；禁止另建 `.cppm`/`.ixx` 副本或包装层（"源码 + 模块文件"两份同义实现一律违规）。
 - **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
   `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
   `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。

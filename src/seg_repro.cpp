@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 最小复现：静态段被动态控件（Spinner）切开的绘制问题。
 // A/B/Spinner/C/D；若 Spinner 之后的 C/D 不显示，即命中。
 

@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R17.2（阶段 1）+ R21 验收：VirtualList 虚拟滚动 + TreeView（虚拟化/键盘/展开动画/命中）。
 //
 // 真实窗口 + 真实 D2D/DWrite；结论全部是 FUSION_TREE_TRACE 的数值行（R6，截图只作辅证）：

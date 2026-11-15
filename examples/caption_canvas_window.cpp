@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ============================================================================
 // examples/caption_canvas_window.cpp —— 标题+菜单 band + DWM 三键 + 一个 Canvas
 // 复制本文件 → CMakeLists 加一行 target（照抄 ui_caption_canvas）→ 改两处常量：

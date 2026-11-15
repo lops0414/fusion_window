@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // v2 第 8 步验收窗口：8a 拖拽 / 8b SizeHint / 8c 富文本 run 命中 / 8d Overlay z-order。
 //
 // 真实 HWND + 真实窗口消息（tools/probes/step8_probe.ps1 注入 WM_*），所有结论

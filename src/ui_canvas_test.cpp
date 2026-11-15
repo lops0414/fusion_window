@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 第 7a 步验收：ui::Canvas（CanvasMode::Composited）真实窗口。
 //
 // 场景：网格 + 圆 + 线 + 文字 + 一个由帧回调驱动的动画方块。

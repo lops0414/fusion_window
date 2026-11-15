@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // A6 横滚探针（--auto）：Row{overflowX=Auto} 三段 scrollOffsetX，打印
 // contentW/viewportW/offsetX/barVisible/barWidth/laneDraw，落
 // artifacts/selftest/scrollbar_horizontal.txt。不截图、不注入鼠标。

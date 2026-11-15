@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 5f-2g/6: menu edge cases on a real window.
 //
 // The menu bar sits in the bottom-right corner of the client area:

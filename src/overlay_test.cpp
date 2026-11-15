@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_overlay_test：Popover / Dialog / AlertDialog / DropdownMenu / ContextMenu / Command
 // 的真实窗口验收（R7 Popup lane、R23 动画、R32 焦点作用域、R37 测试模式、R44 自驱动帧）。
 //

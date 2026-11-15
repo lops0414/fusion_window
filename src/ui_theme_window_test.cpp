@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_theme_window_test —— R19 阶段 2 真实窗口验收（受控场景，补充 ui_gallery/demo 截图）。
 //
 // 真实窗口 + 真实点击验证：

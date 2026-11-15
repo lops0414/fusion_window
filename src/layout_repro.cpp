@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 第 5c 步布局复现：Row + ScrollView + Spacer 摆出「顶条 + 左列表 + 右内容」。
 // 判据（docs/ARCHITECTURE_V2.md §13.1）：嵌套容器归 facade 树，host 只认根容器。
 //   · 顶条 = Row{...}：标题 stretch=1 吃掉剩余宽度，两个按钮固定 96，中间 Spacer 占位；

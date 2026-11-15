@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // v2 9a/9b/9c 验收窗口：动画 API（animate + UIAnimation 后端 + 帧尾派发 + 视觉通道）。
 //
 // 自检在渲染线程的帧首跑（hooks.onFrame），全部结论写数值 trace：

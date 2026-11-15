@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_theme_test —— R18/R19 主题 facade 的阶段 1 验收（headless，控制台工具）。
 //
 // 覆盖（对应 R19 a–g 中可在无窗口环境验证的部分）：

@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R53：装饰器可选——不写 `|` 时就是普通 App 窗口（原生 caption、客户区从 caption 下方开始）。
 // 这是默认路径回归用例：App 构造不建窗；Root()/WindowHandle()/Run() 首次需要时建窗。
 

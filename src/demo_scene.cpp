@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 5e：DefaultUiHost 的场景用 facade 重建。
 // 全部控件都通过 ui::Container::Add<...> 创建；事件/状态一律走属性与回调，
 // 不出现 detail:: 构造（验收 grep 见提交信息）。

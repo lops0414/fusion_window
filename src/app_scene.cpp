@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 第 5d 步验收：App(config, hooks) 组合模式 —— App 拥有场景，hooks 只做平台胶水。
 //
 // 与 ui_hello 的区别：

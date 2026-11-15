@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_primitives_test - P0 primitives real-window acceptance (R37/R44).
 //
 // Components: Label / Kbd / Skeleton / Empty / Alert / Toast / Tooltip / Card /

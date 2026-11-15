@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_api_surface_window_test —— api/1b 的真实窗口验收（控制台工具，App + ShadowHost）。
 //
 // 为什么单独一个 exe：它必须 include ui/api/app.hpp（静态初始化会占 CRT 块），

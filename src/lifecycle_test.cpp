@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // v2(api/2) 验收窗口：无限循环 iterations + 动态 Remove/Clear（真实窗口、真实帧边界）。
 //
 // 自检全部在渲染线程的 onFrame 里推进（与用户回调同一线程、同一 API 路径），结论写数值 trace：

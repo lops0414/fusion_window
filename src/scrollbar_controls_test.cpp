@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R24/R35/R38 验收：五控件（ListBox / Table / VirtualScrollView / ScrollArea / ComboBox）
 // 统一 ScrollBar —— 自动隐藏 + 淡入淡出、thumb 比例、拖动/滚轮/翻页同步、hover 10→12、
 // 预留 10 DIP、overlay 命中穿透、100 万行拖条 5s 的 p99/over。

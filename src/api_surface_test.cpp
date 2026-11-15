@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_api_surface_test —— api/1a + api/1b 的 headless 验收（控制台工具，无窗口）。
 //
 // 覆盖：

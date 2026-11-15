@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_frameless —— 5f-4/6：WindowFrame::Frameless + Win11 原生风格 ui::TitleBar。
 //
 // 真实窗口（DComp + swapchain + 输入路径）：

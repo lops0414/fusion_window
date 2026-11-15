@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_spin_button_test —— R17.3 SpinButton 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–8）：

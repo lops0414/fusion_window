@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_target_range —— 极简打靶场（v2 10/10-mvp → 10b 多轨迹 + 多目标）。
 //
 // 只用公开 facade / ui::animate：不出现框架内部实现类型。

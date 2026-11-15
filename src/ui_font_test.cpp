@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // v2(16/10) 验收：FontRegistry 多字体（FontSpec / 回退链 / 自定义字体 / run 级字体 / 缓存）。
 //
 // 真实窗口 + 真实 DirectWrite；结论落 FUSION_FONT_TRACE 的数值行（R6：截图只作辅证）：

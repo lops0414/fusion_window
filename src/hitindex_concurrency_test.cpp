@@ -7,7 +7,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 四叉树命中索引「读快照 + 原子换根 + std::pmr 快照槽 + semaphore 环」验收（控制台）。
 //
 // 覆盖（docs/HIT_TEST_QUADTREE.md §9 阶段 B 的 MVP 口径 + 本轮补充硬验收）：

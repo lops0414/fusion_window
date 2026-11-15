@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // ui_transition_test —— api/3 隐式过渡（transition）的真实窗口验收。
 //
 // 逐条对应 docs/ANIMATION_API.md §Transition 的语义：

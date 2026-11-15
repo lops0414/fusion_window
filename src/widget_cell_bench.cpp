@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 第 4 步 WidgetCell 的验收基准（不是产品入口）。
 // 输出要求（docs/API_DESIGN.md §7）：
 //   1) cell 写 p50/p99：单线程 / 4 线程争抢（wstring 走 seqlock，uint32 走 atomic）；

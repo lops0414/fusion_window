@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R53：ChromeWindow facade 示例 —— App 先写，chrome 只是 pipe 装饰器。
 //
 //   ui::App app(config, hooks);            // config/hooks 自由

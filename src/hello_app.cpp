@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 
 
 // ui_hello：后台线程每秒改「时分秒」的每一位，只有变化的那一位做翻页过渡。

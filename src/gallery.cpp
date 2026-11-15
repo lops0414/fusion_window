@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 控件画廊入口：把组件库挂到可复用的窗口层上。
 //
 //   gallery/main.cpp          入口 + 自检驱动

@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R21 阶段 2 验收：ListBox / Table / VirtualScrollView 虚拟化（真实窗口）。
 //
 // 结论是 FUSION_VLIST_TRACE 的数值行（R6，截图只作辅证）：

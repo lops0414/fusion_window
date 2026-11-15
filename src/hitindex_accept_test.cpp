@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 命中索引验收 6 条（控制台，hit/4 架构：同步动画发布 + 异步 worker 大改动发布）。
 //
 // 输出：artifacts/selftest/hitindex_accept.txt，每行

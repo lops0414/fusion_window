@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // 第 5c 步：24 个 facade 放进一个 ScrollView，滚轮滚到底应能看到全部 24 个。
 // 布局：根 Column（固定状态行 + 撑满剩余高度的 ScrollView）；ScrollView 内部
 // 是内容 Column，子项高度由各自 PreferredHeight 决定，超出视口由 ScrollArea 裁剪。

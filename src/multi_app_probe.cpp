@@ -6,7 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
-import fusion.ui;
+import fusion;
 // R31/R26 数值探针：AnimationRuntime 按宿主分区。
 //
 // 说明：平台层目前是**进程级单窗口**（`ui_window.hpp:350 StatePtr()` 静态 WindowState、

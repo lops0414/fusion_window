@@ -25,7 +25,7 @@ module;
 #include <wrl.h>
 #include <wrl/client.h>
 
-module fusion.ui;
+module fusion;
 
 fusion::ui::detail::PopupShadowRenderer& fusion::ui::detail::ThreadLocalPopupShadow() {
 	thread_local fusion::ui::detail::PopupShadowRenderer shadow;

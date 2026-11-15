@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>
+#include <semaphore>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
@@ -240,8 +241,16 @@ void RequestRedraw() {
 
 // 基线 CmdUpdateAnim 的负载（menuAlpha / progress / 4 个 hover alpha）。
 // UIAnimation 回调在 UI 线程，渲染线程取用时加锁；值很小，锁的争用可忽略。
+struct DemoLockGuard {
+	explicit DemoLockGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
+	~DemoLockGuard() { semaphore_.release(); }
+	DemoLockGuard(const DemoLockGuard&) = delete;
+	DemoLockGuard& operator=(const DemoLockGuard&) = delete;
+	std::binary_semaphore& semaphore_;
+};
+
 struct AnimationSnapshot {
-	std::mutex mutex;
+	std::binary_semaphore mutex{ 1 };
 	float menuAlpha = 0.0f;
 	float progress = 0.0f;
 	std::array<float, 4> hoverAlpha{};
@@ -368,7 +377,7 @@ public:
 		// 层：原来 push(CmdUpdateAnim{...}) + g_RenderEvent.Notify()；现在写跨线程
 		// 快照并经层命令队列唤醒渲染线程。数值和顺序与基线一致。
 		{
-			std::lock_guard<std::mutex> lock(g_AnimationSnapshot.mutex);
+			DemoLockGuard lock(g_AnimationSnapshot.mutex);
 			g_AnimationSnapshot.menuAlpha = static_cast<float>(menuA);
 			g_AnimationSnapshot.progress = static_cast<float>(progressVal) / 100.0f;
 			g_AnimationSnapshot.hoverAlpha = hoverA;
@@ -521,7 +530,7 @@ struct CmdUpdateTitleBar {
 	RECT buttonRect;
 };
 struct TitleBarSnapshot {
-	std::mutex mutex;
+	std::binary_semaphore mutex{ 1 };
 	CmdUpdateTitleBar command{};
 };
 TitleBarSnapshot g_titleBarSnapshot;
@@ -569,7 +578,7 @@ public:
 		float progress = 0.0f;
 		std::array<float, 4> hoverAlpha{};
 		{
-			std::lock_guard<std::mutex> lock(g_AnimationSnapshot.mutex);
+			DemoLockGuard lock(g_AnimationSnapshot.mutex);
 			menuAlpha = g_AnimationSnapshot.menuAlpha;
 			progress = g_AnimationSnapshot.progress;
 			hoverAlpha = g_AnimationSnapshot.hoverAlpha;
@@ -583,7 +592,7 @@ public:
 	void ApplyTitleBarUpdate() {
 		CmdUpdateTitleBar arg{};
 		{
-			std::lock_guard<std::mutex> lock(g_titleBarSnapshot.mutex);
+			DemoLockGuard lock(g_titleBarSnapshot.mutex);
 			arg = g_titleBarSnapshot.command;
 		}
 		cachedWindowTitle = arg.title.data();
@@ -745,7 +754,7 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 
 	// 层：原来 push(CmdUpdateTitleBar{...})；现在写跨线程快照并唤醒渲染线程。
 	{
-		std::lock_guard<std::mutex> lock(g_titleBarSnapshot.mutex);
+		DemoLockGuard lock(g_titleBarSnapshot.mutex);
 		g_titleBarSnapshot.command = cmd;
 	}
 	PostDemoCommand(WM_APP_DEMO_UPDATE_TITLEBAR);

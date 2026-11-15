@@ -20,6 +20,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <semaphore>
 #include <optional>
 #include <ostream>
 #include <unordered_map>
@@ -1286,6 +1287,15 @@ template <typename THost>
 		return next.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	// R4：调度表短临界区用 binary_semaphore；渲染线程读，任意线程登记。
+	struct ScheduleGuard {
+		explicit ScheduleGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
+		~ScheduleGuard() { semaphore_.release(); }
+		ScheduleGuard(const ScheduleGuard&) = delete;
+		ScheduleGuard& operator=(const ScheduleGuard&) = delete;
+		std::binary_semaphore& semaphore_;
+	};
+
 	class UiHost : public FrameScheduler {
 	public:
 	protected:
@@ -1295,7 +1305,7 @@ template <typename THost>
 				return component.get() != keep;
 			});
 			// 调度表里可能还有指向已删组件的条目：整表清掉，防止悬垂指针。
-			std::scoped_lock lk(scheduleMutex_);
+			ScheduleGuard lk(scheduleMutex_);
 			schedule_.clear();
 			deadlineOf_.clear();
 		}
@@ -1747,7 +1757,7 @@ template <typename THost>
 			if (!component) {
 				return;
 			}
-			std::scoped_lock lk(scheduleMutex_);
+			ScheduleGuard lk(scheduleMutex_);
 			if (const auto found = deadlineOf_.find(component); found != deadlineOf_.end()) {
 				if (found->second == deadline) {
 					return;   // 没变化：省掉一次 erase + insert
@@ -1762,7 +1772,7 @@ template <typename THost>
 			if (!component) {
 				return;
 			}
-			std::scoped_lock lk(scheduleMutex_);
+			ScheduleGuard lk(scheduleMutex_);
 			const auto found = deadlineOf_.find(component);
 			if (found == deadlineOf_.end()) {
 				return;
@@ -1787,7 +1797,7 @@ template <typename THost>
 		std::optional<std::chrono::steady_clock::time_point> NextScheduledFrame() const {
 			// 持锁遍历只做两件事：读第一项、按需删陈旧项。不在锁内回调组件逻辑
 			// （只有 Visible()/Bounds() 这类无锁读取），避免与组件内部锁形成环。
-			std::scoped_lock lk(scheduleMutex_);
+			ScheduleGuard lk(scheduleMutex_);
 			while (!schedule_.empty()) {
 				const auto it = schedule_.begin();
 				const UIComponent* component = it->second;
@@ -2135,7 +2145,7 @@ template <typename THost>
 		// 调度表里当前登记了几条"到点事件"。自检用它证明：聚焦时 1 条，
 		// 失焦/切页之后必须回到 0（不残留 = 不会拿悬垂指针唤醒，也不会白醒）。
 		size_t ScheduledFrameCountForTest() const {
-			std::scoped_lock lk(scheduleMutex_);
+			ScheduleGuard lk(scheduleMutex_);
 			return schedule_.size();
 		}
 
@@ -2928,7 +2938,7 @@ template <typename THost>
 		// 帧调度表：组件登记"下一次到点"，宿主只取 multimap::begin()（最小 key）。
 		// scheduleMutex_ 保护 schedule_ 与 deadlineOf_：登记来自渲染线程（渲染、
 		// 事件分发）与 UI 线程（自检钩子）都可能，查询在渲染线程的循环里。
-		mutable std::mutex scheduleMutex_;
+		mutable std::binary_semaphore scheduleMutex_{ 1 };
 		mutable std::multimap<std::chrono::steady_clock::time_point, const UIComponent*> schedule_;
 		mutable std::unordered_map<const UIComponent*, std::chrono::steady_clock::time_point> deadlineOf_;		std::vector<UIComponent*>& sortedComponents_ = dirtyManager_.SortedComponentsRef();
 		SceneGraph sceneGraph_{};

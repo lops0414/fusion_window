@@ -21,7 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
-#include <mutex>
+#include <semaphore>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,6 +63,15 @@ namespace fusion::ui {
 		};
 	} // namespace detail
 
+	// R4：缓存创建是短临界区；读路径尽量命中后直接返回。
+	struct FontCacheGuard {
+		explicit FontCacheGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
+		~FontCacheGuard() { semaphore_.release(); }
+		FontCacheGuard(const FontCacheGuard&) = delete;
+		FontCacheGuard& operator=(const FontCacheGuard&) = delete;
+		std::binary_semaphore& semaphore_;
+	};
+
 	class FontRegistry {
 	public:
 		// 默认回退链：拉丁 → 中文 → emoji。用户可整体替换 DefaultFont。
@@ -80,7 +89,7 @@ namespace fusion::ui {
 
 		// 只允许在创建控件之前调用一次；重复调用只更新 factory / 默认 spec。
 		void Initialize(ComPtr<IDWriteFactory> factory, FontSpec defaultFont = BuiltinDefault()) {
-			std::scoped_lock lock(mutex_);
+			FontCacheGuard lock(mutex_);
 			factory_ = std::move(factory);
 			factory5_.Reset();
 			factory2_.Reset();
@@ -120,7 +129,7 @@ namespace fusion::ui {
 		}
 
 		bool LoadFontCollection(const std::vector<std::wstring>& paths) {
-			std::scoped_lock lock(mutex_);
+			FontCacheGuard lock(mutex_);
 			if (!factory5_ || sealed_) {
 				return false;
 			}
@@ -162,7 +171,7 @@ namespace fusion::ui {
 
 		// 自定义字体集合里可用的 family 名（验收/诊断用）。
 		[[nodiscard]] std::vector<std::wstring> LoadedFamilies() const {
-			std::scoped_lock lock(mutex_);
+			FontCacheGuard lock(mutex_);
 			std::vector<std::wstring> result;
 			if (!customCollection_) {
 				return result;
@@ -204,7 +213,7 @@ namespace fusion::ui {
 			const FontSpec effective = EffectiveSpec(spec);
 			const std::uint64_t key = KeyOf(effective, options);
 			{
-				std::scoped_lock lock(mutex_);
+				FontCacheGuard lock(mutex_);
 				if (auto* entry = FindLocked(key, effective, options)) {
 					hits_.fetch_add(1, std::memory_order_relaxed);
 					return FontHandle(entry->format);
@@ -287,7 +296,7 @@ namespace fusion::ui {
 			std::wstring baseFamily;
 			ComPtr<IDWriteFontCollection> collection;
 			{
-				std::scoped_lock lock(mutex_);
+				FontCacheGuard lock(mutex_);
 				baseFamily = SelectBaseFamilyLocked(effective, &collection);
 			}
 			if (baseFamily.empty() || text.empty() || !factory2_) {
@@ -633,7 +642,7 @@ namespace fusion::ui {
 		}
 
 		// 缓存 map 与自定义集合的锁（R4 例外：不是属性路径）。
-		mutable std::mutex mutex_;
+		mutable std::binary_semaphore mutex_{ 1 };
 		ComPtr<IDWriteFactory> factory_;
 		ComPtr<IDWriteFactory2> factory2_;
 		ComPtr<IDWriteFactory5> factory5_;

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <semaphore>
 #include <cstring>
 #include <cwctype>
 #include <exception>
@@ -107,13 +108,14 @@ namespace detail {
 			if (!stream.is_open()) {
 				return;
 			}
-			static std::mutex mutex;
-			std::scoped_lock lock(mutex);
+			static std::binary_semaphore mutex{ 1 };
+			mutex.acquire();
 			stream << "dirty-origin ms=" << GetTickCount64()
 				<< " self=" << self
 				<< " id=" << (debugId.empty() ? "?" : debugId.c_str())
 				<< " source=" << (source != nullptr ? source : "?") << '\n';
 			stream.flush();
+			mutex.release();
 		}
 
 		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/core/animation.hpp）：

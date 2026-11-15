@@ -1,0 +1,30 @@
+# ui_hello 按钮宽度（2026-11-16）
+
+## 改动
+
+```cpp
+buttons.preferredWidth = (760.0f - 2.0f * 48.0f) * 2.0f / 3.0f;  // 442.7 DIP
+```
+
+两个 Button 仍 `stretch = 1.0f`，gap=12；页面 padding=48 不变，Button 默认样式不改。
+
+## 实测（Release，`FUSION_HELLO_TRACE` 的 B 行，DIP）
+
+```
+before  B ok=(46.0,315.6,372.0,359.6) w=326.0 quit=(384.0,315.6,710.0,359.6) w=326.0
+after   B ok=(46.0,315.6,261.3,359.6) w=215.3 quit=(273.3,315.6,488.7,359.6) w=215.3
+```
+
+- 每个按钮 326.0 -> 215.3 DIP（整行 442.7 减去 gap 12 后平分；为原宽的 66.0%，
+  与"每个约 217"的目标相差 2 DIP，来自整行按 2/3 取整；整行正是 664 的 2/3）。
+- 整行 664 -> 442.7 DIP（含 gap 12）；两个按钮合占 430.6 + 12 = 442.6。
+- 高度不变 44 DIP，y 不变（315.6），仍左对齐（x=46 起，页面 padding 48）。
+
+## 回归
+
+- `ui_hello.exe` 起停 exit=0（WM_CLOSE 到退出 <0.1s）。
+- `ui_gallery --auto --exit-after-tests` exit=0。
+- `ui_animation_test --auto --exit-after-tests` exit=0。
+- `ui_scrollbar_controls_test --auto --exit-after-tests` exit=0。
+- 截图：`artifacts/anim_fix/hello_buttons_after.png`（PrintWindow 对 DComp 窗口只能抓到部分层，
+  宽度以 B 行 bounds 为准）。

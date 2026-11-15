@@ -16,7 +16,7 @@ import fusion;
 // · 后台线程直接写每一位对应的 TextBlock.text（Property 任意线程可写，R4），
 //   并原子发布 packed 时间；帧首比较新时间，**哪一位变了就只让那一位翻页**：
 //   新数字从上方 -12DIP 落位、透明度 0.25→1，140ms EaseOut。
-// · 确定 / 退出 两个按钮放在同一 Row，各占一半。
+// · 确定 / 退出 两个按钮放在同一 Row，各占行宽的 1/2；整行缩到内容宽的 2/3。
 namespace {
 
 	// 诊断（env 开关 FUSION_HELLO_TRACE=<路径>）：记录后台写入、帧首提交后的 text、
@@ -63,6 +63,9 @@ namespace {
 
 	struct HelloState {
 		ui::TextBlock* digit[6] = {};
+		ui::Button* okBtn = nullptr;
+		ui::Button* quitBtn = nullptr;
+		bool buttonsTraced = false;
 		double animUntil[6] = {};
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
@@ -180,6 +183,15 @@ int main() {
 			static_cast<float>(state->digit[2]->opacity), static_cast<float>(state->digit[3]->opacity),
 			static_cast<float>(state->digit[4]->opacity), static_cast<float>(state->digit[5]->opacity),
 			state->lastSegRebuilds, state->lastCacheRebuilds);
+		if (!state->buttonsTraced && state->frameSeq.load(std::memory_order_relaxed) >= 2
+			&& state->okBtn != nullptr && state->quitBtn != nullptr) {
+			const D2D1_RECT_F o = state->okBtn->Component()->Bounds();
+			const D2D1_RECT_F q = state->quitBtn->Component()->Bounds();
+			TraceLine("B ok=({:.1f},{:.1f},{:.1f},{:.1f}) w={:.1f} quit=({:.1f},{:.1f},{:.1f},{:.1f}) w={:.1f}\n",
+				o.left, o.top, o.right, o.bottom, o.right - o.left,
+				q.left, q.top, q.right, q.bottom, q.right - q.left);
+			state->buttonsTraced = true;
+		}
 	};
 
 	ui::App app(config, hooks);
@@ -233,8 +245,12 @@ int main() {
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
 	page.Add<ui::Spacer>({ .grow = 0.60f });
 	auto& buttons = page.Add(ui::Row{ .gap = 12, .padding = 0 });
+	// 两个按钮各缩到原来的 2/3：整行 442.7 DIP（原 664），每个约 215.3（原 326）。
+	buttons.preferredWidth = (760.0f - 2.0f * 48.0f) * 2.0f / 3.0f;
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
+	state->okBtn = &ok;
+	state->quitBtn = &quit;
 	ok.stretch = 1.0f;
 	quit.stretch = 1.0f;
 	page.Add<ui::Spacer>({ .grow = 1.0f });

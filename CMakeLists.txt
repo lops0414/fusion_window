@@ -51,24 +51,24 @@ target_compile_options(fusion_ui INTERFACE "/bigobj")
 
 
 # ==================== 并行编译 ====================
-# /MP 必须写在 add_executable 之前：add_compile_options 只对"之后创建"的 target 生效，
-# 之前放在文件末尾的写法一个工程都没吃到（vcxproj 里查不到 /MP）。
-# 注意 /MP 只并行"同一个工程内的多个 .cpp"；本工程每个 exe 只有 1 个 .cpp，
-# 想同时编两个 exe 要用 MSBuild 的工程级并行：cmake --build build --config Debug --parallel
-# 仍把 /MP 打开：以后拆出第二个 .cpp 时自动生效，不需要再想起来改这里。
-if(MSVC)
+# 唯一构建入口：生成器 = Ninja Multi-Config（见 BUILD_PERF.md）。Ninja 默认按 CPU 核数
+# 并行编译不同 target/TU，不需要 Directory.Build.rsp，也不需要 --parallel。
+# /MP 是 cl 的"同工程多 .cpp"并行；Ninja 下每个 TU 已经是独立进程，再开 /MP 只会
+# 重复抢核，因此只在 Visual Studio 生成器下保留（/FS 同理，仅 MSBuild 并发写 PDB 需要）。
+if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
     cmake_host_system_information(RESULT FUSION_LOGICAL_CORES QUERY NUMBER_OF_LOGICAL_CORES)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP${FUSION_LOGICAL_CORES}>")
-    # header-heavy 模板展开会超对象节数上限（C1128）→ /bigobj；
-    # /MP 并行写 PDB 会撞 C1041 → /FS 强制串行写 PDB。
-    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/bigobj>" "$<$<COMPILE_LANGUAGE:CXX>:/FS>")
+    # MSBuild 并行写 PDB 会撞 C1041 → /FS 强制串行写 PDB。
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/FS>")
 endif()
 
 # ==================== 整库 C++20 模块（唯一构建路径） ====================
 # include/ui + include/platform + include/gallery + include/demo + deps 全部编进一个模块
 # `fusion.ui`；39 个 exe 的 .cpp 只 `import fusion.ui;`，不再文本包含项目头/std 头。
-# CMake 4.5 + VS 18 生成器原生支持 FILE_SET CXX_MODULES（模块扫描 / /reference 全自动），
-# 普通 PowerShell 里 `cmake --build build --config Release` 一条命令即可，不需要任何脚本或 preset。
+# CMake 4.5 + Ninja Multi-Config + MSVC 19.52 原生支持 FILE_SET CXX_MODULES（模块扫描 / /reference 全自动），
+# 在 VS Developer PowerShell（或先 `call vcvars64.bat` 的 shell）里，`cmake --build build --config Release`
+# 一条命令即可，不需要任何脚本或 preset。Ninja+MSVC 与 VS 生成器的唯一区别：编译工具链来自
+# VS 开发环境（cl/rc/mt 与 INCLUDE/LIB），所以 shell 必须先有该环境。
 #
 # 注意：PCH 路线已整体退役（PCH 强制前置 std 头，与模块的 std 导出会 C2572 冲突）。
 add_library(fusion_ui_module STATIC)

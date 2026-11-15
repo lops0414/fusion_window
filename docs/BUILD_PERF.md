@@ -1,6 +1,34 @@
 # 构建性能（fusion_window，2026-11-15，整库模块化版）
 
-> **2026-11-15 更新（当前默认）**：PCH 已**整体退役**，构建改走 **C++20 modules**（`fusion.ui`）。
+## 0. 当前构建入口：Ninja Multi-Config（2026-11-15）
+
+- 生成器 = **`Ninja Multi-Config`**：一个 `build/` 同时支持 `--config Release` / `--config Debug`；
+  根目录的 `Directory.Build.rsp` 已删除（Ninja 默认按 CPU 核数并行，不再需要 MSBuild 的 `/m`）。
+- **一次性 configure**（Ninja 不在 PATH，必须显式给 `CMAKE_MAKE_PROGRAM`；该值会写进
+  `build/CMakeCache.txt`，之后构建不用再带）：
+
+  ```powershell
+  # 先进入 VS 开发环境：Ninja+MSVC 需要 cl/rc/mt 与 INCLUDE/LIB（与 VS 生成器不同）
+  & "D:\Apps\Microsoft Visual Studio\18\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64
+  cmake -S . -B build -G "Ninja Multi-Config" `
+    -DCMAKE_MAKE_PROGRAM="D:\Apps\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+  ```
+
+- 之后一条命令（同一类已带 VS 环境的 shell）：
+
+  ```powershell
+  cmake --build build --config Release   # 或 --config Debug；默认并行，不需要 --parallel
+  ```
+
+- 实测（本机 22 逻辑核；`CMAKE_BUILD_PARALLEL_LEVEL` 未设、无 rsp、无 `--parallel`）：
+  Release `--clean-first` **129.1 s / 0 error / 39 exe**，构建期观测到最多 **24 个 cl.exe** 并发；
+  Debug 同目录 `--clean-first` **66.9 s / 0 error / 39 exe**。
+  对照：VS 生成器 + `Directory.Build.rsp`（`/m`）干净全量 **125.6 s**。
+- 注意：`cmake --build` 本身仍是唯一入口；但 Ninja+MSVC 的编译工具链来自 VS 开发环境，
+  普通 PowerShell 需要先执行上面的 `Launch-VsDevShell.ps1`（或 `cmd /c vcvars64.bat`）。
+  下面 §1–§8 是 2026-11-14 PCH 时代的历史记录，其 `build.ps1`/`--parallel` 命令已不适用。
+
+> **2026-11-15 更新（PCH 已退役）**：PCH 已**整体退役**，构建改走 **C++20 modules**（`fusion.ui`）。
 > 干净全量（删 `build/` 重配 + `cmake --build build --config Release`）实测
 > **107.0 s / 0 error / 39 exe**；`fusion.ui.ifc` **35.9 MiB**；40/40 TU 全部 `import fusion.ui;`。
 > 详见文末 §9。以下 §1–§8 是 2026-11-14 的 PCH 时代记录，保留作历史对照。

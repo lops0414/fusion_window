@@ -190,8 +190,10 @@ R37 交互/`--auto`、R48 静止零重绘）。这也是本轮**没有直接动*
   # 39 个 exe：target_link_libraries(<t> PRIVATE fusion_ui_module)，源码 import fusion.ui;
   ```
 * 40 个 TU（36 src + 4 examples）全部迁移为 `import fusion.ui;`（去项目头/std 头，保留系统头）。
-* **一条命令**：`cmake -S . -B build -G "Visual Studio 18 2026"` → `cmake --build build --config Release`；
-  产物 `build\Release\*.exe`，不需要任何脚本/preset。
+* **一条命令**（2026-11-15 起生成器 = `Ninja Multi-Config`，见 `docs/BUILD_PERF.md` §0）：
+  一次性 `cmake -S . -B build -G "Ninja Multi-Config" -DCMAKE_MAKE_PROGRAM=<VS 自带 ninja>`，
+  之后 `cmake --build build --config Release`；产物 `build\Release\*.exe`，不需要任何脚本/preset。
+  注意 Ninja+MSVC 需要 VS 开发环境（先 `Launch-VsDevShell.ps1` / `vcvars64.bat`）。
 * 实测：干净全量 **107.0 s / 0 error / 39 exe**；ifc **35.9 MiB**；40/40 TU 通过；
   `__tlregdtor` 坑用模块实现单元修掉（popup 阴影 thread_local）。
 * 未达 50–70 s 的原因与下一步见 `docs/BUILD_PERF.md` §9.5（模块串行前置 + 消费端扫描 + Link）。

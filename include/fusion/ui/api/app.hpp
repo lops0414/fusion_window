@@ -63,12 +63,11 @@
 #include <cmath>
 #include <limits>
 #include <span>
-#include <condition_variable>
+#include <semaphore>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -614,10 +613,9 @@ namespace ui {
 		std::vector<WindowProcHook> windowProcHooks_{};
 		std::vector<FrameCallback> frameCallbacks_{};
 
-		std::mutex sceneMutex_;
-		std::condition_variable sceneCv_;
-		bool sceneReady_ = false;
-		bool abortPending_ = false;
+		std::binary_semaphore sceneSignal_{ 0 };
+		std::atomic<bool> sceneReady_{ false };
+		std::atomic<bool> abortPending_{ false };
 		int exitCode_ = 0;
 	};
 
@@ -1094,11 +1092,8 @@ namespace ui {
 		aver::verify(ownerThread_ == std::this_thread::get_id(),
 			"App::Run 必须在构造线程上调用：Win32 窗口的消息循环只能跑在建窗线程上");
 		sceneCommitted_.store(true, std::memory_order_release);
-		{
-			std::lock_guard<std::mutex> lock(sceneMutex_);
-			sceneReady_ = true;
-		}
-		sceneCv_.notify_all();
+		sceneReady_.store(true, std::memory_order_release);
+		sceneSignal_.release();
 		exitCode_ = fusion::platform::detail::RunUiWindowLoop();
 		return exitCode_;
 	}
@@ -1146,12 +1141,9 @@ namespace ui {
 	}
 
 	inline void App::AbortPendingScene() {
-		{
-			std::lock_guard<std::mutex> lock(sceneMutex_);
-			abortPending_ = true;
-			sceneReady_ = true;
-		}
-		sceneCv_.notify_all();
+		abortPending_.store(true, std::memory_order_release);
+		sceneReady_.store(true, std::memory_order_release);
+		sceneSignal_.release();
 	}
 
 	inline void App::RequestLayout() {
@@ -1315,9 +1307,8 @@ namespace ui {
 		Container* root = nullptr;
 		Theme theme;
 		{
-			std::unique_lock<std::mutex> lock(sceneMutex_);
-			sceneCv_.wait(lock, [this]() { return sceneReady_; });
-			if (abortPending_) {
+			sceneSignal_.acquire();
+			if (abortPending_.load(std::memory_order_acquire)) {
 				return nullptr;  // Quit/析构发生在 Run() 之前：不建宿主，直接走关闭路径。
 			}
 			entries = std::move(scene_);

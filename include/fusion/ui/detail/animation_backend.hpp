@@ -326,7 +326,19 @@ namespace ui {
 		// 没有它，删掉的控件释放的堆地址被新控件复用后，新控件的动画会被旧墓碑误判 Detached。
 		void ReviveOwner(void* owner);
 		[[nodiscard]] size_t ActiveCount() const {
-			return active_.load(std::memory_order_acquire);
+			const size_t total = active_.load(std::memory_order_acquire);
+			const size_t internal = internalActive_.load(std::memory_order_acquire);
+			return total > internal ? total - internal : 0;
+		}
+		// TransitionPump 的无限帧钟：算在 slot 里，但不计入用户可见 ActiveCount。
+		void AddInternalTrack() {
+			internalActive_.fetch_add(1, std::memory_order_acq_rel);
+		}
+		void RemoveInternalTrack() {
+			size_t value = internalActive_.load(std::memory_order_acquire);
+			while (value > 0 && !internalActive_.compare_exchange_weak(value, value - 1,
+				std::memory_order_acq_rel, std::memory_order_acquire)) {
+			}
 		}
 		// 自检探针：当前活跃 track 的 owner 指针（nullptr = 无 owner 的全局动画）。
 		[[nodiscard]] std::vector<void*> ActiveOwnersForTest() const {
@@ -607,6 +619,7 @@ namespace ui {
 		std::deque<FinishEvent> finishEvents_;
 		std::mutex finishEventsMutex_;
 		std::atomic<size_t> active_{ 0 };
+		std::atomic<size_t> internalActive_{ 0 };
 		std::vector<Track> tracks_{};
 		OwnerVisibilityPredicate ownerVisibility_ = nullptr;
 		const void* ownerContext_ = nullptr;
@@ -820,6 +833,7 @@ namespace ui {
 		system_ = system;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
+		internalActive_.store(0, std::memory_order_release);
 		// R26：不再有固定槽池；整池复位只清状态，页表/页内存留给新宿主复用。
 		ResetAllSlotsLocked();
 		// 上一宿主残留的队列/墓碑一律清掉（新宿主是全新场景，旧 owner 指针不再有效）。
@@ -858,6 +872,7 @@ namespace ui {
 		system_ = nullptr;
 		tracks_.clear();
 		active_.store(0, std::memory_order_release);
+		internalActive_.store(0, std::memory_order_release);
 		DiscardPendingRequests();
 		ClearTombstones();
 		ResetAllSlotsLocked();

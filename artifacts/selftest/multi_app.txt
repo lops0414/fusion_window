@@ -1,0 +1,1 @@
+two_runtimes animA_mid=72 animB_mid=72 surviveA=1 surviveSamples=32 aActiveAfterB=1 bActiveAfterB=0 closeA_ms=0 closeB_ms=0 twoWindows=blocked(platform single-window ui_window.hpp:350) pass=1

@@ -1370,6 +1370,8 @@ template <typename THost>
 			// 隐式过渡由 TransitionPump 的 pulse 推进；把本宿主 runtime 登记给 pump，
 			// 后台线程写属性启动的过渡也会绑到本宿主，而不是进程 fallback runtime。
 			::ui::detail::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_, animationRuntimeSerial_);
+			// driver_ 归渲染线程：消费后台线程的起帧钟请求。
+			::ui::detail::TransitionPump::Instance().StartPending();
 		}
 
 		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }

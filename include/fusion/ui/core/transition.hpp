@@ -437,6 +437,8 @@ namespace ui {
 			static TransitionPump& Instance();
 
 			void EnsureRunning();
+			// 渲染线程帧首消费请求：driver_ 只归渲染线程，其他线程只置 startRequested_。
+			void StartPending();
 			bool Tick();
 			// 宿主每帧登记自己的 runtime（带 serial）：后台线程启动过渡时，pulse 绑定到它，
 			// 不会落到进程 fallback runtime 上导致过渡冻结。
@@ -475,7 +477,7 @@ namespace ui {
 			std::atomic<uint64_t> defaultSerial_{ 0 };
 			AnimationRuntime* driverRuntime_ = nullptr;
 			uint64_t driverSerial_ = 0;
-			std::binary_semaphore driverLock_{ 1 };
+			std::atomic<bool> startRequested_{ false };
 			Animation driver_{};
 			std::vector<TransitionManager*> managers_;
 			std::atomic<bool> listBusy_{ false };
@@ -520,12 +522,14 @@ namespace ui {
 		}
 
 		inline void TransitionPump::EnsureRunning() {
-			driverLock_.acquire();
-			if (running_) {
-				driverLock_.release();
+			// 任意线程只置请求位；driver_ 由渲染线程 StartPending 独占创建。
+			startRequested_.store(true, std::memory_order_release);
+		}
+
+		inline void TransitionPump::StartPending() {
+			if (!startRequested_.exchange(false, std::memory_order_acq_rel) || running_.load(std::memory_order_acquire)) {
 				return;
 			}
-			// 无限循环 pulse：只用来当"帧钟"，值本身不参与插值。
 			Timing timing;
 			timing.duration = 1.0;
 			timing.delay = 0.0;
@@ -536,7 +540,6 @@ namespace ui {
 			AnimationRuntime* runtime = defaultRuntime_.load(std::memory_order_acquire);
 			const uint64_t serial = defaultSerial_.load(std::memory_order_acquire);
 			if (runtime != nullptr) {
-				// 后台线程启动的过渡：pulse 必须绑到宿主 runtime，宿主才会推进它。
 				AnimationRuntime::ScopedCurrentRuntime scope{ runtime };
 				driver_ = ui::animate_for(nullptr, pulse_, { KeyframeOf<float>{ 1.0f, 1.0f } }, timing);
 				runtime->AddInternalTrack();
@@ -549,17 +552,13 @@ namespace ui {
 				driverSerial_ = 0;
 			}
 			running_.store(true, std::memory_order_release);
-			driverLock_.release();
 		}
 
 		inline void TransitionPump::DetachRuntime(AnimationRuntime* runtime, uint64_t serial) {
-			driverLock_.acquire();
 			if (driverRuntime_ == runtime && driverSerial_ == serial) {
 				driver_.cancel();
 				driver_ = Animation{};
-				if (driverRuntime_ != nullptr) {
-					driverRuntime_->RemoveInternalTrack();
-				}
+				if (driverRuntime_ != nullptr) driverRuntime_->RemoveInternalTrack();
 				driverRuntime_ = nullptr;
 				driverSerial_ = 0;
 				running_.store(false, std::memory_order_release);
@@ -569,7 +568,6 @@ namespace ui {
 				defaultRuntime_.store(nullptr, std::memory_order_release);
 				defaultSerial_.store(0, std::memory_order_release);
 			}
-			driverLock_.release();
 		}
 
 		inline bool TransitionPump::Tick() {
@@ -583,7 +581,6 @@ namespace ui {
 			ReleaseList();
 			if (!any) {
 				// 没有活跃过渡：停掉帧钟，窗口回到空闲（下次外部写再 EnsureRunning）。
-				driverLock_.acquire();
 				if (running_.exchange(false, std::memory_order_acq_rel)) {
 					driver_.cancel();
 					driver_ = Animation{};
@@ -593,7 +590,6 @@ namespace ui {
 					driverRuntime_ = nullptr;
 					driverSerial_ = 0;
 				}
-				driverLock_.release();
 			}
 			return any;
 		}

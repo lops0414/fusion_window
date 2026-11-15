@@ -10,10 +10,8 @@
 //   · families 按顺序回退：首选 family 不存在时自动落到下一个并计入 fallbackHits；
 //   · LoadFontFile / LoadFontCollection 只允许初始化期（首次 Resolve 之前）。
 //
-// 线程（docs/THREADING.md）：Resolve 任意线程可调用。mutex_ 只保护缓存 map 与
-// 自定义字体集合（不是 Property 路径；Property 自身走无锁实现）。命中路径锁内
-// 只做一次 map 查找；未命中时创建 format 也在锁内（避免同 spec 并发建两份），
-// 最坏阻塞 = 一次 CreateTextFormat（只可能发生在初始化/首次排版）。
+// 线程（docs/THREADING.md）：Resolve 任意线程可调用，使用每线程 TextFormat 缓存；
+// Initialize 递增代际使旧缓存失效。没有共享 map 锁，最坏阻塞 = 一次 CreateTextFormat。
 
 #include "fusion/ui/gfx/font.hpp"
 #include "fusion/ui/core/ui_component.hpp"
@@ -63,15 +61,6 @@ namespace fusion::ui {
 		};
 	} // namespace detail
 
-	// R4：缓存创建是短临界区；读路径尽量命中后直接返回。
-	struct FontCacheGuard {
-		explicit FontCacheGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
-		~FontCacheGuard() { semaphore_.release(); }
-		FontCacheGuard(const FontCacheGuard&) = delete;
-		FontCacheGuard& operator=(const FontCacheGuard&) = delete;
-		std::binary_semaphore& semaphore_;
-	};
-
 	class FontRegistry {
 	public:
 		// 默认回退链：拉丁 → 中文 → emoji。用户可整体替换 DefaultFont。
@@ -89,7 +78,6 @@ namespace fusion::ui {
 
 		// 只允许在创建控件之前调用一次；重复调用只更新 factory / 默认 spec。
 		void Initialize(ComPtr<IDWriteFactory> factory, FontSpec defaultFont = BuiltinDefault()) {
-			FontCacheGuard lock(mutex_);
 			factory_ = std::move(factory);
 			factory5_.Reset();
 			factory2_.Reset();
@@ -102,6 +90,7 @@ namespace fusion::ui {
 			DefaultFont = std::move(defaultFont);
 			sealed_ = false;
 			cache_.clear();
+			fontCacheGeneration_.fetch_add(1, std::memory_order_acq_rel);
 			hits_.store(0, std::memory_order_relaxed);
 			misses_.store(0, std::memory_order_relaxed);
 			fallbackHits_.store(0, std::memory_order_relaxed);
@@ -129,7 +118,6 @@ namespace fusion::ui {
 		}
 
 		bool LoadFontCollection(const std::vector<std::wstring>& paths) {
-			FontCacheGuard lock(mutex_);
 			if (!factory5_ || sealed_) {
 				return false;
 			}
@@ -171,7 +159,6 @@ namespace fusion::ui {
 
 		// 自定义字体集合里可用的 family 名（验收/诊断用）。
 		[[nodiscard]] std::vector<std::wstring> LoadedFamilies() const {
-			FontCacheGuard lock(mutex_);
 			std::vector<std::wstring> result;
 			if (!customCollection_) {
 				return result;
@@ -209,30 +196,49 @@ namespace fusion::ui {
 			return ResolveFormat(spec, FontFormatOptions{});
 		}
 
+		struct CacheEntry {
+			FontSpec spec{};
+			FontFormatOptions options{};
+			std::shared_ptr<IDWriteTextFormat> format{};
+		};
+
 		FontHandle ResolveFormat(const FontSpec& spec, const FontFormatOptions& options) {
 			const FontSpec effective = EffectiveSpec(spec);
 			const std::uint64_t key = KeyOf(effective, options);
-			{
-				FontCacheGuard lock(mutex_);
-				if (auto* entry = FindLocked(key, effective, options)) {
-					hits_.fetch_add(1, std::memory_order_relaxed);
-					return FontHandle(entry->format);
-				}
-				sealed_ = true;
-				// 未命中：锁内创建并插入，保证同 spec 并发只建一份。
-				auto format = CreateFormatLocked(effective, options);
-				if (!format) {
-					return {};
-				}
-				misses_.fetch_add(1, std::memory_order_relaxed);
-				CacheEntry entry;
-				entry.spec = effective;
-				entry.options = options;
-				entry.format = format;
-				auto& bucket = cache_[key];
-				bucket.push_back(std::move(entry));
-				return FontHandle(std::move(format));
+			// R4：每线程独立缓存，读端无锁；Initialize 递增代际使旧线程缓存自然失效。
+			struct ThreadLocalCache {
+				std::uint64_t generation = 0;
+				std::unordered_map<std::uint64_t, std::vector<CacheEntry>> buckets;
+			};
+			thread_local ThreadLocalCache tls;
+			const std::uint64_t generation = fontCacheGeneration_.load(std::memory_order_acquire);
+			if (tls.generation != generation) {
+				tls.buckets.clear();
+				tls.generation = generation;
 			}
+			auto& bucket = tls.buckets[key];
+			for (auto& entry : bucket) {
+				if (FontSpecEqual(entry.spec, effective)
+					&& entry.options.textAlignment == options.textAlignment
+					&& entry.options.paragraphAlignment == options.paragraphAlignment
+					&& entry.options.wrapping == options.wrapping
+					&& std::abs(entry.options.lineSpacing - options.lineSpacing) <= 0.001f) {
+					hits_.fetch_add(1, std::memory_order_relaxed);
+					return FontHandle(entry.format);
+				}
+			}
+			sealed_ = true;
+			auto format = CreateFormatLocked(effective, options);
+			if (!format) {
+				return {};
+			}
+			misses_.fetch_add(1, std::memory_order_relaxed);
+			CacheEntry entry;
+			entry.spec = effective;
+			entry.options = options;
+			entry.format = format;
+			bucket.push_back(std::move(entry));
+			return FontHandle(std::move(format));
 		}
 
 		// ---- 统计 ----
@@ -296,8 +302,7 @@ namespace fusion::ui {
 			std::wstring baseFamily;
 			ComPtr<IDWriteFontCollection> collection;
 			{
-				FontCacheGuard lock(mutex_);
-				baseFamily = SelectBaseFamilyLocked(effective, &collection);
+					baseFamily = SelectBaseFamilyLocked(effective, &collection);
 			}
 			if (baseFamily.empty() || text.empty() || !factory2_) {
 				return 0;
@@ -336,11 +341,7 @@ namespace fusion::ui {
 		Property<FontSpec, FontSpecEqualComparator> DefaultFont{ BuiltinDefault() };
 
 	private:
-		struct CacheEntry {
-			FontSpec spec{};
-			FontFormatOptions options{};
-			std::shared_ptr<IDWriteTextFormat> format{};
-		};
+
 
 		// 缺字形渲染器：只统计 glyph 0，不真正绘制。
 		struct MissingGlyphSink final : IDWriteTextRenderer {
@@ -642,14 +643,15 @@ namespace fusion::ui {
 		}
 
 		// 缓存 map 与自定义集合的锁（R4 例外：不是属性路径）。
-		mutable std::binary_semaphore mutex_{ 1 };
+
 		ComPtr<IDWriteFactory> factory_;
 		ComPtr<IDWriteFactory2> factory2_;
 		ComPtr<IDWriteFactory5> factory5_;
 		ComPtr<IDWriteFontCollection> systemCollection_;
 		ComPtr<IDWriteFontCollection> customCollection_;
 		std::unordered_map<std::uint64_t, std::vector<CacheEntry>> cache_;
-		bool sealed_ = false;
+		std::atomic<std::uint64_t> fontCacheGeneration_{ 0 };
+		std::atomic<bool> sealed_{ false };
 		std::atomic<std::uint64_t> hits_{ 0 };
 		std::atomic<std::uint64_t> misses_{ 0 };
 		std::atomic<std::uint64_t> fallbackHits_{ 0 };

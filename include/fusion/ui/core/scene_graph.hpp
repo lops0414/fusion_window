@@ -325,10 +325,10 @@ namespace fusion::ui {
 			snapshot.slot = slotIndex;
 			slot.epoch.fetch_add(1, std::memory_order_acq_rel);
 
-			publishGate_.acquire();
+			while (publishGate_.test_and_set(std::memory_order_acquire)) publishGate_.wait(true, std::memory_order_acquire);
 			if (gen_.load(std::memory_order_relaxed) != baseGen) {
 				// 期间场景线程已同步发布更新的一代：异步结果过期，丢弃并归还槽位。
-				publishGate_.release();
+				publishGate_.clear(std::memory_order_release); publishGate_.notify_one();
 				slot.state.store(permitHeld ? kSlotFree : kSlotRetired, std::memory_order_release);
 				if (permitHeld) {
 					ReleasePermit();
@@ -363,7 +363,7 @@ namespace fusion::ui {
 				node.publishedSlot = -1;
 				node.dirty = true;
 			}
-			publishGate_.release();
+			publishGate_.clear(std::memory_order_release); publishGate_.notify_one();
 			return true;
 		}
 
@@ -795,7 +795,7 @@ namespace fusion::ui {
 			const int previous = publishedSlot_;
 			// 同步写者与异步 worker 都可能在发布；只在这一小段串行（semaphore，R4 允许）；
 			// 构建/拷贝都在 gate 之外完成，帧线程不会被 worker 的 O(n) 构建挡住。
-			publishGate_.acquire();
+			while (publishGate_.test_and_set(std::memory_order_acquire)) publishGate_.wait(true, std::memory_order_acquire);
 			const std::uint64_t nextGen = gen_.load(std::memory_order_relaxed) + 1;
 			snapshot.gen = nextGen;
 			published_.store(&snapshot, std::memory_order_release);
@@ -819,7 +819,7 @@ namespace fusion::ui {
 			arenaCapacity_.store(TotalArenaCapacity(), std::memory_order_release);
 			needsFullPublish_ = false;
 			stagingDirty_ = false;
-			publishGate_.release();
+			publishGate_.clear(std::memory_order_release); publishGate_.notify_one();
 		}
 
 		bool TryFullIntoSlot(Slot& slot, int slotIndex) {			const int nodeCount = static_cast<int>(buildNodes_.size());
@@ -1373,7 +1373,7 @@ namespace fusion::ui {
 		mutable std::counting_semaphore<kArenaCount> freeArenas_{ kArenaCount };
 		mutable std::atomic<int> permitMirror_{ kArenaCount };
 		// 同步/异步两个写者的发布临界区（只在换根+退休这一段，构建在锁外）。
-		mutable std::binary_semaphore publishGate_{ 1 };
+		mutable std::atomic_flag publishGate_ = ATOMIC_FLAG_INIT;
 		std::atomic<const HitSnapshot*> published_{ nullptr };
 		int publishedSlot_ = -1;   // 写者私有
 		std::atomic<std::uint64_t> gen_{ 0 };

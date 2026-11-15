@@ -613,7 +613,6 @@ namespace ui {
 		std::vector<WindowProcHook> windowProcHooks_{};
 		std::vector<FrameCallback> frameCallbacks_{};
 
-		std::binary_semaphore sceneSignal_{ 0 };
 		std::atomic<bool> sceneReady_{ false };
 		std::atomic<bool> abortPending_{ false };
 		int exitCode_ = 0;
@@ -1093,7 +1092,7 @@ namespace ui {
 			"App::Run 必须在构造线程上调用：Win32 窗口的消息循环只能跑在建窗线程上");
 		sceneCommitted_.store(true, std::memory_order_release);
 		sceneReady_.store(true, std::memory_order_release);
-		sceneSignal_.release();
+		sceneReady_.notify_all();
 		exitCode_ = fusion::platform::detail::RunUiWindowLoop();
 		return exitCode_;
 	}
@@ -1143,7 +1142,7 @@ namespace ui {
 	inline void App::AbortPendingScene() {
 		abortPending_.store(true, std::memory_order_release);
 		sceneReady_.store(true, std::memory_order_release);
-		sceneSignal_.release();
+		sceneReady_.notify_all();
 	}
 
 	inline void App::RequestLayout() {
@@ -1307,7 +1306,9 @@ namespace ui {
 		Container* root = nullptr;
 		Theme theme;
 		{
-			sceneSignal_.acquire();
+			while (!sceneReady_.load(std::memory_order_acquire)) {
+				sceneReady_.wait(false, std::memory_order_acquire);
+			}
 			if (abortPending_.load(std::memory_order_acquire)) {
 				return nullptr;  // Quit/析构发生在 Run() 之前：不建宿主，直接走关闭路径。
 			}

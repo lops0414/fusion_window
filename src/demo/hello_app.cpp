@@ -256,7 +256,7 @@ int main() {
 	quit.OnClick([&] { app.Quit(); });
 
 	// C++20：std::jthread，析构自动 join；停止用 stop_token。
-	std::binary_semaphore wake{ 0 };
+	std::atomic<bool> wake{ false };
 	std::jthread worker([state, &wake](std::stop_token stopToken) {
 		while (!stopToken.stop_requested()) {
 			const std::wstring digits = CurrentTimeText();
@@ -281,15 +281,18 @@ int main() {
 			}
 			state->packed.store(packed, std::memory_order_release);
 			TraceLine("E {} {} t={:.3f} packed={:06}\n", tick, WallStamp(), NowMs(), packed);
-			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
-			if (wake.try_acquire_for(std::chrono::seconds(1))) {
-				// 收到停止信号：下一轮 while 条件会退出。
+			// 1s 轮询退出标志（无锁）；request_stop 后下一拍立即退出。
+			for (int i = 0; i < 100 && !wake.load(std::memory_order_acquire); ++i) {
+				if (stopToken.stop_requested()) {
+					break;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			}
 		}
 	});
 	state->stopWorker = [&worker, &wake] {
 		worker.request_stop();
-		wake.release();
+		wake.store(true, std::memory_order_release);
 		if (worker.joinable()) {
 			worker.join();
 		}

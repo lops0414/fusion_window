@@ -97,25 +97,23 @@ namespace detail {
 		}
 
 		inline void WriteDirtyOriginLog(const void* self, const std::string& debugId, const char* source) {
-			static std::ofstream stream = [] {
+			// 每线程一个 append 句柄：诊断路径无锁；正式路径仍只多一次 bool 判断。
+			thread_local std::ofstream stream = [] {
 				std::ofstream file;
 				const char* path = std::getenv("FUSION_DIRTY_ORIGIN");
 				if (path != nullptr && *path != '\0') {
-					file.open(path, std::ios::binary | std::ios::trunc);
+					file.open(path, std::ios::binary | std::ios::app);
 				}
 				return file;
 			}();
 			if (!stream.is_open()) {
 				return;
 			}
-			static std::binary_semaphore mutex{ 1 };
-			mutex.acquire();
 			stream << "dirty-origin ms=" << GetTickCount64()
 				<< " self=" << self
 				<< " id=" << (debugId.empty() ? "?" : debugId.c_str())
 				<< " source=" << (source != nullptr ? source : "?") << '\n';
 			stream.flush();
-			mutex.release();
 		}
 
 		// 动画后端注入的"owner 销毁"钩子（避免 core 反向依赖 ui/core/animation.hpp）：

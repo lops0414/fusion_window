@@ -48,7 +48,9 @@
    `font_registry mutex_`、`ui_component static mutex`、`demo.cpp` 两个 snapshot mutex 全部移除。
    animation 三个结构改为真无锁：slot 页表 RCU（atomic/CAS + retired 链）、freeSlots 原子栈、
    requests/finish 无锁 MPSC 批量栈 + 单消费者 Drain；host 调度改为组件 `scheduledDeadlineNs` 原子字段
-   + 渲染线程扫描取最早。其余 font/component/demo 仍用 `std::binary_semaphore` 短临界区。
+   + 渲染线程扫描取最早。font 改每线程 TextFormat 缓存（代际失效）、component 改成每线程诊断流、
+   demo snapshot 改成原子字段/双缓冲、scene_graph 发布门用 atomic_flag wait、
+   TransitionPump driver 归渲染线程独占、App scene 握手用 atomic<bool> wait/notify。
    - 线程矩阵：`animate` 任意线程 CAS push、`Pump` 单消费；slot 页表读 acquire/写 CAS release；
      schedule 任意线程 atomic store、渲染线程 acquire load。最坏阻塞 = 0（animation/host）。
    - **R4 白名单**：只允许 `text_input.hpp` 的 `textMutex_`/`std::shared_mutex` 与 TSF `callMutex_`。

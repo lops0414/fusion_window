@@ -241,19 +241,12 @@ void RequestRedraw() {
 
 // 基线 CmdUpdateAnim 的负载（menuAlpha / progress / 4 个 hover alpha）。
 // UIAnimation 回调在 UI 线程，渲染线程取用时加锁；值很小，锁的争用可忽略。
-struct DemoLockGuard {
-	explicit DemoLockGuard(std::binary_semaphore& semaphore) : semaphore_(semaphore) { semaphore_.acquire(); }
-	~DemoLockGuard() { semaphore_.release(); }
-	DemoLockGuard(const DemoLockGuard&) = delete;
-	DemoLockGuard& operator=(const DemoLockGuard&) = delete;
-	std::binary_semaphore& semaphore_;
-};
+
 
 struct AnimationSnapshot {
-	std::binary_semaphore mutex{ 1 };
-	float menuAlpha = 0.0f;
-	float progress = 0.0f;
-	std::array<float, 4> hoverAlpha{};
+	std::atomic<float> menuAlpha{ 0.0f };
+	std::atomic<float> progress{ 0.0f };
+	std::array<std::atomic<float>, 4> hoverAlpha{};
 };
 AnimationSnapshot g_AnimationSnapshot;
 
@@ -376,12 +369,9 @@ public:
 		std::array<float, 4> hoverA = { 0 };
 		// 层：原来 push(CmdUpdateAnim{...}) + g_RenderEvent.Notify()；现在写跨线程
 		// 快照并经层命令队列唤醒渲染线程。数值和顺序与基线一致。
-		{
-			DemoLockGuard lock(g_AnimationSnapshot.mutex);
-			g_AnimationSnapshot.menuAlpha = static_cast<float>(menuA);
-			g_AnimationSnapshot.progress = static_cast<float>(progressVal) / 100.0f;
-			g_AnimationSnapshot.hoverAlpha = hoverA;
-		}
+		g_AnimationSnapshot.menuAlpha.store(static_cast<float>(menuA), std::memory_order_relaxed);
+		g_AnimationSnapshot.progress.store(static_cast<float>(progressVal) / 100.0f, std::memory_order_relaxed);
+		for (int i = 0; i < 4; ++i) g_AnimationSnapshot.hoverAlpha[i].store(hoverA[i], std::memory_order_relaxed);
 		PostDemoCommand(WM_APP_DEMO_UPDATE_ANIM);
 
 		UI_ANIMATION_MANAGER_STATUS status; g_AnimManager->GetStatus(&status);
@@ -530,8 +520,9 @@ struct CmdUpdateTitleBar {
 	RECT buttonRect;
 };
 struct TitleBarSnapshot {
-	std::binary_semaphore mutex{ 1 };
-	CmdUpdateTitleBar command{};
+	// 双缓冲：UI 线程写 inactive 槽，release 发布索引；渲染线程 acquire 读 active 槽。
+	std::array<CmdUpdateTitleBar, 2> slots{};
+	std::atomic<int> published{ 0 };
 };
 TitleBarSnapshot g_titleBarSnapshot;
 
@@ -577,12 +568,9 @@ public:
 		float menuAlpha = 0.0f;
 		float progress = 0.0f;
 		std::array<float, 4> hoverAlpha{};
-		{
-			DemoLockGuard lock(g_AnimationSnapshot.mutex);
-			menuAlpha = g_AnimationSnapshot.menuAlpha;
-			progress = g_AnimationSnapshot.progress;
-			hoverAlpha = g_AnimationSnapshot.hoverAlpha;
-		}
+		menuAlpha = g_AnimationSnapshot.menuAlpha.load(std::memory_order_relaxed);
+		progress = g_AnimationSnapshot.progress.load(std::memory_order_relaxed);
+		for (int i = 0; i < 4; ++i) hoverAlpha[i] = g_AnimationSnapshot.hoverAlpha[i].load(std::memory_order_relaxed);
 		currentMenuAlpha = menuAlpha; currentHoverAlphas = hoverAlpha;
 		if (uiHost) {
 			uiHost->UpdateAnimationProgress(progress);
@@ -592,8 +580,8 @@ public:
 	void ApplyTitleBarUpdate() {
 		CmdUpdateTitleBar arg{};
 		{
-			DemoLockGuard lock(g_titleBarSnapshot.mutex);
-			arg = g_titleBarSnapshot.command;
+			const int index = g_titleBarSnapshot.published.load(std::memory_order_acquire);
+			arg = g_titleBarSnapshot.slots[index];
 		}
 		cachedWindowTitle = arg.title.data();
 		cachedButtonBounds = arg.buttonRect;
@@ -754,8 +742,9 @@ void PushTitleBarInfoToGPU(HWND hwnd) {
 
 	// 层：原来 push(CmdUpdateTitleBar{...})；现在写跨线程快照并唤醒渲染线程。
 	{
-		DemoLockGuard lock(g_titleBarSnapshot.mutex);
-		g_titleBarSnapshot.command = cmd;
+		const int next = 1 - g_titleBarSnapshot.published.load(std::memory_order_relaxed);
+		g_titleBarSnapshot.slots[next] = cmd;
+		g_titleBarSnapshot.published.store(next, std::memory_order_release);
 	}
 	PostDemoCommand(WM_APP_DEMO_UPDATE_TITLEBAR);
 }

@@ -1,8 +1,15 @@
 # TODO / 未完成事项（2026-11-14 收工快照）
 
 > 本文件记录**已落地**与**未完成/进行中**的工作，避免下次接手重新考古。
-> 基线：`main` = `c62195a`（另加本次 TODO 提交）；WIP 分支：`wip/modules-lambda`（`4b152e0`）。
+> 基线：`main` = `ee768fd`（含模块接口原型 `modules/fusion.ui.ixx`）；WIP 分支已清空。
 > 归档：本轮被清理的临时探针/一次性脚本已移到 `artifacts/_wip_2026-11-14/`（被 gitignore，只在本机）。
+
+## 0.1 2026-11-15 工具链升级（重要）
+
+- 用户已升级 **MSVC 19.52.37029**（toolset 14.52）与 **CMake 4.5.0**，**模块内 lambda 的 C2440 已被工具链修复**（用户已实测）。
+- 因此 **「lambda → 命名 functor」改造全部作废**，不采用；`widgets.hpp` / `theme_service.hpp` **保持原 lambda 写法（基底不动）**。
+- 作废的改造分支 `wip/modules-lambda` 已删除（本地 + 远端），其中唯一保留物是 `modules/fusion.ui.ixx` 原型（已收进 main）。
+- 下一步不是改写法，而是**用新工具链直接验证 40/40**，再按 §1.3 接进 CMake。
 
 ## 0. 当前能力与构建现状
 
@@ -22,12 +29,11 @@
 **已完成**
 - 原型：106 个项目头 + 53 个 std 头编成单个 `export module fusion.ui`（`modules/fusion.ui.ixx`，在 `wip/modules-lambda` 分支）；VS 生成器原生 `cl /interface` 路径跑通；40 个 TU 里 **33/40** 可 `import`。
 - 「一条命令」验证（scratch，未进仓）：`add_library` + `FILE_SET CXX_MODULES` → `cmake --build build --config Release` 即可，普通 PowerShell，无需 vcvars/Ninja/脚本；产物落 `build\Release`。
-- lambda 批 1（**未验证**，在 `wip/modules-lambda`）：`widgets.hpp` 19 处 + `theme_service.hpp` 2 处改成类内私有命名 functor；PCH 路径 `ui_hello`/`ui_plain_demo` 编过。
+- lambda 批 1（**已作废**）：早期在 MSVC 14.51 上把 `widgets.hpp` 19 处 + `theme_service.hpp` 2 处改成类内 functor；随工具链升级**全部回退**，不采用（见 §0.1）。
 
 **未完成（按顺序）**
-1. **lambda 批 1 验证**：模块路径 40/40 通过 + PCH 干净全量 0 error + `ui_gallery --auto` pass + demo/hello 起停 exit=0 + R1 不退化。
-2. **lambda 批 2**：剩余 **114 处 / 8 文件**（`facades_overlay.hpp` 42、`facades_primitives.hpp` 26、`facades.hpp` 23、`widgets.hpp` 余量、`facades_input.hpp` 13、`layout.hpp` 7、其余 7）；每批 ≤3 文件，双路径 + 回归。
-   - 每处改法：成员初始化器里的 getter/setter lambda → 类内命名 functor；**外部写法零改动**（红线）。
+1. **新工具链验证 40/40**：用 MSVC 19.52.37029 + CMake 4.5 直接编 `modules/fusion.ui.ixx`，确认 40 个 TU 全部 `import fusion.ui;` 通过（**保持原 lambda 写法**，不改任何 facade 内部实现）。
+2. ~~lambda 批 2~~ **取消**（不再需要改写法）。
 3. **主工程接入**（约 3 行式）：
    ```cmake
    add_library(fusion_ui_module STATIC)
@@ -64,7 +70,7 @@
 
 ## 4. 接手第一步建议
 
-1. `git checkout wip/modules-lambda` → 跑模块路径 40/40（`docs/BUILD_PERF_MODULES.md` 有脚本与命令），确认 lambda 批 1 是否解决 C2440。
-2. 通过后按 §1.2 推进 lambda 批 2，再按 §1.3 接主工程。
+1. 在 `main` 上直接跑模块路径：用 **MSVC 19.52.37029 + CMake 4.5** 编 `modules/fusion.ui.ixx`，确认 40/40 TU 可 `import fusion.ui;`（**基底写法不动**，不要再改 lambda）。
+2. 40/40 绿后按 §1.3 接主工程（`FILE_SET CXX_MODULES`，一条 `cmake --build build --config Release`）。
 3. 并行推进 §2.1/§2.2（lane 坐标系），这一条同时修掉 R36 的已知失败。
 4. 每次改动后至少跑：Release 干净全量（≤3 min 可接受）、`ui_gallery --auto`、demo/hello 起停。

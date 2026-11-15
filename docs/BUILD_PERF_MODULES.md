@@ -164,3 +164,12 @@ R37 交互/`--auto`、R48 静止零重绘）。这也是本轮**没有直接动*
 * `build/modprobe4/full5.bat`：编译 `fusion.ui.ifc`（实验版）。
 * 关键点：迁移脚本按 **Latin1 字节**读写（源码是 GBK），只改 ASCII 行，避免中文注释被转码破坏；
   文件可能有 BOM/CRLF/LF 三种形态，必须都处理。
+
+---
+
+## 2026-11-15 更新：C2440 已被工具链修复，命名 functor 方案作废
+
+- 用户已升级 **MSVC 19.52.37029（toolset 14.52）+ CMake 4.5.0**，模块接口里的 lambda 不再被判成模块内部链接，importer 展开 facade 类不再报 `C2440`（用户已实测）。
+- 因此「lambda 批 1/批 2」的**命名 functor 改造全部放弃**：`widgets.hpp` / `theme_service.hpp` 保持原 lambda 写法（基底不动），`wip/modules-lambda` 分支已删除。
+- 保留物只有 `modules/fusion.ui.ixx`（模块接口原型，已收进 main）。
+- 下一步：用新工具链直接验证 **40/40 TU** 可 `import fusion.ui;`，然后按「主工程最小接法」接入 `FILE_SET CXX_MODULES`，一条 `cmake --build build --config Release` 出二进制。

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_DEMO_DEMO_SCENE_HPP
+#define FUSION_DEMO_DEMO_SCENE_HPP
 
 // 演示场景（5e）：只用 facade（App + Container + Add<...> + 属性 + 事件）重建
 // 原 DefaultUiHost 的全部 UI 控件；不出现任何 detail:: 控件构造。
@@ -46,3 +47,5 @@ namespace demo {
 	SceneHandles InstallDemoScene(ui::App& app, SceneCallbacks callbacks);
 
 } // namespace demo
+
+#endif  // FUSION_DEMO_DEMO_SCENE_HPP

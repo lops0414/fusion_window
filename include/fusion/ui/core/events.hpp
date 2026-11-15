@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_EVENTS_HPP
+#define FUSION_UI_CORE_EVENTS_HPP
 
 // 事件与生命周期：ui::Signal<Args...>、ui::Connection / ui::Subscription、
 // ui::LifetimeToken。
@@ -778,3 +779,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_EVENTS_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_INPUT_FIELD_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_INPUT_FIELD_HPP
 
 // Input 族（R17.5 / shadcn）：`detail::TextInputSurface` = 输入框通用外壳（chrome +
 // 五态 + 前后缀 + clear），`detail::InputField` = 单行 Input。
@@ -603,3 +604,5 @@ namespace fusion::ui::detail {
 	};
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_INPUT_FIELD_HPP

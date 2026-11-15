@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_CAPTION_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_CAPTION_BUTTON_HPP
 
 // R13：Frameless 标题栏的字体图标三键 + App 图标（对齐 Win11 原生）。
 //
@@ -439,3 +440,5 @@ namespace ui::detail {
 	};
 
 } // namespace ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_CAPTION_BUTTON_HPP

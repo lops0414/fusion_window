@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_FACADE_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_FACADE_HPP
 
 // R17.5：`ui::ColorPicker` 公开 facade（构造即 Container::Add<ui::ColorPicker>(...)）。
 //
@@ -148,3 +149,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_FACADE_HPP

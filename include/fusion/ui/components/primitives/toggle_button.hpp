@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_TOGGLE_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_TOGGLE_BUTTON_HPP
 
 // ToggleButton：可按下/弹起的按钮（Radix Toggle）。
 
@@ -112,3 +113,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_TOGGLE_BUTTON_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_FACADES_HPP
+#define FUSION_UI_API_FACADES_HPP
 
 // 24 个控件的 facade（第 5a 步）：只做**属性 + PreferredHeight + 最小事件**。
 //
@@ -928,3 +929,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_FACADES_HPP

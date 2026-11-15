@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_ANIMATION_BACKEND_HPP
+#define FUSION_UI_DETAIL_ANIMATION_BACKEND_HPP
 
 // 动画后端（M1）：UIAnimation 时钟/变量/故事板 + 帧首采样 + 帧尾派发。
 //
@@ -1898,3 +1899,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_DETAIL_ANIMATION_BACKEND_HPP

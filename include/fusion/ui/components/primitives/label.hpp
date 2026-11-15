@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_LABEL_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_LABEL_HPP
 
 // Label：表单标签（shadcn label）。
 //
@@ -207,3 +208,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_LABEL_HPP

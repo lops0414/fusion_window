@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_LAYER_HPP
+#define FUSION_UI_CORE_LAYER_HPP
 
 // ui::Layer —— R31 的 Layer 句柄：一个 swapchain + 一个 DComp visual（实现见
 // ui/core/canvas_layer.hpp）。用户拿到的是稳定句柄：
@@ -156,3 +157,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_LAYER_HPP

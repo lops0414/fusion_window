@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_TOAST_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_TOAST_HPP
 
 // Toast：右下 / 右上堆叠通知（shadcn sonner 风格）。
 //
@@ -236,3 +237,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_TOAST_HPP

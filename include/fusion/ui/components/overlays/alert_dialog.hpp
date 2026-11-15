@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_ALERT_DIALOG_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_ALERT_DIALOG_HPP
 
 // AlertDialog：Dialog + 确认/取消 + 危险变体（destructive）。
 //
@@ -60,3 +61,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_ALERT_DIALOG_HPP

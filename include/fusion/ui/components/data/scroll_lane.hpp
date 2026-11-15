@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_SCROLL_LANE_HPP
+#define FUSION_UI_COMPONENTS_DATA_SCROLL_LANE_HPP
 
 // R36 —— ScrollBar Lane：每窗口/每宿主一条只放滚动条的独立 Layer。
 //
@@ -437,3 +438,5 @@ namespace fusion::ui {
 	};
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_SCROLL_LANE_HPP

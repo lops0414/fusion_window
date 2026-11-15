@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_EMPTY_STATE_HPP
+#define FUSION_UI_COMPONENTS_DATA_EMPTY_STATE_HPP
 
 // Empty：空状态（shadcn empty state）。
 //
@@ -242,3 +243,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_EMPTY_STATE_HPP

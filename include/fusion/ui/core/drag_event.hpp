@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_DRAG_EVENT_HPP
+#define FUSION_UI_CORE_DRAG_EVENT_HPP
 
 // 拖拽事件（docs/EVENTS.md §2.5，v2 第 8a 步）。
 //
@@ -74,3 +75,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_DRAG_EVENT_HPP

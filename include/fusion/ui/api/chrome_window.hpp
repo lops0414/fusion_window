@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_CHROME_WINDOW_HPP
+#define FUSION_UI_API_CHROME_WINDOW_HPP
 
 // R53：`App` 上的可选窗口 chrome 装饰器（pipe）。
 //
@@ -428,3 +429,5 @@ namespace ui {
 	inline constexpr ChromeWindow ChromeWindow{};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_CHROME_WINDOW_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_PROPERTY_HPP
+#define FUSION_UI_CORE_PROPERTY_HPP
 #include <thread>
 
 // ui::Property<T> —— 对外状态的唯一写法（AGENTS.md R29）。
@@ -231,3 +232,5 @@ namespace fusion::ui::property {
 	}
 
 } // namespace fusion::ui::property
+
+#endif  // FUSION_UI_CORE_PROPERTY_HPP

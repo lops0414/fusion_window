@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_NATIVE_UI_HPP
+#define FUSION_UI_API_NATIVE_UI_HPP
 
 // 聚合头：一次性拿到整个组件库。
 //
@@ -25,3 +26,5 @@
 #include "ui/components/data/table.hpp"
 #include "ui/core/host.hpp"
 #include "ui/api/menu_bar.hpp"
+
+#endif  // FUSION_UI_API_NATIVE_UI_HPP

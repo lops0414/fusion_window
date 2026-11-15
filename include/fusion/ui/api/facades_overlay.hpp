@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_FACADES_OVERLAY_HPP
+#define FUSION_UI_API_FACADES_OVERLAY_HPP
 
 // Overlay 体系 facade（由 overlay track 独占，避免修改 ui/api/facades.hpp 造成冲突）：
 //
@@ -652,3 +653,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_FACADES_OVERLAY_HPP

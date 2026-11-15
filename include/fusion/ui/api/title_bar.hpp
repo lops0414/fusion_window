@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_TITLE_BAR_HPP
+#define FUSION_UI_API_TITLE_BAR_HPP
 
 // ui::TitleBar —— R13：对齐 Win11 原生的 Frameless 标题栏。
 //
@@ -168,3 +169,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_TITLE_BAR_HPP

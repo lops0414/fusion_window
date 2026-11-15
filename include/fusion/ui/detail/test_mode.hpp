@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_TEST_MODE_HPP
+#define FUSION_UI_DETAIL_TEST_MODE_HPP
 
 // R37：测试程序的模式开关（默认交互，自动断言必须显式开启）。
 //
@@ -80,3 +81,5 @@ namespace fusion::ui::detail {
 	};
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_DETAIL_TEST_MODE_HPP

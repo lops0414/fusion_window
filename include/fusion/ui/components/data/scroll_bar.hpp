@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_SCROLL_BAR_HPP
+#define FUSION_UI_COMPONENTS_DATA_SCROLL_BAR_HPP
 
 // R39/R40：全库**唯一**滚动条实现 `ui::ScrollBar`。
 //
@@ -535,3 +536,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_SCROLL_BAR_HPP

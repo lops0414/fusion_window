@@ -146,7 +146,7 @@ export {
 #include "../gallery/gallery_scene.hpp"
 #include "../gallery/winui_icons.hpp"
 #include "../demo/demo_scene.hpp"
-#include "../hitindex_legacy.hpp"
+#include "hitindex_legacy.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_GALLERY_WINUI_ICONS_HPP
+#define FUSION_GALLERY_WINUI_ICONS_HPP
 
 // 照着 WinUI 3 Gallery 截图一比一复刻的自绘视图。
 //
@@ -338,3 +339,5 @@ namespace gallery {
 	};
 
 }
+
+#endif  // FUSION_GALLERY_WINUI_ICONS_HPP

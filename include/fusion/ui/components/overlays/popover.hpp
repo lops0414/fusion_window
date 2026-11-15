@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_POPOVER_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_POPOVER_HPP
 #include <d2d1_1helper.h>
 
 // Overlay lane（R7 Popup lane）的共享底座 + Popover。
@@ -755,3 +756,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_POPOVER_HPP

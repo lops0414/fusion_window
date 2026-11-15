@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_DIALOG_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_DIALOG_HPP
 
 // Dialog：居中模态对话框（R7 Popup lane / R32 焦点作用域）。
 //
@@ -212,3 +213,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_DIALOG_HPP

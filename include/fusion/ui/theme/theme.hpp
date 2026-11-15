@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_THEME_THEME_HPP
+#define FUSION_UI_THEME_THEME_HPP
 
 // 主题值类型 + token + 注册表（R18 / R19）。
 //
@@ -586,3 +587,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_THEME_THEME_HPP

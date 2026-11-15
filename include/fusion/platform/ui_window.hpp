@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_PLATFORM_UI_WINDOW_HPP
+#define FUSION_PLATFORM_UI_WINDOW_HPP
 
 // 鍙鐢ㄧ殑 UI 绐楀彛瀹夸富锛坴2锛氫笌 demo 鍚屼竴濂楃嚎绋嬫ā鍨嬶級銆?
 //
@@ -2368,3 +2369,5 @@ namespace fusion::platform {
 	}
 
 } // namespace fusion::platform
+
+#endif  // FUSION_PLATFORM_UI_WINDOW_HPP

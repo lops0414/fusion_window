@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_ANIMATION_HPP
+#define FUSION_UI_CORE_ANIMATION_HPP
 
 // 动画 API（M1 公开面）：`animate(Property<T>&, keyframes, timing)` + `Animation` 句柄。
 // 设计见 docs/ANIMATION_API.md；本文件只做"把用户意图变成一次提交"，不碰 COM。
@@ -378,3 +379,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_ANIMATION_HPP

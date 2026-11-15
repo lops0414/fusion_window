@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_CHECKBOX_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_CHECKBOX_HPP
 
 // Checkbox：复选框。
 
@@ -121,3 +122,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_CHECKBOX_HPP

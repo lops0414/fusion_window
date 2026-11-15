@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_POPUP_SHADOW_HPP
+#define FUSION_UI_DETAIL_POPUP_SHADOW_HPP
 
 // R47：弹层柔和阴影（唯一实现）。
 //
@@ -250,3 +251,5 @@ namespace fusion::ui::detail {
 	}
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_DETAIL_POPUP_SHADOW_HPP

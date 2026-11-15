@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_TOOLTIP_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_TOOLTIP_HPP
 
 // Tooltip: hover 400ms delay + 160ms fade-in, Popup lane, follows anchor, Esc closes.
 //
@@ -244,3 +245,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_TOOLTIP_HPP

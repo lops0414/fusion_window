@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_LAYOUT_HPP
+#define FUSION_UI_CORE_LAYOUT_HPP
 
 // 布局契约：LayoutBase / VerticalStackLayout / HorizontalStackLayout / AlignmentLayout。
 
@@ -203,3 +204,5 @@ namespace fusion::ui {
 
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_CORE_LAYOUT_HPP

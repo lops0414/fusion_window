@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_APP_HPP
+#define FUSION_UI_API_APP_HPP
 
 // ui::App —— v2 的唯一边界门面（docs/API_DESIGN.md §1/§2）。
 //
@@ -3082,3 +3083,5 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_APP_HPP

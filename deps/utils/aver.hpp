@@ -1,6 +1,7 @@
 ﻿// Assertion helper of the ThreadTimer suite, used verbatim so the tests read the
 // same way: aver::verify(condition, "message") captures the call site itself.
-#pragma once
+#ifndef UTILS_AVER_HPP
+#define UTILS_AVER_HPP
 
 #include <source_location>
 #include <string_view>
@@ -41,3 +42,5 @@ constexpr void verify(bool condition, source_msg msg = "Assertion failed") {
     }
 }
 }  // namespace aver
+
+#endif  // UTILS_AVER_HPP

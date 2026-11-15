@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_MENU_BAR_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_MENU_BAR_HPP
 
 // MenuBar锛氭暟鎹┍鍔ㄧ殑鑿滃崟鏉?+ 涓嬫媺锛?f-2锛夈€?
 //
@@ -1073,3 +1074,4 @@ namespace fusion::ui {
 	}
 }
 
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_MENU_BAR_HPP

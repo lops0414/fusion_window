@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_HPP
+#define FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_HPP
 
 // R22：SplitView（可拖拽分栏）——公开类型 + 分隔条/边界探针组件。
 //
@@ -391,3 +392,5 @@ namespace fusion::ui::detail {
 	};
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_HPP

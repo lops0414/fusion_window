@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP
 
 // Switch：Radix 风格的开关（轨道 + thumb，accent 表示开启）。
 
@@ -119,3 +120,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_SWITCH_TOGGLE_HPP

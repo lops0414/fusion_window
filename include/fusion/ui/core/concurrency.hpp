@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_CONCURRENCY_HPP
+#define FUSION_UI_CORE_CONCURRENCY_HPP
 
 // 跨线程原语：PMR 双向回收无锁队列 + 混合自旋 futex。
 //
@@ -190,3 +191,5 @@ namespace fusion::core {
 	};
 
 } // namespace fusion::core
+
+#endif  // FUSION_UI_CORE_CONCURRENCY_HPP

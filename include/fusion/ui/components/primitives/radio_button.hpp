@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_RADIO_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_RADIO_BUTTON_HPP
 
 // RadioButton：共享值的单选项。
 
@@ -140,3 +141,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_RADIO_BUTTON_HPP

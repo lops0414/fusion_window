@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TREE_VIEW_FACADE_HPP
+#define FUSION_UI_COMPONENTS_DATA_TREE_VIEW_FACADE_HPP
 
 // R17.2：`ui::TreeView` 公开 facade（构造即 Container::Add<ui::TreeView>(...)）。
 //
@@ -379,3 +380,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TREE_VIEW_FACADE_HPP

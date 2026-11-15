@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_TEXTAREA_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_TEXTAREA_HPP
 
 // Textarea：多行输入（复用 `detail::TextInput` 多行，R5 唯一副本）+ minRows/maxRows
 // + 高度自适应上限后滚动。
@@ -306,3 +307,5 @@ namespace fusion::ui::detail {
 	};
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_TEXTAREA_HPP

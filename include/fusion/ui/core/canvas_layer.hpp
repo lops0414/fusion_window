@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_CANVAS_LAYER_HPP
+#define FUSION_UI_CORE_CANVAS_LAYER_HPP
 
 // LayerHost —— R31 的运行时实现：每个 Layer 拥有自己的 flip swapchain、
 // 自己的 D2D device context 和挂在窗口 root visual 下的 DComp visual。
@@ -704,3 +705,5 @@ namespace ui::detail {
 	};
 
 } // namespace ui::detail
+
+#endif  // FUSION_UI_CORE_CANVAS_LAYER_HPP

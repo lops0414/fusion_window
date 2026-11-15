@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_FACADES_INPUT_HPP
+#define FUSION_UI_API_FACADES_INPUT_HPP
 
 // inputs（Input / Textarea / Select / Combobox / Field）的 facade。
 //
@@ -498,3 +499,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_FACADES_INPUT_HPP

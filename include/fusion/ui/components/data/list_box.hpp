@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_LIST_BOX_HPP
+#define FUSION_UI_COMPONENTS_DATA_LIST_BOX_HPP
 
 // ListBox：单选高亮 + 滚动。
 //
@@ -574,3 +575,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_LIST_BOX_HPP

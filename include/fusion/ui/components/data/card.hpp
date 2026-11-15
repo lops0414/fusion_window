@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_CARD_HPP
+#define FUSION_UI_COMPONENTS_DATA_CARD_HPP
 
 // Card：五槽位卡片（header / title / description / content / footer）。
 //
@@ -117,3 +118,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_CARD_HPP

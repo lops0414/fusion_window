@@ -74,9 +74,9 @@ target_include_directories(fusion_ui_module PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 # PUBLIC 一份，保证模块接口单元与 39 个消费端拿到完全一致的宏。
 target_compile_definitions(fusion_ui_module PUBLIC UNICODE _UNICODE)
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/fusion.cppm")
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.cppm")
 # 模块实现单元（非 inline 定义；当前是 popup 阴影的线程局部缓存，见该文件头注释）。
-target_sources(fusion_ui_module PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/fusion_impl.cpp")
+target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/fusion_impl.cpp")
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
 add_executable(fusion_window WIN32 "${FUSION_SRC_DIR}/demo.cpp" "${FUSION_SRC_DIR}/demo_scene.cpp")

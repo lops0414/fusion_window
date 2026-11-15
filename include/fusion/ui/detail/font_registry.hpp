@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_FONT_REGISTRY_HPP
+#define FUSION_UI_DETAIL_FONT_REGISTRY_HPP
 
 // R16：字体注册表。App 拥有唯一实例；控件/facade 只拿 FontSpec 来 Resolve。
 //
@@ -647,3 +648,5 @@ namespace fusion::ui {
 	};
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_DETAIL_FONT_REGISTRY_HPP

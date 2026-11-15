@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_GFX_COLOR_HPP
+#define FUSION_UI_GFX_COLOR_HPP
 
 // ui::rgb / ui::rgba —— 颜色构造的唯一入口（全部返回 D2D1_COLOR_F）。
 //
@@ -86,3 +87,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_GFX_COLOR_HPP

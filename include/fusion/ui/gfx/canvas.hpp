@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_GFX_CANVAS_HPP
+#define FUSION_UI_GFX_CANVAS_HPP
 
 // ui::Canvas —— 与 Web CanvasRenderingContext2D 1:1 对齐的 2D 画布控件（R48）。
 //
@@ -1884,3 +1885,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_GFX_CANVAS_HPP

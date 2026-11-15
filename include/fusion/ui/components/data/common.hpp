@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_COMMON_HPP
+#define FUSION_UI_COMPONENTS_DATA_COMMON_HPP
 
 // detail 的公共设施：主题常量、颜色辅助、文本样式比较、brush/layout 工厂。
 
@@ -72,3 +73,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_COMMON_HPP

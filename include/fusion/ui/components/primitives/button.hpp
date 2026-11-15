@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_BUTTON_HPP
 
 // Button：primary/secondary 两种视觉。
 
@@ -145,3 +146,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_BUTTON_HPP

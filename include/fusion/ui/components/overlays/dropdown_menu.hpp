@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_DROPDOWN_MENU_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_DROPDOWN_MENU_HPP
 
 // DropdownMenu：h32 条目 / accent hover / 分隔线 / 快捷键右对齐 / 禁用置灰 /
 // 子菜单 hover 展开 160ms（R7）。
@@ -570,3 +571,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_DROPDOWN_MENU_HPP

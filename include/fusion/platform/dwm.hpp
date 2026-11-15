@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_PLATFORM_DWM_HPP
+#define FUSION_PLATFORM_DWM_HPP
 
 // DWM 的唯一入口（AGENTS.md R30）：扩展帧 / 深色模式 / 标题栏与边框颜色 /
 // 标题栏按钮矩形 / DwmDefWindowProc 的命中结果，全部集中在这里。
@@ -629,3 +630,5 @@ namespace fusion::platform::dwm {
 	}
 
 } // namespace fusion::platform::dwm
+
+#endif  // FUSION_PLATFORM_DWM_HPP

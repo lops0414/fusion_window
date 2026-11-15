@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_FACADE_HPP
+#define FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_FACADE_HPP
 
 // R22：`ui::SplitView` 公开 facade（构造即 Add：构造时把分栏宿主 / Pane / 分隔条
 // 加进父容器；Pane 是可以继续 Add<T> 的 `ui::Container`）。
@@ -619,3 +620,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_FACADE_HPP

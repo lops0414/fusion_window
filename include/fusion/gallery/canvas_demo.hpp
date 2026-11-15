@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_GALLERY_CANVAS_DEMO_HPP
+#define FUSION_GALLERY_CANVAS_DEMO_HPP
 
 // R45：Canvas（54 号叶子）的 gallery 演示。
 //
@@ -193,3 +194,5 @@ namespace gallery {
 	};
 
 } // namespace gallery
+
+#endif  // FUSION_GALLERY_CANVAS_DEMO_HPP

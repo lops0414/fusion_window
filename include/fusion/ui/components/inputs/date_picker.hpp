@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_HPP
 
 // R17.4 DatePicker —— 日期输入框 + 日历弹层（detail 实现；facade 见 date_picker_facade.hpp）。
 //
@@ -906,3 +907,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_HPP

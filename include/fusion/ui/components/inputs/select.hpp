@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_SELECT_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_SELECT_HPP
 
 // Select：触发器（36 高）+ Popup lane 弹层列表（虚拟化，R21）+ 统一 ScrollBar（R24/R35）。
 //
@@ -923,3 +924,5 @@ namespace fusion::ui::detail {
 	};
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_SELECT_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_FRAMELESS_WINDOW_HPP
+#define FUSION_UI_API_FRAMELESS_WINDOW_HPP
 
 // R53：`App` 上的无边框 chrome 装饰器（pipe），自绘三键。
 //
@@ -246,3 +247,5 @@ namespace ui {
 	inline constexpr FramelessWindow FramelessWindow{};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_FRAMELESS_WINDOW_HPP

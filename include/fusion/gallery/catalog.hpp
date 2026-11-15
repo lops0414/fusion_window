@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_GALLERY_CATALOG_HPP
+#define FUSION_GALLERY_CATALOG_HPP
 
 // 控件画廊的数据表（v2 第 2 步）：17 页的页头文案 + 每页控件的工厂。
 //
@@ -1270,3 +1271,5 @@ namespace gallery {
 
 	} // namespace catalog
 } // namespace gallery
+
+#endif  // FUSION_GALLERY_CATALOG_HPP

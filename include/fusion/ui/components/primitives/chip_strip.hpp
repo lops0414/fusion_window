@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_CHIP_STRIP_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_CHIP_STRIP_HPP
 
 // ChipStrip：横向胶囊标签串。
 //
@@ -282,3 +283,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_CHIP_STRIP_HPP

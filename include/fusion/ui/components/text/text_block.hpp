@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_TEXT_TEXT_BLOCK_HPP
+#define FUSION_UI_COMPONENTS_TEXT_TEXT_BLOCK_HPP
 
 // TextBlock：分段文本、对齐、换行。
 
@@ -318,3 +319,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_TEXT_TEXT_BLOCK_HPP

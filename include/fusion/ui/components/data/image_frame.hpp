@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_IMAGE_FRAME_HPP
+#define FUSION_UI_COMPONENTS_DATA_IMAGE_FRAME_HPP
 
 // ImageFrame：图片占位框（可平移预览）。
 //
@@ -280,3 +281,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_IMAGE_FRAME_HPP

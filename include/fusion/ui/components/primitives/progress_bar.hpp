@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_PROGRESS_BAR_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_PROGRESS_BAR_HPP
 
 // ProgressBar：由 UIAnimation 驱动的进度条。
 
@@ -121,3 +122,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_PROGRESS_BAR_HPP

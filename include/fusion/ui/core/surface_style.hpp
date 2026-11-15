@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_SURFACE_STYLE_HPP
+#define FUSION_UI_CORE_SURFACE_STYLE_HPP
 
 // 表面样式：把"边框渲染 / 视区渲染 / 视区到四边的间隔"从各控件的硬编码里抽出来。
 //
@@ -234,3 +235,5 @@ namespace fusion::ui {
 	}
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_CORE_SURFACE_STYLE_HPP

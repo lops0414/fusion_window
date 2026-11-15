@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_SLIDER_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_SLIDER_HPP
 
 // Slider：连续值滑杆。
 
@@ -144,3 +145,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_SLIDER_HPP

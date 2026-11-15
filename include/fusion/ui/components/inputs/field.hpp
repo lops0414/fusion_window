@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_FIELD_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_FIELD_HPP
 
 // Field：纯组合（label + 控件槽 + description + error），无新绘制、无新引擎。
 //
@@ -186,3 +187,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_FIELD_HPP

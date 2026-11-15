@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_THEME_THEME_SERVICE_HPP
+#define FUSION_UI_THEME_THEME_SERVICE_HPP
 
 // ThemeService —— 运行期主题切换管线（R19.3/R19.4）。
 //
@@ -313,3 +314,5 @@ namespace ui {
 	}
 
 } // namespace ui
+
+#endif  // FUSION_UI_THEME_THEME_SERVICE_HPP

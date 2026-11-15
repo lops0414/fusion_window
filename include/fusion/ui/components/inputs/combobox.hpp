@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_COMBOBOX_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_COMBOBOX_HPP
 
 // Combobox = Select（弹层列表/键盘/虚拟化/统一 ScrollBar）+ Input（可输入过滤）。
 //
@@ -1088,3 +1089,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_COMBOBOX_HPP

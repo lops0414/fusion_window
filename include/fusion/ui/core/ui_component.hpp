@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_UI_COMPONENT_HPP
+#define FUSION_UI_CORE_UI_COMPONENT_HPP
 
 // 组件基类：Property / 动画槽 / UIComponent 虚接口约定。
 // 任何新控件都应继承 UIComponent 并只依赖这个文件 + components/common.hpp。
@@ -2390,3 +2391,5 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_CORE_UI_COMPONENT_HPP

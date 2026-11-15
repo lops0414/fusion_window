@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_KBD_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_KBD_HPP
 
 // Kbd：键盘按键提示（shadcn kbd）。
 //
@@ -70,3 +71,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_KBD_HPP

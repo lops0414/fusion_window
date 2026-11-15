@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TEXT_LAYOUT_CACHE_HPP
+#define FUSION_UI_COMPONENTS_DATA_TEXT_LAYOUT_CACHE_HPP
 #include <d2d1_1helper.h>
 
 // 文本 layout 缓存（控件共用，避免同帧悬垂）。
@@ -544,3 +545,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TEXT_LAYOUT_CACHE_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_GALLERY_GALLERY_SCENE_HPP
+#define FUSION_GALLERY_GALLERY_SCENE_HPP
 
 // 控件画廊：左右两栏都用本库的控件搭出来（证明定制性），
 // 17 个页面把全部控件都摆一遍（Home 页是总览，其余页按分类展开）。
@@ -2443,3 +2444,5 @@ namespace gallery {
 	};
 
 }
+
+#endif  // FUSION_GALLERY_GALLERY_SCENE_HPP

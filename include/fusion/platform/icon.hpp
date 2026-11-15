@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_PLATFORM_ICON_HPP
+#define FUSION_PLATFORM_ICON_HPP
 
 // 窗口图标的平台侧唯一入口（R13.4）。
 //
@@ -126,3 +127,5 @@ namespace fusion::platform::icon {
 	}
 
 } // namespace fusion::platform::icon
+
+#endif  // FUSION_PLATFORM_ICON_HPP

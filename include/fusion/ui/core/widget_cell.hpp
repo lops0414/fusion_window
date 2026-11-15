@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_WIDGET_CELL_HPP
+#define FUSION_UI_CORE_WIDGET_CELL_HPP
 
 // ui::WidgetCell<T> —— 跨线程属性 inbox（AGENTS.md R27 / docs/API_DESIGN.md §3）。
 //
@@ -175,3 +176,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_WIDGET_CELL_HPP

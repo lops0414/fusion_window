@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_BREADCRUMB_HPP
+#define FUSION_UI_COMPONENTS_DATA_BREADCRUMB_HPP
 
 // Breadcrumb：面包屑导航（shadcn breadcrumb）。
 //
@@ -215,3 +216,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_BREADCRUMB_HPP

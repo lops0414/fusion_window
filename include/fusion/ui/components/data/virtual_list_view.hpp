@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_VIEW_HPP
+#define FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_VIEW_HPP
 
 // R21：通用虚拟列表（滚动容器）——`VirtualScrollView` / `VirtualListView`。
 //
@@ -1041,3 +1042,5 @@ namespace ui {
 	using VirtualScrollView = VirtualListView;
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_VIEW_HPP

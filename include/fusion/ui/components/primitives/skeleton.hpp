@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_SKELETON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_SKELETON_HPP
 
 // Skeleton：骨架屏（shadcn skeleton）。
 //
@@ -99,3 +100,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_SKELETON_HPP

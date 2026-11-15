@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TREE_VIEW_HPP
+#define FUSION_UI_COMPONENTS_DATA_TREE_VIEW_HPP
 
 // R17.2 TreeView（阶段 1）：**基于 VirtualList（R21）** 的树控件。
 //
@@ -573,3 +574,5 @@ namespace fusion::ui {
 
 // 实现（header-heavy 项目惯例：声明与实现同文件可见；拆成 impl 头只为控制单文件体积）。
 #include "ui/components/data/tree_view_impl.hpp"
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TREE_VIEW_HPP

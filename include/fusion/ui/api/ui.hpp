@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_UI_HPP
+#define FUSION_UI_API_UI_HPP
 
 // ui/api/ui.hpp —— 公共 API 聚合头（R54）。
 //
@@ -27,3 +28,5 @@
 #include "ui/api/native_ui.hpp"
 #include "ui/api/title_bar.hpp"
 #include "ui/api/widgets.hpp"
+
+#endif  // FUSION_UI_API_UI_HPP

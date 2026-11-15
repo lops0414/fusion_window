@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_SCROLL_SURFACE_HPP
+#define FUSION_UI_COMPONENTS_DATA_SCROLL_SURFACE_HPP
 
 // ScrollSurface：裁剪 + 滚动 + 滚轮。
 //
@@ -346,3 +347,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_SCROLL_SURFACE_HPP

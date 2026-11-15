@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_PRIMITIVES_IMAGE_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_PRIMITIVES_IMAGE_BUTTON_HPP
 
 // ImageButton：带图标位的按钮。
 
@@ -152,3 +153,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_PRIMITIVES_IMAGE_BUTTON_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TABS_HPP
+#define FUSION_UI_COMPONENTS_DATA_TABS_HPP
 
 // Tabs：横向标签页，选中项 accent 文字 + 下划线（Radix Tabs）。
 
@@ -151,3 +152,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TABS_HPP

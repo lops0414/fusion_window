@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_COMMAND_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_COMMAND_HPP
 
 // Command palette（R7 Popup lane / R21 虚拟化）：搜索框 + 分组结果列表。
 //
@@ -473,3 +474,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_COMMAND_HPP

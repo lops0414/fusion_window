@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_CALENDAR_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_CALENDAR_HPP
 
 // R17.4 Calendar —— 可复用的月历（`detail::Calendar : UIComponent`）。
 //
@@ -1203,3 +1204,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_CALENDAR_HPP

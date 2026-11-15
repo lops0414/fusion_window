@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_LAYOUT_HPP
+#define FUSION_UI_API_LAYOUT_HPP
 
 // 布局（5c）：Column / Row / ScrollView / Overlay 四种策略 + Container 树。
 //
@@ -515,3 +516,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_LAYOUT_HPP

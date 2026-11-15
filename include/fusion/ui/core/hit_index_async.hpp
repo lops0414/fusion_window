@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_HIT_INDEX_ASYNC_HPP
+#define FUSION_UI_CORE_HIT_INDEX_ASYNC_HPP
 
 // 命中索引异步发布（hit/4）：1 个 worker 线程（std::jthread）+ counting_semaphore 唤醒。
 //
@@ -341,3 +342,5 @@ namespace fusion::ui {
 	};
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_CORE_HIT_INDEX_ASYNC_HPP

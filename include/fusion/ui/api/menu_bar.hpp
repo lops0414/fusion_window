@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_MENU_BAR_HPP
+#define FUSION_UI_API_MENU_BAR_HPP
 
 // ui::MenuBar —— 数据驱动菜单条的 facade（detail::MenuBar + 属性/事件）。
 //
@@ -168,3 +169,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_MENU_BAR_HPP

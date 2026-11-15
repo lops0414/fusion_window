@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_TEXT_INPUT_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_TEXT_INPUT_HPP
 
 // TextInput：单行/多行输入，含 IME、选区、撤销重做。
 
@@ -3278,3 +3279,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_TEXT_INPUT_HPP

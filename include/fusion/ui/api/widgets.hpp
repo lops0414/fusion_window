@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_WIDGETS_HPP
+#define FUSION_UI_API_WIDGETS_HPP
 
 // 六个控件门面：TextBlock / Button / TextInput / ListBox / Checkbox / Switch。
 //
@@ -1434,3 +1435,5 @@ namespace ui {
 
 // 其余 18 个控件 facade（Avatar/Badge/…/ToggleButton）；include 本文件即可拿到 24 个。
 #include "ui/api/facades.hpp"
+
+#endif  // FUSION_UI_API_WIDGETS_HPP

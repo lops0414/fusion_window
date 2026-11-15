@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_HPP
 
 // R17.5 ColorPicker —— 色块 + SV 面板 + 色相/alpha 滑块 + hex 输入 + 最近色
 // （detail 实现；公开 facade 见 color_picker_facade.hpp）。
@@ -1717,3 +1718,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_HOST_HPP
+#define FUSION_UI_CORE_HOST_HPP
 
 // 宿主：UiHost（场景/布局/事件/渲染循环）+ RenderEngine + EventDispatcher。
 
@@ -3004,3 +3005,5 @@ template <typename THost>
 
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_CORE_HOST_HPP

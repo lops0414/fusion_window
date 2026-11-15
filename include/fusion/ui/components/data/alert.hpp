@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_ALERT_HPP
+#define FUSION_UI_COMPONENTS_DATA_ALERT_HPP
 
 // Alert：四语义提示条（shadcn alert：info / success / warning / destructive）。
 //
@@ -285,3 +286,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_ALERT_HPP

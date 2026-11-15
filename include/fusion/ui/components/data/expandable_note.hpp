@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_EXPANDABLE_NOTE_HPP
+#define FUSION_UI_COMPONENTS_DATA_EXPANDABLE_NOTE_HPP
 
 // ExpandableNote：可折叠说明块。
 
@@ -133,3 +134,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_EXPANDABLE_NOTE_HPP

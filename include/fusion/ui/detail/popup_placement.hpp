@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_POPUP_PLACEMENT_HPP
+#define FUSION_UI_DETAIL_POPUP_PLACEMENT_HPP
 
 // R46：弹层自适应方向（纯函数，无状态）。
 //
@@ -180,3 +181,5 @@ namespace fusion::ui::detail {
 	}
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_DETAIL_POPUP_PLACEMENT_HPP

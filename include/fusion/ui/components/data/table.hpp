@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TABLE_HPP
+#define FUSION_UI_COMPONENTS_DATA_TABLE_HPP
 
 // Table：只读表格，列头 + 行，交替底色（Radix Table 的视觉）。
 //
@@ -422,3 +423,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TABLE_HPP

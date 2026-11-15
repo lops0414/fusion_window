@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_PAGINATION_HPP
+#define FUSION_UI_COMPONENTS_DATA_PAGINATION_HPP
 
 // Pagination: previous / page numbers / ellipsis / next (shadcn pagination).
 // Current page uses the primary token; boundary buttons are disabled; hover is a
@@ -351,3 +352,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_DATA_PAGINATION_HPP

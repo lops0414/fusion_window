@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_FACADE_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_FACADE_HPP
 
 // R17.4：`ui::DatePicker` 公开 facade（构造即 Container::Add<ui::DatePicker>(...)）。
 //
@@ -140,3 +141,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_FACADE_HPP

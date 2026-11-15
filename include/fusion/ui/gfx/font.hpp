@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_GFX_FONT_HPP
+#define FUSION_UI_GFX_FONT_HPP
 
 // R16：字体值类型。任何控件/富文本 run 只允许用 FontSpec 描述字体，
 // 不许再传裸 family 字符串；format 对象由 FontRegistry 统一缓存（见
@@ -101,3 +102,5 @@ namespace fusion::ui {
 	};
 
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_GFX_FONT_HPP

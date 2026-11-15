@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_CORE_TRANSITION_HPP
+#define FUSION_UI_CORE_TRANSITION_HPP
 
 // 隐式过渡（transition）：外部写 facade 的 Property 时，不直接跳变，而是从**当前值**
 // 动画到新值。与显式 `animate()` 的关系：显式动画优先（会取消并暂停该属性的隐式过渡）。
@@ -562,3 +563,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_CORE_TRANSITION_HPP

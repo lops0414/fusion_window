@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_OVERLAYS_CONTEXT_MENU_HPP
+#define FUSION_UI_COMPONENTS_OVERLAYS_CONTEXT_MENU_HPP
 
 // ContextMenu：右键锚点弹出 + 屏幕（视口）边缘翻转。
 //
@@ -27,3 +28,5 @@ namespace fusion::ui::detail::overlay {
 	};
 
 } // namespace fusion::ui::detail::overlay
+
+#endif  // FUSION_UI_COMPONENTS_OVERLAYS_CONTEXT_MENU_HPP

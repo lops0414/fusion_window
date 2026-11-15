@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_API_FACADES_PRIMITIVES_HPP
+#define FUSION_UI_API_FACADES_PRIMITIVES_HPP
 
 // P0 primitives 的 facade：ui::Label / Kbd / Skeleton / Empty / Alert / Toast /
 // Tooltip / Card / Pagination / Breadcrumb（并行 track：primitives）。
@@ -708,3 +709,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_API_FACADES_PRIMITIVES_HPP

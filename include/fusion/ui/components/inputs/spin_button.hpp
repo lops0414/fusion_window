@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_HPP
 
 // R17.3 SpinButton（Up-Down 微调）——detail 实现。
 //
@@ -793,3 +794,5 @@ namespace fusion::ui {
 
 	} // namespace detail
 } // namespace fusion::ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_FACADE_HPP
+#define FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_FACADE_HPP
 
 // R17.3：`ui::SpinButton` 公开 facade（构造即 Container::Add<ui::SpinButton>(...)）。
 //
@@ -134,3 +135,5 @@ namespace ui {
 	};
 
 } // namespace ui
+
+#endif  // FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_FACADE_HPP

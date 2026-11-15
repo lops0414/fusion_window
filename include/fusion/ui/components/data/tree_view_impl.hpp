@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_COMPONENTS_DATA_TREE_VIEW_IMPL_HPP
+#define FUSION_UI_COMPONENTS_DATA_TREE_VIEW_IMPL_HPP
 
 // TreeView 实现（由 ui/components/data/tree_view.hpp 末尾包含；不要单独 include）。
 // R25：每节点独立进度槽（无固定槽上限）、可组合 Row、复选可点；
@@ -1786,3 +1787,5 @@ namespace fusion::ui::detail {
 	}
 
 } // namespace fusion::ui::detail
+
+#endif  // FUSION_UI_COMPONENTS_DATA_TREE_VIEW_IMPL_HPP

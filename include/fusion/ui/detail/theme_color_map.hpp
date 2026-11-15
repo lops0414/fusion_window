@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP
+#define FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP
 
 // 主题颜色解析（R19 阶段 2）：控件在构造时拿走的是**语义颜色**（来自 tokens），
 // 绘制时把"构造期的颜色"映射成"当前生效主题的同角色 token"，从而做到
@@ -196,3 +197,5 @@ namespace ui::detail {
 	};
 
 } // namespace ui::detail
+
+#endif  // FUSION_UI_DETAIL_THEME_COLOR_MAP_HPP

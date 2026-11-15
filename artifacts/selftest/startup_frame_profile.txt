@@ -1,0 +1,54 @@
+# 启动第 2 个计数帧剖面（2026-11-16）
+
+## 修复前（`ShowAfterFirstPresent` 无条件 `InvalidateRenderCachesForTheme`）
+
+`ui_transition_test` 的 over 帧回调（`SetDrawBudgetViolationCallback`）实测 5 次：
+
+```
+cpu=3.077 rebuilds=15 rendered=15 segRebuilds=1 segMs=0.533 engine=0.628 endDraw=2.269 ids=ui.app.widget.1#2 ... widget.14#2 ui.app.widget.0#5
+cpu=4.586 rebuilds=15 rendered=15 segRebuilds=1 segMs=1.304 engine=1.489 endDraw=2.761 ids=...14 个 #2 + widget.0#5
+cpu=4.943 rebuilds=15 rendered=15 segRebuilds=1 segMs=1.817 engine=2.014 endDraw=2.728 ids=...
+cpu=3.318 rebuilds=15 rendered=15 segRebuilds=1 segMs=1.025 engine=1.145 endDraw=1.980 ids=...
+cpu=3.249 rebuilds=15 rendered=15 segRebuilds=1 segMs=0.652 engine=0.757 endDraw=2.300 ids=...
+```
+
+占比结论：`endDraw` 2.0–2.8ms，`engine` 0.6–2.0ms，`segMs` 0.5–1.8ms；
+`rebuilds=15` 是 14 个 TextBlock 的 `#2 缓存脏` + 1 个 `widget.0#5 动画直绘`。
+不是 DWM 首绑占全部：`InvalidateRenderCachesForTheme` 清掉 14 个控件命令列表，
+在显示后的第 2 个计数帧触发全量重录，是可控部分。
+
+## 改法
+
+1. `ShowAfterFirstPresent` 不再无条件 `InvalidateRenderCachesForTheme()`；
+   Show 本身不改客户区几何，缓存可复用；真实尺寸/DPI 变化由 `CommitFrame` 的
+   geometry 脏位（`#4`）自动失效。
+2. 窗口改为**第 2 次 Present 后再 Show**（`presentedFrames >= 2`），让首帧隐藏绘制
+   先暖 D2D/DWM；窗口显示时已经有两帧内容，不会露黑/空白。
+3. `SWP_FRAMECHANGED` + `ApplyFrameStyle` 只在 `extendIntoClientArea`（Chrome/扩展帧）
+   下重放；普通 System 帧隐藏时已按最终几何下发。`SetForegroundWindow` 保留。
+
+## 修复后 5 连跑（`--auto --exit-after-tests`）
+
+```
+run1 exit=0 left=0 over=0 overBefore=0 beforeIdx=-1 frames=55 manyPeakMs=1.024 runPeakMs=1.759 firstFrameMs=5.151 pass=1
+run2 exit=0 left=0 over=0 overBefore=0 beforeIdx=-1 frames=57 manyPeakMs=0.674 runPeakMs=1.983 firstFrameMs=7.407 pass=1
+run3 exit=0 left=0 over=0 overBefore=0 beforeIdx=-1 frames=54 manyPeakMs=0.938 runPeakMs=1.753 firstFrameMs=4.590 pass=1
+run4 exit=0 left=0 over=0 overBefore=0 beforeIdx=-1 frames=55 manyPeakMs=1.073 runPeakMs=1.768 firstFrameMs=6.917 pass=1
+run5 exit=0 left=0 over=0 overBefore=0 beforeIdx=-1 frames=56 manyPeakMs=0.718 runPeakMs=1.735 firstFrameMs=4.787 pass=1
+```
+
+- `overBefore=0`：显示后的第 2 个计数帧不再进 over。
+- `runPeakMs` 只统计第 2 个计数帧起（R1 首帧单列），1.73–1.98ms <3。
+- `firstFrameMs` 4.59–7.41ms 是 R1 明确单列的首帧，不冒充 `runPeakMs`。
+- `manyPeakMs` 0.67–1.07ms，没有回到 4–6ms。
+
+## 内容正确性
+
+- `artifacts/transition_window.png`：533×396，浅色客户区，标题 `ui_transition_test`，
+  可见 `transition: primary` / `w0..w4`，不是黑壳。
+- `artifacts/gallery_window.png`：1161×731，左侧分类树 + 右侧 Button 页正常。
+- `artifacts/demo_window.png`：960×600，左栏 Win32 面板 + 右侧 Command Surface 正常。
+- `ui_hello` 10 连跑：`0,0,0,0,0,0,0,0,0,0`；关闭 0 崩溃。
+- `ui_gallery --auto` / `ui_animation_test --auto` / `ui_scrollbar_controls_test --auto` /
+  `ui_multi_app_probe`：全 exit=0。
+- Release `--clean-first --parallel`：135.3 s / 0 error / 39 exe。

@@ -254,8 +254,7 @@
 - 交互：↑↓/PageUp/Down/Home/End/Ctrl+End + `EnsureVisible`；命中只对已实现行；选择跟 row id；
   `ScrollToIndex` 150–250ms；空态/增量加载不跳 scrollY。
 - 禁止：全量建控件/全量 Arrange/"渲染全部再裁剪"/变高全量重测/给 Table 开例外。
-- 验收：10 万行 10s `p50≤17.5/p99≤20/drop<1%/over=0`、行控件 ≤ 可见+8；100 万行同指标；
-  1 万变高 `p99≤25ms`、测高命中 >95%；记录 `virt=... p50 p99 drop over=0 pass=1`。
+- 验收：10 万行 10s `p50≤17.5/p99≤20/drop<1%/over=0`、行控件 ≤ 可见+8；100 万行同指标；1 万变高 `p99≤25ms`、命中 >95%；记录 `virt=... pass=1`。
 
 ## R22 — 视图分割与可拖拽间隔（SplitView）
 
@@ -699,6 +698,7 @@
 - 每份 `.cppm` **自己就是模块接口**：`module;`（系统头）→ `export module fusion.X;`（或分区 `:part`）→ 公开声明前加 `export`；
   **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
 - 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
+- **实现单元例外**：MSVC 无法在接口分区编译的实现（如协程）可放 `.cpp` 实现单元（`module fusion:X;`），登记 `docs/TODO.md`。
 - 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
 - 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
   + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空
@@ -717,10 +717,8 @@
   3. **竖条只写 `ScrollY`、横条只写 `ScrollX`**，禁止共用同一 offset；rect 轴向必须自洽（竖条 h>w，横条 w>h）。
   4. 条数 = 需求数：未溢出 `opacity=0` 且不参与命中（R38）；`ScrollView` 的历史 18 槽不得被新双条路径改写。
   5. `ScrollableContent` 接口纵向语义不变，横滚用适配器把 `ScrollY` 映射到 `scrollOffsetX`（禁改公共接口）。
-- **判失败**（出现任一即不合格）：条穿过内容、条长≈整块高/宽、条宽≠8DIP、竖/横条互换、条数多出或缺失、条压住内容文字。
-- **验收**：demo/gallery 与 tag `compared-base-before-migrate` 逐区域像素对拍，**条区域 `diffPx=0`**；
-  `scrollbar_*` 全绿；`scrollbar_horizontal.txt` 给 `barCount/barW/barLen/axis/offsetX` 数字；关窗 <2s。
-  验收只认**提交后重建的 Release**（R10），WIP 构建不得当对拍对象。
+- **判失败**：条穿内容、条长≈整块、条宽≠8DIP、竖/横互换、条数多/缺、压字。
+- **验收**：demo/gallery 与 tag `compared-base-before-migrate` 逐区域对拍，条区域 `diffPx=0`；`scrollbar_*` 全绿；`scrollbar_horizontal.txt` 给 `barCount/barW/barLen/axis/offsetX`；关窗 <2s。只认提交后重建的 Release（R10）。
 
 ## R56 — 禁止中间件生成与二次开销（源码纯净度）
 

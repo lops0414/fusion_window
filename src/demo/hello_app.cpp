@@ -10,13 +10,13 @@
 import fusion;
 
 
-// ui_hello：后台线程每秒改「时分秒」的每一位，只有变化的那一位做翻页过渡。
+// ui_hello：后台线程每秒更新「时分秒」，只有变化的那一位做翻页过渡。
 //
 // · 标题栏三键下方（客户区右上）一行等宽数字：HH : MM : SS，字体不加粗。
-// · 后台线程直接写每一位对应的 TextBlock.text（Property 任意线程可写，R4），
-//   并原子发布 packed 时间；帧首比较新时间，**哪一位变了就只让那一位翻页**：
-//   新数字从上方 -12DIP 落位、透明度 0.25→1，140ms EaseOut。
-// · 确定 / 退出 两个按钮放在同一 Row，各占行宽的 1/2；整行缩到内容宽的 2/3。
+// · 后台线程直接写 TextBlock.text（Property 任意线程可写，R4），并对变化位调用
+//   facade animate：新数字从 -12DIP 落位、opacity 0.25→1，140ms EaseOut。
+//   animate 任意线程可调用，这里显式绑定宿主 runtime；onFrame 只做取数/日志，不写动画。
+// · 确定 / 退出两个按钮居中，左留白 = 中间 gap = 右留白。
 namespace {
 
 	// 诊断（env 开关 FUSION_HELLO_TRACE=<路径>）：记录后台写入、帧首提交后的 text、
@@ -65,8 +65,8 @@ namespace {
 		ui::TextBlock* digit[6] = {};
 		ui::Button* okBtn = nullptr;
 		ui::Button* quitBtn = nullptr;
+		std::atomic<fusion::ui::UiHost*> host{ nullptr };
 		bool buttonsTraced = false;
-		double animUntil[6] = {};
 		std::wstring shown = L"000000";
 		std::atomic<int> packed{ 0 };
 		std::atomic<int> frameSeq{ 0 };
@@ -107,59 +107,21 @@ int main() {
 
 	fusion::platform::UiWindowHooks hooks;
 	hooks.onFrame = [state](fusion::ui::UiHost& host) {
+		state->host.store(&host, std::memory_order_release);
 		const int frame = state->frameSeq.fetch_add(1, std::memory_order_relaxed) + 1;
 		state->lastSegRebuilds = host.LastFrameSegmentRebuildCountForTest();
 		state->lastCacheRebuilds = host.LastFrameRebuildCountForTest();
 		const double now = NowMs();
-		// 动画到点强制写终值：动画槽最后一帧若没提交，数字会停在上移/半透明状态。
-		for (int i = 0; i < 6; ++i) {
-			if (state->animUntil[i] > 0.0 && now >= state->animUntil[i] && state->digit[i] != nullptr) {
-				state->animUntil[i] = 0.0;
-				state->digit[i]->translateY = 0.0f;
-				state->digit[i]->opacity = 1.0f;
-			}
-		}
 		const int packed = state->packed.load(std::memory_order_acquire);
 		if (packed == state->lastPacked) {
 			return;
 		}
 		const int previousPacked = state->lastPacked;
 		state->lastPacked = packed;
-		const std::wstring next = std::format(L"{:06}", packed);
+		state->shown = std::format(L"{:06}", packed);
 		TraceLine("F {} {} t={:.3f} packed={:06} prev={:06} shown={} segRebuilds={} cacheRebuilds={}\n",
 			frame, WallStamp(), now, packed, previousPacked < 0 ? 0 : previousPacked, Narrow(state->shown),
 			state->lastSegRebuilds, state->lastCacheRebuilds);
-		for (int i = 0; i < 6; ++i) {
-			if (state->digit[i] == nullptr) {
-				continue;
-			}
-			if (next[static_cast<size_t>(i)] == state->shown[static_cast<size_t>(i)]) {
-				// 未变化的位必须钉在终态：动画槽若被上一次过渡留在半途，
-				// 数字会以半透明/上移的“幽灵”形态出现（看起来像回跳）。
-				if (static_cast<float>(state->digit[i]->translateY) != 0.0f) {
-					state->digit[i]->translateY = 0.0f;
-				}
-				if (static_cast<float>(state->digit[i]->opacity) != 1.0f) {
-					state->digit[i]->opacity = 1.0f;
-				}
-				continue;
-			}
-			TraceLine("A {} {} d{} {}->{} ty={:.2f} op={:.2f}\n",
-				frame, WallStamp(), i, Narrow(std::wstring(1, state->shown[static_cast<size_t>(i)])),
-				Narrow(std::wstring(1, next[static_cast<size_t>(i)])),
-				static_cast<float>(state->digit[i]->translateY), static_cast<float>(state->digit[i]->opacity));
-			// 文本已由后台线程直接写入（TextBlock.text 走 seqlock，帧首 commit）；
-			// 这里只对变化位做翻页过渡。
-			// 只有变化的那一位翻页：从上方落位 + 淡入。
-			state->digit[i]->animate(state->digit[i]->translateY, {
-				{ 0.0f, -12.0f }, { 1.0f, 0.0f },
-			}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
-			state->digit[i]->animate(state->digit[i]->opacity, {
-				{ 0.0f, 0.25f }, { 1.0f, 1.0f },
-			}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
-			state->animUntil[i] = now + 200.0;
-		}
-		state->shown = next;
 	};
 	hooks.onAfterPresent = [state] {
 		// 帧已经画完/提交：这里读到的 text 就是本帧真正应该显示的值。
@@ -288,6 +250,17 @@ int main() {
 					state->digit[i]->text = one;
 					TraceLine("S {} {} t={:.3f} d{} {}->{}\n", tick, WallStamp(), NowMs(), i,
 						Narrow(previous), Narrow(one));
+					// 门面 API 展示：在后台线程直接 animate。animate 本身任意线程可用，
+					// 这里把宿主 runtime 设为当前作用域，动画就归本窗口宿主推进。
+					if (auto* host = state->host.load(std::memory_order_acquire)) {
+						ui::AnimationRuntime::ScopedCurrentRuntime runtimeScope{ &host->AnimationRuntimeRef() };
+						(void)state->digit[i]->animate(state->digit[i]->translateY, {
+							{ 0.0f, -12.0f }, { 1.0f, 0.0f },
+						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
+						(void)state->digit[i]->animate(state->digit[i]->opacity, {
+							{ 0.0f, 0.25f }, { 1.0f, 1.0f },
+						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
+					}
 				}
 			}
 			state->packed.store(packed, std::memory_order_release);

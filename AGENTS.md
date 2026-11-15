@@ -726,8 +726,11 @@
   `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、
   `git grep "file(GENERATE)"` 为空；一条命令构建仍成立。
 
-## R57 — 单 `include/fusion/fusion.cppm`，内含 8 个子模块区块
+## R57 — 真·3 模块分区（`fusion:base` / `fusion:core` / `fusion:testing`）
 
-- 唯一接口 `include/fusion/export/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），每块一个 `export { #include "..." }`；禁止分区文件（MSVC C2237：一个 TU 只能一个模块声明）。
-- 源文件 `include/fusion/**/*.hpp` + `deps/utils/*.hpp`；每个头自包含：**必须用 `#ifndef X_HPP / #define X_HPP / #endif` 头文件保护宏（禁用 `#pragma once`，它不保证语义）** + 自身所需系统头；`tools/selfcontained.py` 须 N/N；消费端只 `import fusion;`。
-- 验收 `single_iface.txt`：`iface=1 blocks=8 parts=0 selfContained=N/N build_s=.. tu40=ok over=0`。
+- `include/fusion/export/fusion.cppm`：`module;` → `export module fusion;` → `export import :base;` + `export import :core;`（主接口，最小）。
+- `include/fusion/export/fusion.base.cppm`：`export module fusion:base;` + `export { #include "../deps? utils/aver.hpp …" }`（utils 层）。
+- `include/fusion/export/fusion.core.cppm`：`export module fusion:core;` + `import :base;` + `export { #include 其余全部 .hpp }`。
+- `fusion.testing` 独立模块（`export module fusion.testing;`，仅 `ui/detail/test_mode.hpp`）。
+- 源文件仍 `include/fusion/**/*.hpp` + `deps/utils/*.hpp`；**必须 include guard，禁 `#pragma once`**；消费端只 `import fusion;`。
+- 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。

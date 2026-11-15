@@ -692,33 +692,18 @@
 
 ## R53 — 窗口 chrome 必须是 `App` 上的可选装饰器（pipe），不许另起构造参数
 
-- **App 必须先写**（`ui::App app(config, hooks);`），config/hooks 自由度不得被 facade 收走。
-- 标题来自 `config.title`；**菜单来自 `app.menus`**（`Property<std::vector<MenuBar::Item>>`，
-  运行期赋值在帧边界重建 band；空则 band 只显示图标+标题）。禁止 `ChromeWindow({ .title=..., .menus=... })`。
-- facade 是**空 tag**：`ui::ChromeWindow` / `ui::FramelessWindow`，只用 pipe：
-  ```cpp
-  auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 }) | ui::ChromeWindow;
-  form.Add<ui::TextBlock>({ .text = L"Hello" });
-  ```
-  `operator|` 返回 content 容器引用（可继续 `.Add<T>()`）；band 在 content 上方、不继承用户 padding。
-- `ChromeWindow`：System + 扩展帧 + **DWM 三键**（R14/R51）+ 真实 HICON + 左边界对齐原生
-  + band 双态（仅菜单区激活，R35–R47）+ `noRedirectionBitmap=true`（仅 demo 例外）。
-- `FramelessWindow`：自绘三键（R13：E921/E922/E923、hover 100–150ms、关闭 `#C42B1C`/按下 `#B22A1D`），
-  其余行为同 ChromeWindow。
-- core 允许的最小支撑：`Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时，`aver::verify`）
-  与 `App::AddWindowProcHook/AddFrameCallback`（attach-before-Run），空 vector 快路径；不改 platform/components。
-- **装饰器可选、缺省不变**：不写 `|` 时 `ui::App app(config, hooks);` 行为与现状完全一致——
-  普通 System 窗口（原生 caption、客户区从 caption 下方开始）、无 band、不要求 `app.menus`；
-  惰性建窗对默认路径必须透明（`Root()/WindowHandle()/Run()` 任一首次需要时建窗），不得改变 gallery/demo/测试行为。
-- **惰性建窗**：`ui::App` 构造不得立即 `CreateWindow`；`|` 装饰器先写 frame（System/Frameless、extend、caption）
-  再 `EnsureWindow()` 创建，窗口首次显示前扩展帧必须已生效；**禁止**运行时补 `ApplyChrome` 留下原生 caption
-  （曾出现 DWM 原生标题 + 自绘 band = 双行，R52 判不合格）。用装饰器时在 `|` 前调 `WindowHandle()` 必须断言失败。
-- **config 最小化**：`resizable/manageTextService/noRedirectionBitmap` 默认 true、尺寸 960×600、`className` 自动、
-  `clearColor` 默认主题背景、caption 高度/按钮宽度自动派生；frame/extend/caption 由 `|` 装饰器**要求并覆盖**，
-  用户只为真正定制写 config（demo 的 config ≤5 行）。
-- 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 configFreedom=1 menusViaApp=1 titleViaConfig=1
-  noOptionsArg=1 contentCustom=1 dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1`
-  + 两个 demo 截图 + 「原 `app.Root` 写法 vs 加 pipe」对照；默认路径回归（demo/gallery）双配置绿。
+- **App 必须先写**：`ui::App app(config, hooks);`；标题来自 `config.title`；菜单来自 `app.menus`
+  （`Property<std::vector<MenuBar::Item>>`，帧边界重建；空则只显示图标+标题）。禁止 `ChromeWindow({.title,.menus})`。
+- facade 是**空 tag**，只用 pipe：`auto& form = app.Root(ui::Column{...}) | ui::ChromeWindow;`
+  `operator|` 返回 content 容器（可继续 `.Add<T>()`）；band 在 content 上方、不继承用户 padding。
+- `ChromeWindow` = System + 扩展帧 + DWM 三键（R14/R51）+ 真实 HICON + band 双态；`FramelessWindow` = 自绘三键（R13）+ 其余同 Chrome。
+- core 只允许 `Container::WrapWith(bandSpec)`（仅 `Root(spec)` 后 children 为空时）与 `App::AddWindowProcHook/AddFrameCallback`；不改 platform/components。
+- **缺省不变**：不写 `|` 时行为与现状完全一致（原生 caption、无 band、不要求 `app.menus`）；`App` 构造不得 `CreateWindow`，
+  装饰器先写 frame 再 `EnsureWindow()`；禁止运行时 `ApplyChrome` 补（会双行，R52 判不合格）。
+- config 最小化：`resizable/manageTextService/noRedirectionBitmap` 默认 true、960×600、className 自动、caption 高度自动；
+  frame/extend/caption 由装饰器覆盖，demo config ≤5 行。
+- 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1
+  dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1` + 两个 demo 截图 + 默认路径回归（demo/gallery）双配置绿。
 
 ## R54 — `include/ui` 目录必须分类收口，禁止裸文件
 
@@ -753,3 +738,15 @@
 - **验收**：demo/gallery 与 tag `compared-base-before-migrate` 逐区域像素对拍，**条区域 `diffPx=0`**；
   `scrollbar_*` 全绿；`scrollbar_horizontal.txt` 给 `barCount/barW/barLen/axis/offsetX` 数字；关窗 <2s。
   验收只认**提交后重建的 Release**（R10），WIP 构建不得当对拍对象。
+
+## R56 — 禁止中间件生成与二次开销（源码纯净度）
+
+- **禁止生成源码**：不许 `configure_file`/`file(GENERATE)`/脚本生成 `.ixx`/`.cppm`/`.h` 包装层、模块清单或导出表；
+  模块接口必须是仓库里**手写的 `.cppm`**，`export` 直接写在定义上（`export class/struct/function/template`）。
+- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；不许"头文件 + 生成接口"两份同义实现；
+  `export { #include ... }` 只允许作为迁移过渡，且必须在 `docs/TODO.md` 登记下一批迁移项，不许长期停留。
+- **禁止二次解析/二次开销**：不许让编译器为同一批声明解析两遍（PCH 已否决，R55 之前）；
+  不许为构建引入运行期间接层、重复包装、或"先生成再包含"的中间文件。
+- **源码纯净**：`include/` 与 `modules/` 不得存在同义重复；新增文件按 R54 归位并在 `docs/UI_TREE.md` 登记。
+- 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 cppm=N build=1 regress=1 pass=1`；
+  `git ls-files '*.ixx'` 为空；`git grep -n "file(GENERATE)"`、`configure_file(.*\.cppm` 为空；一条命令构建仍成立。

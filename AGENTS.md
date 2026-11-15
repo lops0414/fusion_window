@@ -270,9 +270,7 @@
 
 ## R23 — 所有控件必须有过渡与动画（禁止瞬变）
 
-- 动效 token（`docs/MOTION.md` 唯一规范）：hover 100ms、press 70ms、focus 90ms、fast 120ms、base 160ms、
-  popover 160ms、exit 120ms、page 220ms、shimmer 1200ms；一律走 `AnimateSlot`/`transition`/`ui::animate`，
-  禁止 `std::this_thread`/每帧手写插值。
+- 动效 token（`docs/MOTION.md`）：hover 100ms、press 70ms、focus 90ms、fast 120ms、base 160ms、popover 160ms、exit 120ms、page 220ms、shimmer 1200ms；一律走 `AnimateSlot`/`transition`/`ui::animate`，禁止手写插值。
 - hover/press/focus/选中/展开/弹层/错误/加载/删除态都必须有过渡（reduced-motion 例外，直接跳终值）；
   中断反向从当前进度；hover/press/focus 只改视觉不动布局；几何动画命中同帧跟随（R15）。
 - 性能：单控件 ≤0.05ms/帧；同屏 100 动画控件 `over=0`。
@@ -381,7 +379,7 @@
 - **U2 FreeCell**：拖拽（CapturePointer/4DIP/多指针/取消）、布局/z、发牌/移动/翻牌动画、撤销 ≥100 步、与 Windows
   FreeCell 规则对拍；发牌 52 张 `p99≤18/drop=0/over=0`、回弹 ≤200ms、拖拽误差 ≤1px。
 - **U3 regedit**：真实注册表（R29）、全控件实战、0 差异、万级展开、roundtrip。
-- 其余程序（demo/gallery/canvas/lifecycle/step8/font/theme 等）是回归测试，不是终极目标；任何控件/框架改动后三个终极目标必须重跑。清单见 `docs/ULTIMATE_ACCEPTANCE.md`。
+- 其余程序（demo/gallery/canvas/lifecycle 等）是回归测试；任何控件/框架改动后三个终极目标必须重跑。见 `docs/ULTIMATE_ACCEPTANCE.md`。
 
 ## R31 — 同一进程必须支持**多个 App/窗口**（窗口类重复注册不得 abort）
 
@@ -671,7 +669,7 @@
 - 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`。
 - 模板窗口：System + extendIntoClientArea + band（标题/MenuBar，右止于三键）+ 整带可拖 + 内容区一个 Canvas（默认静态）。
 - **标题与菜单必须同一行**（band 顶在客户区 y=0）；**禁止**系统 caption 行 + 自绘 band 行两行叠（曾判不合格）。
-- band 左端固定 **图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左；图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
+- band 左端固定 **图标(16DIP) → 标题 → 菜单**，整体贴左；图标命中 `HTSYSMENU`；窗口默认尺寸为内容的 0.75 倍（居中、不最大化）。
 - 验收 `template_caption.txt`：`caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=1 close=0 pass=1`
   + 整窗截图 + 三键/菜单真实可操作（关闭 <2s）。
 
@@ -699,6 +697,7 @@
   **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
 - 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
 - **实现单元例外**：MSVC 无法在接口分区编译的实现（如协程）可放 `.cpp` 实现单元（`module fusion:X;`），登记 `docs/TODO.md`。
+- **文本包含例外**：模板协程 `utils/console.cppm` 不进 `CXX_MODULES`，按文本头被 `export { #include ... }` 包含（模板定义必须对实例化点可见），登记 `docs/TODO.md`。
 - 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
 - 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
   + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空

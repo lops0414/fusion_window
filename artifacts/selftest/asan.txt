@@ -1,0 +1,19 @@
+# ASan 构建验收（2026-11-16，HEAD 4135cda 之后的未提交改动 + 本人复跑）
+
+环境：MSVC 19.52 / uild_asan（FUSION_ASAN=ON，/fsanitize=address 只在编译端），
+运行时把 clang_rt.asan_dynamic-x86_64.dll 所在目录加入 PATH。
+
+逐目标（直接启动，不经过任何测试包装脚本；stderr 全部 0 字节）：
+
+| 目标 | exit | stderr |
+|---|---|---|
+| ui_gallery --auto --exit-after-tests | 0 | 0 B |
+| ui_scrollbar_controls_test --auto --exit-after-tests | 0 | 0 B |
+| ui_animation_test | 0 | 0 B |
+| ui_transition_test --auto --exit-after-tests | 0 | 0 B |
+| ui_multi_app_probe --auto --exit-after-tests | 0 | 0 B |
+| ui_hello（起停 3 次） | 0,0,0 | 0 B |
+
+结论：ASan 6/6 exit=0，AddressSanitizer / LeakSanitizer 报告 **0 条**。
+之前“gallery / scrollbar 仍 exit=1”是测试包装脚本的退出码/看门狗问题，不是二进制行为：
+同两个 exe 直接运行时 exit=0。

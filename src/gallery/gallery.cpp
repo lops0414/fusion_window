@@ -528,6 +528,23 @@ namespace {
 			&& state.rowHeight >= 39.5f && state.rowHeight <= 40.5f
 			&& searchV2 && state.noLeafIcon && themeV2 && state.navBorder == 0 && state.navFlat
 			&& state.navBorderFocus == 0 && splitOk;
+		// 同步落盘：不依赖 utils::console 异步线程，退出前一定留下逐项真值。
+		{
+			std::ofstream summary("artifacts/selftest/gallery_auto_summary.txt",
+				std::ios::binary | std::ios::trunc);
+			if (summary.is_open()) {
+				summary << std::format(
+					"gallery_auto_summary pass={} ok={} failed={} lastFailureLine={} expandAnim={} leafSwitch={} categoryNoSwitch={} persist={} scrollbar={} chevrons={} badgeCoverage={} plannedZero={} scrollOk={} scrollChecked={} unexpectedBars={} rowHeight={} searchV2={} noLeafIcon={} themeV2={} navBorder={} navFlat={} navBorderFocus={} splitOk={}\n",
+					pass ? 1 : 0, ok ? 1 : 0, state.failed ? 1 : 0, state.lastFailureLine,
+					expandAnim ? 1 : 0, leafSwitch ? 1 : 0, state.categoryNoSwitch ? 1 : 0,
+					state.persist ? 1 : 0, state.scrollbar ? 1 : 0, state.chevrons,
+					badgeCoverage ? 1 : 0, plannedZero ? 1 : 0, scrollOk ? 1 : 0, state.scrollChecked,
+					state.scrollUnexpectedBars, state.rowHeight, searchV2 ? 1 : 0,
+					state.noLeafIcon ? 1 : 0, themeV2 ? 1 : 0, state.navBorder,
+					state.navFlat ? 1 : 0, state.navBorderFocus, splitOk ? 1 : 0);
+				summary.flush();
+			}
+		}
 		const std::string line = std::format(
 			"gallery_nav categories=9 leaves=54 expandAnim={} chevron={} rowH={} badge={} selectedFullRow={}"
 			" categoryNoSwitch={} leafSwitch={}/54 persist={} scrollbar={} pass={}",

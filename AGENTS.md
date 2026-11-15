@@ -120,9 +120,7 @@
   日志必须有 `layer detach` → `swapchain release`。
 - **帧首提交必须覆盖所有层控件**：顺序固定 `userOnFrame → CommitFrame → LayerHost::Sync/Render`；
   层内属性脏位要派发到该层（只失效该层，主层 `rebuilds` 保持 0）。
-- Canvas 必须与 `CanvasRenderingContext2D` **1:1**（`docs/CANVAS.md` 清单）：7 个变换方法、`globalAlpha`、
-  11 种 `globalCompositeOperation`、save/restore 覆盖变换+alpha+composite+clip+样式、clip 参与变换。
-  缺一个算失败，不许"先做子集"。
+- Canvas 必须与 `CanvasRenderingContext2D` **1:1**（7 个变换、`globalAlpha`、11 种 composite、save/restore、clip），清单见 `docs/CANVAS.md`；缺一算失败。
 - 无头只是产品能力：验收必须真实窗口（自检/压测/像素/交互），无头不得当唯一证据；虚拟时钟走 `app.now`。
 
 ## R10 — 流程与协作
@@ -357,14 +355,10 @@
 - **虚拟定位**：第 i 行 y = `RowTop(i) − scrollY`；只 Bind/绘制与视口相交的行；未绑定池行 `visible=false`；
   展开/收起时后续行 y 由前缀和重算，动画中行高用当前插值（R15 命中同帧）。
 - **禁止**：手写偏移直接绘制、文本不设 trimming、超行 bounds 不裁剪、空白池行绘制、行高与元素不一致。
-- **验收（写 `artifacts/selftest/row_layout_<control>.txt`）**：
-  1. 相邻元素 bbox 不相交（`right_i <= left_{i+1}+0.5px`），截图逐行；
-  2. 长文本出 `…`、短文本完整；`HitTest` 文本区仍返回该行；
-  3. 行间无像素重叠（边界扫线）；行绘制不越 row bounds；
-  4. 滚动到任意位置 `boundRows == visibleRows`，无空白池行；
-  5. 10 层缩进 = 160DIP，最深层文本仍 ≥40px（否则省略号）；
-  6. 固定行高全为 28±0.5；命中：文本/复选框（≥20DIP）/箭头/行空白各自正确；
-  7. 记录 `overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1`。
+- **验收（写 `artifacts/selftest/row_layout_<control>.txt`）**：①相邻元素 bbox 不相交；②长文本省略号、`HitTest` 正常；
+  ③行间不重叠、绘制不出行 bounds；④`boundRows==visibleRows` 无空白池行；⑤10 层缩进 160DIP；
+  ⑥行高 28±0.5、文本/复选框(≥20DIP)/箭头/行空白命中各自正确；
+  ⑦记录 `overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1`。
 - 设计与排查清单见 `docs/ROW_LAYOUT.md`。
 
 ## R29 — 终极验收：`ui_regedit` 1:1 对标 regedit + 真实注册表
@@ -620,8 +614,7 @@
 ## R47 — 弹层必须有柔和阴影（blur12/offsetY4/alpha .12-.20，四边不许裁）
 
 - 只改阴影；面板白底/1px border/圆角8/内边距4 保持不动。
-- 首选 `D2D1Shadow`（blur=12、offsetY=4、spread=0、alpha=0.12/0.20）；本机 D2D1Shadow 输出为空时，允许等价高斯
-  （σ=blur/2），但必须在 `docs/POPUP_SHADOW.md` 登记原因与参数，且四边采样数字达标。
+- 首选 `D2D1Shadow`（blur=12、offsetY=4、spread=0、alpha=0.12/0.20）；本机输出为空时可用等价高斯（σ=blur/2），但须在 `docs/POPUP_SHADOW.md` 登记参数。
 - 面板外扩 16DIP 阴影区，Layer bounds 必须含它；阴影不参与命中。
 - 实测：四边各取 2/6/12DIP 采 RGB；要求单调、相邻差 ≤8/255、左右差 ≤2/255、底部暗度>顶部。
 - 验收 `popup_surface.txt`：`blur=12 offsetY=4 alpha=.12/.20 margin=16 clipped=0 hardEdge=0 sym=.. monotonic=1 pass=1` + 四边采样表 + 浅/深截图。
@@ -676,7 +669,7 @@
 ## R52 — 标题+菜单 band + DWM 三键 必须提供可复制模板示例（Canvas 内容）
 
 - **行为遵守 `docs/RULES_ARCHIVE.md` 标题菜单栏全套 R35–R47**（双态 band/整宽可拖/点击语义/flyout/同 alpha/压诊断），模板只是可复制封装。
-- 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ CMake target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法/关键代码/坑位）。
+- 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`。
 - 模板窗口：System + extendIntoClientArea + band（标题/MenuBar，右止于三键）+ 整带可拖 + 内容区一个 Canvas（默认静态）。
 - **标题与菜单必须同一行**（band 顶在客户区 y=0）；**禁止**系统 caption 行 + 自绘 band 行两行叠（曾判不合格）。
 - band 左端固定 **图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左；图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
@@ -732,14 +725,13 @@
 ## R56 — 禁止中间件生成与二次开销（源码纯净度）
 
 - **禁止生成源码/影子接口**：不许 `configure_file`/`file(GENERATE)`/脚本生成接口文件；**`export` 直接写在框架源码**
-  （`include/fusion/**/*.cppm`）的定义上；禁止另建 `.ixx` 副本或包装层（同一实体两份实现一律违规）。
+  （`include/fusion/**/*.cppm`）的定义上；禁止另建 `.ixx` 副本；`export { #include ... }` 只许作过渡且登记 `docs/TODO.md`。
 - **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
   `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
   `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。
 - **测试支撑例外**：`fusion.testing` 模块可 export 测试辅助（如 `ParseTestMode`/`KeyEdgeWatcher`），但必须单列
   `include/fusion/public-api.testing.txt`，且 gallery/demo/示例等产品程序不得 `import fusion.testing`。
-- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；`export { #include ... }` 只允许作迁移过渡，且必须在
-  `docs/TODO.md` 登记下一批迁移项，不许长期停留。
+- **禁止镜像/影子副本**：同一类型/函数只允许一处定义。
 - **禁止二次解析/二次开销**：不许让编译器为同一批声明解析两遍（PCH 已否决）；不许"先生成再包含"的中间文件或运行期间接层。
 - 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 publicOnly=1 build=1 regress=1 pass=1`；
   `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、

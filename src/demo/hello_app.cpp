@@ -244,17 +244,17 @@ int main() {
 	hint.accentColor = ui::rgb(0x7A2E2E);
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
 	page.Add<ui::Spacer>({ .grow = 0.60f });
-	// 两个按钮各缩到原来的 2/3（215.3 DIP，原 326）；中间 gap 拉大到 48，两侧留白等距。
+	// 两个按钮各 215.3 DIP（原 326 的 2/3）；剩余宽度三等分：
+	// 左侧留白 = 中间 gap = 右侧留白 = 77.8 DIP。
 	constexpr float kPageContentWidth = 760.0f - 2.0f * 48.0f;
 	constexpr float kButtonWidth = kPageContentWidth / 3.0f - 6.0f;   // 215.3
-	constexpr float kButtonGap = 48.0f;
-	constexpr float kButtonRowWidth = 2.0f * kButtonWidth + kButtonGap;
-	constexpr float kButtonSide = (kPageContentWidth - kButtonRowWidth) * 0.5f;
+	constexpr float kSpace = (kPageContentWidth - 2.0f * kButtonWidth) / 3.0f;  // 77.8
+	constexpr float kButtonRowWidth = 2.0f * kButtonWidth + kSpace;
 	auto& buttonCenter = page.Add(ui::Row{ .gap = 0, .padding = 0 });
-	buttonCenter.Add<ui::Spacer>({ .width = kButtonSide });
-	auto& buttons = buttonCenter.Add(ui::Row{ .gap = kButtonGap, .padding = 0 });
+	buttonCenter.Add<ui::Spacer>({ .width = kSpace });
+	auto& buttons = buttonCenter.Add(ui::Row{ .gap = kSpace, .padding = 0 });
 	buttons.preferredWidth = kButtonRowWidth;
-	buttonCenter.Add<ui::Spacer>({ .width = kButtonSide });
+	buttonCenter.Add<ui::Spacer>({ .width = kSpace });
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
 	auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
 	state->okBtn = &ok;

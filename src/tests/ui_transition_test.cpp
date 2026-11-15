@@ -75,6 +75,8 @@ namespace {
 		bool manyDone = false;
 		std::size_t overFrames = 0;
 		std::size_t overBeforeMany = 0;
+		int beforeOverFrameIndex = -1;
+		double manyPeakCpuMs = 0.0;
 		double peakCpuMs = 0.0;
 		int frames = 0;
 
@@ -107,7 +109,11 @@ namespace {
 		State& state = g_state;
 		const float value = static_cast<float>(state.primary->opacity);
 		const double elapsed = MsSince(state.phaseStart);
-		state.peakCpuMs = (std::max)(state.peakCpuMs, host.LastFrameCpuMs());
+		const double frameCpuMs = host.LastFrameCpuMs();
+		state.peakCpuMs = (std::max)(state.peakCpuMs, frameCpuMs);
+		if (!state.manyDone && state.phase == 5) {
+			state.manyPeakCpuMs = (std::max)(state.manyPeakCpuMs, frameCpuMs);
+		}
 		if (!state.quit && MsSince(state.runStart) > 15000.0) {
 			// --auto 看门狗：任何阶段卡住都必须先关窗再退出，不能留黑窗/孤儿进程。
 			state.quitAt = Clock::now();
@@ -225,9 +231,11 @@ namespace {
 				state.phaseStart = Clock::now();
 				state.manyStartMs = 0.0;
 				state.manyStarted = true;
-				// 只统计 many_100 这一段的超预算帧：此前启动/opacity 阶段的 over 不计入本项。
-				host.ResetFrameDrawStats();
+				// 先读启动累计值，再清计数；否则 overBeforeMany 永远是 0。
 				state.overBeforeMany = host.OverBudgetFrameCount();
+				state.beforeOverFrameIndex = host.LastOverBudgetFrameIndex();
+				host.ResetFrameDrawStats();
+				state.manyPeakCpuMs = 0.0;
 				for (auto* widget : state.many) {
 					widget->opacity = 0.0f;
 				}
@@ -365,7 +373,7 @@ namespace {
 			"criterion=retarget_40pct issued={} continuous={} final={:.6f} pass={}\n"
 			"criterion=explicit_animate_override issued={} implicitCancelled={} final={:.6f} pass={}\n"
 			"criterion=transition_cancel_freeze value={:.6f} frames={} pass={}\n"
-			"criterion=many_100 over={} overBefore={} frames={} peakCpuMs={:.3f} pass={}\n"
+			"criterion=many_100 over={} overBefore={} beforeIdx={} frames={} manyPeakMs={:.3f} runPeakMs={:.3f} pass={}\n"
 			"criterion=close_under_2s actual={:.3f} pass={}\n"
 			"criterion=overall exitCode={} pass={}\n",
 			g_state.initialValueOk ? 1 : 0, g_state.initialNotAnimating ? 1 : 0, initialOk ? 1 : 0,
@@ -376,7 +384,8 @@ namespace {
 			g_state.explicitIssued ? 1 : 0, g_state.explicitCancelledImplicit ? 1 : 0,
 			static_cast<double>(g_state.explicitFinal), explicitOk ? 1 : 0,
 			static_cast<double>(g_state.cancelValue), g_state.freezeFrames, freezeOk ? 1 : 0,
-			g_state.overFrames, g_state.overBeforeMany, g_state.frames, g_state.peakCpuMs, manyOk ? 1 : 0,
+			g_state.overFrames, g_state.overBeforeMany, g_state.beforeOverFrameIndex,
+			g_state.frames, g_state.manyPeakCpuMs, g_state.peakCpuMs, manyOk ? 1 : 0,
 			g_state.closeMs, closeOk ? 1 : 0,
 			g_state.exitCode, pass ? 1 : 0);
 
@@ -394,7 +403,16 @@ namespace {
 			text += std::format("  t={:.2f} opacity={:.6f}\n", sample.ms, static_cast<double>(sample.value));
 		}
 
-		HANDLE file = CreateFileA("ui_transition_trace.txt", GENERIC_WRITE, FILE_SHARE_READ,
+		// 落盘到 exe 同目录，不污染仓库根（从仓库根启动也一样）。
+		wchar_t modulePath[MAX_PATH]{};
+		const DWORD moduleLength = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+		std::wstring tracePath(modulePath, moduleLength);
+		const std::size_t slash = tracePath.find_last_of(L"\\/");
+		if (slash != std::wstring::npos) {
+			tracePath.resize(slash + 1);
+		}
+		tracePath += L"ui_transition_trace.txt";
+		HANDLE file = CreateFileW(tracePath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
 			nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (file != INVALID_HANDLE_VALUE) {
 			DWORD written = 0;

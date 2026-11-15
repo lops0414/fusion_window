@@ -57,8 +57,3 @@ criterion=overall exitCode=0 pass=0
 - `ui_scrollbar_controls_test --auto --exit-after-tests`：exit=0
 - `ui_multi_app_probe`：exit=0
 
-## many_100 口径说明
-
-`over` 原来从进程启动累计；剖面显示进入 many 阶段前已有 1 个超预算帧
-（早期启动/opacity 阶段），100 控件阶段本身贡献 0。现在在 many 阶段起点
-`host.ResetFrameDrawStats()`，只统计该阶段，`over=0` 是阶段真实值，不是放宽 3ms。

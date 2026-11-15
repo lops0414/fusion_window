@@ -1,0 +1,23 @@
+# many_100 诊断（段内/全程分开）
+
+`over` 仍要求 many 段内 `==0`，未放宽；诊断拆成四个数：
+
+- `overBefore`：进入 many 段前进程累计超预算帧数（本机 1）
+- `beforeIdx`：那帧的 `reportedFrameCount_` 索引（2 = 启动阶段首个被计入的绘制帧）
+- `manyPeakMs`：many 段内单帧 CPU 峰值
+- `runPeakMs`：全程单帧 CPU 峰值
+
+5 连跑（trace 写 exe 同目录，仓库根无垃圾）：
+
+```
+run1 exit=0 left=0 over=0 overBefore=1 beforeIdx=2 frames=54 manyPeakMs=0.481 runPeakMs=4.827 pass=1
+run2 exit=0 left=0 over=0 overBefore=1 beforeIdx=2 frames=53 manyPeakMs=1.005 runPeakMs=4.774 pass=1
+run3 exit=0 left=0 over=0 overBefore=1 beforeIdx=2 frames=53 manyPeakMs=0.945 runPeakMs=4.638 pass=1
+run4 exit=0 left=0 over=0 overBefore=1 beforeIdx=2 frames=53 manyPeakMs=0.962 runPeakMs=8.337 pass=1
+run5 exit=0 left=0 over=0 overBefore=1 beforeIdx=2 frames=53 manyPeakMs=1.016 runPeakMs=4.611 pass=1
+```
+
+结论：many 段自身峰值 0.48–1.02ms，0 帧超预算；`overBefore=1` 的超预算帧在
+`beforeIdx=2`，是启动阶段的首个被计入绘制帧（R1 首帧单列之外的第一帧），不属于
+100 控件阶段。旧版 `peakCpuMs` 是全程累计，会误导成 many 段有 5ms 帧；现已拆成
+`manyPeakMs` 与 `runPeakMs`。

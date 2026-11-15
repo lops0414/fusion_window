@@ -186,14 +186,14 @@ int main() {
 			.wrap = DWRITE_WORD_WRAPPING_NO_WRAP,
 		});
 		digit.preferredWidth = 12.0f;      // 与单元同宽：文本变化不触发布局
-		digit.accentColor = ui::rgb(0x1B2A53);
+		digit.accentColor = ui::rgb(27, 42, 83);
 		state->digit[i] = &digit;
 		if (i == 1 || i == 3) {
 			auto& colonCell = clockRow.Add(ui::Row{ .gap = 0, .padding = 0 });
 			colonCell.preferredWidth = 7.0f;
 			auto& colon = colonCell.Add<ui::TextBlock>({
 				.text = L":", .font = clockFont, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
-			colon.accentColor = ui::rgb(0x1B2A53);
+			colon.accentColor = ui::rgb(27, 42, 83);
 		}
 	}
 
@@ -203,7 +203,7 @@ int main() {
 	// 且按钮位置不动。
 	page.Add<ui::Spacer>({ .grow = 0.45f });
 	auto& hint = page.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
-	hint.accentColor = ui::rgb(0x7A2E2E);
+	hint.accentColor = ui::rgb(122, 46, 46);
 	ui::TextInput& name = page.Add<ui::TextInput>({ .placeholder = L"名字…" });
 	page.Add<ui::Spacer>({ .grow = 0.60f });
 	// 两个按钮各 215.3 DIP（原 326 的 2/3）；剩余宽度三等分：
@@ -250,14 +250,13 @@ int main() {
 					state->digit[i]->text = one;
 					TraceLine("S {} {} t={:.3f} d{} {}->{}\n", tick, WallStamp(), NowMs(), i,
 						Narrow(previous), Narrow(one));
-					// 门面 API 展示：在后台线程直接 animate。animate 本身任意线程可用，
-					// 这里把宿主 runtime 设为当前作用域，动画就归本窗口宿主推进。
+					// 门面 API 展示：后台线程只写 text + 调宿主 Animate，
+					// 不碰线程局部 runtime / 帧回调；动画由宿主帧首推进。
 					if (auto* host = state->host.load(std::memory_order_acquire)) {
-						ui::AnimationRuntime::ScopedCurrentRuntime runtimeScope{ &host->AnimationRuntimeRef() };
-						(void)state->digit[i]->animate(state->digit[i]->translateY, {
+						host->Animate(state->digit[i]->translateY, {
 							{ 0.0f, -12.0f }, { 1.0f, 0.0f },
 						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
-						(void)state->digit[i]->animate(state->digit[i]->opacity, {
+						host->Animate(state->digit[i]->opacity, {
 							{ 0.0f, 0.25f }, { 1.0f, 1.0f },
 						}, ui::Timing{ .duration = 0.14, .easing = ui::Easing::EaseOut, .iterations = 1.0 });
 					}
@@ -266,7 +265,9 @@ int main() {
 			state->packed.store(packed, std::memory_order_release);
 			TraceLine("E {} {} t={:.3f} packed={:06}\n", tick, WallStamp(), NowMs(), packed);
 			// 1s 超时等待；request_stop 后 release() 立即唤醒退出，不必等满 1s。
-			(void)wake.try_acquire_for(std::chrono::seconds(1));
+			if (wake.try_acquire_for(std::chrono::seconds(1))) {
+				// 收到停止信号：下一轮 while 条件会退出。
+			}
 		}
 	});
 

@@ -63,6 +63,16 @@
      只剩上述白名单与本条明确豁免；每清一项删除对应豁免并跑 `ui_animation_test`、
      `ui_gallery --auto`、`ui_scrollbar_controls_test --auto`、`ui_transition_test` 全 exit=0。
 
+8. **启动第 2 个计数帧偶发超 3ms（用户决定先记账，不继续追 10/10）**：
+   修前 4.6–6.9ms（`Show` 时 `InvalidateRenderCachesForTheme` 导致 14 个 TextBlock `#2` 全量重录）；
+   修后 10 连跑 9/10 达标、1/10 = 3.267ms，约 10% 偶发；`manyPeakMs` 0.5–1.1ms 未退步。
+   已做：去掉 Show 后无条件清缓存、第 2 次 Present 后再 Show；剩余偶发属首个可见帧
+   D2D/DWM 绑定尾差，先记账。
+9. **R50 idle 口径不一致（用户决定先记账）**：`ui_gallery` 的 idle 探针走环境变量
+   `FUSION_GALLERY_IDLE_PROBE`，而 R50 写的是“所有 `ui_*_test`/`ui_gallery` 支持 `--idle N`”；
+   按 `--idle 3` 调用会挂住（180s 超时）。要么给 gallery 补 `--idle N` 统一入口，要么改 R50 措辞，
+   本轮不动。
+
 ## 3. 验收命令
 
 ```powershell

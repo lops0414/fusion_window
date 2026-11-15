@@ -697,21 +697,19 @@
 - 验收 `chrome_facade.txt`：`chrome=1 frameless=1 pipeOp=1 appFirst=1 menusViaApp=1 titleViaConfig=1 noOptionsArg=1
   dualState=1 dwmButtons=1 customButtons=1 close=0 pass=1` + 两个 demo 截图 + 默认路径回归（demo/gallery）双配置绿。
 
-## R54 — 源码统一放 `include/fusion/`，禁止 `modules/` 目录
+## R54 — 源码统一放 `include/fusion/`，扩展名统一 `.cppm`，禁止 `modules/`
 
-- 框架所有源码统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**（仓库根、`include/` 下都不许出现）。
-- `include/fusion/` 下按职责分目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
-  **模块接口就是这些源文件本身**（`.hpp` 顶部写 `export module fusion.X;`，公开声明前加 `export`），
-  **禁止另建 `.cppm`/`.ixx` 影子接口**；`include/fusion/*.hpp` 裸文件一个都不许有。
-- **`components/` 根下只允许子目录**：`primitives/ inputs/ overlays/ data/ text/`；`primitives` 放基础件、
-  `inputs` 放输入类、`overlays` 放弹层/菜单、`data` 放列表/表格/树/滚动/分栏等、`text` 放纯文本展示。
-- **一个概念一个文件**：同义重复（如 `combo_box.hpp` vs `combobox.hpp`）必须合并成一个并改所有引用。
-- **include 规范**：`#include "ui/<dir>/<file>.hpp"`（include 根 = `include/fusion`，既有路径不迁移）；禁止 `../` 跨目录相对包含；
-  `detail/` 只允许被 `ui/` 内部包含。
-- **新增文件流程**：先归目录 → 在 `docs/UI_TREE.md` 写归属 → 再提交；没归属目录的源文件一律退回。
-- 验收 `ui_tree.txt`：`modulesDir=0 topLevelFiles=0 componentRootFiles=0 moved=N dupRemoved=.. build=1 regress=1 pass=1`
-  + `git ls-files | grep -E '(^|/)modules/'` 为空 + `docs/UI_TREE.md` 与 `git ls-files include/fusion` 一致
-  + Release/Debug 全量构建绿 + `demo_regress`/`ui_gallery --auto` 回归 + 各 demo 能启动。
+- 框架所有源码统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**；**扩展名统一 `.cppm`**
+  （原 `.hpp` 全部 `git mv`，规则/文档里的 `.hpp` 路径按 `.cppm` 读）。
+- 目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
+  `components/` 下只允许 `primitives/ inputs/ overlays/ data/ text/`。
+- 每份 `.cppm` **自己就是模块接口**：`module;`（系统头）→ `export module fusion.X;`（或分区 `:part`）→ 公开声明前加 `export`；
+  **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
+- 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
+- 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
+- 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
+  + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空
+  + `docs/UI_TREE.md` 与 `git ls-files include/fusion` 一致 + 双配置构建绿 + demo/gallery 回归。
 
 ## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
 
@@ -734,7 +732,7 @@
 ## R56 — 禁止中间件生成与二次开销（源码纯净度）
 
 - **禁止生成源码/影子接口**：不许 `configure_file`/`file(GENERATE)`/脚本生成接口文件；**`export` 直接写在框架源码**
-  （`include/fusion/**/*.hpp`）的定义上；禁止另建 `.cppm`/`.ixx` 副本或包装层（"源码 + 模块文件"两份同义实现一律违规）。
+  （`include/fusion/**/*.cppm`）的定义上；禁止另建 `.ixx` 副本或包装层（同一实体两份实现一律违规）。
 - **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
   `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
   `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。

@@ -679,8 +679,7 @@
 - 交付：`examples/caption_canvas_window.cpp`（单文件可复制）+ CMake target `ui_caption_canvas` + `docs/TEMPLATE_CAPTION_CANVAS.md`（三步复制法/关键代码/坑位）。
 - 模板窗口：System + extendIntoClientArea + band（标题/MenuBar，右止于三键）+ 整带可拖 + 内容区一个 Canvas（默认静态）。
 - **标题与菜单必须同一行**（band 顶在客户区 y=0）；**禁止**系统 caption 行 + 自绘 band 行两行叠（曾判不合格）。
-- band 左端顺序固定：**应用图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左，不许把菜单甩到中间；
-  图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
+- band 左端固定 **图标(16DIP) → 标题 → 菜单**（间距 8/16DIP），整体贴左；图标命中 `HTSYSMENU`（单击系统菜单、双击关闭），窗口默认尺寸为内容的 **0.75 倍**（DPI 感知、居中、不最大化）。
 - 验收 `template_caption.txt`：`caption=1 menu=1 dwmButtons=1 canvas=1 staticIdle=1 close=0 pass=1`
   + 整窗截图 + 三键/菜单真实可操作（关闭 <2s）。
 
@@ -700,7 +699,7 @@
 
 ## R54 — 源码统一放 `include/fusion/`，禁止 `modules/` 目录
 
-- 框架所有源码（头文件 + 模块接口 `.cppm`）统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**（仓库根、`include/` 下都不许出现）。
+- 框架所有源码统一在 **`include/fusion/`** 下；**禁止任何 `modules/` 目录**（仓库根、`include/` 下都不许出现）。
 - `include/fusion/` 下按职责分目录：`ui/{api,core,components,detail,gfx,theme}`、`platform/`、`utils/`、`gallery/`、`demo/`；
   **模块接口就是这些源文件本身**（`.hpp` 顶部写 `export module fusion.X;`，公开声明前加 `export`），
   **禁止另建 `.cppm`/`.ixx` 影子接口**；`include/fusion/*.hpp` 裸文件一个都不许有。

@@ -116,14 +116,14 @@ set_property(TARGET ui_frameless PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_
 
 # ==================== 第 4 步 WidgetCell 基准（控制台工具，不是产品入口） ====================
 # 只测 inbox 的写/提交/读重试，不起窗口；输出走 utils::console。
-add_executable(ui_cellbench "${FUSION_TESTS_DIR}/widget_cell_bench.cpp")
+add_executable(ui_cellbench WIN32 "${FUSION_TESTS_DIR}/widget_cell_bench.cpp")
 target_link_libraries(ui_cellbench PRIVATE fusion_ui)
 
 # ==================== 四叉树命中索引：读快照读写并行验收（控制台工具） ====================
 # 8 读 1 写并发 + 与 HEAD 单树实现的新旧对比 + 无 UAF / 无堆积 / 无泄漏；
 # 表格落 artifacts/selftest/hitindex_compare.txt（用源码目录宏定位）。
 # tests/hitindex_legacy.hpp 只被这个测试 target 引用，生产源码里不留旧实现死代码。
-add_executable(ui_hitindex_concurrency_test
+add_executable(ui_hitindex_concurrency_test WIN32
     "${FUSION_TESTS_DIR}/hitindex_concurrency_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hitindex_legacy.hpp"
    )
@@ -134,7 +134,7 @@ target_compile_options(ui_hitindex_concurrency_test PRIVATE "/bigobj")
 # ==================== 命中索引验收 6 条（控制台工具） ====================
 # 静止帧 / 动画帧 / 每帧只发 1 次 / 10 万控件搬 1 万 / 异步代理指标 / 1 万点正确性；
 # 结果逐行写 artifacts/selftest/hitindex_accept.txt（criterion=... target=... actual=... pass=...）。
-add_executable(ui_hitindex_accept_test "${FUSION_TESTS_DIR}/hitindex_accept_test.cpp")
+add_executable(ui_hitindex_accept_test WIN32 "${FUSION_TESTS_DIR}/hitindex_accept_test.cpp")
 target_link_libraries(ui_hitindex_accept_test PRIVATE fusion_ui d2d1)
 target_compile_definitions(ui_hitindex_accept_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_hitindex_accept_test PRIVATE "/bigobj")
@@ -224,19 +224,19 @@ set_property(TARGET ui_lifecycle_test PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${C
 # 控制台工具、无窗口：OnChanged 语义/Connection 移动/析构/LifetimeToken 生命周期/
 # 8 线程 Connect-Disconnect-写-派发计数守恒/颜色四重载 + WIC 目标真实渲染色块取色 #C42B1C。
 # 只 include ui/core/ui_component.hpp + ui/core/events.hpp + ui/gfx/color.hpp（不碰迁移期的 app.hpp/host.hpp）。
-add_executable(ui_api_surface_test "${FUSION_TESTS_DIR}/api_surface_test.cpp")
+add_executable(ui_api_surface_test WIN32 "${FUSION_TESTS_DIR}/api_surface_test.cpp")
 target_link_libraries(ui_api_surface_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_test PRIVATE "/bigobj")
 
 # api/1b：真实窗口的帧尾派发 / 1000x3 去重 / 先销毁 / 关窗 <2s / over=0。
 # 独立 exe：include ui/api/app.hpp 的静态初始化会占 CRT 块，会污染 headless 的 0 泄漏判据。
-add_executable(ui_api_surface_window_test "${FUSION_TESTS_DIR}/api_surface_window_test.cpp")
+add_executable(ui_api_surface_window_test WIN32 "${FUSION_TESTS_DIR}/api_surface_window_test.cpp")
 target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
 
 # api/3：隐式过渡（widget.transition / transitionCancel / clearTransition）真实窗口验收。
 # 数值 trace（中间值/时长/改向连续性/显式覆盖/取消冻结/100 控件 over）写 ui_transition_trace.txt。
-add_executable(ui_transition_test "${FUSION_TESTS_DIR}/ui_transition_test.cpp")
+add_executable(ui_transition_test WIN32 "${FUSION_TESTS_DIR}/ui_transition_test.cpp")
 target_link_libraries(ui_transition_test PRIVATE fusion_ui d2d1)
 target_compile_options(ui_transition_test PRIVATE "/bigobj")
 
@@ -244,10 +244,17 @@ target_compile_options(ui_transition_test PRIVATE "/bigobj")
 # R18 token 逐字节校验 / Theme::With 不可变 / ThemeRegistry / 帧边界切换 /
 # System 模式 fake reader / OnThemeChanged 帧尾派发 / HighContrast SystemColors / 对比度。
 # 结果写 artifacts/selftest/ui_theme_accept.txt（文本，R12 允许）。
-add_executable(ui_theme_test "${FUSION_TESTS_DIR}/ui_theme_test.cpp")
+add_executable(ui_theme_test WIN32 "${FUSION_TESTS_DIR}/ui_theme_test.cpp")
 target_link_libraries(ui_theme_test PRIVATE fusion_ui)
 target_compile_definitions(ui_theme_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ui_theme_test PRIVATE "/bigobj")
+
+# WIN32 子系统但源码用 main()：显式 CRT 入口，避免 LNK2019 WinMain；绝不弹控制台。
+foreach(_fusion_win32_test IN ITEMS
+	ui_cellbench ui_hitindex_concurrency_test ui_hitindex_accept_test
+	ui_api_surface_test ui_api_surface_window_test ui_transition_test ui_theme_test)
+	target_link_options(${_fusion_win32_test} PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+endforeach()
 
 # 19b：主题运行期切换真实窗口验收（点击 → Light/Dark/brand；耗时/rebuilds/子树作用域/截图）。
 add_executable(ui_theme_window_test WIN32 "${FUSION_TESTS_DIR}/ui_theme_window_test.cpp")

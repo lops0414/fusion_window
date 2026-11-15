@@ -287,6 +287,7 @@ namespace ui {
 				PublishEndpoints(current, targetValue);
 				duration_.store((std::max)(0.0, timing.duration), std::memory_order_relaxed);
 				delay_.store((std::max)(0.0, timing.delay), std::memory_order_relaxed);
+				// 第一次采样才起表：写路径与首个采样帧之间的调度延迟不计入时长。
 				started_.store(false, std::memory_order_release);
 				active_->store(true, std::memory_order_release);
 				EnsureTransitionPumpRunning();

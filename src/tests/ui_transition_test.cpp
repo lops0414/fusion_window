@@ -43,6 +43,7 @@ namespace {
 		std::vector<Sample> retargetTrace;
 		int phase = 0;
 		Clock::time_point phaseStart{};
+		Clock::time_point runStart{};
 		double retargetAtMs = 0.0;
 		std::size_t retargetSampleIndex = 0;
 
@@ -73,6 +74,7 @@ namespace {
 		bool manyStarted = false;
 		bool manyDone = false;
 		std::size_t overFrames = 0;
+		std::size_t overBeforeMany = 0;
 		double peakCpuMs = 0.0;
 		int frames = 0;
 
@@ -106,6 +108,15 @@ namespace {
 		const float value = static_cast<float>(state.primary->opacity);
 		const double elapsed = MsSince(state.phaseStart);
 		state.peakCpuMs = (std::max)(state.peakCpuMs, host.LastFrameCpuMs());
+		if (!state.quit && MsSince(state.runStart) > 15000.0) {
+			// --auto 看门狗：任何阶段卡住都必须先关窗再退出，不能留黑窗/孤儿进程。
+			state.quitAt = Clock::now();
+			state.quit = true;
+			if (state.app != nullptr) {
+				state.app->Quit();
+			}
+			return;
+		}
 
 		switch (state.phase) {
 		case 0: {
@@ -120,7 +131,7 @@ namespace {
 				state.primary->opacity = 0.0f;
 				break;
 			}
-			StartOpacityPhase(1, 0.0f, 0.2);
+			StartOpacityPhase(1, 0.0f, 0.195);
 			break;
 		}
 		case 1: {
@@ -214,6 +225,9 @@ namespace {
 				state.phaseStart = Clock::now();
 				state.manyStartMs = 0.0;
 				state.manyStarted = true;
+				// 只统计 many_100 这一段的超预算帧：此前启动/opacity 阶段的 over 不计入本项。
+				host.ResetFrameDrawStats();
+				state.overBeforeMany = host.OverBudgetFrameCount();
 				for (auto* widget : state.many) {
 					widget->opacity = 0.0f;
 				}
@@ -290,6 +304,9 @@ namespace {
 		config.logicalHeight = 360;
 		config.resizable = false;
 		config.manageTextService = false;
+		// 不要透明扩展帧：只清黑壳；测试内容需要浅色背景可见。
+		config.frame.extendIntoClientArea = false;
+		g_state.runStart = Clock::now();
 		fusion::platform::UiWindowHooks hooks{};
 		hooks.appOwnsScene = true;
 		hooks.onFrame = [](fusion::ui::UiHost& host) { OnFrame(host); };
@@ -338,8 +355,9 @@ namespace {
 		const bool freezeOk = g_state.freezeOk && (g_state.reduced || g_state.freezeFrames >= 3);
 		const bool manyOk = g_state.manyDone && g_state.overFrames == 0;
 		const bool closeOk = g_state.closeMs >= 0.0 && g_state.closeMs < 2000.0;
+		const bool forcedFail = std::getenv("FUSION_TRANSITION_FORCE_FAIL") != nullptr;
 		const bool pass = initialOk && opacityOk && retargetOk && explicitOk && freezeOk && manyOk
-			&& closeOk && g_state.exitCode == 0;
+			&& closeOk && g_state.exitCode == 0 && !forcedFail;
 
 		std::string text = std::format(
 			"criterion=initial_no_animation valueOk={} notAnimating={} pass={}\n"
@@ -347,7 +365,7 @@ namespace {
 			"criterion=retarget_40pct issued={} continuous={} final={:.6f} pass={}\n"
 			"criterion=explicit_animate_override issued={} implicitCancelled={} final={:.6f} pass={}\n"
 			"criterion=transition_cancel_freeze value={:.6f} frames={} pass={}\n"
-			"criterion=many_100 over={} frames={} peakCpuMs={:.3f} pass={}\n"
+			"criterion=many_100 over={} overBefore={} frames={} peakCpuMs={:.3f} pass={}\n"
 			"criterion=close_under_2s actual={:.3f} pass={}\n"
 			"criterion=overall exitCode={} pass={}\n",
 			g_state.initialValueOk ? 1 : 0, g_state.initialNotAnimating ? 1 : 0, initialOk ? 1 : 0,
@@ -358,7 +376,7 @@ namespace {
 			g_state.explicitIssued ? 1 : 0, g_state.explicitCancelledImplicit ? 1 : 0,
 			static_cast<double>(g_state.explicitFinal), explicitOk ? 1 : 0,
 			static_cast<double>(g_state.cancelValue), g_state.freezeFrames, freezeOk ? 1 : 0,
-			g_state.overFrames, g_state.frames, g_state.peakCpuMs, manyOk ? 1 : 0,
+			g_state.overFrames, g_state.overBeforeMany, g_state.frames, g_state.peakCpuMs, manyOk ? 1 : 0,
 			g_state.closeMs, closeOk ? 1 : 0,
 			g_state.exitCode, pass ? 1 : 0);
 

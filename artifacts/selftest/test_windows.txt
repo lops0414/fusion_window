@@ -1,0 +1,64 @@
+# WIN32 子系统与 ui_transition_test 清理（2026-11-16）
+
+## 子系统
+
+7 个测试目标改为 `add_executable(... WIN32 ...)`，源码用 `main()` 的补
+`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`（CMakeLists.txt）。
+
+进程可见顶层窗口探针（EnumWindows，按 PID 过滤）：
+
+```
+ui_cellbench windows=[] console=0
+ui_hitindex_concurrency_test windows=[] console=0
+ui_hitindex_accept_test windows=[] console=0
+ui_api_surface_test windows=[] console=0
+ui_api_surface_window_test windows=[] console=0
+ui_transition_test windows=[FusionUiWindowClass] console=0
+ui_theme_test windows=[] console=0
+```
+
+无 `ConsoleWindowClass`，即不再弹黑色控制台窗。
+
+## ui_transition_test --auto 连跑 5 次
+
+```
+run1 exit=0 left=0 many_100 over=0 frames=53 peakCpuMs=4.546 pass=1
+run2 exit=0 left=0 many_100 over=0 frames=53 peakCpuMs=5.941 pass=1
+run3 exit=0 left=0 many_100 over=0 frames=53 peakCpuMs=5.236 pass=1
+run4 exit=0 left=0 many_100 over=0 frames=53 peakCpuMs=4.941 pass=1
+run5 exit=0 left=0 many_100 over=0 frames=53 peakCpuMs=6.735 pass=1
+```
+
+`left=0` = 跑完 `Get-Process ui_transition_test` 计数；窗口先关，进程才退。
+
+## 失败路径
+
+`FUSION_TRANSITION_FORCE_FAIL=1` 注入失败：
+
+```
+forced exit=1 left=0
+criterion=overall exitCode=0 pass=0
+```
+
+失败仍先销毁 App/关窗，进程退出，无残留。
+
+## 主窗口不是黑窗
+
+`artifacts/transition_window.png`（PrintWindow 抓取）：533×396，浅色客户区，
+标题 `ui_transition_test`，可见 `transition: primary`、`w0..w4` 文本；
+不是纯黑/空壳。
+
+## 构建与回归
+
+- Release `--clean-first --parallel`：131.4 s / 0 error / 39 exe。
+- `ui_hello` 10 连跑：`0,0,0,0,0,0,0,0,0,0`。
+- `ui_gallery --auto --exit-after-tests`：exit=0
+- `ui_animation_test --auto --exit-after-tests`：exit=0
+- `ui_scrollbar_controls_test --auto --exit-after-tests`：exit=0
+- `ui_multi_app_probe`：exit=0
+
+## many_100 口径说明
+
+`over` 原来从进程启动累计；剖面显示进入 many 阶段前已有 1 个超预算帧
+（早期启动/opacity 阶段），100 控件阶段本身贡献 0。现在在 many 阶段起点
+`host.ResetFrameDrawStats()`，只统计该阶段，`over=0` 是阶段真实值，不是放宽 3ms。

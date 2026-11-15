@@ -491,13 +491,13 @@
 
 ## R37 — 测试程序默认必须**可手动操作**；自动跑测试必须显式开关（`--auto` / `FUSION_TEST_AUTO=1`）
 
-- **事故**：`ui_split_view_test.exe` 双击/启动后自动跑断言、窗口一闪而过或自己乱动，用户无法手动拖分隔条验证。
 - **要求**：
   1. **默认交互模式**（不带参数）：真实可拖/可键盘调/可双击复位/可切主题，HUD 显示 `ratio`/分隔条坐标/pane 尺寸/
      光标类型/帧耗时/`over`；**不自动断言、不自动关窗、不自动拖动**。
   2. **自动模式**只在 `--auto` 或 `FUSION_TEST_AUTO=1` 时启用：跑完打印 `mode=auto ... pass=1`、exit=0；失败 exit≠0；
      必须支持 `--auto --exit-after-tests` 与 `--auto --hold`；两种模式共用同一份代码，不许另写假窗口。
   3. 所有 `ui_*_test.exe` 一律遵守（TreeView/DatePicker/ColorPicker/SpinButton/SplitView/ScrollBar…），新测试从第一天就这么写。
+  4. **子系统**：测试/工具 exe 一律 `WIN32`，禁止控制台黑窗；输出走 `utils::console`/文件，`--auto` 自退、不留窗口/进程。
 - **验收**：双击停留可手动拖（R34）；`--auto` 自跑 `pass=1` exit=0 且 <2s 关窗；`grep` 证明每个 `ui_*_test` 都有 `--auto`；
   记录 `artifacts/selftest/test_mode.txt`：`test_mode default=interactive autoFlag=--auto autoExit=0 pass=1`。说明见 `docs/TEST_MODE.md`。
 

@@ -25,6 +25,17 @@
 - 失败 exit≠0 并打印失败项；通过 exit=0；
 - 不得依赖人工点击；不得"另写一套无窗口的假测试"。
 
+### 3.1 子系统必须是 WIN32（禁止控制台黑窗）
+
+- **CMake 必须写** `add_executable(<test> WIN32 ...)`，并在源码用 `main()` 时补
+  `target_link_options(<test> PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")`。
+- **为什么**：`--auto` 会反复启动几十个 exe；console 子系统每个进程弹一个黑色控制台窗
+  （标题就是 exe 名），用户看到的是黑窗而不是测试内容，也无法区分测试主窗口。
+- **输出**：一律 `utils::console` 或 `artifacts/selftest/*.txt`，禁止依赖 stdout；pass/fail 用 exit code。
+- **退出**：`--auto` 成功/失败都必须先销毁 App/关窗再 exit；失败可 `exit≠0`，但不许留窗口/进程。
+- **怎么验**：启动进程后枚举其可见顶层窗口，类名不得出现 `ConsoleWindowClass`；`--auto` 连跑后
+  `Get-Process <name>` 必须为 0。
+
 ## 4. 代码骨架
 
 ```cpp

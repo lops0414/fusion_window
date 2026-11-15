@@ -4,7 +4,6 @@
 // 场景图层：四叉树命中索引 + 三条 lane（左卡片 / 右卡片 / 浮动）的组件图。
 
 #include "ui/components/primitives/knob.hpp"
-#include "utils/aver.hpp"
 
 #include <array>
 #include <atomic>

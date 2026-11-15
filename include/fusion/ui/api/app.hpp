@@ -56,7 +56,6 @@
 #include "ui/theme/theme_service.hpp"
 #include "ui/api/widgets.hpp"
 
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <atomic>

@@ -44,7 +44,6 @@
 #include "ui/core/ui_component.hpp"
 #include "ui/core/events.hpp"
 #include "ui/theme/theme.hpp"
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <array>
@@ -354,7 +353,13 @@ namespace fusion::ui {
 				std::chrono::year_month month{};
 				bool monthView = false;
 
-				friend bool operator==(const ViewState&, const ViewState&) = default;
+				// 不用 = default：std::chrono::year_month 的 operator== 在全局模块片段里
+				// 声明后，purview 内的默认比较找不到它（MSVC 19.52），于是显式比较字段。
+				friend bool operator==(const ViewState& a, const ViewState& b) noexcept {
+					return static_cast<int>(a.month.year()) == static_cast<int>(b.month.year()) &&
+					       static_cast<unsigned>(a.month.month()) == static_cast<unsigned>(b.month.month()) &&
+					       a.monthView == b.monthView;
+				}
 			};
 
 			// ---- 属性写回 ----

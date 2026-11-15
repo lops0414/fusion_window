@@ -49,7 +49,6 @@
 
 #include "ui/core/canvas_layer.hpp"
 #include "ui/components/data/scroll_bar.hpp"
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <array>

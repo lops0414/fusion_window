@@ -30,7 +30,6 @@
 #include "ui/components/primitives/caption_button.hpp"
 #include "ui/api/menu_bar.hpp"
 #include "ui/api/widgets.hpp"
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <atomic>

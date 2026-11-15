@@ -728,9 +728,6 @@
 
 ## R57 — 真·3 模块分区（`fusion:base` / `fusion:core` / `fusion:testing`）
 
-- `include/fusion/export/fusion.cppm`：`module;` → `export module fusion;` → `export import :base;` + `export import :core;`（主接口，最小）。
-- `include/fusion/export/fusion.base.cppm`：`export module fusion:base;` + `export { #include "../deps? utils/aver.hpp …" }`（utils 层）。
-- `include/fusion/export/fusion.core.cppm`：`export module fusion:core;` + `import :base;` + `export { #include 其余全部 .hpp }`。
-- `fusion.testing` 独立模块（`export module fusion.testing;`，仅 `ui/detail/test_mode.hpp`）。
-- 源文件仍 `include/fusion/**/*.hpp` + `deps/utils/*.hpp`；**必须 include guard，禁 `#pragma once`**；消费端只 `import fusion;`。
+- `export/fusion.cppm`：`export module fusion;` + `export import :base;` + `export import :core;`；分区在 `fusion.base.cppm`（utils）与 `fusion.core.cppm`（其余），`fusion.testing` 独立模块（仅 `ui/detail/test_mode.hpp`，产品程序禁止 import）。
+- **std/Win32 头只进 GMF**（`detail/{win32,std}_prelude.hpp` 两支）；`<coroutine>` 只由 `:base` 在 purview 导出；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端首行包含 `detail/legacy_prelude.hpp` 再 `import fusion;`。
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。

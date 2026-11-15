@@ -1,4 +1,5 @@
 ﻿#include <windows.h>
+#include "detail/legacy_prelude.hpp"
 #include <windowsx.h>
 #include <stdio.h>
 #include <d2d1.h>

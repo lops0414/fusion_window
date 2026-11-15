@@ -1,3 +1,4 @@
+#include "detail/legacy_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>
@@ -7,6 +8,7 @@
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import fusion.testing;
 // ui_primitives_test - P0 primitives real-window acceptance (R37/R44).
 //
 // Components: Label / Kbd / Skeleton / Empty / Alert / Toast / Tooltip / Card /

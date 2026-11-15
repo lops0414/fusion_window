@@ -29,7 +29,6 @@
 #include "ui/api/app.hpp"
 #include "ui/components/primitives/caption_button.hpp"
 
-#include "utils/aver.hpp"
 
 #include <string>
 #include <utility>

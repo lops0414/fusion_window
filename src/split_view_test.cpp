@@ -1,3 +1,4 @@
+#include "detail/legacy_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>
@@ -7,6 +8,7 @@
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import fusion.testing;
 // ui_split_view_test —— R22 SplitView 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–10 / docs/SPLIT_VIEW.md §3）：

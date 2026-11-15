@@ -41,7 +41,6 @@
 #include "ui/core/property.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/core/transition.hpp"
-#include "utils/console.hpp"
 #include "ui/core/widget_cell.hpp"
 
 #include <dwrite.h>

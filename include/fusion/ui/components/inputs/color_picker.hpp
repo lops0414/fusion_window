@@ -50,7 +50,6 @@
 #include "ui/detail/popup_shadow.hpp"
 #include "ui/core/events.hpp"
 #include "ui/theme/theme.hpp"
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <array>

@@ -19,7 +19,6 @@
 //
 // 行控件（RowView）由派生类工厂创建；bind 只写数据、不创建资源、不重建动画 owner。
 
-#include "utils/aver.hpp"
 
 #include <algorithm>
 #include <cmath>

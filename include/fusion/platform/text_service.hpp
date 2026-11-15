@@ -32,7 +32,6 @@
 #include "ui/core/ui_component.hpp"
 #include "ui/components/inputs/text_input.hpp"
 #include "ui/core/host.hpp"
-#include "utils/console.hpp"
 
 namespace fusion::platform::detail {
 

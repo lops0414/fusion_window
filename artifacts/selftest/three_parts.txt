@@ -1,0 +1,36 @@
+# R57 真·3 模块分区验收（MSVC 19.52 / VS 18 2026 / CMake 4.5）
+
+parts=3 base=1 core=1 testing=1 guards=116/116 build_s=149.6 tu40=ok gallery=pass over=0
+
+## 结构
+
+- `include/fusion/export/fusion.cppm`：`module;` + `#include "../detail/win32_prelude.hpp"`
+  → `export module fusion;` → `export import :base;` + `export import :core;`
+- `include/fusion/export/fusion.base.cppm`：`module;` + `#include "../detail/std_prelude.hpp"`
+  → `export module fusion:base;` → `export { #include <coroutine> utils/aver.hpp utils/console.hpp }`
+- `include/fusion/export/fusion.core.cppm`：`module;` + `#include "../detail/legacy_prelude.hpp"`
+  → `export module fusion:core;` → `import :base;` → `export { 其余 111 个项目头 }`
+- `include/fusion/export/fusion.testing.cppm`：`export module fusion.testing;`（仅 `ui/detail/test_mode.hpp`）
+- `include/fusion/detail/{win32,std,legacy}_prelude.hpp`：GMF 用的系统头预置（make 一次，四处共用）
+
+## 关键结论（都来自实测，不是推测）
+
+1. 一个 TU 只能有一条模块声明（多写报 C2237），所以"真分区"必然是每分区一个 `.cppm`。
+2. **std/Win32 头只允许进 GMF，永不导出**。两条分区都导出 std 时立刻 C2011 `std::_Uninitialized`
+   重定义；一条导出、另一条 GMF 里放 std 则 C1117 `__m128` / C2572 默认参数重定义。
+3. `<coroutine>` 必须出现在某个模块单元的 **purview** 里（GMF 里的 `std::coroutine_traits`
+   在协程模板里查不到 → C3774），且只能由 **:base 导出一次**：两个分区各自包含会让
+   `std::coroutine_handle<T>` 变成两个不同类型。
+4. `d2d1helper.h` 的命名空间级 `static FLOAT FloatMax()` 会随 :core 的 BMI 传播，
+   主接口单元若手里没有定义就报 C2129 —— 所以 `fusion.cppm` 的 GMF 也要包含 Win32 预置。
+5. 消费端（40 个 TU：`src/*.cpp` 36 + `examples/*.cpp` 4）必须首行
+   `#include "detail/legacy_prelude.hpp"` 再 `import fusion;`：std 不再从模块导出。
+
+## 验收
+
+- `cmake --build build --config Release --clean-first`：**149.6 s / 0 error**（红线 300 s），39 个 exe
+- `ui_gallery.exe --auto --exit-after-tests`：exit=0
+- `ui_hello.exe` / `fusion_window.exe`（demo）：启动 3 s 后 `WM_CLOSE`，均 <2 s、exit=0
+- `git grep "#pragma once"`：0；`git ls-files '*.ixx'`：0；`modules/` 目录：0
+- include guard：116/116（`include/fusion/**/*.hpp` + `deps/**/*.hpp`）
+- 遗留 warning：3 × C5244（purview 里 `#include <coroutine>` / `<imm.h>`，属有意为之）

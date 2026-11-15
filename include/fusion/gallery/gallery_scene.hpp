@@ -35,7 +35,6 @@
 #include "ui/detail/theme_color_map.hpp"
 #include "ui/api/facades_overlay.hpp"
 #include "ui/api/native_ui.hpp"
-#include "utils/aver.hpp"
 
 namespace gallery {
 

@@ -8,7 +8,6 @@
 
 #include "ui/components/data/tabs.hpp"
 
-#include "utils/aver.hpp"
 
 namespace fusion::ui {
 	namespace detail {

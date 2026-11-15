@@ -23,8 +23,6 @@
 #include "ui/core/ui_component.hpp"
 #include "ui/core/events.hpp"
 #include "ui/core/property.hpp"
-#include "utils/aver.hpp"
-#include "utils/console.hpp"
 
 #include <array>
 #include <atomic>

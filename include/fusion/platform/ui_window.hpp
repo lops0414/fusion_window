@@ -23,7 +23,6 @@
 #include "platform/dwm.hpp"
 #include "text_service.hpp"
 #include "ui/core/concurrency.hpp"
-#include "utils/console.hpp"
 #include "ui/api/native_ui.hpp"
 
 #include <windows.h>

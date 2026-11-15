@@ -10,8 +10,6 @@
 #include "ui/detail/animation_backend.hpp"
 #include "ui/detail/popup_placement.hpp"
 #include "ui/detail/theme_color_map.hpp"
-#include "utils/aver.hpp"
-#include "utils/console.hpp"
 
 #include <algorithm>
 #include <array>

@@ -1,3 +1,4 @@
+#include "detail/legacy_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>
@@ -7,6 +8,7 @@
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import fusion.testing;
 // ui_input_test —— R17.5 输入族（Input / Textarea / Select / Combobox / Field）真实窗口验收。
 //
 //   ui_input_test.exe                  -> 交互模式（可输入/下拉/过滤，HUD 实时显示状态）

@@ -73,8 +73,14 @@ target_include_directories(fusion_ui_module PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 # UNICODE/_UNICODE 由文件末尾的 ADD_DEFINITIONS 给到本目录所有 target；这里再显式给模块
 # PUBLIC 一份，保证模块接口单元与 39 个消费端拿到完全一致的宏。
 target_compile_definitions(fusion_ui_module PUBLIC UNICODE _UNICODE)
+# 真·3 模块（R57）：fusion 主接口 + 两个分区（:base / :core），fusion.testing 独立模块。
+# 每个 .cppm 只有一条模块声明（MSVC 一个 TU 只能有一条，C2237）。
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.cppm")
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.base.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.core.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/fusion/export/fusion.testing.cppm")
 # 模块实现单元（非 inline 定义；当前是 popup 阴影的线程局部缓存，见该文件头注释）。
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/fusion_impl.cpp")
 

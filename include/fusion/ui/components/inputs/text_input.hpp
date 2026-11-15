@@ -5,8 +5,6 @@
 
 #include "ui/components/primitives/progress_bar.hpp"
 #include "ui/core/surface_style.hpp"
-#include "utils/aver.hpp"
-#include "utils/console.hpp"
 
 #include <fstream>
 #include <ostream>

@@ -9,7 +9,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <coroutine>
+// <coroutine> 由 :base 分区导出（import :base 提供），此处不再文本包含：
+// 重复包含会与 :base 的 BMI 撞成 std::coroutine_handle 重定义（C2953）。
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>

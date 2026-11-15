@@ -736,8 +736,10 @@
 - **只导出公开 API**：只有用户直接使用的公开类型/函数可 `export`（`ui/api` 的 App/Container/facade/Theme/FontSpec 等）；
   `detail/`、`ui/core` 内部、platform 实现、gallery/demo **一律不 export**；每个模块维护 `include/fusion/public-api.txt`，
   `export` 行必须与清单一致，不在清单内的符号不得出现 `export`。
-- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；`export { #include ... }` 只允许作迁移过渡，
-  且必须在 `docs/TODO.md` 登记下一批迁移项，不许长期停留。
+- **测试支撑例外**：`fusion.testing` 模块可 export 测试辅助（如 `ParseTestMode`/`KeyEdgeWatcher`），但必须单列
+  `include/fusion/public-api.testing.txt`，且 gallery/demo/示例等产品程序不得 `import fusion.testing`。
+- **禁止镜像/影子副本**：同一类型/函数只允许一处定义；`export { #include ... }` 只允许作迁移过渡，且必须在
+  `docs/TODO.md` 登记下一批迁移项，不许长期停留。
 - **禁止二次解析/二次开销**：不许让编译器为同一批声明解析两遍（PCH 已否决）；不许"先生成再包含"的中间文件或运行期间接层。
 - 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 publicOnly=1 build=1 regress=1 pass=1`；
   `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、

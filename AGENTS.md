@@ -728,6 +728,6 @@
 
 ## R57 — 单 `include/fusion/fusion.cppm`，内含 8 个子模块区块
 
-- 唯一接口 `include/fusion/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），每块一个 `export { #include "..." }`；禁止分区文件（MSVC C2237：一个 TU 只能一个模块声明）。
+- 唯一接口 `include/fusion/export/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），每块一个 `export { #include "..." }`；禁止分区文件（MSVC C2237：一个 TU 只能一个模块声明）。
 - 源文件 `include/fusion/**/*.hpp` + `deps/utils/*.hpp`；每个头自包含（`#pragma once`+自身系统头），`tools/selfcontained.py` 须 N/N；消费端只 `import fusion;`。
 - 验收 `single_iface.txt`：`iface=1 blocks=8 parts=0 selfContained=N/N build_s=.. tu40=ok over=0`。

@@ -26,7 +26,8 @@ add_compile_definitions(FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 set(FUSION_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(FUSION_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps")
 set(FUSION_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
-# 源文件按用途分三个目录（R54）：demo / gallery / tests；模块实现单元留在 src 根。
+# 源文件按用途分三个目录（R54）：demo / gallery / tests；src/ 下不允许散文件
+# （非 inline 定义写进对应 include/export/*.cppm 的 purview）。
 set(FUSION_DEMO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/demo")
 set(FUSION_GALLERY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gallery")
 set(FUSION_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/tests")
@@ -85,8 +86,6 @@ target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.base.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.core.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm")
-# 模块实现单元（非 inline 定义；当前是 popup 阴影的线程局部缓存，见该文件头注释）。
-target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/fusion_impl.cpp")
 
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================
 add_executable(fusion_window WIN32 "${FUSION_DEMO_DIR}/demo.cpp")

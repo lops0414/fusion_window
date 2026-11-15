@@ -375,8 +375,8 @@ namespace fusion::ui::detail {
 	// 画刷每次现建（D2D 画刷同样是目标资源，跨目标复用会 WRONG_RESOURCE_DOMAIN）。
 	// MSVC C++20 modules：函数内 `thread_local` 在 importer 重新展开 inline 函数体时，会把
 	// TLS 析构辅助函数按 C++ 链接引用（`?__tlregdtor@@YAHXZ`），而 CRT 只有 C 链接版本 → LNK2019。
-	// 把线程局部缓存的**定义**挪进模块实现单元（modules/fusion.ui.impl.cpp）：每个线程仍是
-	// 独立一个 PopupShadowRenderer（语义不变），importer 只调用这个非 inline 访问器。
+	// 把线程局部缓存的**定义**放进模块接口单元的 purview（fusion.core.cppm 的 export 块之后）：
+	// 每个线程仍是独立一个 PopupShadowRenderer（语义不变），importer 只调用这个非 inline 访问器。
 	PopupShadowRenderer& ThreadLocalPopupShadow();
 
 	inline void DrawPopupSurface(ID2D1RenderTarget* context, const D2D1_RECT_F& panel,

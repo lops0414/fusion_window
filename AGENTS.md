@@ -691,7 +691,7 @@
 - **一个概念一个文件**：布局只有 `ui/api/layout.hpp`（ContentRoot/LayoutBase/栈布局/Container）；
   事件+拖拽只有 `ui/core/events.hpp`；弹层只有 `ui/detail/popup.hpp`（placement+shadow）；
   主题颜色映射 `ui/theme/theme_color_map.hpp`；demo 场景只有 `demo/demo_scene.hpp`（**含实现，禁 `src/demo_scene.cpp`**）。
-- 例外：MSVC 编不了的实现（协程/thread_local）放 `src/fusion_impl.cpp`（模块实现单元）。
+- 非 inline 定义写进对应 `include/export/*.cppm` 的 purview，**禁在 `src/` 放散文件**（`src/` 只允许 `demo/ gallery/ tests/` 三个目录）。
 - 验收 `ui_tree.txt`：`fusionOnlyUi=1 siblings=5 relativeIncludes=0 guards=N/N build=1 gallery=pass pass=1`
   + `Get-ChildItem include/fusion -Directory` 只有 `ui` + `docs/UI_TREE.md` 与实际一致 + 双配置构建绿。
 

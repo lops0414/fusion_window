@@ -180,3 +180,16 @@ export {
 #include <vector>
 
 }
+
+// ------------------------------------------------------------------
+// 模块实现（非 inline 定义；R54：src/ 只允许 demo/gallery/tests 三个目录，
+// 不许再出现 src/fusion_impl.cpp 之类的散文件）
+// ------------------------------------------------------------------
+// popup 阴影的线程局部缓存：**保持非 inline 函数 + 函数内 thread_local**。
+// 搬回头文件或改成 inline/变量都会让 importer 重新展开 inline 函数体，把 TLS 析构
+// 辅助函数按 C++ 链接引用（`?__tlregdtor@@YAHXZ`），而 CRT 只有 C 链接版本 → LNK2019。
+// 声明仍由 export 块里的 popup.hpp 导出；这里是同一模块单元内的非导出定义。
+fusion::ui::detail::PopupShadowRenderer& fusion::ui::detail::ThreadLocalPopupShadow() {
+	thread_local fusion::ui::detail::PopupShadowRenderer shadow;
+	return shadow;
+}

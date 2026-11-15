@@ -537,8 +537,6 @@
      d) `git grep -n "scroll_bar.hpp"` 覆盖所有可滚动控件 + gallery + 测试；
      e) `artifacts/selftest/scrollbar_single_file.txt`：
         `scrollbar_single_file file=scroll_bar.hpp others=0 classCount=1 includes=all pass=1`。
-- **迁移顺序**：把 `scrollbar_unified.hpp` 内容整体搬进 `scroll_bar.hpp`（保留现有 `ui::ScrollBar` 语义），
-  改所有 include，删旧文件，跑 audit + 双配置编译 + gallery 像素对拍（R39）。
 
 ## R41 — 滚动条外观必须从源码复原（禁止自创深色粗条）
 
@@ -696,8 +694,7 @@
 - 每份 `.cppm` **自己就是模块接口**：`module;`（系统头）→ `export module fusion.X;`（或分区 `:part`）→ 公开声明前加 `export`；
   **禁止另建 `.ixx`**，也禁止"源码 + 接口文件"两份。
 - 依赖：框架内部一律 `import fusion.X[:part];`，**禁止 `#include` 自己的 `.cppm`**；系统/第三方头只走 `module;` 区的 `#include`。
-- **编译限制例外**：MSVC 不支持在接口分区编译的实现可放 `.cpp` 实现单元（`module fusion:X;`），或退化为**全局模块头**
-  （如 `utils/console.cppm`：不进 `CXX_MODULES`，在 `module;` 区 `#include`），均须登记 `docs/TODO.md`。
+- **例外**：MSVC 编不了的实现（协程等）放非模块 TU 或全局头，登记 `docs/TODO.md`。
 - 一个概念一个文件，同义重复必须合并；新增文件先归目录并在 `docs/UI_TREE.md` 登记。
 - 验收 `ui_tree.txt`：`modulesDir=0 hppLeft=0 componentRootFiles=0 build=1 regress=1 pass=1`
   + `git ls-files include/fusion | grep '\.hpp$'` 与 `git ls-files | grep modules/` 为空
@@ -733,3 +730,10 @@
 - 验收 `source_purity.txt`：`ixx=0 generatedSources=0 mirrorHeaders=0 dupImpl=0 publicOnly=1 build=1 regress=1 pass=1`；
   `git ls-files '*.ixx'` 为空、`git ls-files | grep modules/` 为空、`export` 行 ⊆ `public-api.txt`、
   `git grep "file(GENERATE)"` 为空；一条命令构建仍成立。
+
+## R57 — 单 `include/fusion/fusion.cppm` 承载 8 个子模块区块
+
+- 唯一接口 `include/fusion/fusion.cppm`：`module;` → `export module fusion;` → 8 个标签区块（base/gfx/theme/platform/core/widgets/overlays/app），
+  每块 `export { #include "..." }`；禁止分区文件、禁止 `export/` 子目录（MSVC C2237：一个 TU 只能一个模块声明）。
+- 源文件 `include/fusion/**/*.hpp`，`deps/utils/*.hpp` 留根 `deps/`；每个头必须自包含（`#pragma once` + 自身系统头），`tools/selfcontained.py` 须 N/N。
+- 消费端只 `import fusion;`（测试辅助 `import fusion.testing;`）。验收 `single_iface.txt`：`iface=1 blocks=8 parts=0 selfContained=N/N build_s=.. tu40=ok over=0`。

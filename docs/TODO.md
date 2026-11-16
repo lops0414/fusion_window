@@ -54,8 +54,9 @@
    - 线程矩阵：`animate` 任意线程 CAS push、`Pump` 单消费；slot 页表读 acquire/写 CAS release；
      schedule 任意线程 atomic store、渲染线程 acquire load。最坏阻塞 = 0（animation/host）。
    - **R4 白名单**：只允许 `text_input.hpp` 的 `textMutex_`/`std::shared_mutex` 与 TSF `callMutex_`。
+   - **白名单豁免（用户 2026-11-16 定为强制）**：`src/demo/hello_app.cpp` **必须**使用 **semaphore**（`std::binary_semaphore`/`CreateSemaphore` 等价物）做"按指定时长睡眠"的定时步进——该语义（精确等待 N 毫秒后可被唤醒、可被中断）**atomic 实现不了**，专员此前把它替换成 atomic 轮询是错的、已由用户改回并顺带修了定时误差漂移。今后任何人不得再动 hello_app 的 semaphore 实现；此条视为该文件的指定实现方式，不按"多余同步原语"处理。
    - **验收口径**：`git grep -n "std::mutex|scoped_lock|lock_guard|unique_lock|condition_variable" -- include src`
-     只剩上述白名单；`ui_gallery`/`ui_animation_test`/`ui_scrollbar_controls_test`/`ui_transition_test` 全 exit=0。
+     只剩上述白名单（含 hello_app 的 semaphore）；`ui_gallery`/`ui_animation_test`/`ui_scrollbar_controls_test`/`ui_transition_test` 全 exit=0。
 
 8. ✅ **启动第 2 个计数帧偶发超 3ms（用户决定先记账，不继续追 10/10）**：
    修前 4.6–6.9ms（`Show` 时 `InvalidateRenderCachesForTheme` 导致 14 个 TextBlock `#2` 全量重录）；
@@ -136,24 +137,34 @@
       `width`/`height` 各自独立解析；优先级：数字（显式固定） > `min/max` 夹紧 > `inherit`/`auto` > `preferred*`/内容 SizeHint > 默认。容器 stretch/align 对显式尺寸不再覆盖；全部走 `Property`（R4 无锁路径）；`Add<T>({.width=200,.height=120})` 聚合初始化可直接写，也可写 `ui::Size::Inherit` / `ui::Size::Auto`；补"尺寸语义表"文档。
     - 验收：①`Add<Button>({.width=200,.height=120})` → 组件 `bounds` = 200×120（误差 ≤1px）；②`width=0` 时按内容/preferred；③`width=100, minWidth=150` → 取 150；④`width=200, maxWidth=180` → 取 180；⑤在 stretch 容器里显式 `width` 不被覆盖；⑥`ui_gallery`/`ui_hello` 回归 exit=0，`artifacts/selftest/facade_size.txt`：`facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`。
 
-15. **P0 重构：布局引擎（RowLayout/ColumnLayout）+ 声明式 API 的 `grow` 语义（尺寸塌缩 / 嵌套分配死锁）**
-    - **现象**：`Row`/`Column` 嵌套时，内部叶子（如 `TextInput`）未设 `preferredWidth`，Measure 返回 0/极小值 → 外层自然宽度**塌缩**；中间容器没有 grow 权重，吃不到剩余空间，整块被挤成细线，或剩余空间被外层 `Spacer` 全吃掉。
-    - **API 缺口**：`ui::Row` / `ui::Column` / `ui::ScrollView` 没有 `grow` 字段，只能靠 `Container::Stretch()` 手工设。
-    - **语义问题**：`RowLayout::Arrange` 现在是 `share = extra * weight / weightTotal; width = clamp(width + share, ...)` —— 只在极小 base width 上加"剩余零和"，不是 Flex/Grid 的 `1fr` 比例分配，无法按 `0.3/0.7` 精确切分。
-    - **需求**：
-      1. 三个结构体增 `float grow = 0.0f;`，底层实例化时透传给 `Container::Stretch()`；
-      2. **弹性容器推断**：叶子（Button/TextBlock）不写 grow 保持内容尺寸；**容器（Row/Column）不写 grow 时，嵌套场景默认具备吃掉剩余空间的能力**（类似 `flex:1`），防止内部叶子 Measure=0 导致自身塌缩；
-      3. **grow = 比例**：`(0,1]` 视为占父容器总宽/高的比例；**智能补齐**：`Spacer(0.25) + Column(未写) + Spacer(0.25)` 时中间容器自动得 `1-0.25-0.25=0.5`；`sum(grow)>1` 归一化并在 Debug 打警告；
-      4. **Spacer 与叶子排列**：`Button + Spacer(grow=1) + Button` 中 Spacer 吃剩余、按钮不被拉伸变形。
-    - **改哪里**：`struct Row/Column/ScrollView`（声明式头）、`Container` 创建处接 `grow`、**重点重写 `RowLayout::Arrange` 与 `ColumnLayout::Arrange`**（必要时配合 `Measure`）：识别"未声明 grow 的容器节点"为潜在弹性项 → 归一化后按比例切分**总空间**，而不是在 tiny base 上加 extra。
-    - **验收（三用例必须原样跑通，不许写 `preferredWidth`）**：
-      1. 基础嵌套：`Row{padding=0}` + `Spacer(grow=.25)` + `Column{}`（不写 grow）+ `Spacer(grow=.25)` → 中间 Column 占 50%，内部全未设宽的 TextInput 不塌缩、`hint` 不吃 600 也撑满；
-      2. 多层 + Grid 比例：`Row{gap=10}` 里 `Column{grow=.3}` / `Column{grow=.7}`；`leftCol` 内 `Row{grow=1}`，其中两个 TextBlock `.grow=.5` 平分高度；
-      3. 按钮栏：`Row{gap=12}` 中 `Button(确定)` + `Spacer(grow=1)` + `Button(退出)` → 按钮保持内容宽、Spacer 吃掉剩余。
-      记录 `artifacts/selftest/layout_grow.txt`：`grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1` + 三个用例截图（`artifacts/record/layout_case{1,2,3}.png`）。
-    - **API 统一（并入本条）**：`Add` 的布局写法必须**统一成带模板**：`page.Add<ui::Column>({...})`、`Add<ui::Row>`、`Add<ui::ScrollView>`、`Add<ui::Overlay>`；**禁止**保留 `page.Add(ui::Column{...})` / `Add(ui::Row{...})` 这种"控件带模板、容器不带模板"的两套写法。实现方式：给 `Add` 增加针对这四个布局类型的特化，内部映射到 `enum class ContainerKind { Column, Row, ScrollView, Overlay }` 走同一条创建路径；**禁止**把 `Column/Row/ScrollView/Overlay` 改造成 `Component`。迁移要一次到位：全仓（含 gallery/demo/examples/测试）改完、旧重载删除、文档同步；验收 `git grep -n "Add(ui::\(Column\|Row\|ScrollView\|Overlay\){"` 为空，双配置构建绿 + demo/gallery 像素不变。
-    - **回归**：demo/gallery 双配置绿、静态帧零重绘（R48）、`ui_gallery` 像素不变（R18）——布局算法属结构性改动，必须给迁移前后对拍。
-
+15. **P0 重构：布局引擎 = 标准 Flexbox 主轴分配（扣除固定 → 按比例瓜分剩余 → 递归向下传递）**
+    - **现象**：`Row`/`Column` 嵌套时内部叶子（TextInput 等）未设宽 → Measure=0；中间容器无 grow 权重 → 吃不到剩余 → 整块塌缩成细线，或剩余空间被外层 Spacer 全吃。
+    - **错误实现**：`RowLayout::Arrange` 现为 `share = extra * weight / weightTotal; width = clamp(width + share, ...)`，把 grow 当成"在极小测量宽上叠加剩余"，不是比例分配。
+    - **必须按此算法重写（Row 横向、Column 纵向同理）**：
+      1. **分两阵营**：固定项（`grow==0`）保持自然测量尺寸；拉伸项（`grow>0`）瓜分剩余空间；
+      2. **计算固定空间**：`fixedSpace = Σ(width of grow==0) + (count-1)*gap + padding*2`；
+      3. **剩余空间**：`remainingSpace = contentRect.width - fixedSpace`；
+      4. **按比例瓜分**：`share = remainingSpace * (child.grow / Σgrow)`，且 **`finalWidth = share`（直接等于 share，禁止再加初始测量宽）**；
+      5. **智能推断**：**容器节点**（Row/Column/ScrollView）不写 grow 默认为 `1.0`（自动吃剩余）；**叶子**（Button/Text/Input）不写 grow 保持内容宽（0）；
+      6. **递归**：外层把 `finalWidth` 作为子容器的 `contentRect.width` 往下传；子容器内部重复同一套（扣固定高 → 分剩余高）。
+    - **边界防呆**：①`remainingSpace < 0` 按自然尺寸排布、允许溢出；②全无 grow 且无可推断容器 → 自然尺寸靠左/顶；③`Σgrow > 1` 归一化（1.0/2.0=0.5）并 Debug 警告。
+    - **API 缺口**：`ui::Row`/`Column`/`ScrollView` 增 `float grow = 0.0f;` 并透传 `Container::Stretch()`；`Spacer(grow)` 语义同上。
+    - **API 统一（并入本条）**：`Add` 一律带模板：`Add<ui::Column>` / `Add<ui::Row>` / `Add<ui::ScrollView>` / `Add<ui::Overlay>`，**禁止** `Add(ui::Column{...})` 两套写法；实现为 `Add` 对这四个类型的特化 → `enum class ContainerKind { Column, Row, ScrollView, Overlay }` 走同一创建路径；**禁止**把 `Column/Row/ScrollView/Overlay` 改造成 `Component`。全仓（gallery/demo/examples/tests）一次迁完、删旧重载、文档同步；验收 `git grep -n "Add(ui::\(Column\|Row\|ScrollView\|Overlay\){"` 为空。
+    - **验收（下列代码必须原样跑通，禁止写 `preferredWidth`）**：
+      ```cpp
+      auto& scope = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
+      scope.Add<ui::Spacer>({ .grow = 0.25f });          // 左 25%
+      auto& area = scope.Add<ui::Column>({ .gap = 30, .padding = 0 }); // 智能推断 = 0.5
+      scope.Add<ui::Spacer>({ .grow = 0.25f });          // 右 25%
+      auto& hint = area.Add<ui::TextBlock>({ .text = L"请输入名字：", .fontSize = 14 });
+      ui::TextInput& name = area.Add<ui::TextInput>({ .placeholder = L"名字…" });
+      auto& buttons = area.Add<ui::Row>({ .gap = 12, .padding = 0 });
+      auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });
+      buttons.Add<ui::Spacer>({ .grow = 1.0f });
+      auto& quit = buttons.Add<ui::Button>({ .text = L"退出" });
+      ```
+      断言：`area` 宽 = 0.5×可用宽（±1px）、`hint`/`name` 撑满 `area`、`ok`/`quit` 保持内容宽且不被拉伸、Spacer 吃掉中间剩余；多层（`Column{grow=.3}`/`Column{grow=.7}`，内层 `Row{grow=1}` 中两块 `.grow=.5`）同样精确。证据 `artifacts/selftest/layout_grow.txt`：`grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1` + 截图 `artifacts/record/layout_case{1,2,3}.png`。
+    - **回归**：demo/gallery 双配置绿、R48 静止零重绘、gallery 像素不变（结构性改动必须迁移前后对拍）。
 ## 3. 验收命令
 
 ```powershell

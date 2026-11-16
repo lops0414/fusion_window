@@ -946,10 +946,6 @@ namespace ui {
 			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
 			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
 			config_.protectDwmCaptionButtons = true;
-			// R59：DWM 三键矩形必须由不透明背景铺满（含三键下方），不许擦成透明——
-			// 窗口没有重定向位图，alpha=0 就是真的透出后面的其它窗口。
-			// 底色取主题 background（每帧现取，切主题立刻跟随）。
-			hooks_.captionFillColor = [this]() { return theme_.tokens.background; };
 		}
 		fusion::platform::detail::Trace("ensure window: frameless={} extend={} custom={} noRedir={} capDip={} layers={}\n",
 			config_.frame.frameless, config_.frame.extendIntoClientArea, config_.frame.customCaption,

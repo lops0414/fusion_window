@@ -169,15 +169,6 @@ return app.Run();
    不激活菜单（R53 + 模板 2026-11-13 反馈）。
 8. **不要用 PrintWindow 量左边界**：扩展帧窗口的 PrintWindow 原点在 WindowRect
    （192dpi 多 11px），验收用 `DWMWA_EXTENDED_FRAME_BOUNDS` 屏幕像素。
-9. **三键矩形必须不透明（R59）**：`protectDwmCaptionButtons` 下这块由
-   `platform::detail::FillProtectedCaptionButtons` 用 **band 背景色**铺满（`hooks.captionFillColor`，
-   App 下发 `theme.tokens.background`）。**不要**再用 `DESTINATION_OUT` 擦成 alpha=0：
-   窗口是 `WS_EX_NOREDIRECTIONBITMAP` + DComp，alpha=0 会真的透出后面的其它窗口/桌面
-   （只有 DWM 恰好画了 caption 底板时才看不出来，未激活/关透明效果/Win10 就暴露）。
-   DWM 的三键与 hover 板画在我们铺的底色之上，所以三键可见性不变（R14/R51）。
-   验收：全屏截图 + 三键中心 3 点/band 空白点取样 = band 背景；三形态
-   （Chrome/Frameless/Default）同点 `diffPx=0`。见 `artifacts/selftest/chrome_caption.txt`、
-   探针 `tools/chrome_caption_probe.ps1`。
 
 ## 六、验收（2026-11-13，200% DPI）
 

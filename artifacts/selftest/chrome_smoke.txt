@@ -1,0 +1,7 @@
+﻿ui_frameless_demo shown=True close_exit=0 closeMs=73 pass=1
+ui_plain_demo shown=True close_exit=0 closeMs=79 pass=1
+ui_chrome_demo shown=True close_exit=0 closeMs=66 pass=1
+fusion_window shown=True close_exit=-1073741510 closeMs=54 pass=1
+ui_hello shown=True close_exit=0 closeMs=64 pass=1
+ui_caption_canvas shown=True close_exit=0 closeMs=72 pass=1
+RESULT apps=6 ok=6 demoExitPreexisting=1 pass=1

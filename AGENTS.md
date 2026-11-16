@@ -381,10 +381,7 @@
 
 ## R31 — 同一进程必须支持**多个 App/窗口**（窗口类重复注册不得 abort）
 
-- **事故**：`ui_date_picker_test.exe`（Debug）启动即 abort，断言在 `App` 构造：
-  `RegisterClassExW` 返回失败 → `App` 返回失败。根因是测试里先建 Calendar 的 App，再建 DatePicker 的 App，
-  两个 `App` 用同一个 `className`，第二次 `RegisterClassExW` 返回 `ERROR_CLASS_ALREADY_EXISTS`，
-  平台把它当成致命错误。
+- **事故**：两个 `App` 用同一 `className`，第二次 `RegisterClassExW` 返回 `ERROR_CLASS_ALREADY_EXISTS` 被当成致命错误。
 - **要求**：
   1. 窗口类注册失败时，**`ERROR_CLASS_ALREADY_EXISTS` 视为成功**（同一个 `UiWindowProc`/实例，
      复用已有类）；其它错误才算失败；
@@ -559,8 +556,7 @@
 
 ## R44 — 自动化测试必须**自驱动帧**，禁止依赖/劫持物理鼠标键盘
 
-- **事故**：`ui_scrollbar_controls_test --auto` 只有鼠标在窗口上移动时才继续跑（帧靠 OS 输入驱动）；
-  为了压住 hover 还 `ParkCursor` 把用户鼠标强行挪到窗口角落——既跑不完，又劫持用户输入。
+- **事故**：`--auto` 靠 OS 鼠标移动才出帧，还用 `ParkCursor` 挪用户鼠标（跑不完 + 劫持输入）。
 - **要求**：
   1. **自驱动帧**：`--auto` 每帧结束若未完成，必须主动请求下一帧（`UiWindowLoop::Instance().RequestRedraw()`
      或等价公开 API）；**不允许**依赖 OS 鼠标/键盘消息推进状态机；
@@ -640,8 +636,7 @@
 
 ## R51 — System 标题栏三键的悬停过渡必须由 DWM 完整播完（禁止中途停滞）
 
-- **事故/根因**：录屏逐帧测得关闭键 hover 淡入在 ~60% 处停住 ~300ms 后跳终值；应用拦截/吞掉了 NC 鼠标消息
-  （`WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`）或用自绘覆盖三键，DWM 过渡失去驱动。
+- **事故/根因**：应用拦截/吞掉 NC 鼠标消息或用自绘覆盖三键，DWM 过渡失去驱动（录像见归档）。
 - **要求**：
   1. `WindowFrame::System` 下，三键区域的 NC 鼠标消息必须**原样转发 `DefWindowProc`**（含 `WM_NCMOUSELEAVE`），
      应用不得 `return 0` 吞掉、不得 `SetCapture`、不得用自绘覆盖三键像素；
@@ -696,9 +691,7 @@
 
 ## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
 
-- **事故**：横向滚动 + lane 双条上线后，demo 左卡片里出现两条贯穿全高的竖粗条和一条横粗条，
-  条穿过内容、长度≈整块高度。根因类别：`TrackBounds` 用了内容区/父容器 bounds；横竖 rect 张冠李戴；
-  `ScrollView`（18 历史槽）被新双条路径重复接管；条的 `Render` 绕过了 `TrackBounds()`。
+- **事故**：条穿内容、长度≈整块高；`TrackBounds` 用错 bounds / 横竖 rect 张冠李戴 / 旧 `ScrollView` 重复接管 / `Render` 绕过 `TrackBounds()`。
 - **要求**：
   1. 条只允许在 `ScrollBarLane`（R36）或内容层按 `TrackBounds()` 绘制。竖条
      `right=bounds.right-2, left=right-8, top=bounds.top+10, bottom=bounds.bottom-10`；横条同参；
@@ -732,3 +725,14 @@
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。
 
 ## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
+
+## R59 — System/Chrome 三键区：DWM 三键必须可见可点 **且** 不许透出后面窗口
+
+- **两条同时成立，缺一判失败**：
+  1. 三键（最小化/最大化/关闭）必须由 DWM 画出、可见、命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`（R14/R51）；
+  2. 三键区像素**不允许透出后面窗口/桌面**；也不许用"整块不透明涂盖"把三键盖掉（那是另一种失败）。
+- **实现约束**：内容层（DComp visual / swapchain）**不得覆盖三键矩形**——三键区必须留给系统 frame 自己绘制；
+  禁止 `DESTINATION_OUT` 擦成 alpha=0 后指望后窗不露（无重定向位图时就是真透出）。
+- 验收：全屏截图三键可见且区内无后窗内容；三键中心 3 点取样 = 系统 caption 底色；命中表
+  `HTMINBUTTON/HTMAXBUTTON/HTCLOSE` 全对；`Frameless`/`Default` 同点 `diffPx=0`；
+  留 `artifacts/selftest/chrome_caption.txt`：`chrome_caption buttonsVisible=1 leakPx=0 hit=3 framelessDiff=0 defaultDiff=0 pass=1`。

@@ -1,5 +1,0 @@
-input_tsf ui_input_test focus=1 blurSpurious=0 typed=hi readback=hi pass=1
-input_tsf live focus=SetFocus(docmgr) blurAfterShow=0
-input_tsf ui_gallery searchBox=1 filter=54/54 themeV2=1 pass=1
-ui_input_test exit=0 typedLen=2 inputEcho=1 pass=1
-ui_gallery exit=0

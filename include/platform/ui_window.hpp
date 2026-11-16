@@ -123,6 +123,11 @@ namespace fusion::platform {
 		// 窗口外观（R30）：扩展帧 / 自绘标题栏 / 深色 / 标题栏与边框颜色。
 		// 默认全关 = 系统标题栏与系统配色；运行期用 ui::App::frame 属性重新下发。
 		dwm::FrameSpec frame;
+		// R59：DWM 三键矩形的**不透明底色**。alpha>0 时该矩形用这个颜色铺满，
+		// 不再擦成透明（擦透明会透出后面的窗口）；DWM 的三键与 hover 板仍画在它上面。
+		// App 的 System+扩展帧正式路径通过 hooks.captionFillColor 每帧下发主题背景，
+		// 这里只是没有 hook 时的静态兜底（alpha=0 = 未设置）。
+		D2D1_COLOR_F dwmCaptionFillColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
 	};
 
 	// 这一层自己处理的框架命令。应用的业务状态走 UiWindowHooks::onCommand。
@@ -162,6 +167,9 @@ namespace fusion::platform {
 		std::function<D2D1_RECT_F()> hostViewport;
 		// 渲染线程：每帧根背景色（主题切换要改 swapchain clear color；不设则用 config.clearColor）。
 		std::function<D2D1_COLOR_F()> clearColor;
+		// 渲染线程：R59 —— DWM 三键矩形的不透明底色（通常就是主题 background）。
+		// 不设时退到 config.dwmCaptionFillColor；两者都没设时保持 R52 的"擦透明"兼容行为。
+		std::function<D2D1_COLOR_F()> captionFillColor;
 		// 渲染线程：右上角诊断浮层的锚点（默认跟 hostViewport）。demo 的场景视口
 		// 为了卡片对齐做了反扩，但浮层必须贴在 caption 下方，所以单独给一个矩形。
 		std::function<D2D1_RECT_F()> overlayViewport;
@@ -290,6 +298,8 @@ namespace fusion::platform {
 			// R52：DWM 三键保护（客户区逻辑坐标）与 1×1 擦除源位图。
 			D2D1_RECT_F protectedCaptionRect{};
 			ComPtr<ID2D1Bitmap1> captionEraseBitmap;
+			// R59：三键矩形的不透明底色画刷（按主题色每帧 SetColor 复用）。
+			ComPtr<ID2D1SolidColorBrush> captionFillBrush;
 			std::vector<LayerState> layers;
 			// 本帧花在 EndDraw（D2D 执行批次 + 表面提交）上的线程 CPU 时间。
 			// 之前 ReportFrameDrawTime 只传了两个参数，phases.endDraw 恒为 0——
@@ -847,11 +857,20 @@ namespace fusion::platform {
 		}
 
 		// 画一层。返回 false 表示要丢弃目标（设备丢失）。
-		// R52：把 DWM 三键矩形在本层目标上擦成透明（DESTINATION_OUT）。
-		// DWM 的 caption 画在交换链/DComp 内容之下；应用在 band 上画的不透明像素会
-		// 盖住三键。App 的 System + 扩展帧正式路径把 config.protectDwmCaptionButtons
-		// 置 true，这里逐层擦掉三键区，保证三键像素永远可见（band 内容止于三键左边界）。
-		inline void EraseProtectedCaptionButtons(ID2D1DeviceContext* context, WindowState& state) {
+		//
+		// R59：DWM 三键矩形必须由**不透明**背景铺满，不许擦成透明。
+		//
+		// 历史：R52 用 DESTINATION_OUT 把这块擦成 alpha=0，指望 DWM 的 caption 从下面
+		// 透上来。这在"激活 + DWM 画 caption 底板"时看不出问题，但窗口一旦处于 DWM
+		// 不画 caption 底板的状态（未激活的某些配置 / 关闭透明效果 / Win10），alpha=0
+		// 就是真的透明——窗口没有重定向位图（WS_EX_NOREDIRECTIONBITMAP），后面的
+		// 其它窗口/桌面会直接透出来（用户截图里的红框）。
+		//
+		// 现在改成：用 band 背景色（App 下发的 hooks.captionFillColor，缺省取主题背景）
+		// 把这块**不透明铺满**。DWM 的三键与 hover 板画在我们内容之上（R14/R51 的
+		// 三键像素仍只由 DWM 画，我们只垫底色），所以三键可见性不变；
+		// 而任何状态下都不会再透出后面的窗口。
+		inline void FillProtectedCaptionButtons(ID2D1DeviceContext* context, WindowState& state) {
 			if (!context || !state.config.protectDwmCaptionButtons) {
 				return;
 			}
@@ -859,28 +878,50 @@ namespace fusion::platform {
 			if (rect.right <= rect.left || rect.bottom <= rect.top) {
 				return;
 			}
-			if (!state.captionEraseBitmap) {
-				const UINT32 opaqueWhite = 0xFFFFFFFFu;
-				const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
-					D2D1_BITMAP_OPTIONS_NONE,
-					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-				if (FAILED(context->CreateBitmap(D2D1::SizeU(1, 1), &opaqueWhite, 4, &properties,
-					&state.captionEraseBitmap))) {
+			const D2D1_COLOR_F fill = state.hooks.captionFillColor
+				? state.hooks.captionFillColor()
+				: state.config.dwmCaptionFillColor;
+			if (TraceEnabled() && (state.presentedFrames % 120) == 0) {
+				Trace("caption-fill hook={} fill=({:.2f},{:.2f},{:.2f},{:.2f}) rect=({:.0f},{:.0f},{:.0f},{:.0f})\n",
+					state.hooks.captionFillColor ? 1 : 0, fill.r, fill.g, fill.b, fill.a,
+					rect.left, rect.top, rect.right, rect.bottom);
+			}
+			if (fill.a <= 0.0f) {
+				// 没下发底色：保持 R52 的兼容行为（旧调用方），但这不是正式路径。
+				if (!state.captionEraseBitmap) {
+					const UINT32 opaqueWhite = 0xFFFFFFFFu;
+					const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
+						D2D1_BITMAP_OPTIONS_NONE,
+						D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+					if (FAILED(context->CreateBitmap(D2D1::SizeU(1, 1), &opaqueWhite, 4, &properties,
+						&state.captionEraseBitmap))) {
+						return;
+					}
+				}
+				D2D1_MATRIX_3X2_F previous{};
+				context->GetTransform(&previous);
+				const float width = rect.right - rect.left;
+				const float height = rect.bottom - rect.top;
+				context->SetTransform(D2D1::Matrix3x2F::Scale(width, height)
+					* D2D1::Matrix3x2F::Translation(rect.left, rect.top)
+					* previous);
+				context->DrawImage(state.captionEraseBitmap.Get(), D2D1::Point2F(0.0f, 0.0f),
+					D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f),
+					D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+					D2D1_COMPOSITE_MODE_DESTINATION_OUT);
+				context->SetTransform(previous);
+				return;
+			}
+			if (!state.captionFillBrush) {
+				if (FAILED(context->CreateSolidColorBrush(fill, &state.captionFillBrush))) {
 					return;
 				}
 			}
-			D2D1_MATRIX_3X2_F previous{};
-			context->GetTransform(&previous);
-			const float width = rect.right - rect.left;
-			const float height = rect.bottom - rect.top;
-			context->SetTransform(D2D1::Matrix3x2F::Scale(width, height)
-				* D2D1::Matrix3x2F::Translation(rect.left, rect.top)
-				* previous);
-			context->DrawImage(state.captionEraseBitmap.Get(), D2D1::Point2F(0.0f, 0.0f),
-				D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f),
-				D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-				D2D1_COMPOSITE_MODE_DESTINATION_OUT);
-			context->SetTransform(previous);
+			else {
+				state.captionFillBrush->SetColor(fill);
+			}
+			// 完全覆盖：alpha 强制 1，颜色取不透明版本（主题背景本来就不透明）。
+			context->FillRectangle(rect, state.captionFillBrush.Get());
 		}
 
 		inline bool DrawLayer(WindowState& state, LayerState& layer) {
@@ -955,7 +996,16 @@ namespace fusion::platform {
 				layer.spec.draw(context, layer.bounds);
 			}
 			// R52：三键区域永远由 DWM 画；本层在 band 里画的不透明像素不许盖住它。
-			EraseProtectedCaptionButtons(context, state);
+			// R59：三键矩形用不透明底色铺满（不再擦透明）；DWM 的三键画在其上。
+			FillProtectedCaptionButtons(context, state);
+			if (TraceEnabled() && (state.presentedFrames % 120) == 0) {
+				const RECT buttons = dwm::CaptionButtonBounds(state.hwnd);
+				Trace("caption-fill rect=({:.0f},{:.0f},{:.0f},{:.0f}) layer={} dpi={:.2f} buttons=({},{},{},{})\n",
+					state.protectedCaptionRect.left, state.protectedCaptionRect.top,
+					state.protectedCaptionRect.right, state.protectedCaptionRect.bottom,
+					static_cast<int>(layer.spec.surface), state.dpiScale,
+					buttons.left, buttons.top, buttons.right, buttons.bottom);
+			}
 			const double endDrawStartedMs = ThreadCpuMs();
 			const HRESULT hr = context->EndDraw();
 			context->SetTarget(nullptr);

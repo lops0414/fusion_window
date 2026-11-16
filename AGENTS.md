@@ -320,9 +320,8 @@
 
 ## R27 — 主题切换**不得破坏裁剪**（视区外不得出现内容像素）
 
-- **事故**：gallery 连续切换主题几次后内容越出视区（卡片/文字画到 ScrollArea 视口外）。
-  根因类别：主题重烘只换颜色没重算 clip；重排后旧 viewport 未下发；静态段缓存保留旧 clip；
-  段 key 未包含 clip；`PushLayer` 与 clip 顺序颠倒。
+- **事故**：gallery 连切主题后内容越出视区（卡片/文字画到 ScrollArea 视口外）。
+  根因类别：重烘只换色没重算 clip；旧 viewport 未下发；静态段缓存留旧 clip；段 key 不含 clip；`PushLayer` 与 clip 顺序颠倒。
 - **不变量**：
   1. **裁剪是每帧真值**：绘制前所有 clip 由当前帧 `bounds/viewport/scrollY` 计算，禁止复用上帧/上主题 clip；
   2. **重烘必带 clip**：命令列表颜色重烘或几何重烘时，重建命令必须携带当前 clip；
@@ -381,13 +380,10 @@
 
 ## R31 — 同一进程必须支持**多个 App/窗口**（窗口类重复注册不得 abort）
 
-- **事故**：`ui_date_picker_test.exe`（Debug）启动即 abort，断言在 `App` 构造：
-  `RegisterClassExW` 返回失败 → `App` 返回失败。根因是测试里先建 Calendar 的 App，再建 DatePicker 的 App，
-  两个 `App` 用同一个 `className`，第二次 `RegisterClassExW` 返回 `ERROR_CLASS_ALREADY_EXISTS`，
-  平台把它当成致命错误。
+- **事故**：测试里两个 `App` 用同一 `className`，第二次 `RegisterClassExW` 返回
+  `ERROR_CLASS_ALREADY_EXISTS`，平台当成致命错误 → 启动即 abort。
 - **要求**：
-  1. 窗口类注册失败时，**`ERROR_CLASS_ALREADY_EXISTS` 视为成功**（同一个 `UiWindowProc`/实例，
-     复用已有类）；其它错误才算失败；
+  1. 该错误码**视为成功**（复用一个 `UiWindowProc`/类）；其它错误才算失败；
   2. 同一进程内可以顺序创建/销毁多个 `App` 与多个窗口；每个 `App` 的 D3D/DComp/TSF/主题状态互相独立；
   3. 关闭一个 `App` 不得影响另一个 `App` 的窗口、动画、属性队列（R4/R9 生命周期）；
   4. 任何"进程级单例"（窗口类、动画 Runtime、主题默认、Property 队列）都必须支持多实例或按 App 分区。
@@ -559,8 +555,7 @@
 
 ## R44 — 自动化测试必须**自驱动帧**，禁止依赖/劫持物理鼠标键盘
 
-- **事故**：`ui_scrollbar_controls_test --auto` 只有鼠标在窗口上移动时才继续跑（帧靠 OS 输入驱动）；
-  为了压住 hover 还 `ParkCursor` 把用户鼠标强行挪到窗口角落——既跑不完，又劫持用户输入。
+- **事故**：`--auto` 帧靠 OS 鼠标移动才推进，并用 `ParkCursor` 挪用户鼠标（跑不完 + 劫持输入）。
 - **要求**：
   1. **自驱动帧**：`--auto` 每帧结束若未完成，必须主动请求下一帧（`UiWindowLoop::Instance().RequestRedraw()`
      或等价公开 API）；**不允许**依赖 OS 鼠标/键盘消息推进状态机；
@@ -640,8 +635,7 @@
 
 ## R51 — System 标题栏三键的悬停过渡必须由 DWM 完整播完（禁止中途停滞）
 
-- **事故/根因**：录屏逐帧测得关闭键 hover 淡入在 ~60% 处停住 ~300ms 后跳终值；应用拦截/吞掉了 NC 鼠标消息
-  （`WM_NCMOUSEMOVE`/`WM_NCMOUSELEAVE`）或用自绘覆盖三键，DWM 过渡失去驱动。
+- **事故/根因**：应用拦截/吞掉 NC 鼠标消息或用自绘覆盖三键，DWM 过渡失去驱动（录像见归档）。
 - **要求**：
   1. `WindowFrame::System` 下，三键区域的 NC 鼠标消息必须**原样转发 `DefWindowProc`**（含 `WM_NCMOUSELEAVE`），
      应用不得 `return 0` 吞掉、不得 `SetCapture`、不得用自绘覆盖三键像素；
@@ -696,8 +690,7 @@
 
 ## R55 — 滚动条几何不变量：只按 `TrackBounds` 画，禁止穿内容/跨满高/双条串轴
 
-- **事故**：横向滚动 + lane 双条上线后，demo 左卡片里出现两条贯穿全高的竖粗条和一条横粗条，
-  条穿过内容、长度≈整块高度。根因类别：`TrackBounds` 用了内容区/父容器 bounds；横竖 rect 张冠李戴；
+- **事故**：双条上线后条穿内容、长度≈整块高。根因类别：`TrackBounds` 用了内容区/父容器 bounds；横竖 rect 张冠李戴；
   `ScrollView`（18 历史槽）被新双条路径重复接管；条的 `Render` 绕过了 `TrackBounds()`。
 - **要求**：
   1. 条只允许在 `ScrollBarLane`（R36）或内容层按 `TrackBounds()` 绘制。竖条
@@ -732,3 +725,10 @@
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。
 
 ## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
+
+## R59 — System/Chrome 窗口的三键矩形必须不透明（禁止透出后面窗口/桌面）
+
+- `protectDwmCaptionButtons` 下三键矩形只许用**不透明 band 背景色**铺满（`hooks.captionFillColor`）；
+  **禁止** `DESTINATION_OUT` 擦成 alpha=0：无重定向位图就是真透出。三键仍只由 DWM 画（R14/R51）。
+- 验收：全屏截图三键区无后窗内容；三键中心 3 点 + band 空白点取样 = band 背景；`Frameless`/`Default` 同点取样 `diffPx=0`。
+  记录 `artifacts/selftest/chrome_caption.txt`：`chrome_caption leakPx=0 bandColor=1 framelessDiff=0 defaultDiff=0 pass=1`。

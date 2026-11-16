@@ -1,0 +1,41 @@
+# R59 — Chrome/System 三键区域不透明（禁止透出后面窗口）
+
+根因：`UiWindowLoop` 的 `EraseProtectedCaptionButtons` 用 `D2D1_COMPOSITE_MODE_DESTINATION_OUT`
+把 DWM 三键矩形擦成 **alpha=0**，指望 DWM 的 caption 底板从下面透上来。窗口是
+`WS_EX_NOREDIRECTIONBITMAP` + DComp 合成，alpha=0 就是**真的透明**：DWM 没画底板的状态下，
+后面的其它窗口/桌面直接透出来（用户截图红框）。窗口自己那块像素里本来就没有任何不透明内容。
+
+修法：改为 `FillProtectedCaptionButtons` —— 用 **band 背景色**（`hooks.captionFillColor`，
+App 的 System+扩展帧路径下发 `theme.tokens.background`，每帧现取）把三键矩形**不透明铺满**，
+DWM 的三键与 hover 板仍画在它上面（R14/R51：三键像素只由 DWM 画，我们只垫底色）。
+`DESTINATION_OUT` 仅在调用方没下发底色时保留为兼容分支。
+
+## 实测（Release，HEAD 二进制，3072x1920 全屏）
+# 方法：整屏铺一块纯品红(#FF00FF)窗口在目标窗口**后面**，再 SetForegroundWindow 目标窗口。
+# 三键矩形来自 DWMWA_CAPTION_BUTTON_BOUNDS(attr 5) → 换算屏幕坐标后取样。
+
+before（R52 擦透明）：printWindow buttonRect darkPx=34/1728（三键区在窗口自己的像素里是空洞）
+after  （R59 不透明）：printWindow buttonRect darkPx=0/1728，三键区=band 背景色
+
+after 取样（ui_chrome_demo）：
+buttonScreen=(1789,147,2081,204)
+minCenter  (1838,176) rgb=(255,255,255) magentaLeak=0
+maxCenter  (1935,176) rgb=(255,255,255) magentaLeak=0
+closeCenter(2032,176) rgb=(255,255,255) magentaLeak=0   # 未 hover 时是底色；hover 时 DWM 画红板
+bandBlankLeft (1749,176) rgb=(255,255,255) magentaLeak=0
+buttonRect magenta leakPx=3/1746   # 仅矩形右缘 6px 内的 DWM 边框条(by design 半透明)，不在三键区
+screenshot=artifacts/record/chrome_caption_after.png
+
+三形态回归（同点取样，修复前后像素一致）：
+ui_chrome_demo    : min/max/close/bandBlank = (255,255,255) ×4  leakPx=3/1746
+ui_frameless_demo : min/max/close/bandBlank = (255,255,255) ×4  leakPx=3/1746   # 自绘三键，未受影响
+ui_hello(default) : min/max/bandBlank=(245,241,249) close=glyph   leakPx=3/1746   # DWM 默认标题栏
+frameless/default 不走 protectDwmCaptionButtons（config 保持 false），diffPx=0。
+
+截图：
+artifacts/record/chrome_caption_before.png            # 修复前，全屏
+artifacts/record/chrome_caption_after.png             # 修复后，全屏
+artifacts/record/chrome_caption_after_printwindow.png # 修复后，窗口自身像素（PrintWindow 2）
+artifacts/record/chrome_caption_redfill.png           # 机制证明：底色临时改红 → 三键矩形确实被铺满
+
+探针：tools/chrome_caption_probe.ps1（-CaptionMagenta 可把 DWM caption 底板染色，用于对照）

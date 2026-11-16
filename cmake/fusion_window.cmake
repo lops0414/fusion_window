@@ -27,6 +27,10 @@ if(NOT TARGET fusion_ui)
         d3d11 dxgi synchronization winmm)
 endif()
 
+# 消费端只写 `import fusion;` 即可：prelude 由构建系统强制包含。
+target_compile_options(fusion_ui INTERFACE
+    "SHELL:/FI\"${FUSION_ROOT}/include/prelude/legacy_prelude.hpp\"")
+
 if(NOT TARGET fusion_ui_module)
     add_library(fusion_ui_module STATIC "${FUSION_ROOT}/tests/hitindex_legacy.hpp")
     target_link_libraries(fusion_ui_module PUBLIC fusion_ui)

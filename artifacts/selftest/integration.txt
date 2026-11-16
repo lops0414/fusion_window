@@ -1,9 +1,25 @@
-﻿layout=child usage=A cfg=0 build=0 run=0 dir=D:\contribute\fusion_window\build\integration_final\child_a
+layout=child usage=A cfg=0 build=0 run=0 dir=D:\contribute\fusion_window\build\integration_final\child_a
 layout=child usage=B cfg=0 build=0 run=0 dir=D:\contribute\fusion_window\build\integration_final\child_b
 layout=sibling usage=A cfg=0 build=0 run=0 dir=D:\contribute\integration_sibling_a
 layout=sibling usage=B cfg=0 build=0 run=0 dir=D:\contribute\integration_sibling_b
 layout=parent usage=A cfg=0 build=0 run=0 dir=D:\contribute\integration_parent\parent_a
 layout=parent usage=B cfg=0 build=0 run=0 dir=D:\contribute\integration_parent\parent_b
+
+--- main.cpp (all six, no #include) ---
+import fusion;
+
+int main() {
+    fusion::platform::UiWindowConfig config{};
+    config.title = L"FusionWindow integration";
+    config.logicalWidth = 640;
+    config.logicalHeight = 360;
+    config.manageTextService = false;
+    fusion::platform::UiWindowHooks hooks{};
+    ui::App app(config, hooks);
+    app.Root(ui::Column{ .gap = 8, .padding = 16 })
+        .Add<ui::TextBlock>({ .text = L"external consumer" });
+    return app.Run();
+}
 
 --- child usage=A ---
 cmake_minimum_required(VERSION 4.5)

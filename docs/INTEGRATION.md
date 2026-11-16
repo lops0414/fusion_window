@@ -44,7 +44,6 @@ helper 会自动打开 `CMAKE_CXX_SCAN_FOR_MODULES`，不必手写。
 ## 最小 main.cpp
 
 ```cpp
-#include "prelude/legacy_prelude.hpp"
 import fusion;
 
 int main() {
@@ -64,6 +63,9 @@ int main() {
 注意命名空间：**UI 类型在全局 `ui`**（`ui::App`/`ui::Column`/`ui::TextBlock`），
 不是 `fusion::ui`；只有平台配置是 `fusion::platform`。
 这是外部工程出现 `C2039: "App": 不是 "fusion::ui" 的成员` 的常见原因。
+
+helper 会用 `/FI` 自动注入 `prelude/legacy_prelude.hpp`，消费端只写 `import fusion;` 即可；
+只有**不用 helper、手写 target** 时才需要自己 `#include "prelude/legacy_prelude.hpp"`。
 
 构建：`cmake -S . -B build -G "Visual Studio 18 2026" -A x64`
 然后 `cmake --build build --config Release --parallel`。

@@ -728,11 +728,11 @@
 
 ## R60 — 窗口 = **2 块 swapchain**：客户区一块 + band（标题+菜单二合一）一块
 
-- 数量恒为 **2**（多一块或少一块都判失败）：`client` 一块画客户区，`band` 一块画标题+菜单。
-- `band` 矩形 = `x∈[0,DWM 三键左边界]` × `y∈[0,bandH]`；`client` = 客户区减去 band 条（与其下方），两者不重叠。
-- **三键矩形不属于任何一块 swapchain、也不被任何 visual 覆盖**（系统 frame 画：不透明 caption 底 + DWM 按钮）。
-- 禁止：单块整窗 swapchain 再挖洞、`DESTINATION_OUT` 擦 alpha、整块涂盖三键、把三键并入扩展帧后在客户端补画。
-- 验收 `chrome_swapchain.txt`：`swapchains=2 client=1 band=1 bandRect=[0,buttonsLeft]x[0,bandH] coversButtons=0 leakPx=0 buttonsVisible=1 hit=3 pass=1` + 全屏截图 + 品红对照 + 三形态 `diffPx=0`。
+- 数量恒为 2（多/少都不行）：`client` 画客户区、`band` 画标题+菜单。
+- `band`=`x∈[0,三键左边界]×y∈[0,bandH]`；`client`=客户区减 band 条；两者不重叠。
+- 三键矩形不属任何 swapchain、不被任何 visual 覆盖（系统 frame 画）。
+- 禁止：单块整窗 swapchain 挖洞、擦 alpha、整块涂盖三键、把三键并入扩展帧后客户端补画。
+- 验收 `chrome_swapchain.txt`：`swapchains=2 client=1 band=1 coversButtons=0 leakPx=0 buttonsVisible=1 hit=3 pass=1` + 全屏截图 + 品红对照 + 三形态 `diffPx=0`。
 
 ## R59 — System/Chrome 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）
 

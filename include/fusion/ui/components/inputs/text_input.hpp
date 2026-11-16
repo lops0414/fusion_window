@@ -32,6 +32,8 @@ namespace fusion::ui {
 
 		class TextInput final : public UIComponent {
 		public:
+			// 本类就是文本引擎本身：宿主据此注入 IME 插入符接收方（见 UIComponent::ImeTextInput）。
+			TextInput* ImeTextInput() override { return this; }
 			// R16.4：整框字体。赋值后走 layout 的 SetFontFamilyName/SetFontSize/
 			// SetFontWeight（styleOverride_ 路径），不新建 TextFormat。
 			FontProperty& font;

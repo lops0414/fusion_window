@@ -185,6 +185,8 @@ namespace fusion::ui::detail {
 		[[nodiscard]] const InputOptions& OptionsRef() const { return options_; }
 		[[nodiscard]] TextInput& Input() { return input_; }
 		[[nodiscard]] const TextInput& Input() const { return input_; }
+		// 宿主取 IME 插入符来源：外壳本身不是文本引擎，内嵌的 input_ 才是。
+		TextInput* ImeTextInput() override { return &input_; }
 
 		// ---- 观测量（自检用）----
 		[[nodiscard]] float HoverStateProgress() const { return AnimationSlotValue(L"inputHover", 0.0f); }

@@ -257,6 +257,13 @@ namespace fusion::platform {
 			// 前两帧成功 Present 后再 ShowWindow（见 ShowAfterFirstPresent）。
 			bool shown = false;
 			int presentedFrames = 0;
+			// A（296fd78 打字回归）：TSF 必须在窗口**显示之后**才初始化。
+			// 隐藏期做 CoCreate ThreadMgr / AssociateFocus / SetFocus，Show 引发的焦点
+			// 变化会把文档管理器焦点冲掉——现象就是"点输入框后按键进不了文档"。
+			// tsfInitDone：窗口线程独占，保证 InitTextService 只跑一次（幂等）。
+			// tsfInitPending：隐藏期收到 kHostReadyMessage 只记这一位。
+			bool tsfInitDone = false;
+			bool tsfInitPending = false;
 			UiWindowConfig config;
 			UiWindowHooks hooks;
 			// 当前生效的窗口外观（窗口线程读写；运行期用 kApplyFrameMessage 更新）。
@@ -501,6 +508,44 @@ namespace fusion::platform {
 			}
 		}
 
+		// A（296fd78 打字回归）：在窗口线程、且只在窗口**已经显示**之后初始化 TSF。
+		//
+		// 为什么不能提前：TSF 的 AssociateFocus/SetFocus 绑定的是"当时那个焦点状态"。
+		// 296fd78 之后窗口以 SW_HIDE 创建、首帧 Present 后才 Show；隐藏期初始化的
+		// 文档管理器焦点会被随后的 Show 焦点变化冲掉，之后点输入框，按键进不了文档。
+		//
+		// 幂等：InitTextService（CoCreate ThreadMgr / AssociateFocus）只跑一次；
+		// 后续消息只重挂 caret provider（一个 std::function 赋值，不做任何 COM 调用）。
+		inline void InitializeTextServiceAfterShow(HWND hwnd, WindowState& state) {
+			if (!hwnd || !state.config.manageTextService) {
+				return;
+			}
+			const bool firstInit = !state.tsfInitDone;
+			if (firstInit) {
+				state.tsfInitDone = true;
+				InitTextService(hwnd);
+			}
+			const bool attached = AttachTextServiceHost(state.publicHost.load(std::memory_order_acquire));
+			state.tsfInitPending = false;
+			TextService::Instance().Trace(std::format(
+				"tsf-init after-show=1 visible={} first={} attach={} ready={}",
+				IsWindowVisible(hwnd) ? 1 : 0, firstInit ? 1 : 0, attached ? 1 : 0,
+				TextServiceReady() ? 1 : 0));
+			// Show 引发的 WM_SETFOCUS 早于 TSF 初始化到过（那时 SetFocus 无处可落）。
+			// 现在补一次：TSF 焦点落到本窗口文档管理器，并把"已聚焦"重喂给宿主。
+			if (GetFocus() == hwnd) {
+				FocusTextService();
+				FrameCommand focusCommand;
+				focusCommand.kind = FrameCommand::Kind::Win32Message;
+				focusCommand.hwnd = hwnd;
+				focusCommand.msg = WM_SETFOCUS;
+				focusCommand.wParam = 0;
+				focusCommand.lParam = 0;
+				state.commands.push(focusCommand);
+				state.wake.Notify();
+			}
+		}
+
 		// 窗口以隐藏状态创建；第一次成功 Present（或 DComp Commit）之后才显示。
 		// 必须由渲染线程在 Present 路径上调用，不能用 sleep/定时器猜。
 		inline void ShowAfterFirstPresent(WindowState& state) {
@@ -527,6 +572,12 @@ namespace fusion::platform {
 			state.redrawRequested.store(true, std::memory_order_release);
 			state.wake.Notify();
 			ShowTrace("show", state);
+			// A：TSF 初始化必须排在 Show **之后**，而且仍然回到窗口线程执行
+			// （TSF 的 ITfThreadMgr / AssociateFocus 是创建它的线程专属的）。
+			// 隐藏期收到的那条 kHostReadyMessage 只置 tsfInitPending，不 CoCreate。
+			if (state.config.manageTextService) {
+				PostMessageW(state.hwnd, kHostReadyMessage, 0, 0);
+			}
 		}
 
 		inline float QueryDpiScale(HWND hwnd) {
@@ -1961,20 +2012,18 @@ namespace fusion::platform {
 				if (!state.config.manageTextService) {
 					return 0;
 				}
-				// TSF 是窗口线程专属：渲染线程只能发消息，真正的初始化在这里做。
-				InitTextService(hwnd);
-				(void)AttachTextServiceHost(state.publicHost.load(std::memory_order_acquire));
-				// 宿主就绪时窗口可能已经聚焦（开机即前台 / 自检拉起）：
-				// 那时 WM_SETFOCUS 早就到过、宿主还不存在，补一次给它。
-				if (GetFocus() == hwnd) {
-					FocusTextService();
-					FrameCommand focusCommand;
-					focusCommand.kind = FrameCommand::Kind::Win32Message;
-					focusCommand.hwnd = hwnd;
-					focusCommand.msg = WM_SETFOCUS;
-					state.commands.push(focusCommand);
-					state.wake.Notify();
+				// A（296fd78 打字回归）：TSF 只能在窗口**已显示**之后初始化。
+				// 渲染线程建好宿主时窗口还是 SW_HIDE（首帧 Present 后才 Show），
+				// 此时做 InitTextService/AssociateFocus/SetFocus 会被随后的 Show
+				// 焦点变化冲掉：点输入框后按键进不了文档。这里只记 pending。
+				if (!state.tsfInitDone && !IsWindowVisible(hwnd)) {
+					state.tsfInitPending = true;
+					TextService::Instance().Trace("tsf-init deferred: window not shown");
+					return 0;
 				}
+				// TSF 是窗口线程专属：渲染线程只能发消息，真正的初始化在这里做。
+				// 幂等由 InitializeTextServiceAfterShow 内部的 tsfInitDone 保证。
+				InitializeTextServiceAfterShow(hwnd, state);
 				return 0;
 			}
 			case kTextInputFocusMessage: {
@@ -2205,6 +2254,13 @@ namespace fusion::platform {
 				TrackMouseEvent(&track);
 			}
 			if (ShouldForwardToHost(msg)) {
+				// 诊断（FUSION_WINDOW_TRACE_LOG）：键盘 / IME 消息到没到窗口线程。
+				// "打了字没反应"要先分清是"消息没到"还是"到了没人处理"。
+				if (msg == WM_KEYDOWN || msg == WM_CHAR || msg == WM_IME_STARTCOMPOSITION
+					|| msg == WM_IME_COMPOSITION || msg == WM_IME_ENDCOMPOSITION) {
+					Trace("wnd msg=0x{:04X} w=0x{:X} focus={}\n", msg, wParam,
+						GetFocus() == hwnd ? 1 : 0);
+				}
 				FrameCommand command;
 				command.kind = FrameCommand::Kind::Win32Message;
 				command.hwnd = hwnd;

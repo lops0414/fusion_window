@@ -24,6 +24,7 @@
 #include <optional>
 #include <ostream>
 #include <unordered_map>
+#include <typeinfo>
 #include <string>
 
 namespace fusion::ui {
@@ -1852,8 +1853,54 @@ template <typename THost>
 			dynamicDirty_ = true;
 		}
 
-		void Render(ID2D1DeviceContext* context = nullptr) {
-			auto* targetContext = context ? context : graphics_.d2dContext.Get();
+		// 诊断流（FUSION_INPUT_RECT_TRACE=<path>）；没设环境变量时保持未打开。
+		// R2：函数内静态对象 + 返回地址，不 new、不做每帧 fopen。
+		static std::ostream* ImeInputRectStream() {
+			static std::ofstream stream = [] {
+				const char* path = std::getenv("FUSION_INPUT_RECT_TRACE");
+				if (path == nullptr || *path == '\0') {
+					return std::ofstream{};
+				}
+				return std::ofstream(path, std::ios::binary | std::ios::out | std::ios::app);
+			}();
+			return stream.is_open() ? &stream : nullptr;
+		}
+
+		// 诊断：把所有"内嵌文本引擎"控件（Input/Textarea/Combobox/legacy TextInput）的
+		// 屏幕矩形写出去。真实指针验收脚本用**布局算出来的**坐标点击，不许猜。
+		// 任何 App 通用，不必给每个测试程序单独加埋点。
+		void DumpImeInputRectsOnce() {
+			std::ostream* stream = ImeInputRectStream();
+			if (stream == nullptr) {
+				return;
+			}
+			static int frame = 0;
+			if (++frame % 15 != 1) {
+				return;
+			}
+			for (const auto& component : components_) {
+				if (!component || !component->Visible() || component->ImeTextInput() == nullptr) {
+					continue;
+				}
+				const D2D1_RECT_F b = component->Bounds();
+				if (b.right - b.left <= 0.0f || b.bottom - b.top <= 0.0f) {
+					continue;
+				}
+				POINT topLeft{ static_cast<LONG>(std::lround(b.left * dpiScale_)),
+					static_cast<LONG>(std::lround(b.top * dpiScale_)) };
+				POINT bottomRight{ static_cast<LONG>(std::lround(b.right * dpiScale_)),
+					static_cast<LONG>(std::lround(b.bottom * dpiScale_)) };
+				if (hwnd_ != nullptr) {
+					ClientToScreen(hwnd_, &topLeft);
+					ClientToScreen(hwnd_, &bottomRight);
+				}
+				utils::console(*stream, "imeInput rect=({},{},{},{})\n",
+					static_cast<long long>(topLeft.x), static_cast<long long>(topLeft.y),
+					static_cast<long long>(bottomRight.x), static_cast<long long>(bottomRight.y));
+			}
+		}
+
+		void Render(ID2D1DeviceContext* context = nullptr) {			auto* targetContext = context ? context : graphics_.d2dContext.Get();
 			if (!targetContext) {
 				return;
 			}
@@ -1866,6 +1913,10 @@ template <typename THost>
 			}
 			animationPumped_ = false;
 			hitIndexRebuiltThisFrame_ = false;
+			// 诊断（FUSION_INPUT_RECT_TRACE=<path>）：把所有"内嵌文本引擎"控件的屏幕矩形
+			// 写出去。真实指针验收脚本据此点击（布局算出来的坐标，不许猜）。任何 App
+			// 都能用——不必给每个测试程序单独加埋点。
+			DumpImeInputRectsOnce();
 			const auto frameStartedAt = std::chrono::steady_clock::now();
 			::ui::AnimationRuntime::ScopedCurrentRuntime runtimeScope(&animationRuntime_);
 			// 补间推进已统一到帧首 PumpAnimations()（同一帧只 Update 一次），
@@ -2542,8 +2593,16 @@ template <typename THost>
 				return;
 			}
 			auto isTextInput = [](UIComponent* target) {
-				return dynamic_cast<TextInput*>(target) != nullptr;
+				// 用内嵌文本引擎判定：Input/Textarea/Combobox 的外壳也算"文本输入焦点"。
+				return target != nullptr && target->ImeTextInput() != nullptr;
 			};
+			// 诊断（FUSION_HOST_INPUT_TRACE=<path>）：点击到底把焦点给了谁。
+			// 候选窗位置这条链要求 focused_ 能 dynamic_cast 成 legacy TextInput——
+			// Input/Textarea 的控件是 TextInputSurface（内嵌 TextInput），所以这里
+			// dyncastTextInput=0 就说明 SetImeCaretSink/BindImeWindow 那一段不会走。
+			HostInputTrace("UpdateFocused type={} dyncastTextInput={}\n",
+				component != nullptr ? typeid(*component).name() : "(null)",
+				isTextInput(component) ? 1 : 0);
 			const bool hadTextInputFocus = isTextInput(focused_);
 			const bool nextTextInputFocus = isTextInput(component);
 			if (focused_) {
@@ -2555,16 +2614,43 @@ template <typename THost>
 			}
 			// 聚焦路径不止"鼠标点击"一条（Tab、程序设置焦点也一样），
 			// 所以 IME 窗口在这里统一绑定，别只挂在 WM_LBUTTONDOWN 上。
-			if (auto* textInput = dynamic_cast<TextInput*>(focused_); textInput) {
-				// 顺序很重要：先注入 sink，再绑窗口触发插入符发布。
-				// 反过来的话第一次发布没有接收方（全局已经删了），宿主拿到的位置就是空的。
-				textInput->SetImeCaretSink([this](const ImeCaretRect& rect) { imeCaret_ = rect; });
-				if (hwnd_) {
-					textInput->BindImeWindow(hwnd_);
+			//
+			// 插入符来源必须沿焦点链找"内嵌文本引擎"（UIComponent::ImeTextInput）：
+			// Input / Textarea / Combobox 的控件是 TextInputSurface 外壳，真正的
+			// detail::TextInput 在它内部。以前这里只对顶层 legacy TextInput 做
+			// dynamic_cast，外壳控件永远匹配不上 → 没人注入 sink → imeCaret_ 恒
+			// invalid → ITextStoreACP::GetTextExt 返回 TS_E_NOLAYOUT → 候选窗落到
+			// 屏幕默认位置（右下角）。去掉进程级全局回退之后，这个缺口就暴露成
+			// "候选窗位置不对"。
+			TextInput* caretSource = nullptr;
+			for (UIComponent* cursor = focused_; cursor != nullptr; cursor = cursor->Parent()) {
+				if (TextInput* candidate = cursor->ImeTextInput(); candidate != nullptr) {
+					caretSource = candidate;
+					break;
 				}
 			}
+			if (imeCaretSource_ != nullptr && imeCaretSource_ != caretSource) {
+				// 失焦 / 换控件：摘掉旧接收方并作废插入符，别让旧控件继续写本宿主。
+				imeCaretSource_->SetImeCaretSink(ImeCaretSink{});
+				imeCaret_ = ImeCaretRect{};
+			}
+			imeCaretSource_ = caretSource;
+			if (caretSource != nullptr) {
+				// 顺序很重要：先注入 sink，再绑窗口触发插入符发布。
+				// 反过来的话第一次发布没有接收方（全局已经删了），宿主拿到的位置就是空的。
+				caretSource->SetImeCaretSink([this](const ImeCaretRect& rect) { imeCaret_ = rect; });
+				if (hwnd_) {
+					caretSource->BindImeWindow(hwnd_);
+				}
+			} else {
+				imeCaret_ = ImeCaretRect{};
+			}
 			if (textInputFocusChanged_) {
-				textInputFocusChanged_(dynamic_cast<TextInput*>(focused_));
+				// 交给 TSF 存储的必须是**真正承载文本的那一个 TextInput**（R5 唯一副本）。
+				// 以前这里传 dynamic_cast<TextInput*>(focused_)：Input / Textarea 的控件
+				// 是 TextInputSurface 外壳，永远转不出来 → BindTextInput(nullptr) →
+				// TSF 文档里没有任何可编辑文本 → 输入法吃掉按键却不建组合、也不弹候选窗。
+				textInputFocusChanged_(caretSource);
 			}
 			if (hadTextInputFocus != nextTextInputFocus && callbacks_.onTextInputFocusChanged) {
 				callbacks_.onTextInputFocusChanged(nextTextInputFocus);
@@ -2912,6 +2998,9 @@ template <typename THost>
 		bool hasOpenPopup_ = false;
 		HWND hwnd_ = nullptr;
 		ImeCaretRect imeCaret_;
+		// 当前向本宿主发布插入符的那个"内嵌文本引擎"（Input/Textarea/Combobox 的外壳
+		// 里那个 detail::TextInput）。换焦点时用它摘 sink，避免旧控件继续写 imeCaret_。
+		TextInput* imeCaretSource_ = nullptr;
 		UIComponent* hovered_ = nullptr;
 		UIComponent* focused_ = nullptr;
 		UIComponent* captured_ = nullptr;

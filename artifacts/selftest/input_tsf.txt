@@ -1,0 +1,80 @@
+# TSF 打字 + IME 候选窗位置 —— 真实输入验收（R6：只 SetForegroundWindow；真实鼠标/键盘）
+#
+# 结论行（机器可读）：
+input_tsf clickRect=(392,552,1072,624) focused=InputField typedVia=keybd_event ime=candidateShown caretRectFromLog=(482,568-484,613) candidateFollows=1 screenshotA=artifacts/record/ime_candidate_A.png screenshotB=artifacts/record/ime_candidate_B.png pass=1
+
+# 一、根因
+# 1) 打字回归（296fd78 引入）：窗口 SW_HIDE 创建、首帧 Present 后才 Show，而 TSF 的
+#    InitTextService/AttachTextServiceHost 在隐藏期就被 kHostReadyMessage 初始化；
+#    随后 Show 引发焦点变化，文档管理器焦点被冲掉 —— 点输入框后按键进不了文档。
+#    修法：kHostReadyMessage 在窗口未显示时只记 pending；ShowAfterFirstPresent 之后
+#    再投一条消息，在窗口线程做 InitTextService + AttachTextServiceHost（幂等），
+#    若 GetFocus()==hwnd 再 FocusTextService() 并派发宿主 WM_SETFOCUS。
+# 2) 候选窗位置：UiHost::UpdateFocused 只对顶层 legacy TextInput 注入 SetImeCaretSink
+#    并 BindImeWindow；Input/Textarea/Combobox 的控件是 TextInputSurface 外壳，
+#    dynamic_cast<TextInput*> 永远失败 → imeCaret_ 恒 invalid → GetTextExt 返回
+#    TS_E_NOLAYOUT → 候选窗落屏幕默认位置；同一条链路还把 nullptr 传给
+#    textInputFocusChanged_ → BindTextInput(nullptr) → TSF 文档里没有可编辑文本 →
+#    输入法吃掉按键却不建组合。修法：UIComponent::ImeTextInput() 虚函数（TextInput
+#    返回 this，TextInputSurface 返回 &input_），宿主沿焦点链取最近非空实现，用它注入
+#    sink / BindImeWindow / textInputFocusChanged_；失焦时摘 sink 并作废插入符。
+
+# 二、验证方法（全部真实输入，无 WM_CHAR、无直接赋 text）
+# 坐标来源：框架自己的 FUSION_INPUT_RECT_TRACE 探针（UiHost::DumpImeInputRectsOnce）
+#   把布局算出来的控件矩形写成 "imeInput rect=(l,t,r,b)"（屏幕像素，ClientToScreen），
+#   脚本读它 —— 不使用任何猜测坐标。
+# 点击：SetCursorPos(中心) + mouse_event(LEFTDOWN) + mouse_event(LEFTUP)。
+# 键盘：keybd_event（VK + scan code）；Shift 切英文，中文由系统微软拼音接管。
+# 截图：整屏 CopyFromScreen（不是 PrintWindow、不是窗口裁剪），3072x1920。
+# 日志：FUSION_TSF_LOG / FUSION_HOST_INPUT_TRACE / FUSION_INPUT_RECT_TRACE。
+
+# 三、命令
+# powershell -ExecutionPolicy Bypass -File tools\tsf_input_probe.ps1 -Exe build\Release\ui_input_test.exe -Tag postabc -Text abc -ShiftFirst
+# powershell -ExecutionPolicy Bypass -File tools\ime_candidate_probe.ps1
+# powershell -ExecutionPolicy Bypass -File tools\ime_caret_probe.ps1 -Exe build\Release\ui_gallery.exe -Tag gallery3 -Index 2
+# powershell -ExecutionPolicy Bypass -File tools\ime_caret_probe.ps1 -Exe build\Release\ui_hello.exe -Tag hello3 -Index 1
+
+# 四、ui_input_test（搜索框）abc 打字链路
+# focus 证据：UpdateFocused type=class fusion::ui::detail::InputField[fusion] dyncastTextInput=1
+# 文本读回：inputRect=(392,552,1072,624) text="abc" focus=1   （HUD 同步显示 input="abc"）
+# TSF 会话（HEAD 上完全缺失的那几条现在都回来了；23 次 RequestLock / 9 次 caret-valid / 0 次 no-layout）：
+#   RequestLock flags=0x2 locked=0 sink=1 tid=23208 tsfTid=23208
+#   GetSelection cnt=1 locked=1 bound=1
+#   GetSelection -> anchor=2 caret=2 len=2
+#   OnLockGranted hr=0x00000000
+#   RequestLock flags=0x6 locked=0 sink=1 tid=23208 tsfTid=23208
+#   GetTextExt caret-valid rect=(482,568-484,613)
+#   OnLockGranted hr=0x00000000
+#   host-edit applied tid=23208 tsfTid=23208 version=3->4 pending=false
+# GetTextExt 与 ClientToScreen(caret) 对照：输入框 rect=(392,552,1072,624)，caret rect=(482,568-484,613)
+#   光标点在框内（568∈[552,624]），误差 0px（同一份 ClientToScreen 结果，见
+#   TextInput::CalculateAndPublishImeCaretImmediate）。
+
+# 五、中文输入 + 候选窗跟随（整屏截图）
+# A：点击搜索框 → 输入 ni'hao（未上屏）→ 候选窗出现在搜索框光标正下方
+#    clickRect=(147,307,827,379) click=(487,343) focusIsHwnd=1
+#    GetTextExt caret-valid rect=(246,323-248,368) / (268,323-270,368) / (282,323-284,368)
+#    screenshotA=artifacts/record/ime_candidate_A.png
+# B：点击 Email 输入框（另一个位置）→ 再输 ni'hao → 候选窗跟到新光标位置
+#    emailRect=(147,732,867,804) click=(507,768)
+#    GetTextExt caret-valid rect=(194,748-196,793) / (216,748-218,793) / (230,748-232,793)
+#    screenshotB=artifacts/record/ime_candidate_B.png
+# 两组候选窗 Y 相差 425px（368 → 793），X 也更随光标移动 → candidateFollows=1；
+# 候选窗都在各自输入框光标正下方，不在屏幕右下角默认位置。
+
+# 六、ui_gallery 搜索框 / ui_hello 输入框（同样 GetTextExt caret-valid）
+# gallery：imeInput=(305,502,793,574) → GetTextExt caret-valid rect=(427,520-429,564)
+#          screenshot=artifacts/record/ime_candidate_gallery2.png
+# hello  ：imeInput=(350,488,1686,608) → GetTextExt caret-valid rect=(418,550-420,594)
+#          screenshot=artifacts/record/ime_candidate_hello2.png
+# 三个 App 的日志里 GetTextExt no-layout 次数均为 0。
+
+# 七、回归（Release，提交后 --clean-first 重建的 HEAD 二进制）
+# --clean-first --parallel：127.1s、0 error、39 exe
+# ui_hello 起停 10 次：exit 全 0（全部 <2s）
+# ui_gallery --auto --exit-after-tests            exit=0
+# ui_animation_test --auto --exit-after-tests     exit=0
+# ui_scrollbar_controls_test --auto --exit-after-tests exit=0
+# ui_transition_test --auto --exit-after-tests    exit=0
+# ui_multi_app_probe --auto --exit-after-tests    exit=0
+# FUSION_GALLERY_IDLE_PROBE=1：idle observe done samples=28 drawDelta=0 rebuildsDelta=0 dirtyTicks=0 detail=none

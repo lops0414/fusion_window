@@ -1294,6 +1294,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		return FontProperty(std::move(initialValue), std::forward<Callback>(onDirty), FontSpecEqualComparator{});
 	}
 
+	namespace detail {
+		class TextInput;
+	}
+
 	class UIComponent;
 
 	// 帧调度接口：组件把"下一次需要帧的绝对时刻"登记到这里，宿主用一张有序表
@@ -2059,6 +2063,14 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		virtual void OnImeComposition(HWND, LPARAM) {}
 		virtual void OnImeEnd(HWND) {}
 		virtual void RefreshImeWindowPosition(HWND) {}
+
+		// 内嵌文本引擎：Input / Textarea / Combobox 的控件是 TextInputSurface 外壳，
+		// 真正排版光标的 detail::TextInput 在它内部（不在顶层）。宿主必须能拿到它，
+		// 才能注入 IME 插入符接收方（SetImeCaretSink）与 IME 窗口（BindImeWindow）；
+		// 拿不到时 host 的 imeCaret_ 永远 invalid → ITextStoreACP::GetTextExt 返回
+		// TS_E_NOLAYOUT → 输入法只能把候选窗放到屏幕默认位置（右下角）。
+		// 默认没有；TextInput 返回 this，TextInputSurface 返回 &input_。
+		virtual detail::TextInput* ImeTextInput() { return nullptr; }
 
 		virtual bool HasOpenPopup() const {
 			return false;

@@ -907,6 +907,55 @@ namespace {
 				}
 			}
 			UpdateHud(host);
+			// 真实指针/键盘验收的坐标来源（FUSION_INPUT_TRACE=<path>）：
+			// 只把**布局算出来的**输入框屏幕矩形写出去，脚本据此点击，
+			// 不允许用猜的坐标（bounds 是客户区 DIP，乘 dpi 后 ClientToScreen）。
+			static bool traceHeader = false;
+			if (const char* tracePath = std::getenv("FUSION_INPUT_TRACE")) {
+				auto* input = Raw<fusion::ui::detail::InputField>(*g.scene->input);
+				if (input != nullptr && interactiveFrames >= 6) {
+					const D2D1_RECT_F b = input->Bounds();
+					POINT tl{ static_cast<LONG>(std::lround(b.left * g.dpiScale)),
+						static_cast<LONG>(std::lround(b.top * g.dpiScale)) };
+					POINT br{ static_cast<LONG>(std::lround(b.right * g.dpiScale)),
+						static_cast<LONG>(std::lround(b.bottom * g.dpiScale)) };
+					ClientToScreen(g.hwnd, &tl);
+					ClientToScreen(g.hwnd, &br);
+					std::ofstream out(tracePath, std::ios::app);
+					if (out.is_open()) {
+						if (!traceHeader) {
+							traceHeader = true;
+							out << std::format("hwnd={} dpi={:.2f} interactiveFrames={}\n",
+								static_cast<const void*>(g.hwnd), g.dpiScale, interactiveFrames);
+						}
+						// 窄日志里只保留 ASCII（验收读回是 abc），非 ASCII 记成 '?'。
+						std::string textAscii;
+						for (const wchar_t ch : std::wstring(g.scene->input->text)) {
+							textAscii += (ch > 31 && ch < 127) ? static_cast<char>(ch) : '?';
+						}
+						out << std::format("inputRect=({},{},{},{}) text=\"{}\" focus={}\n",
+							tl.x, tl.y, br.x, br.y, textAscii,
+							host.FocusedComponent() == g.scene->input->Component() ? 1 : 0);
+						// 第二个输入框（Email）：候选窗"跟随另一个位置"这组证据要用它的矩形。
+						if (auto* email = Raw<fusion::ui::detail::InputField>(*g.scene->email)) {
+							const D2D1_RECT_F eb = email->Bounds();
+							POINT etl{ static_cast<LONG>(std::lround(eb.left * g.dpiScale)),
+								static_cast<LONG>(std::lround(eb.top * g.dpiScale)) };
+							POINT ebr{ static_cast<LONG>(std::lround(eb.right * g.dpiScale)),
+								static_cast<LONG>(std::lround(eb.bottom * g.dpiScale)) };
+							ClientToScreen(g.hwnd, &etl);
+							ClientToScreen(g.hwnd, &ebr);
+							std::string emailAscii;
+							for (const wchar_t ch : std::wstring(g.scene->email->text)) {
+								emailAscii += (ch > 31 && ch < 127) ? static_cast<char>(ch) : '?';
+							}
+							out << std::format("emailRect=({},{},{},{}) text=\"{}\" focus={}\n",
+								etl.x, etl.y, ebr.x, ebr.y, emailAscii,
+								host.FocusedComponent() == g.scene->email->Component() ? 1 : 0);
+						}
+					}
+				}
+			}
 			return;
 		}
 		if (g.finished) {

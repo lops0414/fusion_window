@@ -730,7 +730,7 @@
 
 - swapchain 只作渲染目标，**不再 `Present/Present1`**；每帧把后台缓冲 `CopyResource`→SRV→D2D `DrawImage` 到 virtual surface，`Commit` 上屏（`presentedFrames` 由 Commit 驱动）。
 - band（标题+菜单）画在 caption 条内；三键矩形不被 `DESTINATION_OUT` 擦除、不整块涂盖；三键可见且不漏后窗。
-- 禁止：用 swapchain 直接 Present 上屏、擦 alpha 掩洞、拆两块 swapchain、把三键并入扩展帧后客户端补画。
+- 禁止：swapchain 直接 Present 上屏、擦 alpha、拆两块 swapchain、三键并入扩展帧后客户端补画。
 - 验收 `chrome_caption.txt`：`virtualSurface=1 presentSkipped=1 buttonsVisible=1 titleMenuVisible=1 leakPx=0 hit=3 pass=1` + 全屏截图（品红底窗）+ 三键中心取样。
 
 ## R59 — System/Chrome 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）

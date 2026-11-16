@@ -67,6 +67,25 @@
    按 `--idle 3` 调用会挂住（180s 超时）。要么给 gallery 补 `--idle N` 统一入口，要么改 R50 措辞，
    本轮不动。
 
+10. **P0 回归：TSF 打字链路全废（除 demo 外所有用例的 TextInput 打不进字）——未修复，待继续**
+    - **症状**：`ui_input_test` / `ui_hello` 输入框 / `ui_gallery` 搜索框，点击输入框后键盘输入无任何字符；输入法候选窗跑到屏幕右下角（无 caret 位置）。
+    - **好/坏提交（用户实测）**：`167f9e0` 正常；**first-bad = `296fd78`**（"首帧 Present 后才 ShowWindow"：创建时 `SW_HIDE`，渲染线程首帧/第二帧后才 `ShowAfterFirstPresent`）；`43fc62b` 也坏。
+    - **关键差分证据（两版同一探针：Tab 聚焦 + 真实 `keybd_event` 输入 `abc`）**：
+      - `167f9e0`：`BindTextInput ti=0x0 prev-null=1` 但 **`input="abc"` 读回成功**；日志有 `RequestLock/GetSelection/OnLockGranted` 各两次 → **普通字符走宿主按键路径，TSF 只在 IME 组合时才用**。
+      - `886516a`（坏）：同样 `BindTextInput ti=0x0`，但 `input=""`（键被吞），且**完全没有 `RequestLock/GetSelection/OnLockGranted`** → **TSF 文档会话根本没有建立**。
+      - 相关源码：`text_service.hpp` / `input_field.hpp` / `text_input.hpp` 从 `167f9e0` 到 HEAD **零改动**；`host.hpp` 的 `UpdateFocused`（`dynamic_cast<TextInput*>`）也零改动；唯一相关差异是 `ui_window.hpp` 的延迟 Show。
+    - **机制结论**：TSF（微软拼音）在"隐藏窗口"上被 `kHostReadyMessage` 初始化/关联，`ShowWindow` 之后不会自动重走"可见 + 激活"流程，导致文档会话/锁不建立，按键被吞、也没有 `GetTextExt` 调用（候选窗默认位置）。不是 caret provider、不是 InputField 绑定问题（`167f9e0` 同样 `ti=0x0` 也能打字）。
+    - **已否掉的方案（不要重做）**：
+      1. `37d9e89` / `2e65553`（Show 后恢复焦点 / 重投递焦点并重绑 TextInput）——无效，已 revert（当前 HEAD `886516a` 即 revert 后的状态）。
+      2. `UIComponent::ImeTextInput()` + 给 `InputField` 接 caret sink——方向错误（`167f9e0` 证明 caret 绑定不是打字前提）；只在 IME 组合/候选窗位置才相关。
+      3. 用 `SendMessage/PostMessage(WM_CHAR)`、直接调 `OnChar`、直接赋 `text` 证明"能打字"——**假阳性，禁止**；真实验证必须 `keybd_event`/`SendInput` + 点击到真实输入控件。
+    - **下一步（建议实现顺序）**：
+      1. 保留延迟显示（用户红线：`create(visible=0) → first-present(visible=0) → show(visible=1)`）；
+      2. 把 TSF 初始化/关联从 `kHostReadyMessage`（隐藏期）推迟到 `ShowAfterFirstPresent()` 之后，在**窗口线程**执行 `InitTextService(hwnd)` + `AttachTextServiceHost(host)`，再按 `GetFocus()==hwnd` 决定是否 `FocusTextService()` + 派发宿主 `WM_SETFOCUS`；幂等，不重复 CoCreate/AssociateFocus；
+      3. 验收判据（缺一不可）：日志重新出现 `RequestLock/GetSelection/OnLockGranted`（与 `167f9e0` 同量级）→ `abc` 读回 `abc` → 开微软拼音输入 `nihao` 时出现 `GetTextExt caret-valid rect=(...)` 且候选窗贴输入框光标；
+      4. 测试流程（探针必须先证明点中）：打印输入控件屏幕 rect（布局 bounds + `ClientToScreen`）→ 点其中心 → 日志 `focused type=... dyncastTextInput=1`/`BindTextInput ti=<非0>` → 再注入按键。
+    - **当前工作区状态（2026-11-16 13:5x）**：HEAD `886516a`；主树有**未提交** WIP（`include/platform/ui_window.hpp`、`include/fusion/ui/core/host.hpp`、`src/tests/input_test.cpp` + 两个 artifacts），内容为"TSF 初始化推迟到 Show 后 + `UpdateFocused` 诊断日志"，**尚未验证通过，不得直接提交**；继续前先复核 diff。
+
 ## 3. 验收命令
 
 ```powershell

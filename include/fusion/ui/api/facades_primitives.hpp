@@ -42,6 +42,8 @@ namespace ui {
 			std::wstring htmlFor;
 			bool disabled = false;
 			float fontSize = 14.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Label(const detail::WidgetContext& context, Options options)
@@ -94,6 +96,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			float fontSize = 12.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Kbd(const detail::WidgetContext& context, Options options)
@@ -132,8 +136,8 @@ namespace ui {
 	class Skeleton final : public WidgetFacade {
 	public:
 		struct Options {
-			float width = 0.0f;
-			float height = 16.0f;
+			Size width = 0.0f;
+			Size height = 16.0f;
 			float radius = 6.0f;
 		};
 
@@ -144,11 +148,11 @@ namespace ui {
 				  context.tokens.mutedForeground,
 				  options_.radius)) {
 			component_ = widget_.get();
-			if (options_.width > 0.0f) {
-				preferredWidth = options_.width;
+			if (options_.width.IsFixed()) {
+				preferredWidth = options_.width.value;
 			}
-			if (options_.height > 0.0f) {
-				preferredHeight = options_.height;
+			if (options_.height.IsFixed()) {
+				preferredHeight = options_.height.value;
 			}
 			InitPreferredHeight(context, 16.0f);
 		}
@@ -188,6 +192,8 @@ namespace ui {
 			std::wstring title = L"暂无内容";
 			std::wstring description;
 			std::wstring actionText;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Empty(const detail::WidgetContext& context, Options options)
@@ -257,6 +263,8 @@ namespace ui {
 			std::wstring title;
 			std::wstring description;
 			Variant variant = Variant::Info;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Alert(const detail::WidgetContext& context, Options options)
@@ -329,7 +337,7 @@ namespace ui {
 			int variant = 0;
 			Placement placement = Placement::BottomRight;
 			double autoDismissMs = 3000.0;
-			float width = 320.0f;
+			Size width = 320.0f;
 		};
 
 		Toast(const detail::WidgetContext& context, Options options)
@@ -348,7 +356,7 @@ namespace ui {
 					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				  [this]() { onClosed_.Emit(); })) {
 			component_ = widget_.get();
-			preferredWidth = options_.width;
+			preferredWidth = options_.width.value;
 			InitPreferredHeight(context, 76.0f);
 		}
 
@@ -414,7 +422,7 @@ namespace ui {
 			std::wstring trigger = L"悬停查看";
 			std::wstring text;
 			double delayMs = 400.0;
-			float width = 128.0f;
+			Size width = 128.0f;
 		};
 
 		Tooltip(const detail::WidgetContext& context, Options options)
@@ -432,7 +440,7 @@ namespace ui {
 			component_ = widget_.get();
 			// Popup lane：真弹层，压过诊断浮层且不被卡片裁剪（R7/R37）。
 			popupLane = true;
-			preferredWidth = options_.width;
+			preferredWidth = options_.width.value;
 			InitPreferredHeight(context, 32.0f);
 		}
 
@@ -520,6 +528,8 @@ namespace ui {
 			std::wstring description;
 			std::wstring content;
 			std::wstring footer;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Card(const detail::WidgetContext& context, Options options)
@@ -577,6 +587,8 @@ namespace ui {
 		struct Options {
 			int current = 1;
 			int totalPages = 10;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Pagination(const detail::WidgetContext& context, Options options)
@@ -653,6 +665,8 @@ namespace ui {
 		struct Options {
 			std::vector<std::wstring> items;
 			std::wstring separator = L"/";
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Breadcrumb(const detail::WidgetContext& context, Options options)

@@ -34,6 +34,7 @@
 
 #include "fusion/ui/components/inputs/calendar.hpp"
 #include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/core/size.hpp"   // R62：一等尺寸（Size）
 #include "fusion/ui/detail/popup.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"
@@ -64,6 +65,9 @@ namespace fusion::ui {
 			Date max{};
 			FirstDayOfWeek firstDayOfWeek = FirstDayOfWeek::Monday;
 			std::wstring placeholder;
+			// R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size width{};
+			Size height{};
 
 			friend bool operator==(const DatePickerOptions&, const DatePickerOptions&) = default;
 		};

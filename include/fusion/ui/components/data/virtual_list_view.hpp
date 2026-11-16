@@ -815,6 +815,8 @@ namespace ui {
 			VirtualListViewOptions list{};
 			std::vector<fusion::ui::VirtualRow> rows;
 			size_t rowCount = 0;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		VirtualListView(const detail::WidgetContext& context, Options options)

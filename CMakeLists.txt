@@ -201,6 +201,13 @@ target_link_options(ui_layout_grow_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mai
 target_compile_options(ui_layout_grow_test PRIVATE "/bigobj")
 target_compile_definitions(ui_layout_grow_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+# R62：一等尺寸 width/height 验收（docs/TODO.md 第 14 条）。
+add_executable(ui_facade_size_test WIN32 "${FUSION_TESTS_DIR}/facade_size_test.cpp")
+target_link_libraries(ui_facade_size_test PRIVATE fusion_ui)
+target_link_options(ui_facade_size_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_facade_size_test PRIVATE "/bigobj")
+target_compile_definitions(ui_facade_size_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 # ==================== 第 5d 步：App(config, hooks) 组合模式（App 拥有场景） ====================
 add_executable(ui_app_scene WIN32 "${FUSION_DEMO_DIR}/app_scene.cpp")
 target_link_libraries(ui_app_scene PRIVATE fusion_ui)

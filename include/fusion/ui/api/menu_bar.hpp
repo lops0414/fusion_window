@@ -38,6 +38,8 @@ namespace ui {
 			// 默认 false = frameless 标题栏原行为（只有指针在带内 / Alt-F10 才淡入），
 			// 不改 demo 与窗口标题栏语义。常显只影响"标签可见"，展开/键盘路径完全不变。
 			bool persistent = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		MenuBar(const detail::WidgetContext& context, Options options)

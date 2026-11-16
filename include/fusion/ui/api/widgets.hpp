@@ -39,6 +39,7 @@
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/core/property.hpp"
+#include "fusion/ui/core/size.hpp"
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/core/transition.hpp"
 #include "fusion/ui/core/widget_cell.hpp"
@@ -47,7 +48,9 @@
 #include <wrl.h>
 
 #include <cstdlib>
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -64,6 +67,8 @@ namespace ui {
 	using fusion::ui::FontRegistry;
 	using fusion::ui::FontSpec;
 	using fusion::ui::TextRun;
+	// R62：一等尺寸（docs/FACADE_SIZE.md）。
+	using fusion::ui::Size;
 
 	// 一次文本变更的有界描述（component 层定义；回调里不携带全文，R23）。
 	using fusion::ui::TextChange;
@@ -208,6 +213,9 @@ namespace ui {
 		Right,
 	};
 
+	// 一等尺寸（R62 / docs/FACADE_SIZE.md）：见 fusion/ui/core/size.hpp 的取值域说明。
+	// 浮点隐式构造让 `Add<Button>({ .width = 200 })` 直接可写；枚举值写 `ui::Size::Inherit`。
+
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
 	class WidgetFacade : public DragTarget {
 	public:
@@ -350,6 +358,63 @@ namespace ui {
 				maxHeightValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
+
+		// ---- R62：一等尺寸 width / height（docs/FACADE_SIZE.md 尺寸语义表）----
+		// 解析优先级：数字（固定）> min/max 夹紧 > Inherit/Auto > preferred*/内容 SizeHint > 默认。
+		// 写属性走 R4 无锁路径（这里只存值 + 请求重排，与 preferred* 同一条链路）。
+		Property<Size> width = Property<Size>(
+			[this] { return widthSpec_; },
+			[this](const Size& value) {
+				widthSpec_ = value;
+				RequestLayoutAfterPropertyChange();
+			});
+
+		Property<Size> height = Property<Size>(
+			[this] { return heightSpec_; },
+			[this](const Size& value) {
+				heightSpec_ = value;
+				RequestLayoutAfterPropertyChange();
+			});
+
+		[[nodiscard]] Size WidthSpec() const {
+			return widthSpec_;
+		}
+
+		[[nodiscard]] Size HeightSpec() const {
+			return heightSpec_;
+		}
+
+		// 布局读取口：显式固定宽/高（已按 min/max 夹紧）；0 = 没有固定值。
+		[[nodiscard]] float FixedWidthOrZero() const {
+			return widthSpec_.IsFixed() ? ClampWidth(widthSpec_.value) : 0.0f;
+		}
+
+		[[nodiscard]] float FixedHeightOrZero() const {
+			return heightSpec_.IsFixed() ? ClampHeight(heightSpec_.value) : 0.0f;
+		}
+
+		// min/max 夹紧（CSS 口径：先 max 后 min，min 赢）。
+		[[nodiscard]] float ClampWidth(float value) const {
+			float result = value;
+			if (maxWidthValue_ > 0.0f) {
+				result = (std::min)(result, maxWidthValue_);
+			}
+			if (minWidthValue_ > 0.0f) {
+				result = (std::max)(result, minWidthValue_);
+			}
+			return result;
+		}
+
+		[[nodiscard]] float ClampHeight(float value) const {
+			float result = value;
+			if (maxHeightValue_ > 0.0f) {
+				result = (std::min)(result, maxHeightValue_);
+			}
+			if (minHeightValue_ > 0.0f) {
+				result = (std::max)(result, minHeightValue_);
+			}
+			return result;
+		}
 
 		// 5f-2c：是否放到 Floating lane（不参与卡片裁剪）。标题/菜单这类 caption 带
 		// 控件必须置 true，否则会被卡片的 y>=caption 裁剪掉。
@@ -751,6 +816,9 @@ namespace ui {
 		float maxWidthValue_ = 0.0f;
 		float minHeightValue_ = 0.0f;
 		float maxHeightValue_ = 0.0f;
+		// R62：宽度/高度的一等取值（Unset = 走 preferred*/内容/默认）。
+		Size widthSpec_{};
+		Size heightSpec_{};
 		int layerValue_ = 0;
 		D2D1_RECT_F explicitBoundsValue_{};
 		bool explicitBounds_ = false;
@@ -791,6 +859,8 @@ namespace ui {
 			std::vector<fusion::ui::StyledTextRange> styledRanges;
 			// 6a-6b: wrap mode. Default WRAP (unchanged for demo/hello); gallery needs NO_WRAP.
 			DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_WRAP;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		TextBlock(const detail::WidgetContext& context, Options options)
@@ -1007,6 +1077,8 @@ namespace ui {
 			std::wstring text;
 			bool primary = false;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Button(const detail::WidgetContext& context, Options options)
@@ -1084,6 +1156,8 @@ namespace ui {
 			// R16：完整字体 spec（families/weight/style/stretch/size）。
 			FontSpec font{};
 			bool multiline = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		TextInput(const detail::WidgetContext& context, Options options)
@@ -1220,6 +1294,8 @@ namespace ui {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ListBox(const detail::WidgetContext& context, Options options)
@@ -1274,6 +1350,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			bool checked = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Checkbox(const detail::WidgetContext& context, Options options)
@@ -1356,6 +1434,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			bool checked = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Switch(const detail::WidgetContext& context, Options options)

@@ -128,7 +128,7 @@
       ⑤记录 `artifacts/selftest/property_subscribers.txt`：`subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
     - 规则同步：完成后在 `AGENTS.md` R4 补一句"`Property` 订阅槽禁止固定上限（内联 8 + 溢出链）"。
 
-14. **`WidgetFacade` 缺基本 `width`/`height`，只有 min/max 与 preferred —— 不通用**（用户 2026-11-16 指出）
+14. ✅ **`WidgetFacade` 缺基本 `width`/`height`，只有 min/max 与 preferred —— ✅ 已修复（R62，2026-11-17）**
     - 现状：`include/fusion/ui/api/widgets.hpp:212` 的 `WidgetFacade` 只暴露 `PreferredHeight(s)`/`ContentHeight`/`ContentWidth` 与 min/max（`minWidth/maxWidth/minHeight/maxHeight`），**没有直接可写的 `width`/`height`**；每个控件只能靠 preferred + 容器布局间接得到尺寸，用户无法"把某个控件设成 200×120"。
     - 要求：给 `WidgetFacade` 增加一等的 **`width` / `height`**（`Property`），取值支持三种：
       1. **数字**（固定 DIP 尺寸）；
@@ -136,6 +136,29 @@
       3. **`auto`**：**撑满父级** width/height（等同 stretch 填满可用空间，含父 padding 扣减）。
       `width`/`height` 各自独立解析；优先级：数字（显式固定） > `min/max` 夹紧 > `inherit`/`auto` > `preferred*`/内容 SizeHint > 默认。容器 stretch/align 对显式尺寸不再覆盖；全部走 `Property`（R4 无锁路径）；`Add<T>({.width=200,.height=120})` 聚合初始化可直接写，也可写 `ui::Size::Inherit` / `ui::Size::Auto`；补"尺寸语义表"文档。
     - 验收：①`Add<Button>({.width=200,.height=120})` → 组件 `bounds` = 200×120（误差 ≤1px）；②`width=0` 时按内容/preferred；③`width=100, minWidth=150` → 取 150；④`width=200, maxWidth=180` → 取 180；⑤在 stretch 容器里显式 `width` 不被覆盖；⑥`ui_gallery`/`ui_hello` 回归 exit=0，`artifacts/selftest/facade_size.txt`：`facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`。
+    - **✅ 已完成（2026-11-17）**：语义表文档 `docs/FACADE_SIZE.md`。
+      - 类型：`ui::Size`（`include/fusion/ui/core/size.hpp`，8 字节平凡类型）四态
+        `Unset / Fixed / Inherit / Auto`；浮点隐式构造让 `.width = 200` 直接可写，
+        枚举写 `ui::Size::Inherit` / `ui::Size::Auto`。
+      - 属性：`WidgetFacade::width/height` 是 `Property<Size>`（R4 无锁，写后只请求重排）；
+        `FixedWidthOrZero()/FixedHeightOrZero()` 已按 min/max 夹紧（先 max 后 min）。
+      - 布局：`ColumnLayout` / `RowLayout` / `OverlayLayout` 三处消费——数字当固定项
+        （强制 `grow=0`，stretch/align 不再覆盖）、`Auto` 当 `grow=1`（撑满可用内尺寸）、
+        `Inherit` 取父容器外框尺寸；未写时行为与改动前完全一致。
+      - Options：51 个 facade 的 `Options` 追加 `Size width/height`（放末尾，不打乱既有序）；
+        原本就是 `float width/height` 的 18 个（Dialog/Toast/CaptionButton/Canvas…）统一改成
+        `Size`，内部按 `.value` 取数值；`Canvas`/`Skeleton` 自己的 `Property<float> width/height`
+        保留（画布像素/骨架块），`Add` 里按 `WidgetFacade&` 写基类属性，两套语义不打架。
+      - 实测（`artifacts/selftest/facade_size.txt`，Release）：
+        `fixed actual=200.0x120.0`、`content width=69.0(=内容 hint) height=44.0`、
+        `clamp_min=150.0`、`clamp_max=180.0`、`stretch_keep=120.0`（stretch=1 也没被拉宽）、
+        `auto=908.0`（= 外框 924 − 2×8 padding）、`inherit=924.0`（比 Auto 正好宽 16），
+        汇总行 `facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`，
+        `exit=0`、`closeMs=22.3`。
+      - 回归：`ui_gallery --auto --exit-after-tests` exit=0；`ui_hello` 等布局敏感 10 target
+        冒烟 10/10 起窗、关窗 52–73ms；`ui_layout_grow_test` 7/7 仍全绿（Flexbox 语义未回退）；
+        `ui_primitives_test`（Skeleton shimmer）与 `ui_split_view_test`（split_drag maxErr=47）
+        的失败与 HEAD 基线逐字相同，`over=0 peak=2.20ms`。
 
 15. **P0 重构：布局引擎 = 标准 Flexbox 主轴分配（扣除固定 → 按比例瓜分剩余 → 递归向下传递）**
     - **现象**：`Row`/`Column` 嵌套时内部叶子（TextInput 等）未设宽 → Measure=0；中间容器无 grow 权重 → 吃不到剩余 → 整块塌缩成细线，或剩余空间被外层 Spacer 全吃。

@@ -1945,6 +1945,10 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			// 对 Left/Center/Right 对齐的子项就是这么排的）。
 			float width = 0.0f;
 			Align align = Align::Stretch;
+			// R62：显式尺寸不夹到可用宽/高（Inherit 取父外框，允许含 padding）；
+			// heightExact 标记"主轴尺寸已经定死"，不再走 ChildMeasureHeight。
+			bool widthExact = false;
+			bool heightExact = false;
 		};
 		std::vector<Slot> slots;
 		std::vector<detail::FlexItem> flex;
@@ -1967,8 +1971,40 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				item.minExtent = child.facade->MinHeight();
 				item.maxExtent = child.facade->MaxHeight();
 				slot.align = child.facade->align;
-				if (item.grow <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
+				// R62：交叉轴（宽）——数字 > Inherit > Auto > preferredWidth。
+				const Size widthSpec = child.facade->WidthSpec();
+				const Size heightSpec = child.facade->HeightSpec();
+				if (const float fixedWidth = child.facade->FixedWidthOrZero(); fixedWidth > 0.0f) {
+					slot.width = (std::min)(fixedWidth, available);
+				}
+				else if (widthSpec.IsInherit()) {
+					// 继承父容器同轴外框尺寸（父级 auto 时它已经在自己的 rect 里解析过）。
+					slot.width = (std::max)(1.0f, contentRect.right - contentRect.left);
+					slot.widthExact = true;
+				}
+				else if (widthSpec.IsAuto()) {
+					slot.width = available;
+				}
+				else if (item.grow <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
 					slot.width = (std::min)(child.facade->PreferredWidth(), available);
+				}
+				// R62：主轴（高）——显式固定高不参与弹性分配，且不被 stretch 覆盖；
+				// min/max 已在 FixedHeightOrZero() 里夹过，这里清零避免二次夹紧。
+				if (const float fixedHeight = child.facade->FixedHeightOrZero(); fixedHeight > 0.0f) {
+					item.grow = 0.0f;
+					item.minExtent = 0.0f;
+					item.maxExtent = 0.0f;
+					item.natural = fixedHeight;
+					slot.heightExact = true;
+				}
+				else if (heightSpec.IsInherit()) {
+					item.grow = 0.0f;
+					item.natural = (std::max)(1.0f, contentRect.bottom - contentRect.top);
+					slot.heightExact = true;
+				}
+				else if (heightSpec.IsAuto()) {
+					// Auto = 撑满父级可用内高（含 padding 扣减），等价于 stretch=1。
+					item.grow = 1.0f;
 				}
 			}
 			else if (child.container) {
@@ -1994,7 +2030,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			}
 			// 只有固定项需要自然高度：拉伸项的主轴尺寸由剩余空间按比例给（旧实现拿
 			// minHeight 当基准再叠剩余，嵌套的中间容器就永远吃不到那块空间）。
-			if (item.grow <= 0.0f) {
+			if (item.grow <= 0.0f && !slot.heightExact) {
 				item.natural = (std::max)(1.0f, owner.ChildMeasureHeight(child, available));
 			}
 			slots.push_back(slot);
@@ -2010,7 +2046,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			if (flex[index].grow > 0.0f) {
 				anyGrow = true;
 			}
-			const float width = slot.width > 0.0f ? (std::min)(slot.width, available) : available;
+			const float width = slot.widthExact
+				? slot.width
+				: (slot.width > 0.0f ? (std::min)(slot.width, available) : available);
 			float x = inner.left;
 			if (slot.align == Align::Center) {
 				x = inner.left + (available - width) * 0.5f;
@@ -2044,7 +2082,13 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			(std::max)(contentRect.left + padding, contentRect.right - padding),
 			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
 		const float available = (std::max)(1.0f, inner.right - inner.left);
-		std::vector<const Child*> slots;
+		// R62：交叉轴（高）也要能被 width/height 显式指定，所以带一个 Slot。
+		struct Slot {
+			const Child* child = nullptr;
+			float height = 0.0f;      // >0 且 heightExact = 用固定高；否则撑满 inner
+			bool heightExact = false;
+		};
+		std::vector<Slot> slots;
 		std::vector<detail::FlexItem> flex;
 		slots.reserve(owner.children_.size());
 		flex.reserve(owner.children_.size());
@@ -2054,11 +2098,42 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			if (!owner.ChildVisible(child)) {
 				continue;
 			}
+			Slot slot;
+			slot.child = &child;
 			detail::FlexItem item;
+			bool mainExact = false;
 			if (child.facade) {
 				item.grow = child.facade->Stretch();
 				item.minExtent = child.facade->MinWidth();
 				item.maxExtent = child.facade->MaxWidth();
+				// R62：主轴（宽）——数字 > Inherit > Auto > 内容宽；显式数字不被 stretch 覆盖。
+				const Size widthSpec = child.facade->WidthSpec();
+				const Size heightSpec = child.facade->HeightSpec();
+				if (const float fixedWidth = child.facade->FixedWidthOrZero(); fixedWidth > 0.0f) {
+					item.grow = 0.0f;
+					item.minExtent = 0.0f;
+					item.maxExtent = 0.0f;
+					item.natural = fixedWidth;
+					mainExact = true;
+				}
+				else if (widthSpec.IsInherit()) {
+					item.grow = 0.0f;
+					item.natural = (std::max)(1.0f, contentRect.right - contentRect.left);
+					mainExact = true;
+				}
+				else if (widthSpec.IsAuto()) {
+					// Auto = 撑满父级可用内宽，等价于 stretch=1（多子项时按权重分）。
+					item.grow = 1.0f;
+				}
+				// R62：交叉轴（高）——固定高/继承父高，未写则撑满行高（历史口径）。
+				if (const float fixedHeight = child.facade->FixedHeightOrZero(); fixedHeight > 0.0f) {
+					slot.height = fixedHeight;
+					slot.heightExact = true;
+				}
+				else if (heightSpec.IsInherit()) {
+					slot.height = (std::max)(1.0f, contentRect.bottom - contentRect.top);
+					slot.heightExact = true;
+				}
 			}
 			else if (child.container) {
 				item.grow = child.container->Stretch();
@@ -2067,7 +2142,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				item.inferGrow = !mainAxisScrolls && item.grow <= 0.0f
 					&& child.container->ExplicitWidth() <= 0.0f;
 			}
-			if (item.grow <= 0.0f && !item.inferGrow) {
+			if (item.grow <= 0.0f && !item.inferGrow && !mainExact) {
 				float natural = (std::max)(0.0f, owner.ChildMeasureWidth(child));
 				// 8b：preferredWidth 未显式设置、也不参与 stretch 时，用内容实际宽度
 				// （文本排版后的宽度）；显式 preferredWidth 永远优先。
@@ -2076,7 +2151,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				}
 				item.natural = natural;
 			}
-			slots.push_back(&child);
+			slots.push_back(slot);
 			flex.push_back(item);
 		}
 		detail::DistributeFlexMainAxis(flex, available, owner.row_.gap);
@@ -2092,8 +2167,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		float x = inner.left - scrollX;
 		for (std::size_t index = 0; index < flex.size(); ++index) {
 			const float width = flex[index].extent;
-			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + width, inner.bottom);
-			owner.ArrangeChild(*slots[index], childRect);
+			const float bottom = slots[index].heightExact ? inner.top + slots[index].height : inner.bottom;
+			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + width, bottom);
+			owner.ArrangeChild(*slots[index].child, childRect);
 			x += width + owner.row_.gap;
 		}
 		return (inner.bottom - inner.top) + padding * 2.0f;
@@ -2205,7 +2281,19 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				if (!component) {
 					continue;
 				}
-				const D2D1_RECT_F childRect = child.facade->HasExplicitBounds() ? child.facade->ExplicitBounds() : rect;
+				D2D1_RECT_F childRect = child.facade->HasExplicitBounds() ? child.facade->ExplicitBounds() : rect;
+				if (!child.facade->HasExplicitBounds()) {
+					// R62：Overlay 子项没写 bounds 时也能用 width/height 定尺寸
+					// （左上角保持容器原点，其余由 size 决定）。
+					const float fixedWidth = child.facade->FixedWidthOrZero();
+					const float fixedHeight = child.facade->FixedHeightOrZero();
+					if (fixedWidth > 0.0f) {
+						childRect.right = childRect.left + fixedWidth;
+					}
+					if (fixedHeight > 0.0f) {
+						childRect.bottom = childRect.top + fixedHeight;
+					}
+				}
 				owner.PlaceChild(child, childRect);
 				if (child.facade->popupLane) {
 					if (component->ZIndex() != 2000) {
@@ -2504,14 +2592,33 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			"Container::Add 失败：容器不属于当前 App（跨 App 挂控件会让两个场景互相踩）");
 
 		// R4：facade 与组件在**调用线程**分配；应用帧之前属性写入都是安全的。
+		// R62：Options 里的一等尺寸（`.width = 200 / .height = ui::Size::Auto`）在
+		// 构造前取出，构造后写到 facade 属性上——所有控件共用这一条通路。
+		Size widthSpec{};
+		Size heightSpec{};
+		if constexpr (requires { options.width; options.height; }) {
+			widthSpec = options.width;
+			heightSpec = options.height;
+		}
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
+		// 显式按基类写：Canvas/Skeleton 自己有同名 Property<float> width/height
+		// （画布像素尺寸/骨架块尺寸），不能挡住一等尺寸这条通路。
+		WidgetFacade& sized = handle;
+		if (widthSpec.IsSet()) {
+			sized.width = widthSpec;
+		}
+		if (heightSpec.IsSet()) {
+			sized.height = heightSpec;
+		}
 		fusion::ui::UIComponent* component = handle.Component();
 
 		detail::SceneEntry entry;
 		entry.id = "ui.app.widget." + std::to_string(sceneCounter_.fetch_add(1, std::memory_order_relaxed));
 		entry.facade = facade.get();
-		entry.height = handle.PreferredHeight();
+		// 场景项高度优先用显式固定高（R62），否则走 preferred/内容/默认。
+		const float fixedHeight = handle.FixedHeightOrZero();
+		entry.height = fixedHeight > 0.0f ? fixedHeight : handle.PreferredHeight();
 		entry.focusable = component != nullptr && component->IsFocusable();
 
 		if (sceneCommitted_.load(std::memory_order_acquire)) {

@@ -357,9 +357,9 @@ namespace ui::detail {
 		struct Options {
 			fusion::ui::detail::CaptionButtonKind kind = fusion::ui::detail::CaptionButtonKind::Close;
 			HWND hwnd = nullptr;
-			float width = 46.0f;
+			Size width = 46.0f;
 			// 0 = 由 TitleBar 按系统标准 caption 高度显式写入；控件不自带默认值。
-			float height = 0.0f;
+			Size height = 0.0f;
 		};
 
 		CaptionButtonWidget(const WidgetContext& context, Options options)
@@ -370,7 +370,7 @@ namespace ui::detail {
 				  fusion::ui::detail::MakeCaptionColors(context.theme), options_.hwnd,
 				  [this] { onClick_.Emit(); })) {
 			component_ = widget_.get();
-			InitPreferredHeight(context, options_.height);
+			InitPreferredHeight(context, options_.height.value);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
@@ -402,9 +402,9 @@ namespace ui::detail {
 			int iconPixels = 16;
 			int leftMarginPixels = 6;
 			float dpiScale = 1.0f;
-			float width = 30.0f;
+			Size width = 30.0f;
 			// 0 = 由 TitleBar 按系统标准 caption 高度显式写入。
-			float height = 0.0f;
+			Size height = 0.0f;
 		};
 
 		CaptionIconWidget(const WidgetContext& context, Options options)
@@ -413,7 +413,7 @@ namespace ui::detail {
 				  fusion::platform::icon::WindowIcon(options_.hwnd), options_.iconPixels,
 				  options_.leftMarginPixels, options_.dpiScale)) {
 			component_ = widget_.get();
-			InitPreferredHeight(context, options_.height);
+			InitPreferredHeight(context, options_.height.value);
 		}
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }

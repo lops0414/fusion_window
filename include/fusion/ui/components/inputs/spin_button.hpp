@@ -25,6 +25,7 @@
 
 #include "fusion/ui/components/inputs/text_input.hpp"
 #include "fusion/ui/core/surface_style.hpp"
+#include "fusion/ui/core/size.hpp"   // R62：一等尺寸（Size）
 
 #include <algorithm>
 #include <cerrno>
@@ -50,6 +51,9 @@ namespace fusion::ui {
 			double value = 0.0;
 			int decimals = 0;
 			bool wrap = false;
+			// R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size width{};
+			Size height{};
 
 			friend bool operator==(const SpinButtonOptions&, const SpinButtonOptions&) = default;
 		};

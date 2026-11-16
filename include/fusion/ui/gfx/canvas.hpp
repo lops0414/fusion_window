@@ -593,8 +593,8 @@ namespace ui {
 
 	public:
 		struct Options {
-			float width = 320.0f;
-			float height = 200.0f;
+			Size width = 320.0f;
+			Size height = 200.0f;
 			CanvasMode mode = CanvasMode::Composited;
 			// 画布内容在宿主/层坐标里的额外偏移（布局不接管 bounds 时用）。
 			float originX = 0.0f;
@@ -1805,15 +1805,15 @@ namespace ui {
 	// Canvas facade 实现
 	// ------------------------------------------------------------------
 	inline Canvas::Canvas(const detail::WidgetContext& context, Options options)
-		: widget_(std::make_unique<detail::CanvasComponent>(options.width, options.height, options.mode, context.dwriteFactory.Get())),
+		: widget_(std::make_unique<detail::CanvasComponent>(options.width.value, options.height.value, options.mode, context.dwriteFactory.Get())),
 		  component_(widget_.get()),
 		  context_(context),
 		  fallbackLayer_(nullptr, &context_, 0, false),
 		  layerPtr_(context.createCanvasLayer
-			  ? context.createCanvasLayer(widget_.get(), options.width, options.height, options.mode)
+			  ? context.createCanvasLayer(widget_.get(), options.width.value, options.height.value, options.mode)
 			  : &fallbackLayer_),
-		  widthValue_((std::max)(1.0f, options.width)),
-		  heightValue_((std::max)(1.0f, options.height)),
+		  widthValue_((std::max)(1.0f, options.width.value)),
+		  heightValue_((std::max)(1.0f, options.height.value)),
 		  requestRedraw_(context.requestRedraw),
 		  ctx(widget_->ctx),
 		  mode(
@@ -1835,8 +1835,8 @@ namespace ui {
 				layerPtr_->MarkDirty();
 			}
 		});
-		InitPreferredHeight(context, options.height);
-		preferredWidth = options.width;
+		InitPreferredHeight(context, options.height.value);
+		preferredWidth = options.width.value;
 	}
 
 	inline void Canvas::RequestCanvasRedraw() {

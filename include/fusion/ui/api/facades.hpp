@@ -47,6 +47,8 @@ namespace ui {
 			float fontSize = 0.0f;
 			// 6a-6b: weight. Default NORMAL = v1 gallery baseline (gallery passes NORMAL).
 			bool bold = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Avatar(const detail::WidgetContext& context, Options options)
@@ -86,6 +88,8 @@ namespace ui {
 			float fontSize = 0.0f;
 			// 6a-6b: weight. Default NORMAL = v1 gallery baseline.
 			bool bold = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Badge(const detail::WidgetContext& context, Options options)
@@ -126,6 +130,8 @@ namespace ui {
 		struct Options {
 			std::wstring label;
 			std::vector<std::wstring> items;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ChipStrip(const detail::WidgetContext& context, Options options)
@@ -164,6 +170,8 @@ namespace ui {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ComboBox(const detail::WidgetContext& context, Options options)
@@ -207,6 +215,8 @@ namespace ui {
 			std::wstring body;
 			// 6a-6b: title weight. Default SEMI_BOLD = facade 原行为（demo 不变）；gallery 传 false。
 			bool boldTitle = true;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ExpandableNote(const detail::WidgetContext& context, Options options)
@@ -262,6 +272,8 @@ namespace ui {
 			std::wstring text;
 			float fontSize = 0.0f;
 			fusion::ui::detail::ImageButtonGlyph glyph = fusion::ui::detail::ImageButtonGlyph::Default;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ImageButton(const detail::WidgetContext& context, Options options)
@@ -312,6 +324,8 @@ namespace ui {
 			// 0 = 未指定比例（不参与 SizeHint，沿用默认高度）；>0 时按比例算高度。
 			float contentWidth = 0.0f;
 			float contentHeight = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ImageFrame(const detail::WidgetContext& context, Options options)
@@ -379,6 +393,8 @@ namespace ui {
 		struct Options {
 			std::wstring label;
 			float value = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Knob(const detail::WidgetContext& context, Options options)
@@ -439,6 +455,8 @@ namespace ui {
 			std::wstring label;
 			// 6a-6b: external animation clock (host's UIAnimation). null = internal value animation.
 			fusion::ui::UIAnimation* animation = nullptr;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ProgressBar(const detail::WidgetContext& context, Options options)
@@ -492,6 +510,8 @@ namespace ui {
 			std::wstring text;
 			int value = 0;
 			std::shared_ptr<fusion::ui::Property<int>> group;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		RadioButton(const detail::WidgetContext& context, Options options)
@@ -546,6 +566,8 @@ namespace ui {
 	public:
 		struct Options {
 			float contentHeight = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ScrollArea(const detail::WidgetContext& context, Options options)
@@ -596,6 +618,8 @@ namespace ui {
 			fusion::ui::detail::ScrollOrientation orientation = fusion::ui::detail::ScrollOrientation::Vertical;
 			float value = 0.0f;
 			float pageSize = 0.25f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ScrollBar(const detail::WidgetContext& context, Options options)
@@ -662,6 +686,8 @@ namespace ui {
 	public:
 		struct Options {
 			std::wstring label;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Separator(const detail::WidgetContext& context, Options options)
@@ -704,6 +730,8 @@ namespace ui {
 		struct Options {
 			std::wstring label;
 			float value = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Slider(const detail::WidgetContext& context, Options options)
@@ -761,6 +789,8 @@ namespace ui {
 	public:
 		struct Options {
 			float strokeWidth = 3.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Spinner(const detail::WidgetContext& context, Options options)
@@ -790,6 +820,8 @@ namespace ui {
 			std::vector<std::vector<std::wstring>> rows;
 			// 6a-6b: font size. Default 11.5 = v1 gallery baseline (caption).
 			float fontSize = 11.5f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Table(const detail::WidgetContext& context, Options options)
@@ -825,6 +857,8 @@ namespace ui {
 		struct Options {
 			std::vector<std::wstring> items;
 			int selected = 0;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Tabs(const detail::WidgetContext& context, Options options)
@@ -876,6 +910,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			bool pressed = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		ToggleButton(const detail::WidgetContext& context, Options options)
@@ -929,15 +965,15 @@ namespace ui {
 	class Spacer final : public WidgetFacade {
 	public:
 		struct Options {
-			float width = 0.0f;
-			float height = 0.0f;
+			Size width = 0.0f;
+			Size height = 0.0f;
 			float grow = 0.0f;
 		};
 
 		Spacer(const detail::WidgetContext& context, Options options) {
-			preferredWidth = options.width;
+			preferredWidth = options.width.value;
 			stretch = options.grow;
-			InitPreferredHeight(context, options.height);
+			InitPreferredHeight(context, options.height.value);
 		}
 
 		// 没有底层组件：场景里不会多出一笔绘制，只占布局空间。

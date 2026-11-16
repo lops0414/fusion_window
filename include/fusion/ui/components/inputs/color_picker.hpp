@@ -47,6 +47,7 @@
 #include "fusion/ui/components/data/common.hpp"
 #include "fusion/ui/components/data/text_layout_cache.hpp"
 #include "fusion/ui/core/ui_component.hpp"
+#include "fusion/ui/core/size.hpp"   // R62：一等尺寸（Size）
 #include "fusion/ui/detail/popup.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"
@@ -95,6 +96,9 @@ namespace fusion::ui {
 			ColorMode mode = ColorMode::Both;
 			bool alpha = true;
 			bool showRecent = true;
+			// R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size width{};
+			Size height{};
 
 			friend bool operator==(const ColorPickerOptions&, const ColorPickerOptions&) = default;
 		};

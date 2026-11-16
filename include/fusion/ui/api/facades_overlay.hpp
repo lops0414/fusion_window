@@ -82,6 +82,8 @@ namespace ui {
 		struct Options {
 			std::wstring text;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		OverlayTrigger(const detail::WidgetContext& context, Options options)
@@ -120,7 +122,7 @@ namespace ui {
 		struct Options {
 			std::wstring title = L"Popover";
 			std::wstring description;
-			float width = 280.0f;
+			Size width = 280.0f;
 			D2D1_RECT_F anchor{};
 			PopoverPlacement placement = PopoverPlacement::Bottom;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
@@ -130,7 +132,7 @@ namespace ui {
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::overlay::Popover>(
 				  detail::MakeOverlayStyle(context), options_.title, options_.description,
-				  options_.width, options_.anchor, options_.placement)) {
+				  options_.width.value, options_.anchor, options_.placement)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
@@ -197,7 +199,7 @@ namespace ui {
 			std::wstring title = L"对话框";
 			std::wstring description;
 			std::vector<std::wstring> actions{ L"取消", L"确认" };
-			float width = 420.0f;
+			Size width = 420.0f;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
 		};
 
@@ -252,7 +254,7 @@ namespace ui {
 			dialog.title = options.title;
 			dialog.description = options.description;
 			dialog.actions = options.actions;
-			dialog.width = options.width;
+			dialog.width = options.width.value;
 			return dialog;
 		}
 
@@ -276,7 +278,7 @@ namespace ui {
 			std::wstring confirmText = L"确认";
 			std::wstring cancelText = L"取消";
 			bool destructive = false;
-			float width = 420.0f;
+			Size width = 420.0f;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
 		};
 
@@ -353,7 +355,7 @@ namespace ui {
 			alert.confirmText = options.confirmText;
 			alert.cancelText = options.cancelText;
 			alert.destructive = options.destructive;
-			alert.width = options.width;
+			alert.width = options.width.value;
 			return alert;
 		}
 
@@ -377,7 +379,7 @@ namespace ui {
 
 		struct Options {
 			std::vector<MenuItem> items;
-			float width = 240.0f;
+			Size width = 240.0f;
 			D2D1_RECT_F anchor{};
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
 		};
@@ -385,7 +387,7 @@ namespace ui {
 		DropdownMenu(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::overlay::MenuOverlay>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width, false,
+				  detail::MakeOverlayStyle(context), options_.items, options_.width.value, false,
 				  [this](const MenuItem& item) { onSelect_.Emit(item); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 1.0f);
@@ -493,14 +495,14 @@ namespace ui {
 
 		struct Options {
 			std::vector<MenuItem> items;
-			float width = 240.0f;
+			Size width = 240.0f;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
 		};
 
 		ContextMenu(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::overlay::ContextMenuOverlay>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width,
+				  detail::MakeOverlayStyle(context), options_.items, options_.width.value,
 				  [this](const MenuItem& item) { onSelect_.Emit(item); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 1.0f);
@@ -569,14 +571,14 @@ namespace ui {
 	public:
 		struct Options {
 			std::vector<CommandItem> items;
-			float width = 520.0f;
+			Size width = 520.0f;
 			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
 		};
 
 		Command(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::overlay::CommandPalette>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width,
+				  detail::MakeOverlayStyle(context), options_.items, options_.width.value,
 				  [this](const CommandItem& item) { onExecute_.Emit(item); })) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, 1.0f);

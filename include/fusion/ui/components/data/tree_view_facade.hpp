@@ -61,6 +61,8 @@ namespace ui {
 			TreeViewOptions tree{};
 			// 0 = 默认 320 DIP。
 			float preferredHeight = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		TreeView(const detail::WidgetContext& context, Options options)

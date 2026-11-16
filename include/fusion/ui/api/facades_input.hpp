@@ -71,6 +71,8 @@ namespace ui {
 			bool disabled = false;
 			bool error = false;
 			float fontSize = 0.0f;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Input(const detail::WidgetContext& context, Options options)
@@ -186,6 +188,8 @@ namespace ui {
 			int maxRows = 8;
 			bool resizable = true;
 			bool disabled = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Textarea(const detail::WidgetContext& context, Options options)
@@ -285,6 +289,8 @@ namespace ui {
 			int maxVisibleRows = 8;
 			bool check = true;
 			bool disabled = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Select(const detail::WidgetContext& context, Options options)
@@ -390,6 +396,8 @@ namespace ui {
 			int maxVisibleRows = 8;
 			bool allowCustom = false;
 			bool disabled = false;
+			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
+			Size height{};
 		};
 
 		Combobox(const detail::WidgetContext& context, Options options)

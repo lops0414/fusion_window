@@ -127,6 +127,16 @@
       ⑤记录 `artifacts/selftest/property_subscribers.txt`：`subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
     - 规则同步：完成后在 `AGENTS.md` R4 补一句"`Property` 订阅槽禁止固定上限（内联 8 + 溢出链）"。
 
+14. **`WidgetFacade` 缺基本 `width`/`height`，只有 min/max 与 preferred —— 不通用**（用户 2026-11-16 指出）
+    - 现状：`include/fusion/ui/api/widgets.hpp:212` 的 `WidgetFacade` 只暴露 `PreferredHeight(s)`/`ContentHeight`/`ContentWidth` 与 min/max（`minWidth/maxWidth/minHeight/maxHeight`），**没有直接可写的 `width`/`height`**；每个控件只能靠 preferred + 容器布局间接得到尺寸，用户无法"把某个控件设成 200×120"。
+    - 要求：给 `WidgetFacade` 增加一等的 **`Property<float> width` / `Property<float> height`**（0 = auto）：
+      1. 写 `width/height` → 下一帧布局按该尺寸（`RequestRedraw`），并落到组件的 `bounds`；
+      2. 优先级写清：`width/height`（显式固定） > `min/max` 夹紧 > `preferred*`/内容 SizeHint > 默认；
+      3. 与现有 `preferredWidth/Height`、`min/max` 不冲突；容器 stretch/align 对显式 `width` 的处理要明确（建议显式值优先，不被 stretch 覆盖）；
+      4. 全部走 `Property`（R4 无锁路径），facade 面（`Container::Add<T>({...})` 聚合初始化）也能直接写 `width/height`；
+      5. 文档：`docs/UI_TREE.md` 或组件文档补"尺寸语义表"（auto/fixed/min-max/preferred 的优先级）。
+    - 验收：①`Add<Button>({.width=200,.height=120})` → 组件 `bounds` = 200×120（误差 ≤1px）；②`width=0` 时按内容/preferred；③`width=100, minWidth=150` → 取 150；④`width=200, maxWidth=180` → 取 180；⑤在 stretch 容器里显式 `width` 不被覆盖；⑥`ui_gallery`/`ui_hello` 回归 exit=0，`artifacts/selftest/facade_size.txt`：`facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`。
+
 ## 3. 验收命令
 
 ```powershell

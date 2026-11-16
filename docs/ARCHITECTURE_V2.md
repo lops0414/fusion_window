@@ -46,7 +46,7 @@
 | 状态 | 裸 `T value_` + `SetXxx()/Xxx()` | `Property<T>`（任意线程无锁写、隐式读、比较、`std::format`） |
 | 线程 | "事实多线程，但没有契约" | `docs/THREADING.md` 的契约矩阵 + WidgetCell 两层 |
 | 窗口边框 | 各 app 自己 `DwmExtendFrameIntoClientArea` + 自己 `WM_NCHITTEST` | `app.frame` 属性；`platform/dwm.hpp` 唯一入口；System/Frameless 两模式 |
-| 绘制层次 | 一个窗口一个 swapchain | Layer = swapchain+visual；窗口=Layer 0；Canvas 可以是 Layer，层上还能放控件 |
+| 绘制层次 | 一个窗口一个 swapchain | Layer = swapchain+visual；窗口=Layer 0；Canvas 可以是 Layer，层上还能放控件。**System/Chrome 窗口只有一个 swapchain，且矩形 = band（标题+菜单二合一，x∈[0,DWM 三键左边界]、y∈[0,band 高]）**；客户区内容不走 swapchain；三键矩形不归任何 visual 覆盖（详见 R60/R59 与 `docs/CHROME_SWAPCHAIN.md`） |
 | Canvas | 无 | 与 Web Canvas 2D 一比一对齐；Composited / Swapchain 两模式 |
 | 事件 | 各控件自己写 `OnPointerDown` | `OnXxx` 矩阵（含拖拽/指针捕获），冒泡 + bool 消费 |
 | 布局 | 固定高度写死 | 流式 + `PreferredHeight(availableWidth)` → 内容驱动 SizeHint（8b 已落地：TextBlock 行数 / TextInput 多行 / ImageFrame 比例；显式高度优先） |

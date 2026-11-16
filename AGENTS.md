@@ -726,13 +726,12 @@
 
 ## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
 
-## R60 — 窗口 = **2 块 swapchain**：客户区一块 + band（标题+菜单二合一）一块
+## R60 — 一个窗口 = **1 块 swapchain（离屏渲染目标）+ 1 个 `IDCompositionVirtualSurface`（上屏）**
 
-- 数量恒为 2（多/少都不行）：`client` 画客户区、`band` 画标题+菜单。
-- `band`=`x∈[0,三键左边界]×y∈[0,bandH]`；`client`=客户区减 band 条；两者不重叠。
-- 三键矩形不属任何 swapchain、不被任何 visual 覆盖（系统 frame 画）。
-- 禁止：单块整窗 swapchain 挖洞、擦 alpha、整块涂盖三键、把三键并入扩展帧后客户端补画。
-- 验收 `chrome_swapchain.txt`：`swapchains=2 client=1 band=1 coversButtons=0 leakPx=0 buttonsVisible=1 hit=3 pass=1` + 全屏截图 + 品红对照 + 三形态 `diffPx=0`。
+- swapchain 只作渲染目标，**不再 `Present/Present1`**；每帧把后台缓冲 `CopyResource`→SRV→D2D `DrawImage` 到 virtual surface，`Commit` 上屏（`presentedFrames` 由 Commit 驱动）。
+- band（标题+菜单）画在 caption 条内；三键矩形不被 `DESTINATION_OUT` 擦除、不整块涂盖；三键可见且不漏后窗。
+- 禁止：用 swapchain 直接 Present 上屏、擦 alpha 掩洞、拆两块 swapchain、把三键并入扩展帧后客户端补画。
+- 验收 `chrome_caption.txt`：`virtualSurface=1 presentSkipped=1 buttonsVisible=1 titleMenuVisible=1 leakPx=0 hit=3 pass=1` + 全屏截图（品红底窗）+ 三键中心取样。
 
 ## R59 — System/Chrome 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）
 

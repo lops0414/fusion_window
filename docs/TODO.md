@@ -136,6 +136,23 @@
       `width`/`height` 各自独立解析；优先级：数字（显式固定） > `min/max` 夹紧 > `inherit`/`auto` > `preferred*`/内容 SizeHint > 默认。容器 stretch/align 对显式尺寸不再覆盖；全部走 `Property`（R4 无锁路径）；`Add<T>({.width=200,.height=120})` 聚合初始化可直接写，也可写 `ui::Size::Inherit` / `ui::Size::Auto`；补"尺寸语义表"文档。
     - 验收：①`Add<Button>({.width=200,.height=120})` → 组件 `bounds` = 200×120（误差 ≤1px）；②`width=0` 时按内容/preferred；③`width=100, minWidth=150` → 取 150；④`width=200, maxWidth=180` → 取 180；⑤在 stretch 容器里显式 `width` 不被覆盖；⑥`ui_gallery`/`ui_hello` 回归 exit=0，`artifacts/selftest/facade_size.txt`：`facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`。
 
+15. **P0 重构：布局引擎（RowLayout/ColumnLayout）+ 声明式 API 的 `grow` 语义（尺寸塌缩 / 嵌套分配死锁）**
+    - **现象**：`Row`/`Column` 嵌套时，内部叶子（如 `TextInput`）未设 `preferredWidth`，Measure 返回 0/极小值 → 外层自然宽度**塌缩**；中间容器没有 grow 权重，吃不到剩余空间，整块被挤成细线，或剩余空间被外层 `Spacer` 全吃掉。
+    - **API 缺口**：`ui::Row` / `ui::Column` / `ui::ScrollView` 没有 `grow` 字段，只能靠 `Container::Stretch()` 手工设。
+    - **语义问题**：`RowLayout::Arrange` 现在是 `share = extra * weight / weightTotal; width = clamp(width + share, ...)` —— 只在极小 base width 上加"剩余零和"，不是 Flex/Grid 的 `1fr` 比例分配，无法按 `0.3/0.7` 精确切分。
+    - **需求**：
+      1. 三个结构体增 `float grow = 0.0f;`，底层实例化时透传给 `Container::Stretch()`；
+      2. **弹性容器推断**：叶子（Button/TextBlock）不写 grow 保持内容尺寸；**容器（Row/Column）不写 grow 时，嵌套场景默认具备吃掉剩余空间的能力**（类似 `flex:1`），防止内部叶子 Measure=0 导致自身塌缩；
+      3. **grow = 比例**：`(0,1]` 视为占父容器总宽/高的比例；**智能补齐**：`Spacer(0.25) + Column(未写) + Spacer(0.25)` 时中间容器自动得 `1-0.25-0.25=0.5`；`sum(grow)>1` 归一化并在 Debug 打警告；
+      4. **Spacer 与叶子排列**：`Button + Spacer(grow=1) + Button` 中 Spacer 吃剩余、按钮不被拉伸变形。
+    - **改哪里**：`struct Row/Column/ScrollView`（声明式头）、`Container` 创建处接 `grow`、**重点重写 `RowLayout::Arrange` 与 `ColumnLayout::Arrange`**（必要时配合 `Measure`）：识别"未声明 grow 的容器节点"为潜在弹性项 → 归一化后按比例切分**总空间**，而不是在 tiny base 上加 extra。
+    - **验收（三用例必须原样跑通，不许写 `preferredWidth`）**：
+      1. 基础嵌套：`Row{padding=0}` + `Spacer(grow=.25)` + `Column{}`（不写 grow）+ `Spacer(grow=.25)` → 中间 Column 占 50%，内部全未设宽的 TextInput 不塌缩、`hint` 不吃 600 也撑满；
+      2. 多层 + Grid 比例：`Row{gap=10}` 里 `Column{grow=.3}` / `Column{grow=.7}`；`leftCol` 内 `Row{grow=1}`，其中两个 TextBlock `.grow=.5` 平分高度；
+      3. 按钮栏：`Row{gap=12}` 中 `Button(确定)` + `Spacer(grow=1)` + `Button(退出)` → 按钮保持内容宽、Spacer 吃掉剩余。
+      记录 `artifacts/selftest/layout_grow.txt`：`grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1` + 三个用例截图（`artifacts/record/layout_case{1,2,3}.png`）。
+    - **回归**：demo/gallery 双配置绿、静态帧零重绘（R48）、`ui_gallery` 像素不变（R18）——布局算法属结构性改动，必须给迁移前后对拍。
+
 ## 3. 验收命令
 
 ```powershell

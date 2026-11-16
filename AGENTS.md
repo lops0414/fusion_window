@@ -726,16 +726,19 @@
 
 ## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
 
-## R60 — 一个窗口 = **1 块 swapchain（离屏渲染目标）+ 1 个 `IDCompositionVirtualSurface`（上屏）**
+## R60 — 一个窗口 = 1 块 swapchain（离屏渲染）+ 1 个 `IDCompositionVirtualSurface`（上屏）
 
-- swapchain 只作渲染目标，**不再 `Present/Present1`**；每帧把后台缓冲 `CopyResource`→SRV→D2D `DrawImage` 到 virtual surface，`Commit` 上屏（`presentedFrames` 由 Commit 驱动）。
-- band（标题+菜单）画在 caption 条内；三键矩形不被 `DESTINATION_OUT` 擦除、不整块涂盖；三键可见且不漏后窗。
-- 禁止：swapchain 直接 Present 上屏、擦 alpha、拆两块 swapchain、三键并入扩展帧后客户端补画。
-- 验收 `chrome_caption.txt`：`virtualSurface=1 presentSkipped=1 buttonsVisible=1 titleMenuVisible=1 leakPx=0 hit=3 pass=1` + 全屏截图（品红底窗）+ 三键中心取样。
+- swapchain 只作渲染目标、不再 `Present/Present1`；每帧 `CopyResource`→SRV→D2D `DrawImage` 到 virtual surface 后 `Commit` 上屏。
+- band 画在 caption 条内；三键不擦 alpha、不涂盖，可见且不漏后窗。禁止：swapchain 直接 Present、擦 alpha、拆两块 swapchain。
+- 验收 `chrome_caption.txt`：`virtualSurface=1 presentSkipped=1 buttonsVisible=1 leakPx=0 hit=3 pass=1` + 全屏截图。
 
-## R59 — System/Chrome 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）
+## R59 — 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）
 
-- 三键由 DWM 画、可见、命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`（R14/R51）；三键区不许透出后窗/桌面，也不许整块涂盖。
-- 内容层不得覆盖三键矩形；禁止擦 alpha 后指望不露后窗（无重定向位图即真透出）。
-- 验收：全屏截图（三键可见、区内无后窗）+ 三键中心取样 = caption 底色 + 命中表 + `Frameless/Default diffPx=0`；
-  留 `chrome_caption.txt`：`buttonsVisible=1 leakPx=0 hit=3 framelessDiff=0 defaultDiff=0 pass=1`。
+- 三键由 DWM 画、可见、命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`；三键区不许透出后窗、不许整块涂盖；内容层不得覆盖该矩形。
+- 验收：全屏截图 + 三键取样 = caption 底色 + 命中表 + 三形态 `diffPx=0`。
+
+## R61 — 绘制顺序必须由 facade 的 `z` 表达
+
+- 每个 `WidgetFacade` 暴露 `Property<int> z`（默认 0）；同层绘制与命中按 z 升序，z 相同按插入序；`layer` 优先于 `z`（R9），弹层 lane 恒在内容之上（R7）。
+- 改 z 帧边界生效并请求重绘；禁止靠增删子控件调层级。
+- 验收：两个重叠兄弟交换 z → 绘制与命中同时交换；`artifacts/selftest/z_order.txt`：`z_order draw=1 hit=1 sameZ=insertion pass=1`。

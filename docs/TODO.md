@@ -109,6 +109,11 @@
     - **验收（R59 已写入 AGENTS.md）**：全屏截图三键可见且区内无后窗（品红底窗 leakPx=0）；三键中心 3 点 = 系统 caption 底色；命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`（最小化 `IsIconic=True`、最大化两次 `False→True→False`、关闭 exit=0<2s）；`Frameless`/`Default` 同点 `diffPx=0`；`artifacts/selftest/chrome_caption.txt`：`buttonsVisible=1 leakPx=0 hit=3 framelessDiff=0 defaultDiff=0 pass=1`；回归 hello 10/10 + gallery/input/animation/scrollbar/transition/multi_app + `--clean-first` 39 exe + `--idle`。
     - **现状（2026-11-16 15:5x）**：HEAD `2452e1a`（已 revert 涂盖版 `0dddabe`、R59 已纠正为"两条件同时成立"），工作区干净，39 exe 绿；实现专员因预算不足停手，**未提交**。已有探针 `tools/chrome_caption_probe.ps1`（含 `-CaptionMagenta` 对照与 `PrintWindow(2)` 采样）可直接复用。
 
+12. **`fusion_window`（demo）关闭退出码 `0xC000013A`——未复核，待查**
+    - 现象：专员在虚拟表面改造（`f9b61bc`）后报告，关闭 demo 时进程退出码 `0xC000013A`（CTRL_C_EXIT / 被强制终止类），耗时约 54ms；它称用 `HEAD~1`（未改 `ui_window.hpp`）的构建复现，判断属既有行为。
+    - **主会话未独立复核**（用户 2026-11-16 明确"没预算了"）；其余 5 个窗口与 `ui_hello`/`ui_gallery` 均为 exit=0。
+    - 待办：① 在干净 HEAD 上跑 `fusion_window.exe` → `WM_CLOSE` → 记 exit code 与耗时，确认是否稳定复现；② 若复现，用 `git bisect` 定位（重点怀疑关闭序列/渲染线程 join/DComp Commit 与窗口销毁的竞态）；③ 修好后与 R49（demo 左栏/三键）一起验收：`ui_demo` 关窗 <2s 且 exit=0。
+
 ## 3. 验收命令
 
 ```powershell

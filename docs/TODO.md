@@ -151,6 +151,7 @@
       2. 多层 + Grid 比例：`Row{gap=10}` 里 `Column{grow=.3}` / `Column{grow=.7}`；`leftCol` 内 `Row{grow=1}`，其中两个 TextBlock `.grow=.5` 平分高度；
       3. 按钮栏：`Row{gap=12}` 中 `Button(确定)` + `Spacer(grow=1)` + `Button(退出)` → 按钮保持内容宽、Spacer 吃掉剩余。
       记录 `artifacts/selftest/layout_grow.txt`：`grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1` + 三个用例截图（`artifacts/record/layout_case{1,2,3}.png`）。
+    - **API 统一（并入本条）**：`Add` 的布局写法必须**统一成带模板**：`page.Add<ui::Column>({...})`、`Add<ui::Row>`、`Add<ui::ScrollView>`、`Add<ui::Overlay>`；**禁止**保留 `page.Add(ui::Column{...})` / `Add(ui::Row{...})` 这种"控件带模板、容器不带模板"的两套写法。实现方式：给 `Add` 增加针对这四个布局类型的特化，内部映射到 `enum class ContainerKind { Column, Row, ScrollView, Overlay }` 走同一条创建路径；**禁止**把 `Column/Row/ScrollView/Overlay` 改造成 `Component`。迁移要一次到位：全仓（含 gallery/demo/examples/测试）改完、旧重载删除、文档同步；验收 `git grep -n "Add(ui::\(Column\|Row\|ScrollView\|Overlay\){"` 为空，双配置构建绿 + demo/gallery 像素不变。
     - **回归**：demo/gallery 双配置绿、静态帧零重绘（R48）、`ui_gallery` 像素不变（R18）——布局算法属结构性改动，必须给迁移前后对拍。
 
 ## 3. 验收命令

@@ -114,6 +114,19 @@
     - **主会话未独立复核**（用户 2026-11-16 明确"没预算了"）；其余 5 个窗口与 `ui_hello`/`ui_gallery` 均为 exit=0。
     - 待办：① 在干净 HEAD 上跑 `fusion_window.exe` → `WM_CLOSE` → 记 exit code 与耗时，确认是否稳定复现；② 若复现，用 `git bisect` 定位（重点怀疑关闭序列/渲染线程 join/DComp Commit 与窗口销毁的竞态）；③ 修好后与 R49（demo 左栏/三键）一起验收：`ui_demo` 关窗 <2s 且 exit=0。
 
+13. **`Property` 订阅槽必须无限（内联 8 + 溢出链表），禁止 8 槽上限**（用户 2026-11-16 指出的硬缺口）
+    - 现状：`include/fusion/ui/core/ui_component.hpp:842` `kMaxChangedSubscribers = 8`，`ChangedSlot` 用
+      `std::array<std::atomic<ChangedSlot*>, 8> slots`，第 9 个订阅者起走拒绝路径（原注释写"超过显式拒绝（RejectedCount++）"）。
+    - 要求：**内联 8 槽 + 溢出链表**（`inline slots[8]` 满后挂到 `overflow` 原子链/CAS 链表，链表节点按需增长、不可拒绝），
+      订阅者数量只受内存限制；取消订阅（`Connection` 析构）要从内联或溢出链中摘除并回收节点。
+    - 并发约束（R4）：属性路径无锁；内联槽用 `atomic<ChangedSlot*>`，溢出链用 CAS 头插 + 按 token 摘除（或带 retired 链延迟回收）；
+      派发时先拷贝快照（内联 8 + 溢出链一次），回调在锁外派发，不允许持任何 GUI 锁。
+    - 验收：①单属性注册 1000 个订阅者 → 一次赋值全部回调、计数 `ChangedSubscriberCount()==1000`、零拒绝；
+      ②注册 1000 后随机取消 500 → 剩余 500 个仍全部回调、被取消的 0 次；③8 个以内无堆分配（可用分配计数验证内联路径）；
+      ④R26 式并发：多线程同时注册/赋值/取消，`Rejected=0`、无崩溃、`residual=0`；
+      ⑤记录 `artifacts/selftest/property_subscribers.txt`：`subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
+    - 规则同步：完成后在 `AGENTS.md` R4 补一句"`Property` 订阅槽禁止固定上限（内联 8 + 溢出链）"。
+
 ## 3. 验收命令
 
 ```powershell

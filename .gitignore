@@ -29,3 +29,6 @@ artifacts/dist/
 /artifacts/selftest/**/*.webm
 /artifacts/selftest/**/*.mkv
 /artifacts/selftest/**/*.mov
+
+/custom-chrome-master/
+/tetrisBot/

@@ -96,7 +96,13 @@
     - **方案 A（已定，暂缓实施；用户 2026-11-16 要求先放着）**：顶层 swapchain visual 缩到"客户区 − 三键矩形"（`BuildLayers`/`EnsureSwapChain`/`ResizeSwapChain`/`RenderFrame` 里设 visual 的 clip/offset 或改两块 visual：左段整高 + 右段从 caption 底开始），同步 `hostViewport`、DIP→像素、命中映射；`DWMWA_CAPTION_BUTTON_BOUNDS` 的偏移以实测校准。允许改 `platform/ui_window.hpp` 层几何与 `platform/dwm.hpp` 的 rect 换算，**不许**动显示时机/TSF/band 语义/Frameless/Default。
 - **用户实测（决定性）**：用 Canvas 把**整个背景涂红**，三键区**没有瑕疵像素**、三键也在。说明三键并不是被内容层盖住（DWM 三键合成在我们内容**之上**），真正的问题是：**band 背景只画到三键左边界，右侧三键矩形那一块 swapchain 露着 alpha=0（没被任何绘制覆盖）**，于是未激活/关透明/Win10 时透出后窗。之前"整块填不透明 → 三键消失"的实验是填法/次序不对（在 band 图层里单独填了该矩形，盖住了 DWM 的合成位置），不是设计约束。
 - **2026-11-16 追加实验（专员，未提交）**：在 `PaintCaptionBand` 里"每层画完后用主题背景填全宽 caption 条"→ 整条 caption 变纯白、标题/菜单/三键全消失（`inkPx=0`）。两个问题：①该填充跑在**每层**结束后，把 layer1 的 band overlay 也盖了；②三键是否真在内容之上仍未定论（与本条上面的红底实验结论相反）。**该实验不能作为"单块不可行"的结论**，需按"只在 swapchain 层、overlay 之前填"重做一次再判。
-- **下一轮实现决定（待做）**：改 **`chrome_window.hpp` 的 `band_->preferredHeight` +1px**（同步 `menu_->bounds` 的 bottom，保持命中/布局一致），不要动根背景。当前实测：品红底窗三键中心 `(255,255,255)`、`leakPx=3/1746`（仅右缘一列），主体已不漏，只差 1px 收边；先按 +1px 试，不行再 +2/+3，找最小可行值即停。
+- **虚拟表面改造清单（照 `D:\contribute\tetrisBot\src\3rdparty\chrome`；下一轮一次做完）**：
+  1. `WindowState` 加 `ComPtr<IDCompositionVirtualSurface> virtualSurface`；`swapChainComposition==true` 时 `dcompDevice->CreateVirtualSurface(w,h,B8G8R8A8_UNORM,PREMULTIPLIED)`，`visual->SetContent(virtualSurface.Get())`；
+  2. 每帧：`virtualSurface->BeginDraw(nullptr, IID_PPV_ARGS(&dxgiSurface), &offset)` → `CreateBitmapFromDxgiSurface` → 设为 D2D target → 画 → `EndDraw()` + `dcompDevice->Commit()`；不再 `Present/Present1`；
+  3. `ResizeSwapChain` 改为重建/`Resize` virtual surface 并释放 per-frame bitmap；
+  4. `state.swapChainTarget` 改为每帧创建/释放；`DrawLayer` 的 `Surface::SwapChain` 分支同步；
+  5. 验收：四项（三键可见+标题菜单可见 / 品红 `leakPx=0` / 三键中心=band 底色 / 命中表）+ `PrintWindow(2)` 的 `inkPx` 双判据。
+- **状态**：+1px 与虚拟表面改造均未提交，工作区已回 `43ff4b4` 干净；`custom-chrome-master/`、`tetrisBot/` 为参考仓库，已加入 `.gitignore` 不入库。
 - **测量必须先修对（上一轮失败的真正原因）**：①三键点击坐标 `screenX = windowRect.left + buttonBounds.left + buttonWidth*(i+0.5)`、`screenY = windowRect.top + buttonBounds.top + buttonHeight/2`；②每次点击前 `SetForegroundWindow` 成功且 `GetForegroundWindow()==hwnd` 断言，否则记 FAIL；③泄漏必须同时给"三键区"与"band 底缘那一行"两个数，且在品红底窗 + 窗口真前台双断言下采样；④三键可见性用 `PrintWindow(2)` 三键区非底色像素数 `inkPx`，不用"看起来有"。+1px 的改动已实测构建通过（2.8s/0 error）但**未做有效验收，已 `git checkout` 撤回**，下轮连同修好的探针一起做。
 - **下一步（预算够时）**：优先按 R60 做**两块 swapchain** 拆分（`BuildLayers`/`EnsureSwapChain` 里 `band` 只铺 `[0,三键左界]×bandH`、`client` 从 band 底开始，三键矩形不属任何 visual），一次做完 + 四项验收；单块方案若要继续，必须先修正上面的填充时序再试。
 - **R60 说明**：R60 已按"2 块 swapchain（client + band）"写定；若 A0 成功，需要回头把 R60 改成"单块整窗 + 三键 1px 让位"，两者只留一个。

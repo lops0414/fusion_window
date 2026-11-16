@@ -99,9 +99,10 @@ namespace fusion::platform {
 		// 不分配 DWM 重定向位图（WS_EX_NOREDIRECTIONBITMAP）。默认跟随编译期宏；
 		// 窗口里要放原生 Win32 子控件时必须显式设 false，否则那些控件不可见。
 		bool noRedirectionBitmap = FUSION_UI_WINDOW_NOREDIRECTION_BITMAP != 0;
-		// R52：System + extendIntoClientArea 下保护 DWM 三键像素。ui::App 的正式路径
-		// 会置 true：每层画完后把 DWM caption 三键矩形擦成透明，DWM 的按钮像素就不会
-		// 被应用画的内容盖住（band 只允许画到三键左边界，R7）。
+		// R59：历史字段（R52 的"逐层擦三键矩形"）已停用。DWM 的标题栏/三键
+		// 合成在窗口内容**之上**，应用内容既不需要也不允许用 DESTINATION_OUT
+		// 擦 alpha：擦出来的透明洞会直接透出后窗（实测 leakPx=290）。
+		// 保留字段只为兼容既有配置（ui::App 仍会置 true），渲染路径不再读取。
 		bool protectDwmCaptionButtons = false;
 		// WS_CLIPCHILDREN：子窗口占的矩形父窗口不再画一遍。窗口里放原生控件面板
 		// 时必须开着 ——关掉时父窗口每帧把面板那块重画一次，面板会闪、会露底
@@ -282,14 +283,21 @@ namespace fusion::platform {
 			// 用 DComp 视觉承载（与 demo 原来的 mainVisual 一致）。
 			bool swapChainComposition = false;
 			ComPtr<IDCompositionVisual> swapChainVisual;
+			// 合成路径的上屏表面：交换链仍是渲染目标，但每帧把它的内容画进这张
+			// IDCompositionVirtualSurface，由 swapChainVisual 显示；不再 Present。
+			// 这样 DWM 的三键/边框合成在我们的内容之上（band 与三键同时可见）。
+			ComPtr<IDCompositionVirtualSurface> virtualSurface;
+			// 每帧把交换链后台缓冲拷进一张可采样纹理，D2D 才能把它当 DrawImage 源
+			// （交换链后台缓冲是 RENDER_TARGET-only，D2D 位图必须标 CANNOT_DRAW）。
+			ComPtr<ID3D11Texture2D> virtualSourceTexture;
+			ComPtr<ID2D1Bitmap1> virtualSourceBitmap;
 			ComPtr<ID2D1Factory1> d2dFactory;
 			ComPtr<ID2D1Device> d2dDevice;
 			ComPtr<ID2D1DeviceContext> d2dContext;
 			ComPtr<IDWriteFactory> dwriteFactory;
+			// 交换链后台缓冲的 D2D 目标位图（合成路径下它是离屏渲染目标，
+			// 每帧内容随后被拷进 virtualSurface 上屏）。
 			ComPtr<ID2D1Bitmap1> swapChainTarget;
-			// R52：DWM 三键保护（客户区逻辑坐标）与 1×1 擦除源位图。
-			D2D1_RECT_F protectedCaptionRect{};
-			ComPtr<ID2D1Bitmap1> captionEraseBitmap;
 			std::vector<LayerState> layers;
 			// 本帧花在 EndDraw（D2D 执行批次 + 表面提交）上的线程 CPU 时间。
 			// 之前 ReportFrameDrawTime 只传了两个参数，phases.endDraw 恒为 0——
@@ -587,6 +595,8 @@ namespace fusion::platform {
 
 		inline void DiscardTargets(WindowState& state) {
 			state.swapChainTarget.Reset();
+			state.virtualSourceBitmap.Reset();
+			state.virtualSourceTexture.Reset();
 			for (auto& layer : state.layers) {
 				layer.surface.Reset();
 			}
@@ -638,9 +648,38 @@ namespace fusion::platform {
 			return state.swapChainComposition ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE;
 		}
 
-		inline bool EnsureSwapChain(WindowState& state) {
-			if (state.swapChain) {
+		// 合成路径的上屏表面（客户区像素尺寸）。必须在 EnsureDcomp 之后调用：
+		// 虚拟表面挂在 dcompDevice 上，显示由 BuildLayers 里的 swapChainVisual 承担。
+		inline bool EnsureDcomp(WindowState& state);
+		inline bool EnsureVirtualSurface(WindowState& state) {
+			if (state.virtualSurface) {
 				return true;
+			}
+			if (!state.dcompDevice) {
+				return false;
+			}
+			RECT client{};
+			GetClientRect(state.hwnd, &client);
+			const UINT width = static_cast<UINT>((std::max)(client.right - client.left, 1L));
+			const UINT height = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
+			const HRESULT hr = state.dcompDevice->CreateVirtualSurface(
+				width, height, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED,
+				&state.virtualSurface);
+			if (FAILED(hr)) {
+				Trace("EnsureVirtualSurface: hr=0x{:08X} {}x{}\n", static_cast<unsigned>(hr), width, height);
+				return false;
+			}
+			Trace("virtual surface created {}x{} (swapchain stays as render target)\n", width, height);
+			return true;
+		}
+
+		inline bool EnsureSwapChain(WindowState& state) {
+			if (state.swapChain && (!state.swapChainComposition || state.virtualSurface)) {
+				return true;
+			}
+			// 合成路径先有 DComp 设备与根视觉，虚拟表面才有宿主。
+			if (state.swapChainComposition && !EnsureDcomp(state)) {
+				return false;
 			}
 			ComPtr<IDXGIDevice> dxgiDevice;
 			if (FAILED(state.d3dDevice.As(&dxgiDevice))) {
@@ -667,8 +706,17 @@ namespace fusion::platform {
 			desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 			desc.AlphaMode = state.swapChainComposition ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
 			if (state.swapChainComposition) {
-				return SUCCEEDED(factory->CreateSwapChainForComposition(
-					state.d3dDevice.Get(), &desc, nullptr, &state.swapChain));
+				// 交换链仍然创建并作为渲染目标使用（所有绘制代码不动），只是不再
+				// Present：每帧内容会被拷进虚拟表面，由视觉显示。
+				HRESULT hr = S_OK;
+				if (!state.swapChain) {
+					hr = factory->CreateSwapChainForComposition(
+						state.d3dDevice.Get(), &desc, nullptr, &state.swapChain);
+				}
+				if (FAILED(hr)) {
+					return false;
+				}
+				return EnsureVirtualSurface(state);
 			}
 			return SUCCEEDED(factory->CreateSwapChainForHwnd(state.d3dDevice.Get(), state.hwnd, &desc, nullptr, nullptr, &state.swapChain));
 		}
@@ -765,7 +813,17 @@ namespace fusion::platform {
 						return false;
 					}
 				}
-				if (FAILED(state.swapChainVisual->SetContent(state.swapChain.Get()))) {
+				// 视觉内容 = 虚拟表面（上屏表面），不再是交换链本身：交换链只作
+				// 离屏渲染目标，这样 DWM 三键/边框合成在我们的内容之上（R59）。
+				IDCompositionSurface* content = state.virtualSurface
+					? static_cast<IDCompositionSurface*>(state.virtualSurface.Get())
+					: static_cast<IDCompositionSurface*>(nullptr);
+				if (content) {
+					if (FAILED(state.swapChainVisual->SetContent(content))) {
+						return false;
+					}
+				}
+				else if (FAILED(state.swapChainVisual->SetContent(state.swapChain.Get()))) {
 					return false;
 				}
 				previous = state.swapChainVisual;
@@ -805,7 +863,7 @@ namespace fusion::platform {
 		}
 
 		inline void ResizeSwapChain(WindowState& state) {
-			if (!state.swapChain) {
+			if (!state.swapChain && !state.virtualSurface) {
 				return;
 			}
 			RECT client{};
@@ -813,8 +871,19 @@ namespace fusion::platform {
 			const UINT width = static_cast<UINT>((std::max)(client.right - client.left, 1L));
 			const UINT height = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
 			DiscardTargets(state);
-			if (SUCCEEDED(state.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
+			// 尺寸变了：拷贝用的源纹理/D2D 位图必须重建。
+			state.virtualSourceBitmap.Reset();
+			state.virtualSourceTexture.Reset();
+			if (state.swapChain
+				&& SUCCEEDED(state.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
+			}
+			if (state.virtualSurface) {
+				// 虚拟表面跟着客户区像素尺寸走；Resize 失败就整张重建。
+				if (FAILED(state.virtualSurface->Resize(width, height))) {
+					state.virtualSurface.Reset();
+					(void)EnsureVirtualSurface(state);
+				}
 			}
 			// 不在这里提交：新表面还是空的，提交出去就是一帧黑。
 			// 让随后的 RenderFrame 画完再提交（它末尾本来就有 Commit）。
@@ -847,42 +916,10 @@ namespace fusion::platform {
 		}
 
 		// 画一层。返回 false 表示要丢弃目标（设备丢失）。
-		// R52：把 DWM 三键矩形在本层目标上擦成透明（DESTINATION_OUT）。
-		// DWM 的 caption 画在交换链/DComp 内容之下；应用在 band 上画的不透明像素会
-		// 盖住三键。App 的 System + 扩展帧正式路径把 config.protectDwmCaptionButtons
-		// 置 true，这里逐层擦掉三键区，保证三键像素永远可见（band 内容止于三键左边界）。
-		inline void EraseProtectedCaptionButtons(ID2D1DeviceContext* context, WindowState& state) {
-			if (!context || !state.config.protectDwmCaptionButtons) {
-				return;
-			}
-			const D2D1_RECT_F rect = state.protectedCaptionRect;
-			if (rect.right <= rect.left || rect.bottom <= rect.top) {
-				return;
-			}
-			if (!state.captionEraseBitmap) {
-				const UINT32 opaqueWhite = 0xFFFFFFFFu;
-				const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
-					D2D1_BITMAP_OPTIONS_NONE,
-					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-				if (FAILED(context->CreateBitmap(D2D1::SizeU(1, 1), &opaqueWhite, 4, &properties,
-					&state.captionEraseBitmap))) {
-					return;
-				}
-			}
-			D2D1_MATRIX_3X2_F previous{};
-			context->GetTransform(&previous);
-			const float width = rect.right - rect.left;
-			const float height = rect.bottom - rect.top;
-			context->SetTransform(D2D1::Matrix3x2F::Scale(width, height)
-				* D2D1::Matrix3x2F::Translation(rect.left, rect.top)
-				* previous);
-			context->DrawImage(state.captionEraseBitmap.Get(), D2D1::Point2F(0.0f, 0.0f),
-				D2D1::RectF(0.0f, 0.0f, 1.0f, 1.0f),
-				D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-				D2D1_COMPOSITE_MODE_DESTINATION_OUT);
-			context->SetTransform(previous);
-		}
-
+		// R59：不再擦三键区。DWM 的 caption/三键合成在窗口内容**之上**，应用内容
+		// 不需要（也不允许）用 DESTINATION_OUT 擦 alpha：擦出来的透明洞会直接透出
+		// 后窗（实测三键矩形底缘那一行 leakPx=290），而三键本来就由 DWM 画在上面。
+		// band 的视觉右端止于三键左边界（R7），三键像素永远不会被我们覆盖。
 		inline bool DrawLayer(WindowState& state, LayerState& layer) {
 			ID2D1DeviceContext* context = state.d2dContext.Get();
 			if (!context) {
@@ -954,8 +991,7 @@ namespace fusion::platform {
 			else if (layer.spec.draw) {
 				layer.spec.draw(context, layer.bounds);
 			}
-			// R52：三键区域永远由 DWM 画；本层在 band 里画的不透明像素不许盖住它。
-			EraseProtectedCaptionButtons(context, state);
+			// R59：三键由 DWM 合成在内容之上，这里不再擦三键区（见 DrawLayer 注释）。
 			const double endDrawStartedMs = ThreadCpuMs();
 			const HRESULT hr = context->EndDraw();
 			context->SetTarget(nullptr);
@@ -964,6 +1000,94 @@ namespace fusion::platform {
 			}
 			state.lastEndDrawCpuMs += ThreadCpuMs() - endDrawStartedMs;
 			if (hr == D2DERR_RECREATE_TARGET) {
+				return false;
+			}
+			return true;
+		}
+
+		// 交换链（离屏渲染目标）→ 虚拟表面（上屏表面）。
+		// 交换链后台缓冲是 RENDER_TARGET-only：D2D 只能把它做成 CANNOT_DRAW 的
+		// 目标位图，不能当 DrawImage 的源。所以先用 D3D 拷进一张带
+		// D3D11_BIND_SHADER_RESOURCE 的纹理，再给 D2D 建可采样的源位图。
+		// 参数全部按物理像素：目标上下文临时用 96 DPI（1 DIP = 1 px），
+		// 只做 SOURCE_COPY 直拷（premultiplied alpha 原样搬运，不二次混色）。
+		inline bool PresentVirtualSurface(WindowState& state) {
+			if (!state.virtualSurface || !state.swapChain || !state.swapChainTarget
+				|| !state.d2dContext || !state.d3dContext) {
+				return false;
+			}
+			ComPtr<IDXGISurface> backBufferSurface;
+			if (FAILED(state.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBufferSurface)))) {
+				return false;
+			}
+			ComPtr<ID3D11Texture2D> backBufferTexture;
+			if (FAILED(backBufferSurface.As(&backBufferTexture))) {
+				return false;
+			}
+			D3D11_TEXTURE2D_DESC sourceDesc{};
+			backBufferTexture->GetDesc(&sourceDesc);
+			if (!state.virtualSourceTexture) {
+				sourceDesc.Usage = D3D11_USAGE_DEFAULT;
+				sourceDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+				sourceDesc.CPUAccessFlags = 0;
+				sourceDesc.MiscFlags = 0;
+				sourceDesc.SampleDesc.Count = 1;
+				sourceDesc.SampleDesc.Quality = 0;
+				if (FAILED(state.d3dDevice->CreateTexture2D(&sourceDesc, nullptr,
+					&state.virtualSourceTexture))) {
+					return false;
+				}
+			}
+			state.d3dContext->CopyResource(state.virtualSourceTexture.Get(), backBufferTexture.Get());
+			if (!state.virtualSourceBitmap) {
+				ComPtr<IDXGISurface> sourceSurface;
+				if (FAILED(state.virtualSourceTexture.As(&sourceSurface))) {
+					return false;
+				}
+				const D2D1_BITMAP_PROPERTIES1 sourceProps = D2D1::BitmapProperties1(
+					D2D1_BITMAP_OPTIONS_NONE,
+					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+				if (FAILED(state.d2dContext->CreateBitmapFromDxgiSurface(
+					sourceSurface.Get(), &sourceProps, &state.virtualSourceBitmap))) {
+					return false;
+				}
+			}
+
+			ComPtr<IDXGISurface> surface;
+			POINT offset{ 0, 0 };
+			const HRESULT begin = state.virtualSurface->BeginDraw(nullptr, IID_PPV_ARGS(&surface), &offset);
+			if (FAILED(begin)) {
+				Trace("virtual surface BeginDraw: hr=0x{:08X}\n", static_cast<unsigned>(begin));
+				return false;
+			}
+			HRESULT drawResult = E_FAIL;
+			{
+				const D2D1_BITMAP_PROPERTIES1 targetProps = D2D1::BitmapProperties1(
+					D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+					D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+				ComPtr<ID2D1Bitmap1> targetBitmap;
+				if (SUCCEEDED(state.d2dContext->CreateBitmapFromDxgiSurface(surface.Get(), &targetProps, &targetBitmap))) {
+					state.d2dContext->SetTarget(targetBitmap.Get());
+					state.d2dContext->SetDpi(96.0f, 96.0f);
+					state.d2dContext->BeginDraw();
+					state.d2dContext->SetTransform(D2D1::Matrix3x2F::Translation(
+						static_cast<float>(offset.x), static_cast<float>(offset.y)));
+					state.d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+					const D2D1_SIZE_F size = state.virtualSourceBitmap->GetSize();
+					state.d2dContext->DrawImage(state.virtualSourceBitmap.Get(),
+						D2D1::Point2F(0.0f, 0.0f), D2D1::RectF(0.0f, 0.0f, size.width, size.height),
+						D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+					drawResult = state.d2dContext->EndDraw();
+					state.d2dContext->SetTarget(nullptr);
+				}
+			}
+			const HRESULT end = state.virtualSurface->EndDraw();
+			if (FAILED(end)) {
+				Trace("virtual surface EndDraw: hr=0x{:08X}\n", static_cast<unsigned>(end));
+				return false;
+			}
+			if (FAILED(drawResult)) {
+				Trace("virtual surface blit: hr=0x{:08X}\n", static_cast<unsigned>(drawResult));
 				return false;
 			}
 			return true;
@@ -1002,28 +1126,7 @@ namespace fusion::platform {
 			const float logicalWidth = static_cast<float>((std::max)(client.right - client.left, 1L)) / state.dpiScale;
 			const float logicalHeight = static_cast<float>((std::max)(client.bottom - client.top, 1L)) / state.dpiScale;
 
-			// R52：本帧 DWM 三键矩形（客户区逻辑坐标）。protectDwmCaptionButtons 由
-			// ui::App 的 System+扩展帧正式路径置位；每层画完后擦掉这块，三键永不被盖。
-			state.protectedCaptionRect = D2D1::RectF();
-			if (state.config.protectDwmCaptionButtons && state.frame.extendIntoClientArea
-				&& !state.frame.customCaption) {
-				const RECT buttons = dwm::CaptionButtonBounds(state.hwnd);
-				RECT windowRect{};
-				POINT clientOrigin{ 0, 0 };
-				if (buttons.right > buttons.left && buttons.bottom > buttons.top
-					&& GetWindowRect(state.hwnd, &windowRect)
-					&& ClientToScreen(state.hwnd, &clientOrigin) && state.dpiScale > 0.0f) {
-					const float leftPx = static_cast<float>(windowRect.left + buttons.left - clientOrigin.x);
-					const float topPx = static_cast<float>(windowRect.top + buttons.top - clientOrigin.y);
-					const float rightPx = static_cast<float>(windowRect.left + buttons.right - clientOrigin.x);
-					const float bottomPx = static_cast<float>(windowRect.top + buttons.bottom - clientOrigin.y);
-					if (rightPx > leftPx && bottomPx > topPx) {
-						state.protectedCaptionRect = D2D1::RectF(leftPx / state.dpiScale,
-							topPx / state.dpiScale, rightPx / state.dpiScale, bottomPx / state.dpiScale);
-					}
-				}
-			}
-
+			// R59：三键由 DWM 合成在我们的内容之上；不再计算/擦除三键矩形。
 			state.d2dContext->SetDpi(96.0f * state.dpiScale, 96.0f * state.dpiScale);
 			D2D1_RECT_F viewport = D2D1::RectF(0.0f, 0.0f, logicalWidth, logicalHeight);
 			if (state.hooks.hostViewport) {
@@ -1097,25 +1200,44 @@ namespace fusion::platform {
 				}
 			}
 			bool presented = false;
-			if (hasSwapChainLayer) {
-				HRESULT presentResult = S_OK;
-				if (state.swapChainComposition) {
-					// 合成交换链与 demo 原来一致：不锁垂直同步（CPU 口径不受影响，
-					// 但保持动画帧率一致）。
-					presentResult = state.swapChain->Present(0, 0);
+			if (state.swapChainComposition) {
+				// 不再 Present/Present1：交换链只是离屏渲染目标，上屏走虚拟表面。
+				// 先 blit 再 Commit；presentedFrames 由 Commit 成功驱动。
+				static bool presentSkippedTraced = false;
+				if (!presentSkippedTraced) {
+					presentSkippedTraced = true;
+					Trace("present: skipped (virtual surface), swapchain Present1 not called\n");
 				}
-				else {
-					DXGI_PRESENT_PARAMETERS present{};
-					presentResult = state.swapChain->Present1(1, 0, &present);
+				if (hasSwapChainLayer) {
+					presented = PresentVirtualSurface(state);
+					if (!presented) {
+						Trace("present: virtual surface blit failed\n");
+					}
 				}
-				presented = SUCCEEDED(presentResult);
-				if (FAILED(presentResult)) {
-					Trace("present: hr=0x{:08X}\n", static_cast<unsigned>(presentResult));
+				if (state.dcompDevice) {
+					const HRESULT commit = state.dcompDevice->Commit();
+					if (FAILED(commit)) {
+						Trace("commit: hr=0x{:08X}\n", static_cast<unsigned>(commit));
+						presented = false;
+					}
+					else {
+						presented = true;
+					}
 				}
 			}
-			if (state.dcompDevice) {
-				state.dcompDevice->Commit();
-				presented = true;
+			else {
+				if (hasSwapChainLayer) {
+					DXGI_PRESENT_PARAMETERS present{};
+					const HRESULT presentResult = state.swapChain->Present1(1, 0, &present);
+					presented = SUCCEEDED(presentResult);
+					if (FAILED(presentResult)) {
+						Trace("present: hr=0x{:08X}\n", static_cast<unsigned>(presentResult));
+					}
+				}
+				if (state.dcompDevice) {
+					state.dcompDevice->Commit();
+					presented = true;
+				}
 			}
 			if (presented) {
 				++state.presentedFrames;

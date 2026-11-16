@@ -1,0 +1,6 @@
+﻿ui_hello run=1 exit=0 closeMs=67
+ui_hello run=2 exit=0 closeMs=67
+ui_hello run=3 exit=0 closeMs=63
+ui_gallery auto_exit=0 exited=True
+ui_gallery idle_probe_exit=0 exited=True
+RESULT hello=3/3 helloCloseMs=67,67,63 galleryAuto=0 idleProbe=0 pass=1

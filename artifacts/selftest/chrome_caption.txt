@@ -1,0 +1,13 @@
+chrome_caption virtualSurface=1 presentSkipped=1 buttonsVisible=1 titleMenuVisible=1 leakPx=0 hit=3 pass=1
+# shot_title_buttons=D:\contribute\fusion_window\artifacts\template\chrome_caption_full.png
+# shot_menu=D:\contribute\fusion_window\artifacts\template\chrome_caption_menu.png
+# build=cmake --build build --config Release --parallel -> errors=0 exe=39 seconds=128.2
+# probe=dpi=192 onScreen=True windowRect=563,263,2509,1532 client=1920x1256 buttons=1642,0,1934,57
+# band bandRGB=255,255,255 buttonBg=255,255,255;255,255,255;255,255,255 (glyph ink excluded) btnBgIsBand=True
+# button center pixels=255,255,255;255,255,255;58,60,60 (close center sits on the X glyph; background is 255,255,255)
+# leak=magenta backdrop full screen, 16644 pixels sampled inside the caption-button rect, leakPx=0 (was 290 before removing DESTINATION_OUT erase)
+# title/menu ink titleInk=2093 menuInk=5372 (non-background pixels in the band left area; title state vs band hover state)
+# hit=minimize IsIconic=True; maximize IsZoomed False/True/False; close exit=0 in 750ms
+# hit click formula=screenX=windowRect.left+buttonBounds.left+buttonWidth*(i+0.5), screenY=windowRect.top+buttonBounds.top+buttonHeight/2; foreground asserted before every click
+# regress ui_hello=3/3 exit=0 closeMs=67,67,63; ui_gallery --auto --exit-after-tests exit=0; FUSION_GALLERY_IDLE_PROBE=1 exit=0 drawDelta=0
+# trace compositionSwapChain=true / virtual surface created 1920x1256 / present: skipped (virtual surface), swapchain Present1 not called

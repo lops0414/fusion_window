@@ -90,6 +90,7 @@ endif()
 # VS 开发环境（cl/rc/mt 与 INCLUDE/LIB），所以 shell 必须先有该环境。
 #
 # 注意：PCH 路线已整体退役（PCH 强制前置 std 头，与模块的 std 导出会 C2572 冲突）。
+if(NOT FUSION_EXTERNAL_MODULE)
 add_library(fusion_ui_module STATIC)
 target_link_libraries(fusion_ui_module PUBLIC fusion_ui)
 # 模块接口单元 include 了 tests/hitindex_legacy.hpp（只被 ui_hitindex_concurrency_test 用）。
@@ -105,6 +106,7 @@ target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.base.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.core.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm")
+endif() # FUSION_EXTERNAL_MODULE
 
 if(FUSION_BUILD_APPS)
 # ==================== 生成 Windows 窗口程序（无控制台弹窗） ====================

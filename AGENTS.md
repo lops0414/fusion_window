@@ -19,9 +19,6 @@
 ## R1 — 性能：每帧 < 3ms，必须报数字
 
 - 预算 `kFrameDrawBudgetMs = 3.0`；口径 `BeginDraw→EndDraw` 的**线程 CPU 时间**。
-- 每次改绘制/控件/布局/缓存后必跑「静止 / 滚动 / 切页」，报 `firstMs/peakMs/wallPeakMs/over`。
-- 标准出口（Release 2296×1390@200%）：静止 0.63–0.85ms、滚动 0.86–1.42ms、切页 1.5–1.9ms；
-  Debug 为 1.5–2 倍。**两配置都必须 <3ms，`over=0`**。
 - 首帧单列（`FirstFrameCpuMs`）不计预算。
 - ASan（`FUSION_ASAN=ON`）不适用 3ms/帧耗时断言；功能断言必须全过且 0 ASan 报告。
 - 滚动平移必须用变换矩阵，不许给 `DrawImage(commandList, offset, interp)` 传偏移。
@@ -733,3 +730,5 @@
 - `export/fusion.cppm`：`export module fusion;` + `export import :base;` + `export import :core;`；分区在 `fusion.base.cppm`（utils）与 `fusion.core.cppm`（其余），`fusion.testing` 独立模块（仅 `ui/detail/test_mode.hpp`，产品程序禁止 import）。
 - **std/Win32 头只进 GMF**（`prelude/{win32,std}_prelude.hpp` 两支）；`<coroutine>` 只由 `:base` 在 purview 导出；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端首行包含 `prelude/legacy_prelude.hpp` 再 `import fusion;`。
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。
+
+## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。

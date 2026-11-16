@@ -1,0 +1,6 @@
+layout=child usage=A build=0 run=0
+layout=child usage=B build=0 run=0
+layout=sibling usage=A build=0 run=0
+layout=sibling usage=B build=0 run=0
+layout=parent usage=A build=0 run=0
+layout=parent usage=B build=0 run=0

@@ -3,7 +3,7 @@
 要求：Windows 10/11、Visual Studio 18 2026（MSVC 19.52）、CMake **≥ 4.5**、C++20 模块。
 下面两种接法任选一种，**不会构建本仓库的 39 个 exe**。
 
-## A. add_subdirectory
+## A. add_subdirectory（必须再 include 一次 helper）
 
 ```cmake
 cmake_minimum_required(VERSION 4.5)
@@ -11,23 +11,35 @@ project(my_app LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
+set(FUSION_EXTERNAL_MODULE ON CACHE BOOL "" FORCE)
 
-add_subdirectory(path/to/fusion_window)
+add_subdirectory(path/to/fusion_window "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+include(path/to/fusion_window/cmake/fusion_window.cmake)
+
 add_executable(my_app WIN32 main.cpp)
 target_link_options(my_app PRIVATE "/ENTRY:mainCRTStartup")
-target_link_libraries(my_app PRIVATE fusion_ui_module)
+target_link_libraries(my_app PRIVATE FusionWindow::fusion_ui_module)
 ```
 
-## B. include cmake 文件
+原因：VS 生成器不会把 `add_subdirectory` 子目录里定义的 C++ 模块 target 的 `/reference` 传到父作用域；
+`include` helper 会在**消费端目录作用域**重新定义模块 target（`FUSION_EXTERNAL_MODULE=ON` 时仓库不再定义）。
+这是唯一实测通过的 A 写法。
+
+## B. include cmake 文件（推荐）
 
 ```cmake
 cmake_minimum_required(VERSION 4.5)
 project(my_app LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 include(path/to/fusion_window/cmake/fusion_window.cmake)
 
 add_executable(my_app WIN32 main.cpp)
+target_link_options(my_app PRIVATE "/ENTRY:mainCRTStartup")
 target_link_libraries(my_app PRIVATE FusionWindow::fusion_ui_module)
 ```
+
+两种用法已在父级 / 平级 / 子级目录实测（见 `artifacts/selftest/integration.txt`）。
 
 ## 最小 main.cpp
 

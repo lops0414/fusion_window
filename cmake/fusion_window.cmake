@@ -1,20 +1,42 @@
 # FusionWindow external consumer helper (CMake >= 4.5, MSVC 19.52)
 #
-# Usage A (add_subdirectory):
-#   set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
-#   add_subdirectory(path/to/fusion_window)
-#   target_link_libraries(app PRIVATE fusion_ui_module)
-#
-# Usage B (include this file):
+# 用法 B（推荐，模块 target 在消费端目录作用域创建，/reference 可传递）：
 #   include(path/to/fusion_window/cmake/fusion_window.cmake)
 #   target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
 #
-# This file never builds the 39 demo/gallery/test executables.
+# 用法 A（add_subdirectory，必须额外 include 本文件，让模块 target 落在消费端作用域）：
+#   set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
+#   set(FUSION_EXTERNAL_MODULE ON CACHE BOOL "" FORCE)
+#   add_subdirectory(path/to/fusion_window "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+#   include(path/to/fusion_window/cmake/fusion_window.cmake)
+#   target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)# 本文件不会构建仓库的 39 个 exe。
+
+set(FUSION_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+
+if(NOT TARGET fusion_ui)
+    add_library(fusion_ui INTERFACE)
+    target_include_directories(fusion_ui INTERFACE
+        "${FUSION_ROOT}/include" "${FUSION_ROOT}/deps")
+    target_compile_features(fusion_ui INTERFACE cxx_std_20)
+    target_compile_options(fusion_ui INTERFACE "/utf-8" "/bigobj")
+    target_compile_definitions(fusion_ui INTERFACE UNICODE _UNICODE)
+    target_link_libraries(fusion_ui INTERFACE
+        d2d1 dwrite dcomp dwmapi windowscodecs ole32 user32 gdi32 shell32
+        d3d11 dxgi synchronization winmm)
+endif()
 
 if(NOT TARGET fusion_ui_module)
-    set(FUSION_BUILD_APPS OFF CACHE BOOL "Build demo/gallery/tests" FORCE)
-    set(CMAKE_CXX_SCAN_FOR_MODULES ON)
-    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/.." "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+    add_library(fusion_ui_module STATIC "${FUSION_ROOT}/tests/hitindex_legacy.hpp")
+    target_link_libraries(fusion_ui_module PUBLIC fusion_ui)
+    target_include_directories(fusion_ui_module PRIVATE "${FUSION_ROOT}/tests")
+    target_compile_definitions(fusion_ui_module PUBLIC UNICODE _UNICODE)
+    target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
+        BASE_DIRS "${FUSION_ROOT}/include/export"
+        FILES
+            "${FUSION_ROOT}/include/export/fusion.cppm"
+            "${FUSION_ROOT}/include/export/fusion.base.cppm"
+            "${FUSION_ROOT}/include/export/fusion.core.cppm"
+            "${FUSION_ROOT}/include/export/fusion.testing.cppm")
 endif()
 
 if(NOT TARGET FusionWindow::fusion_ui)

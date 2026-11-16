@@ -1,6 +1,69 @@
-layout=child usage=A build=0 run=0
-layout=child usage=B build=0 run=0
-layout=sibling usage=A build=0 run=0
-layout=sibling usage=B build=0 run=0
-layout=parent usage=A build=0 run=0
-layout=parent usage=B build=0 run=0
+﻿layout=child usage=A cfg=0 build=0 run=0 dir=D:\contribute\fusion_window\build\integration_final\child_a
+layout=child usage=B cfg=0 build=0 run=0 dir=D:\contribute\fusion_window\build\integration_final\child_b
+layout=sibling usage=A cfg=0 build=0 run=0 dir=D:\contribute\integration_sibling_a
+layout=sibling usage=B cfg=0 build=0 run=0 dir=D:\contribute\integration_sibling_b
+layout=parent usage=A cfg=0 build=0 run=0 dir=D:\contribute\integration_parent\parent_a
+layout=parent usage=B cfg=0 build=0 run=0 dir=D:\contribute\integration_parent\parent_b
+
+--- child usage=A ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_child_a LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
+set(FUSION_EXTERNAL_MODULE ON CACHE BOOL "" FORCE)
+add_subdirectory("D:/contribute/fusion_window" "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
+
+--- child usage=B ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_child_b LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
+
+--- sibling usage=A ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_sibling_a LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
+set(FUSION_EXTERNAL_MODULE ON CACHE BOOL "" FORCE)
+add_subdirectory("D:/contribute/fusion_window" "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
+
+--- sibling usage=B ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_sibling_b LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
+
+--- parent usage=A ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_parent_a LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(FUSION_BUILD_APPS OFF CACHE BOOL "" FORCE)
+set(FUSION_EXTERNAL_MODULE ON CACHE BOOL "" FORCE)
+add_subdirectory("D:/contribute/fusion_window" "${CMAKE_BINARY_DIR}/_fusion_window" EXCLUDE_FROM_ALL)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)
+
+--- parent usage=B ---
+cmake_minimum_required(VERSION 4.5)
+project(consumer_parent_b LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+include("D:/contribute/fusion_window/cmake/fusion_window.cmake")
+add_executable(app WIN32 main.cpp)
+target_link_options(app PRIVATE "/ENTRY:mainCRTStartup")
+target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)

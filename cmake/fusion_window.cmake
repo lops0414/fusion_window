@@ -12,6 +12,8 @@
 #   target_link_libraries(app PRIVATE FusionWindow::fusion_ui_module)# 本文件不会构建仓库的 39 个 exe。
 
 set(FUSION_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+# 消费端可能没显式打开；必须在建 target 前打开，否则 CL 不会生成 /reference。
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 
 if(NOT TARGET fusion_ui)
     add_library(fusion_ui INTERFACE)

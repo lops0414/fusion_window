@@ -513,6 +513,14 @@ namespace fusion::platform {
 			}
 			ShowWindow(state.hwnd, state.config.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
 			SetForegroundWindow(state.hwnd);
+			// 显示前窗口可能已拿过 WM_SETFOCUS（TSF 已 SetFocus(docmgr)），
+			// ShowWindow 的激活切换会补一个 WM_KILLFOCUS 把它清掉；必须显式还焦点。
+			// SetFocus 会同步派发 WM_SETFOCUS；再直接 FocusTextService 兜底，
+			// 防止 GetFocus 未变（无消息）而 TSF 文档管理器已被 blur。
+			SetFocus(state.hwnd);
+			if (GetFocus() == state.hwnd) {
+				FocusTextService();
+			}
 			// 扩展帧用 SWP_FRAMECHANGED 逼 DWM 重算三键/客户区；普通 System 帧
 			// 隐藏时已按最终几何下发，Show 后再强制一次只会让首个可见帧重录段。
 			if (state.frame.extendIntoClientArea) {

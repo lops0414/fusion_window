@@ -86,6 +86,17 @@
       4. 测试流程（探针必须先证明点中）：打印输入控件屏幕 rect（布局 bounds + `ClientToScreen`）→ 点其中心 → 日志 `focused type=... dyncastTextInput=1`/`BindTextInput ti=<非0>` → 再注入按键。
     - **当前工作区状态（2026-11-16 13:5x）**：HEAD `886516a`；主树有**未提交** WIP（`include/platform/ui_window.hpp`、`include/fusion/ui/core/host.hpp`、`src/tests/input_test.cpp` + 两个 artifacts），内容为"TSF 初始化推迟到 Show 后 + `UpdateFocused` 诊断日志"，**尚未验证通过，不得直接提交**；继续前先复核 diff。
 
+11. **P0：Chrome/System 三键区"要么透出后窗、要么把三键盖没"——未修复，方案已定**
+    - **症状**：`ChromeWindow`（System + 扩展帧）标题右侧三键区：透明时透出后面窗口（用户红框）；把该区不透明铺满时，DWM 三键直接消失（用户第二次判不合格）。
+    - **关键事实（实测）**：
+      1. 三键是 **DWM 画在我们内容之下**：三键矩形填不透明红后，三键中心取样 `rgb=(255,0,0)`、`PrintWindow` 同样红 → 任何不透明像素都会盖住三键；
+      2. `DESTINATION_OUT` 擦 alpha=0 只是"有时看起来正常"：DWM 激活态会自己画 caption 底板；**未激活/关透明效果/Win10** 时 alpha=0 就是真透出。品红底窗对照实测：未激活 `leakPx=1746/1746`，激活时 `3/1746`（仅右缘 6px 边框）；
+      3. 当前合成结构：`compositionSwapChain=true`，`state.layers`=2（layer0=swapchain 全窗、layer1=band overlay）；`protectedCaptionRect` 由 `DWMWA_CAPTION_BUTTON_BOUNDS` 换算，实测 `(888,0,960,18)` DIP @dpi=2，但相对客户区有 ~8–12px 偏差（按钮 bounds 相对 WindowRect，客户区被边框内缩）。
+    - **结论**：唯一正解 = **内容层（swapchain visual）不覆盖三键矩形**，把该矩形留给系统 frame（DWM 底板 + 按钮，天然不透明且可点）。涂盖不行（盖按钮），擦 alpha 不行（漏后窗）。
+    - **方案 A（已定，待实现）**：顶层 swapchain visual 缩到"客户区 − 三键矩形"（`BuildLayers`/`EnsureSwapChain`/`ResizeSwapChain`/`RenderFrame` 里设 visual 的 clip/offset 或改两块 visual：左段整高 + 右段从 caption 底开始），同步 `hostViewport`、DIP→像素、命中映射；`DWMWA_CAPTION_BUTTON_BOUNDS` 的偏移以实测校准。允许改 `platform/ui_window.hpp` 层几何与 `platform/dwm.hpp` 的 rect 换算，**不许**动显示时机/TSF/band 语义/Frameless/Default。
+    - **验收（R59 已写入 AGENTS.md）**：全屏截图三键可见且区内无后窗（品红底窗 leakPx=0）；三键中心 3 点 = 系统 caption 底色；命中 `HTMINBUTTON/HTMAXBUTTON/HTCLOSE`（最小化 `IsIconic=True`、最大化两次 `False→True→False`、关闭 exit=0<2s）；`Frameless`/`Default` 同点 `diffPx=0`；`artifacts/selftest/chrome_caption.txt`：`buttonsVisible=1 leakPx=0 hit=3 framelessDiff=0 defaultDiff=0 pass=1`；回归 hello 10/10 + gallery/input/animation/scrollbar/transition/multi_app + `--clean-first` 39 exe + `--idle`。
+    - **现状（2026-11-16 15:5x）**：HEAD `2452e1a`（已 revert 涂盖版 `0dddabe`、R59 已纠正为"两条件同时成立"），工作区干净，39 exe 绿；实现专员因预算不足停手，**未提交**。已有探针 `tools/chrome_caption_probe.ps1`（含 `-CaptionMagenta` 对照与 `PrintWindow(2)` 采样）可直接复用。
+
 ## 3. 验收命令
 
 ```powershell

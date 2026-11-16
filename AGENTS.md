@@ -726,13 +726,13 @@
 
 ## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
 
-## R60 — 一个窗口**只有一个 swapchain**，且只给 band（标题+菜单二合一）用
+## R60 — 窗口 = **2 块 swapchain**：客户区一块 + band（标题+菜单二合一）一块
 
-- swapchain 数量恒为 1；"整窗一块"或"客户区+band 两块"都不允许（第二个 `IDXGISwapChain1` 判失败）。
-- 唯一 swapchain 矩形 = band：`x∈[0,三键左边界]`、`y∈[0,bandH]`；三键矩形不在其内、也不被任何 visual 覆盖（系统 frame 画）。
-- 客户区内容不走 swapchain（普通客户区/重定向位图）；禁止整窗 swapchain 再挖洞。
-- 禁止：`DESTINATION_OUT` 擦 alpha、整块涂盖三键、把三键并入扩展帧后在客户端补画。
-- 验收 `chrome_swapchain.txt`：`swapchains=1 coversButtons=0 leakPx=0 buttonsVisible=1 hit=3 pass=1` + 全屏截图 + 品红对照 + 三形态 `diffPx=0`。
+- 数量恒为 **2**（多一块或少一块都判失败）：`client` 一块画客户区，`band` 一块画标题+菜单。
+- `band` 矩形 = `x∈[0,DWM 三键左边界]` × `y∈[0,bandH]`；`client` = 客户区减去 band 条（与其下方），两者不重叠。
+- **三键矩形不属于任何一块 swapchain、也不被任何 visual 覆盖**（系统 frame 画：不透明 caption 底 + DWM 按钮）。
+- 禁止：单块整窗 swapchain 再挖洞、`DESTINATION_OUT` 擦 alpha、整块涂盖三键、把三键并入扩展帧后在客户端补画。
+- 验收 `chrome_swapchain.txt`：`swapchains=2 client=1 band=1 bandRect=[0,buttonsLeft]x[0,bandH] coversButtons=0 leakPx=0 buttonsVisible=1 hit=3 pass=1` + 全屏截图 + 品红对照 + 三形态 `diffPx=0`。
 
 ## R59 — System/Chrome 三键区：DWM 三键可见可点 **且** 不许透出后窗（缺一判失败）
 

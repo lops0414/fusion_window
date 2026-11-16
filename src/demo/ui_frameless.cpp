@@ -110,7 +110,7 @@ namespace {
 		bar.maximizeButton->OnClick([&appRef] { appRef.maximize(); });
 		bar.closeButton->OnClick([&appRef] { appRef.close(); });
 
-		auto& body = root.Add(ui::Column{ .gap = 12.0f, .padding = 16.0f });
+		auto& body = root.Add<ui::Column>({ .gap = 12.0f, .padding = 16.0f });
 		body.stretch = 1.0f;
 		body.Add<ui::TextBlock>({ .text = L"Frameless window + ui::TitleBar", .fontSize = 18.0f, .bold = true })
 			.preferredHeight = 30.0f;

@@ -519,13 +519,13 @@ namespace {
 		auto& root = app.Root(ui::Column{ .gap = 10, .padding = 16 });
 		root.Add<ui::TextBlock>({ .text = L"R17.5 ColorPicker —— SV/Hue/Alpha/hex/最近色/键盘/弹层/动效/主题/z 顺序", .fontSize = 16, .bold = true });
 
-		auto& row = root.Add(ui::Row{ .gap = 10 });
+		auto& row = root.Add<ui::Row>({ .gap = 10 });
 		g_state.drag = &row.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 		g_state.keys = &row.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 		g_state.recent = &row.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 		g_state.motion = &row.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 
-		auto& row2 = root.Add(ui::Row{ .gap = 10 });
+		auto& row2 = root.Add<ui::Row>({ .gap = 10 });
 		g_state.theme = &row2.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 		g_state.options = &row2.Add<ui::ColorPicker>(ui::ColorPickerOptions{ .mode = ColorMode::HSV, .alpha = false, .showRecent = false });
 
@@ -536,7 +536,7 @@ namespace {
 		});
 
 		// 压诊断用的那个：放进 Overlay + 显式 bounds（客户区坐标）+ popupLane，叠在诊断浮层上。
-		auto& overlay = root.Add(ui::Overlay{});
+		auto& overlay = root.Add<ui::Overlay>({});
 		auto& z = overlay.Add<ui::ColorPicker>(ui::ColorPickerOptions{});
 		z.bounds = D2D1::RectF(640.0f, 4.0f, 880.0f, 40.0f);
 		z.popupLane = true;

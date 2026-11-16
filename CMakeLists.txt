@@ -192,6 +192,15 @@ target_link_libraries(ui_layout_repro PRIVATE fusion_ui)
 target_link_options(ui_layout_repro PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 target_compile_options(ui_layout_repro PRIVATE "/bigobj")
 
+# ==================== TODO#15：布局引擎主轴分配（标准 Flexbox）验收 ====================
+# 三用例（Spacer 比例 / 多层递归 / Σgrow 归一化），真实窗口 + --auto 自退；
+# 结果写 artifacts/selftest/layout_grow.txt，截图 actions 见 tools/probes/shot_window_printwindow.ps1。
+add_executable(ui_layout_grow_test WIN32 "${FUSION_TESTS_DIR}/layout_grow_test.cpp")
+target_link_libraries(ui_layout_grow_test PRIVATE fusion_ui)
+target_link_options(ui_layout_grow_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_layout_grow_test PRIVATE "/bigobj")
+target_compile_definitions(ui_layout_grow_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 # ==================== 第 5d 步：App(config, hooks) 组合模式（App 拥有场景） ====================
 add_executable(ui_app_scene WIN32 "${FUSION_DEMO_DIR}/app_scene.cpp")
 target_link_libraries(ui_app_scene PRIVATE fusion_ui)

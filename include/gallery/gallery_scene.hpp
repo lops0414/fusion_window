@@ -1571,10 +1571,10 @@ namespace gallery {
 					requestRedraw_();
 				}
 			});
-			navColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
+			navColumn_ = &rootContainer_->Add<ui::Column>({ .gap = 8.0f, .padding = 22.0f,
 				.overflowY = ui::Overflow::Auto });
 			navColumn_->preferredWidth = 300.0f;
-			pageColumn_ = &rootContainer_->Add(ui::Column{ .gap = 8.0f, .padding = 22.0f,
+			pageColumn_ = &rootContainer_->Add<ui::Column>({ .gap = 8.0f, .padding = 22.0f,
 				.overflowY = ui::Overflow::Auto });
 			pageColumn_->stretch = 1.0f;
 			CreateColumnScrollSurface(*navColumn_, "gallery.nav.card", navScroll_,

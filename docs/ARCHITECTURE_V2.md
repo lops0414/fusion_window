@@ -316,7 +316,7 @@ v1  0cb699c  旧入口（host/demo/gallery/ui_window/gallery_scene 并存）
 
 1. 引入 `Container`（facade 层）：拥有 `std::vector` 子项（控件 facade / 子容器）+ 一个
    **布局策略**（Column / Row / ScrollView / Overlay）。`App::Root(...)` 返回根 Container，
-   子容器用 `form.Add(ui::Row{...})` 这类重载创建并返回自己的 `Container&`。
+   子容器用 `form.Add<ui::Row>({...})` 这类重载创建并返回自己的 `Container&`。
 2. `App` 只把**根 Container** 交给 `SceneHost`。`Arrange` 变成递归：
    `container.Arrange(rect)` → 依次问子项 `PreferredHeight/PreferredWidth/stretch` →
    给每个子项分配 rect → 子容器自己继续 `Arrange`。布局策略只决定"谁拿哪块 rect"，

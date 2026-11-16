@@ -7,7 +7,7 @@
 //   ui::Command，以及演示用的 ui::OverlayTrigger。
 //
 // 用法（真实窗口）：
-//   auto& layer = app.Root(ui::Column{ .padding = 0 }).Add(ui::Overlay{});
+//   auto& layer = app.Root(ui::Column{ .padding = 0 }).Add<ui::Overlay>({});
 //   auto& popover = layer.Add<ui::Popover>({ .title = L"标题", .anchor = anchorRect });
 //   popover.popupLane = true;          // facade 构造里已置；显式写一遍便于阅读
 //   popover.Open();

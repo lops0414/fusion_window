@@ -121,7 +121,7 @@ int main() {
 	ui::App app(config, hooks);
 	state->quit = [&app] { app.close(); };
 	auto& form = app.Root(ui::Column{ .gap = 12, .padding = 20 });
-	auto& row = form.Add(ui::Row{ .gap = 8, .padding = 0, .overflowX = ui::Overflow::Auto });
+	auto& row = form.Add<ui::Row>({ .gap = 8, .padding = 0, .overflowX = ui::Overflow::Auto });
 	row.preferredHeight = 120.0f;
 	row.stretch = 1.0f;
 	state->row = &row;

@@ -171,19 +171,19 @@ int main() {
 	clockFont.size = 20.0f;
 	clockFont.weight = DWRITE_FONT_WEIGHT_NORMAL;
 	clockFont.features.push_back(DWRITE_FONT_FEATURE{ DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1 });
-	auto& topRow = page.Add(ui::Row{ .gap = 8, .padding = 0 });
+	auto& topRow = page.Add<ui::Row>({ .gap = 8, .padding = 0 });
 	topRow.preferredHeight = 28.0f;
 	// 固定宽度占位而不是 grow：窗口 760 DIP、页面 padding 48、时钟 86 DIP
 	// （6×12 + 2×7）。这样时钟 x 不随内容宽度变化，避免整段亚像素位移。
 	topRow.Add<ui::Spacer>({ .width = 760.0f - 2.0f * 48.0f - (12.0f * 6.0f + 7.0f * 2.0f) });
-	auto& clockRow = topRow.Add(ui::Row{ .gap = 0, .padding = 0 });
+	auto& clockRow = topRow.Add<ui::Row>({ .gap = 0, .padding = 0 });
 	clockRow.preferredWidth = 12.0f * 6.0f + 7.0f * 2.0f;   // 6 位 + 2 个冒号，固定宽度
 	const std::wstring initial = CurrentTimeText();
 	state->shown = initial;
 	// 每一位放进固定宽度的单元容器：TextBlock 的 ContentWidth 会随文字宽度变化，
 	// 直接放 Row 里会让其它位横向抖动（录屏里的“连带”）。外层定宽即彻底隔离。
 	for (int i = 0; i < 6; ++i) {
-		auto& cell = clockRow.Add(ui::Row{ .gap = 0, .padding = 0 });
+		auto& cell = clockRow.Add<ui::Row>({ .gap = 0, .padding = 0 });
 		cell.preferredWidth = 12.0f;
 		auto& digit = cell.Add<ui::TextBlock>({
 			.text = std::wstring(1, initial[static_cast<size_t>(i)]),
@@ -194,7 +194,7 @@ int main() {
 		digit.accentColor = ui::rgb(27, 42, 83);
 		state->digit[i] = &digit;
 		if (i == 1 || i == 3) {
-			auto& colonCell = clockRow.Add(ui::Row{ .gap = 0, .padding = 0 });
+			auto& colonCell = clockRow.Add<ui::Row>({ .gap = 0, .padding = 0 });
 			colonCell.preferredWidth = 7.0f;
 			auto& colon = colonCell.Add<ui::TextBlock>({
 				.text = L":", .font = clockFont, .wrap = DWRITE_WORD_WRAPPING_NO_WRAP });
@@ -239,9 +239,9 @@ int main() {
 	constexpr float kButtonWidth = kPageContentWidth / 3.0f - 6.0f;   // 215.3
 	constexpr float kSpace = (kPageContentWidth - 2.0f * kButtonWidth) / 3.0f;  // 77.8
 	constexpr float kButtonRowWidth = 2.0f * kButtonWidth + kSpace;
-	auto& buttonCenter = page.Add(ui::Row{ .gap = 0, .padding = 0 });
+	auto& buttonCenter = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
 	buttonCenter.Add<ui::Spacer>({ .width = kSpace });
-	auto& buttons = buttonCenter.Add(ui::Row{ .gap = kSpace, .padding = 0 });
+	auto& buttons = buttonCenter.Add<ui::Row>({ .gap = kSpace, .padding = 0 });
 	buttons.preferredWidth = kButtonRowWidth;
 	buttonCenter.Add<ui::Spacer>({ .width = kSpace });
 	auto& ok = buttons.Add<ui::Button>({ .text = L"确定", .primary = true });

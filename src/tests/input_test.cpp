@@ -211,7 +211,7 @@ namespace {
 			.fontSize = 16.0f, .bold = true });
 		scene.hud = &root.Add<ui::TextBlock>(ui::TextBlock::Options{ .text = L"HUD", .fontSize = 12.0f });
 
-		auto& inputRow = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& inputRow = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		scene.input = &inputRow.Add<ui::Input>(ui::Input::Options{
 			.placeholder = L"Type here…", .prefixIcon = L"\uE721", .clearable = true });
 		scene.input->preferredWidth = 340.0f;
@@ -227,7 +227,7 @@ namespace {
 			.text = initialText, .placeholder = L"Multi-line…", .minRows = 3, .maxRows = 4 });
 		scene.textarea->preferredWidth = 680.0f;
 
-		auto& pickRow = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& pickRow = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		scene.select = &pickRow.Add<ui::Select>(ui::Select::Options{
 			.items = { L"Apple", L"Apricot", L"Banana", L"Blueberry", L"Cherry" },
 			.selectedIndex = 0,

@@ -232,13 +232,13 @@ namespace ui {
 					fusion::platform::dwm::StandardCaptionHeight(hwnd_)) / BandDpiScale(hwnd_);
 				content_->stretch = 1.0f;
 				content_->minHeight = 1.0f;
-				auto& overlay = band_->Add(Overlay{});
+				auto& overlay = band_->Add<Overlay>({});
 				overlay.stretch = 1.0f;
 
 				const float captionDip = band_->PreferredHeight();
 				const BandCaptionMetrics metrics = MeasureBandCaption(hwnd_);
 				metrics_ = metrics;
-				auto& titleRow = overlay.Add(Row{ .gap = 0.0f, .padding = 0.0f });
+				auto& titleRow = overlay.Add<Row>({ .gap = 0.0f, .padding = 0.0f });
 				auto& iconLead = titleRow.Add<Spacer>(Spacer::Options{ .width = metrics.IconLeftDip() });
 				iconLead_ = &iconLead;
 				auto& icon = titleRow.Add<CaptionIconWidget>(CaptionIconWidget::Options{

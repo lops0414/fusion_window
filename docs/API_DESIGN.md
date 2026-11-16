@@ -51,25 +51,25 @@ int main() {
 ### 布局容器（5c 落地：Column / Row / ScrollView / Overlay / Spacer）
 
 嵌套容器归 facade 树，`App` 只把**根 Container** 交给宿主；host 不知道 Column/Row 的区别
-（裁定见 `docs/ARCHITECTURE_V2.md` §13.1）。子容器用 `form.Add(ui::Row{...})` 这类重载创建，
+（裁定见 `docs/ARCHITECTURE_V2.md` §13.1）。子容器用 `form.Add<ui::Row>({...})` 这类重载创建，
 返回它自己的 `Container&`；控件仍然是 `Add<ui::TextBlock>(...)`。
 
 ```cpp
 auto& root = app.Root(ui::Column{ .gap = 12, .padding = 16 });
 
-auto& top = root.Add(ui::Row{ .gap = 12 });   // 顶条
+auto& top = root.Add<ui::Row>({ .gap = 12 });   // 顶条
 top.preferredHeight = 48.0f;
 top.Add<ui::TextBlock>({ .text = L"标题" }).stretch = 1.0f;   // 吃掉剩余宽度
 top.Add<ui::Button>({ .text = L"运行" }).preferredWidth = 96.0f;
 
-auto& body = root.Add(ui::Row{ .gap = 16 });
+auto& body = root.Add<ui::Row>({ .gap = 16 });
 body.stretch = 1.0f;                          // 吃掉剩余高度
-auto& list = body.Add(ui::ScrollView{ .gap = 6 });
+auto& list = body.Add<ui::ScrollView>({ .gap = 6 });
 list.stretch = 1.0f;  list.minWidth = 200.0f; // 左列表：滚轮滚动、内容裁剪
-auto& content = body.Add(ui::ScrollView{ .gap = 10 });
+auto& content = body.Add<ui::ScrollView>({ .gap = 10 });
 content.stretch = 2.0f;                       // 右内容：权重 2
 
-auto& overlay = root.Add(ui::Overlay{});      // 层内绝对定位 + BringToFront
+auto& overlay = root.Add<ui::Overlay>({});      // 层内绝对定位 + BringToFront
 auto& toast = overlay.Add<ui::Button>({ .text = L"浮层" });
 toast.bounds = D2D1::RectF(560, 440, 760, 486);
 overlay.BringToFront(toast);                  // 移到子项末尾 = 最高 z

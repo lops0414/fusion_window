@@ -1938,103 +1938,97 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			contentRect.left + padding, contentRect.top + padding,
 			(std::max)(contentRect.left + padding, contentRect.right - padding),
 			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
-		struct Item {
+		// 主轴（高）= 标准 Flexbox 分配；交叉轴（宽）= 撑满列宽或按 align 落点。
+		struct Slot {
 			const Child* child = nullptr;
-			float height = 0.0f;
 			// 0 = 撑满列宽；>0 = 用控件自己的 preferredWidth（基线 VerticalStackLayout
-			// 对 Left/Center 对齐的子项就是这么排的）。
+			// 对 Left/Center/Right 对齐的子项就是这么排的）。
 			float width = 0.0f;
-			float weight = 0.0f;
-			float minHeight = 0.0f;
-			float maxHeight = 0.0f;
 			Align align = Align::Stretch;
 		};
-		std::vector<Item> items;
-		items.reserve(owner.children_.size());
-		float used = 0.0f;
-		float weightTotal = 0.0f;
-		bool first = true;
+		std::vector<Slot> slots;
+		std::vector<detail::FlexItem> flex;
+		slots.reserve(owner.children_.size());
+		flex.reserve(owner.children_.size());
 		const float available = (std::max)(1.0f, inner.right - inner.left);
+		// 纵向**不做**弹性推断：列的主轴尺寸就是内容高度（文本行、卡片、按钮行都有
+		// 自己的高），让没写 grow 的容器去吃剩余高度会把"一行 20px 的标签"拉成整屏，
+		// 也会把上层控件（Empty/Card）的内部几何挤出 bounds（实测按钮变成点不到）。
+		// 要占剩余高度请显式写 `.grow`（= 旧 `stretch`），语义与迁移前一致。
 		for (const Child& child : owner.children_) {
 			if (!owner.ChildVisible(child)) {
 				continue;
 			}
-			Item item;
-			item.child = &child;
+			Slot slot;
+			slot.child = &child;
+			detail::FlexItem item;
 			if (child.facade) {
-				item.weight = child.facade->Stretch();
-				item.minHeight = child.facade->MinHeight();
-				item.maxHeight = child.facade->MaxHeight();
-				item.align = child.facade->align;
-				if (child.facade->Stretch() <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
-					item.width = (std::min)(child.facade->PreferredWidth(), available);
+				item.grow = child.facade->Stretch();
+				item.minExtent = child.facade->MinHeight();
+				item.maxExtent = child.facade->MaxHeight();
+				slot.align = child.facade->align;
+				if (item.grow <= 0.0f && child.facade->PreferredWidth() > 0.0f) {
+					slot.width = (std::min)(child.facade->PreferredWidth(), available);
 				}
 			}
 			else if (child.container) {
-				item.weight = child.container->Stretch();
-				item.minHeight = child.container->MinHeight();
-				item.maxHeight = child.container->MaxHeight();
-				if (child.container->Stretch() <= 0.0f && child.container->ExplicitWidth() > 0.0f) {
-					item.width = (std::min)(child.container->ExplicitWidth(), available);
+				item.grow = child.container->Stretch();
+				item.minExtent = child.container->MinHeight();
+				item.maxExtent = child.container->MaxHeight();
+				const float explicitWidth = child.container->ExplicitWidth();
+				if (item.grow <= 0.0f && explicitWidth > 0.0f) {
+					slot.width = (std::min)(explicitWidth, available);
 				}
 			}
 			else if (child.raw) {
 				switch (child.raw->HorizontalLayoutAlign()) {
-				case fusion::ui::LayoutHorizontalAlign::Left: item.align = Align::Left; break;
-				case fusion::ui::LayoutHorizontalAlign::Center: item.align = Align::Center; break;
-				case fusion::ui::LayoutHorizontalAlign::Right: item.align = Align::Right; break;
-				default: item.align = Align::Stretch; break;
+				case fusion::ui::LayoutHorizontalAlign::Left: slot.align = Align::Left; break;
+				case fusion::ui::LayoutHorizontalAlign::Center: slot.align = Align::Center; break;
+				case fusion::ui::LayoutHorizontalAlign::Right: slot.align = Align::Right; break;
+				default: slot.align = Align::Stretch; break;
 				}
-				if (item.align != Align::Stretch) {
+				if (slot.align != Align::Stretch) {
 					const D2D1_RECT_F rawBounds = child.raw->Bounds();
-					item.width = (std::min)((std::max)(1.0f, rawBounds.right - rawBounds.left), available);
+					slot.width = (std::min)((std::max)(1.0f, rawBounds.right - rawBounds.left), available);
 				}
 			}
-			// stretch 子项的基准是 minHeight（不是内容自然高度）：它要的是
-			// "父容器剩下的空间"，内容超出就由子容器自己滚动/裁剪。
-			item.height = item.weight > 0.0f
-				? (std::max)(1.0f, item.minHeight)
-				: (std::max)(1.0f, owner.ChildMeasureHeight(child, available));
-			if (!first) {
-				used += owner.column_.gap;
+			// 只有固定项需要自然高度：拉伸项的主轴尺寸由剩余空间按比例给（旧实现拿
+			// minHeight 当基准再叠剩余，嵌套的中间容器就永远吃不到那块空间）。
+			if (item.grow <= 0.0f) {
+				item.natural = (std::max)(1.0f, owner.ChildMeasureHeight(child, available));
 			}
-			first = false;
-			used += item.height;
-			weightTotal += item.weight;
-			items.push_back(item);
+			slots.push_back(slot);
+			flex.push_back(item);
 		}
-		const float extra = (inner.bottom - inner.top) - used;
-		if (extra > 0.0f && weightTotal > 0.0f) {
-			for (Item& item : items) {
-				if (item.weight <= 0.0f) {
-					continue;
-				}
-				const float share = extra * item.weight / weightTotal;
-				const float minHeight = item.minHeight > 0.0f ? item.minHeight : item.height;
-				const float maxHeight = item.maxHeight > 0.0f ? item.maxHeight : (std::numeric_limits<float>::max)();
-				item.height = (std::clamp)(item.height + share, minHeight, maxHeight);
-			}
-		}
+		detail::DistributeFlexMainAxis(flex, inner.bottom - inner.top, owner.column_.gap);
 		float y = inner.top - scrollY;
-		for (const Item& item : items) {
-			const float width = item.width > 0.0f
-				? (std::min)(item.width, available)
-				: available;
+		float used = 0.0f;
+		bool anyGrow = false;
+		for (std::size_t index = 0; index < flex.size(); ++index) {
+			const Slot& slot = slots[index];
+			const float height = flex[index].extent;
+			if (flex[index].grow > 0.0f) {
+				anyGrow = true;
+			}
+			const float width = slot.width > 0.0f ? (std::min)(slot.width, available) : available;
 			float x = inner.left;
-			if (item.align == Align::Center) {
+			if (slot.align == Align::Center) {
 				x = inner.left + (available - width) * 0.5f;
 			}
-			else if (item.align == Align::Right) {
+			else if (slot.align == Align::Right) {
 				x = inner.right - width;
 			}
-			const D2D1_RECT_F childRect = D2D1::RectF(x, y, x + width, y + item.height);
-			owner.ArrangeChild(*item.child, childRect);
-			y += item.height + owner.column_.gap;
+			owner.ArrangeChild(*slot.child, D2D1::RectF(x, y, x + width, y + height));
+			y += height + owner.column_.gap;
+			used += height;
+		}
+		if (flex.size() > 1) {
+			used += owner.column_.gap * static_cast<float>(flex.size() - 1);
 		}
 		// Column 的子项默认撑满可用宽，自然宽度 = 内容区宽度（不会横向溢出）。
 		owner.contentWidth_ = contentRect.right - contentRect.left;
-		if (weightTotal > 0.0f) {
-			// 有 stretch 子项时，整列的高度由父容器分配（已经吃掉剩余空间）；
+		if (anyGrow) {
+			// 有拉伸子项时，整列高度由父容器分配（已经吃掉剩余空间）；
 			// 再把自然内容高度报给外层，会让滚动容器多出一条不需要的滚动条。
 			return (inner.bottom - inner.top) + padding * 2.0f;
 		}
@@ -2042,77 +2036,65 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	}
 
 	inline float RowLayout::Arrange(Container& owner, const D2D1_RECT_F& contentRect, float scrollX, float scrollY) {
-		(void)scrollX;
+		(void)scrollY;
 		using Child = Container::Child;
 		const float padding = owner.row_.padding;
 		const D2D1_RECT_F inner = D2D1::RectF(
 			contentRect.left + padding, contentRect.top + padding,
 			(std::max)(contentRect.left + padding, contentRect.right - padding),
 			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
-		struct Item {
-			const Child* child = nullptr;
-			float width = 0.0f;
-			float weight = 0.0f;
-			float minWidth = 0.0f;
-			float maxWidth = 0.0f;
-		};
-		std::vector<Item> items;
-		items.reserve(owner.children_.size());
-		float used = 0.0f;
-		float weightTotal = 0.0f;
-		bool first = true;
+		const float available = (std::max)(1.0f, inner.right - inner.left);
+		std::vector<const Child*> slots;
+		std::vector<detail::FlexItem> flex;
+		slots.reserve(owner.children_.size());
+		flex.reserve(owner.children_.size());
+		// 横向可滚动时"剩余宽度"不存在（宽度由内容决定），不做弹性推断。
+		const bool mainAxisScrolls = OverflowScrolls(owner.overflowXValue_);
 		for (const Child& child : owner.children_) {
 			if (!owner.ChildVisible(child)) {
 				continue;
 			}
-			Item item;
-			item.child = &child;
-			item.width = (std::max)(0.0f, owner.ChildMeasureWidth(child));
+			detail::FlexItem item;
 			if (child.facade) {
-				// 8b：preferredWidth 未显式设置、也不参与 stretch 时，用内容实际宽度
-				// （文本排版后的宽度）；显式 preferredWidth 永远优先。
-				if (item.width <= 0.0f && child.facade->Stretch() <= 0.0f) {
-					item.width = (std::max)(0.0f, child.facade->ContentWidth(inner.right - inner.left));
-				}
-				item.weight = child.facade->Stretch();
-				item.minWidth = child.facade->MinWidth();
-				item.maxWidth = child.facade->MaxWidth();
+				item.grow = child.facade->Stretch();
+				item.minExtent = child.facade->MinWidth();
+				item.maxExtent = child.facade->MaxWidth();
 			}
 			else if (child.container) {
-				item.weight = child.container->Stretch();
-				item.minWidth = child.container->MinWidth();
-				item.maxWidth = child.container->MaxWidth();
+				item.grow = child.container->Stretch();
+				item.minExtent = child.container->MinWidth();
+				item.maxExtent = child.container->MaxWidth();
+				item.inferGrow = !mainAxisScrolls && item.grow <= 0.0f
+					&& child.container->ExplicitWidth() <= 0.0f;
 			}
-			if (item.weight > 0.0f) {
-				item.width = (std::max)(item.width, item.minWidth);
-			}
-			if (!first) {
-				used += owner.row_.gap;
-			}
-			first = false;
-			used += item.width;
-			weightTotal += item.weight;
-			items.push_back(item);
-		}
-		const float extra = (inner.right - inner.left) - used;
-		if (extra > 0.0f && weightTotal > 0.0f) {
-			for (Item& item : items) {
-				if (item.weight <= 0.0f) {
-					continue;
+			if (item.grow <= 0.0f && !item.inferGrow) {
+				float natural = (std::max)(0.0f, owner.ChildMeasureWidth(child));
+				// 8b：preferredWidth 未显式设置、也不参与 stretch 时，用内容实际宽度
+				// （文本排版后的宽度）；显式 preferredWidth 永远优先。
+				if (natural <= 0.0f && child.facade) {
+					natural = (std::max)(0.0f, child.facade->ContentWidth(available));
 				}
-				const float share = extra * item.weight / weightTotal;
-				const float minWidth = item.minWidth > 0.0f ? item.minWidth : item.width;
-				const float maxWidth = item.maxWidth > 0.0f ? item.maxWidth : (std::numeric_limits<float>::max)();
-				item.width = (std::clamp)(item.width + share, minWidth, maxWidth);
+				item.natural = natural;
 			}
+			slots.push_back(&child);
+			flex.push_back(item);
+		}
+		detail::DistributeFlexMainAxis(flex, available, owner.row_.gap);
+		float used = 0.0f;
+		for (std::size_t index = 0; index < flex.size(); ++index) {
+			used += flex[index].extent;
+		}
+		if (flex.size() > 1) {
+			used += owner.row_.gap * static_cast<float>(flex.size() - 1);
 		}
 		// 横向滚动：这里按 scrollX 平移；自然内容宽 = 子项宽度和（含 gap/padding）。
 		owner.contentWidth_ = (std::max)(inner.right - inner.left, used) + padding * 2.0f;
 		float x = inner.left - scrollX;
-		for (const Item& item : items) {
-			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + item.width, inner.bottom);
-			owner.ArrangeChild(*item.child, childRect);
-			x += item.width + owner.row_.gap;
+		for (std::size_t index = 0; index < flex.size(); ++index) {
+			const float width = flex[index].extent;
+			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + width, inner.bottom);
+			owner.ArrangeChild(*slots[index], childRect);
+			x += width + owner.row_.gap;
 		}
 		return (inner.bottom - inner.top) + padding * 2.0f;
 	}
@@ -2430,33 +2412,39 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		return best;
 	}
 
-	inline Container& Container::Add(Column options) {
-		if (owner_ == nullptr) {
-			return AddOwnedContainer(ContainerKind::Column, options, row_, scroll_);
+	// 子容器唯一创建路径（TODO#15）：四种布局规格走同一模板，规格里的 `grow` 落到
+	// 该容器自己的 `stretch`（同一份存储，不是第二套权重）。`Add(ui::Row{...})` 这条
+	// 非模板重载已删除，误写时是编译错误而不是"两套写法都行"。
+	template <ContainerSpec T>
+	inline Container& Container::Add(T spec) {
+		constexpr ContainerKind kind =
+			std::is_same_v<T, Column> ? ContainerKind::Column
+			: std::is_same_v<T, Row> ? ContainerKind::Row
+			: std::is_same_v<T, ScrollView> ? ContainerKind::ScrollView
+			: ContainerKind::Overlay;
+		Column column = column_;
+		Row row = row_;
+		ScrollView scroll = scroll_;
+		float grow = 0.0f;
+		if constexpr (std::is_same_v<T, Column>) {
+			column = spec;
+			grow = spec.grow;
 		}
-		return owner_->CreateContainer(*this, ContainerKind::Column, options, row_, scroll_);
-	}
-
-	inline Container& Container::Add(Row options) {
-		if (owner_ == nullptr) {
-			return AddOwnedContainer(ContainerKind::Row, column_, options, scroll_);
+		else if constexpr (std::is_same_v<T, Row>) {
+			row = spec;
+			grow = spec.grow;
 		}
-		return owner_->CreateContainer(*this, ContainerKind::Row, column_, options, scroll_);
-	}
-
-	inline Container& Container::Add(ScrollView options) {
-		if (owner_ == nullptr) {
-			return AddOwnedContainer(ContainerKind::ScrollView, column_, row_, options);
+		else if constexpr (std::is_same_v<T, ScrollView>) {
+			scroll = spec;
+			grow = spec.grow;
 		}
-		return owner_->CreateContainer(*this, ContainerKind::ScrollView, column_, row_, options);
-	}
-
-	inline Container& Container::Add(Overlay options) {
-		(void)options;
-		if (owner_ == nullptr) {
-			return AddOwnedContainer(ContainerKind::Overlay, column_, row_, scroll_);
+		Container& child = owner_ == nullptr
+			? AddOwnedContainer(kind, column, row, scroll)
+			: owner_->CreateContainer(*this, kind, column, row, scroll);
+		if (grow > 0.0f) {
+			child.stretch = grow;
 		}
-		return owner_->CreateContainer(*this, ContainerKind::Overlay, column_, row_, scroll_);
+		return child;
 	}
 
 	// R53：只允许紧跟 App::Root(spec)、children 为空时调用。用户 spec 原样落到

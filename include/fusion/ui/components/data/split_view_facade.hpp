@@ -272,10 +272,10 @@ namespace ui {
 		// ---- 构建 ----
 		void BuildHost() {
 			if (orientation_ == SplitOrientation::Horizontal) {
-				host_ = &parent_->Add(Row{ .gap = 0.0f, .padding = 0.0f });
+				host_ = &parent_->Add<Row>({ .gap = 0.0f, .padding = 0.0f });
 			}
 			else {
-				host_ = &parent_->Add(Column{ .gap = 0.0f, .padding = 0.0f });
+				host_ = &parent_->Add<Column>({ .gap = 0.0f, .padding = 0.0f });
 			}
 			host_->stretch = 1.0f;
 			host_->minHeight = options_.minHostHeight > 0.0f ? options_.minHostHeight : 80.0f;
@@ -304,7 +304,7 @@ namespace ui {
 		}
 
 		void AddPaneContainer() {
-			Container& pane = host_->Add(Column{ .gap = 4.0f, .padding = 0.0f });
+			Container& pane = host_->Add<Column>({ .gap = 4.0f, .padding = 0.0f });
 			panes_.push_back(&pane);
 			appliedExtent_.push_back(-1.0f);
 			contentMin_.push_back(0.0f);
@@ -448,35 +448,24 @@ namespace ui {
 				if (maxExtent > 0.0f) {
 					extent = (std::min)(extent, (std::max)(maxExtent, minExtent));
 				}
+				// 布局语义（docs/LAYOUT_FLEX.md，TODO#15）：主轴的 grow 项直接拿
+				// remaining × grow/Σgrow，**不再叠加"初始测量宽"**。所以"起点 = 下限、
+				// weight = 目标 − 下限"这套旧编码会让每栏少掉那一段下限（实测 0.30 比例
+				// 只剩 0.24）。desired_ 里已经算好每栏的精确目标宽度，这里直接下发显式
+				// 尺寸（stretch=0）由布局 1:1 落位：拖动跟手误差 ≤1px（R34）。
 				if (orientation_ == SplitOrientation::Horizontal) {
 					pane.minWidth = minExtent;
 					pane.maxWidth = maxExtent;
-					if (IsElastic(index)) {
-						// Row 的弹性：起点 = 下限，weight = 目标 - 下限（剩余空间按权重分配）。
-						pane.preferredWidth = minExtent;
-						pane.stretch = (std::max)(0.0f, extent - minExtent);
-						appliedExtent_[index] = minExtent;
-					}
-					else {
-						pane.preferredWidth = extent;
-						pane.stretch = 0.0f;
-						appliedExtent_[index] = extent;
-					}
+					pane.preferredWidth = extent;
+					pane.stretch = 0.0f;
+					appliedExtent_[index] = extent;
 				}
 				else {
 					pane.minHeight = minExtent;
 					pane.maxHeight = maxExtent;
-					if (IsElastic(index)) {
-						pane.preferredHeight = minExtent;
-						// Column 的弹性项从 minHeight 起步；weight 必须 >0 才会参与分配。
-						pane.stretch = (std::max)(extent - minExtent, 1.0e-4f);
-						appliedExtent_[index] = minExtent;
-					}
-					else {
-						pane.preferredHeight = extent;
-						pane.stretch = 0.0f;
-						appliedExtent_[index] = extent;
-					}
+					pane.preferredHeight = extent;
+					pane.stretch = 0.0f;
+					appliedExtent_[index] = extent;
 				}
 			}
 		}

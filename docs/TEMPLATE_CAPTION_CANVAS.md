@@ -50,12 +50,12 @@ clear 成透明、按 caption 以下铺内容层背景、并用 `protectDwmCapti
 
 ```cpp
 auto& root = app.Root(ui::Column{ .gap = 0, .padding = 2 });   // 坑位 2
-auto& band = root.Add(ui::Overlay{});
+auto& band = root.Add<ui::Overlay>({});
 band.preferredHeight = captionDip;
 
 // 图标/标题的物理像素由 MeasureCaption(hwnd) 按系统度量算（见 2b）。
 const CaptionMetrics m = MeasureCaption(state.hwnd);
-auto& titleRow = band.Add(ui::Row{ .gap = 0, .padding = 0 });
+auto& titleRow = band.Add<ui::Row>({ .gap = 0, .padding = 0 });
 auto& iconLead = titleRow.Add<ui::Spacer>({ .width = m.IconLeftDip() });
 auto& icon = titleRow.Add<ui::detail::CaptionIconWidget>(
     ui::detail::CaptionIconWidget::Options{ .hwnd = hwnd, .iconPixels = m.iconPixels,

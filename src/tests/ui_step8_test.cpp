@@ -365,7 +365,7 @@ int main() {
 
 		// 所有可交互目标放在绝对定位 Overlay 里：写 bounds = 客户端 DIP，
 		// 探针从 trace 的 layout 行拿坐标，不写死（换 DPI/字号也不会漂）。
-		auto& play = root.Add(ui::Overlay{});
+		auto& play = root.Add<ui::Overlay>({});
 		play.preferredHeight = 400.0f;
 
 		auto& tap = play.Add<ui::Button>({ .text = L"tap（<4DIP 松手 = 点击）" });
@@ -499,7 +499,7 @@ int main() {
 		cardR.OnDragEnd([&cardR](const ui::DragEvent& event) { LogDrag("R", "end", event, cardR); });
 
 		// 8d：Overlay z-order（zUnder/zAbove 重叠）。
-		auto& zOverlay = play.Add(ui::Overlay{});
+		auto& zOverlay = play.Add<ui::Overlay>({});
 		zOverlay.preferredHeight = 1.0f;
 		auto& under = zOverlay.Add<ui::Button>({ .text = L"under（下层）" });
 		under.bounds = D2D1::RectF(620.0f, 220.0f, 800.0f, 276.0f);
@@ -540,7 +540,7 @@ int main() {
 		popup.OnClick([] { Log("click: id=popup\n"); });
 
 		// ---- 8c 富文本 + 8b 长文本（同一个 ScrollView）----
-		auto& scroll = root.Add(ui::ScrollView{ .gap = 8, .padding = 2 });
+		auto& scroll = root.Add<ui::ScrollView>({ .gap = 8, .padding = 2 });
 		scroll.preferredHeight = 220.0f;
 
 		scroll.Add<ui::TextBlock>({ .text = L"8c 富文本：第 2 个链接 = doc://open；点空白不触发", .fontSize = 12, .bold = true })

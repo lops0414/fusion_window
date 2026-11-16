@@ -170,7 +170,7 @@ HUD 文本重排帧单列 `hudRefreshOver`（本机 60s 运行为 0）。
 
 阶段机在 App::Remove/Clear 收尾之前新增 **phase 65**（真实窗口、`--auto` 自驱动帧）：
 
-1. 主线程在 Run() 前预置 `sub = root.Add(ui::Row{...})`，Row 内预放 **5 个 Button**。
+1. 主线程在 Run() 前预置 `sub = root.Add<ui::Row>({...})`，Row 内预放 **5 个 Button**。
 2. 阶段开始启动 **1 个后台 `std::jthread`**（测试代码禁用 `std::thread`，R4）：
    - `root->Add<ui::Button>({...})` 连续 **5 次**，每次再写 `text`（证明返回的 facade
      在应用前可安全写属性）；

@@ -127,7 +127,7 @@ namespace demo {
 		// 5f-2：菜单条 = 场景第一行（Overlay，最高 z）。放在 Overlay 里是为了让下拉
 		// 走层内 z 序压在内容上，而不是新造 Layer 类型（R31）。
 		{
-			auto& menuBand = root.Add(ui::Overlay{});
+			auto& menuBand = root.Add<ui::Overlay>({});
 			menuBand.preferredHeight = callbacks.captionHeight > 0.0f ? callbacks.captionHeight : 28.0f;
 			auto& menu = menuBand.Add<ui::MenuBar>({ .items = DemoMenuItems() });
 			// R35：菜单回到 caption 带内，与标题同一行；绝对 bounds 用客户区坐标
@@ -161,16 +161,16 @@ namespace demo {
 		// 主体：左命令面板 + 右内容，各用一个可滚动卡片。
 		// host 把场景排进内容区（视口内缩 24）；
 		// 这里画的是自己的卡片表面，必须把这 2px 还回来，卡边才与旧 host 卡片重合。
-		auto& body = root.Add(ui::Row{ .gap = 24, .padding = 0 });
+		auto& body = root.Add<ui::Row>({ .gap = 24, .padding = 0 });
 		body.stretch = 1.0f;
 		body.minHeight = 200.0f;
 
-		auto& left = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
+		auto& left = body.Add<ui::ScrollView>({ .gap = 8, .padding = 26 });
 		// R8/R49 像素基线：98670b6 的左栏是"定宽 337.5 + 右栏 stretch 吃剩余"。
 		// 这里必须保留显式宽度，否则左栏会以内容固有宽度为基准、把右栏挤窄（不是等分）。
 		left.preferredWidth = 337.5f;
 		left.stretch = 0.0f;
-		auto& right = body.Add(ui::ScrollView{ .gap = 8, .padding = 26 });
+		auto& right = body.Add<ui::ScrollView>({ .gap = 8, .padding = 26 });
 		right.stretch = 1.0f;
 
 		// R55/P0：demo 两栏的条走内容层（逐像素对平 ba620df 基线）。

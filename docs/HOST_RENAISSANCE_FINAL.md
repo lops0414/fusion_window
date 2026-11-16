@@ -342,7 +342,7 @@ facade/container 即可——**不需要给 24 个控件新增接口**，这是"
 ```cpp
 ui::App app(config, hooks);
 auto& root = app.Root(ui::Column{ .gap = 12, .padding = 20 });   // 现状保留
-auto& row  = root.Add(ui::Row{ .gap = 24 });                     // 现状保留
+auto& row  = root.Add<ui::Row>({ .gap = 24 });                     // 现状保留
 auto& left = row.Add<ui::Column>({ .width = 300.0f, .overflowY = ui::Overflow::Auto }); // 新增：overflow 走 options
 ```
 
@@ -377,7 +377,7 @@ auto& page = app.Root(ui::Column{ .gap = 12, .padding = 24, .overflowY = ui::Ove
 
 // 5 嵌套滚动（两层各滚各的，靠裁剪链相交）
 auto& outer = app.Root(ui::Column{ .overflowY = ui::Overflow::Auto });
-auto& inner = outer.Add(ui::Column{ .height = 300, .overflowY = ui::Overflow::Auto });
+auto& inner = outer.Add<ui::Column>({ .height = 300, .overflowY = ui::Overflow::Auto });
 
 // 6 横向滚动
 auto& strip = app.Root(ui::Row{ .gap = 12, .overflowX = ui::Overflow::Auto });

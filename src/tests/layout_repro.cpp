@@ -21,7 +21,7 @@ int main() {
 	auto& root = app.Root(ui::Column{ .gap = 12, .padding = 16 });
 
 	// ---- 顶条 ----
-	auto& top = root.Add(ui::Row{ .gap = 12 });
+	auto& top = root.Add<ui::Row>({ .gap = 12 });
 	top.preferredHeight = 48.0f;
 	auto& title = top.Add<ui::TextBlock>({ .text = L"顶条 · Row 布局", .bold = true });
 	title.stretch = 1.0f;
@@ -32,11 +32,11 @@ int main() {
 	run.preferredWidth = 96.0f;
 
 	// ---- 主体：左列表 + 右内容 ----
-	auto& body = root.Add(ui::Row{ .gap = 16 });
+	auto& body = root.Add<ui::Row>({ .gap = 16 });
 	body.stretch = 1.0f;
 	body.minHeight = 200.0f;
 
-	auto& left = body.Add(ui::ScrollView{ .gap = 6 });
+	auto& left = body.Add<ui::ScrollView>({ .gap = 6 });
 	left.stretch = 1.0f;
 	left.minWidth = 200.0f;
 	left.maxWidth = 320.0f;
@@ -44,7 +44,7 @@ int main() {
 		left.Add<ui::TextBlock>({ .text = std::format(L"列表项 {:02d}", index) });
 	}
 
-	auto& right = body.Add(ui::ScrollView{ .gap = 10 });
+	auto& right = body.Add<ui::ScrollView>({ .gap = 10 });
 	right.stretch = 2.0f;
 	right.minWidth = 240.0f;
 	right.Add<ui::TextBlock>({ .text = L"右内容", .bold = true });
@@ -58,7 +58,7 @@ int main() {
 
 	// ---- Overlay：层内绝对定位 + BringToFront ----
 	// 两个按钮故意重叠；BringToFront(under) 之后 under 的 z 更高，盖住上层。
-	auto& overlay = root.Add(ui::Overlay{});
+	auto& overlay = root.Add<ui::Overlay>({});
 	overlay.preferredHeight = 1.0f;
 	auto& under = overlay.Add<ui::Button>({ .text = L"Overlay 下层" });
 	under.bounds = D2D1::RectF(560.0f, 470.0f, 760.0f, 516.0f);

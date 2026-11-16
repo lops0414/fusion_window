@@ -314,7 +314,7 @@ namespace {
 		root.Add<ui::Label>({ .text = L"P0 primitives - Label / Kbd / Skeleton / Empty / Alert / Toast / Tooltip / Card / Pagination / Breadcrumb",
 			.fontSize = 16.0f });
 
-		auto& identity = root.Add(ui::Row{ .gap = 10.0f, .padding = 0.0f });
+		auto& identity = root.Add<ui::Row>({ .gap = 10.0f, .padding = 0.0f });
 		ui::Label& label = identity.Add<ui::Label>({ .text = L"Email address", .htmlFor = L"email", .fontSize = 14.0f });
 		label.preferredWidth = 180.0f;
 		scene.label = &label;
@@ -325,13 +325,13 @@ namespace {
 		hud.preferredWidth = 560.0f;
 		scene.hud = &hud;
 
-		auto& skeletonRow = root.Add(ui::Row{ .gap = 10.0f, .padding = 0.0f });
+		auto& skeletonRow = root.Add<ui::Row>({ .gap = 10.0f, .padding = 0.0f });
 		ui::Skeleton& skeleton = skeletonRow.Add<ui::Skeleton>({ .width = 280.0f, .height = 16.0f, .radius = 6.0f });
 		scene.skeleton = &skeleton;
 		skeletonRow.Add<ui::Skeleton>({ .width = 180.0f, .height = 16.0f, .radius = 6.0f });
 		skeletonRow.Add<ui::Skeleton>({ .width = 120.0f, .height = 16.0f, .radius = 999.0f });
 
-		auto& mainRow = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& mainRow = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		ui::Empty& empty = mainRow.Add<ui::Empty>({ .title = L"No projects yet",
 			.description = L"Create your first project and recent activity will show up here.",
 			.actionText = L"New project" });
@@ -347,7 +347,7 @@ namespace {
 		card.preferredHeight = 190.0f;
 		scene.card = &card;
 
-		auto& navRow = root.Add(ui::Row{ .gap = 16.0f, .padding = 0.0f });
+		auto& navRow = root.Add<ui::Row>({ .gap = 16.0f, .padding = 0.0f });
 		ui::Pagination& pagination = navRow.Add<ui::Pagination>({ .current = 1, .totalPages = 10 });
 		pagination.preferredWidth = 460.0f;
 		scene.pagination = &pagination;
@@ -355,7 +355,7 @@ namespace {
 		breadcrumb.preferredWidth = 420.0f;
 		scene.breadcrumb = &breadcrumb;
 
-		auto& alertColumn = root.Add(ui::Column{ .gap = 8.0f, .padding = 0.0f });
+		auto& alertColumn = root.Add<ui::Column>({ .gap = 8.0f, .padding = 0.0f });
 		const std::array<std::pair<ui::Alert::Variant, std::pair<const wchar_t*, const wchar_t*>>, 4> alertSpecs{ {
 			{ ui::Alert::Variant::Info, { L"Information", L"Informational alert uses a neutral token-derived surface." } },
 			{ ui::Alert::Variant::Success, { L"Success", L"Operation completed; success is conveyed by icon and neutral accent." } },
@@ -370,7 +370,7 @@ namespace {
 			scene.alerts[index] = &alert;
 		}
 
-		auto& tipRow = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& tipRow = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		ui::Tooltip& tooltip = tipRow.Add<ui::Tooltip>({ .trigger = L"Hover for tooltip",
 			.text = L"Appears after 400ms, fades in 160ms, Esc closes",
 			.delayMs = 400.0,
@@ -382,7 +382,7 @@ namespace {
 			.fontSize = 12.0f });
 
 		// Toast: top-right / bottom-right stacking via explicit Overlay bounds.
-		auto& overlay = root.Add(ui::Overlay{});
+		auto& overlay = root.Add<ui::Overlay>({});
 		ui::Toast& toastTop = overlay.Add<ui::Toast>({ .title = L"Saved",
 			.description = L"Top-right stack - auto-dismiss after 3s - closable",
 			.variant = 1,

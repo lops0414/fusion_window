@@ -9,8 +9,12 @@
 //
 // 度量（每个子项统一读这几个值，不区分"控件"还是"容器"）：
 //   preferredWidth / preferredHeight  —— 期望尺寸；0 = 不指定
-//   stretch                            —— >0 参与父容器剩余空间按权重分配
+//   stretch（= spec.grow）             —— >0 参与父容器剩余空间按比例瓜分
 //   minWidth / maxWidth / minHeight / maxHeight —— 约束（0 = 该方向不限制）
+//
+// 主轴分配 = 标准 Flexbox（docs/LAYOUT_FLEX.md）：固定项保持自然尺寸、拉伸项按
+// grow 比例瓜分剩余；Row 里的容器节点不写 grow 时自动吃横向剩余（纵向高度由内容
+// 决定，要占剩余高度必须显式写 `.grow`），叶子（Button/Text/Input）保持内容宽。
 //
 // 线程契约（R27）：Add 与布局参数只能在 App::Run() 之前写；布局在渲染线程
 // 帧首读这些值（与现有 PreferredHeight 相同，是第 4 步要换成无锁 cell 的技术债）。
@@ -24,10 +28,16 @@
 
 #include <d2d1.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <concepts>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <utility>
 #include <vector>
@@ -271,6 +281,8 @@ namespace ui {
 		// 终稿 §二·法则 3：任何容器都可以声明溢出策略。
 		Overflow overflowX = Overflow::Visible;
 		Overflow overflowY = Overflow::Visible;
+		// 主轴权重：>0 = 参与父容器剩余空间按比例瓜分（= 旧写法 `<容器>.stretch`）。
+		float grow = 0.0f;
 	};
 
 	struct Row {
@@ -278,6 +290,8 @@ namespace ui {
 		float padding = 0.0f;
 		Overflow overflowX = Overflow::Visible;
 		Overflow overflowY = Overflow::Visible;
+		// 主轴权重（横向）：>0 = 按比例瓜分剩余宽度。
+		float grow = 0.0f;
 	};
 
 	// 竖向滚动容器：内容按 Column 规则堆叠，视口裁剪 + 滚轮滚动。
@@ -290,6 +304,8 @@ namespace ui {
 		float paddingY = -1.0f;
 		Overflow overflowX = Overflow::Visible;
 		Overflow overflowY = Overflow::Auto;
+		// 主轴权重（纵向）：>0 = 按比例瓜分剩余高度。
+		float grow = 0.0f;
 	};
 
 	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，
@@ -300,6 +316,127 @@ namespace ui {
 	struct Overlay {};
 
 	enum class ContainerKind { Column, Row, ScrollView, Overlay };
+
+	// 四种布局规格是 `Add<T>` 的模板实参（`page.Add<ui::Row>({ .gap = 0 })`）。
+	// 禁止 `Add(ui::Column{...})` 这种非模板写法：容器创建只有一条路径。
+	template <typename T>
+	concept ContainerSpec = std::same_as<T, Column> || std::same_as<T, Row>
+		|| std::same_as<T, ScrollView> || std::same_as<T, Overlay>;
+
+	namespace detail {
+
+		// 标准 Flexbox 主轴分配（TODO#15）：扣固定 → 按比例瓜分剩余 → 递归向下传递。
+		//
+		//   ① 分两阵营：grow == 0 的固定项保持自然（测量）尺寸；grow > 0 的拉伸项
+		//      不参与自然尺寸，只瓜分剩余；
+		//   ② fixedSpace = Σ固定项自然尺寸 + (n−1)×gap（innerExtent 已扣过 padding）；
+		//   ③ remaining = innerExtent − fixedSpace；
+		//   ④ 拉伸项 extent = remaining × grow/Σgrow —— **直接等于 share，不再叠加
+		//      初始测量宽**（旧实现 `width + share` 把 grow 当成"在极小测量宽上叠剩余"，
+		//      嵌套时中间容器吃不到剩余就塌成细线）；
+		//   ⑤ 弹性推断（只对**横向**）：容器节点（Row/Column/ScrollView）在 Row 里既没
+		//      写 grow、也没写显式宽度时，自动按 (1 − Σ显式grow)/可推断节点数 补一个
+		//      grow（Σ显式grow == 0 时补 1.0），于是 "Spacer(0.25) + Column(推断) +
+		//      Spacer(0.25)" 正好分成 25/50/25，纯容器并列时等分；叶子不参与推断。
+		//      纵向**不推断**：列的主轴尺寸就是内容高度，容器要吃剩余高度必须显式写
+		//      `.grow`（否则一行标签会被拉成整屏，见 ColumnLayout::Arrange 注释）；
+		//   ⑥ Σgrow 不做 1.0 上限要求：公式本身就按 Σgrow 归一化（1.0/2.0 = 0.5），
+		//      Σ显式grow > 1 时（剩余空间被写超）Debug 下给一次告警，不改变结果。
+		struct FlexItem {
+			float grow = 0.0f;        // 入参 = 显式 grow；出参 = 生效 grow（含推断）
+			float natural = 0.0f;     // 固定项的自然（测量）尺寸；拉伸项忽略
+			float minExtent = 0.0f;   // 主轴最小尺寸（0 = 不限制）
+			float maxExtent = 0.0f;   // 主轴最大尺寸（0 = 不限制）
+			bool inferGrow = false;   // 弹性推断候选（容器节点且没有显式尺寸/grow）
+			float extent = 0.0f;      // 出参：最终主轴尺寸
+		};
+
+		// 受控诊断（R2）：设了 FUSION_LAYOUT_TRACE=<path> 才输出，一次进程只写一遍。
+		inline std::ostream* LayoutTraceStream() {
+			static std::ofstream stream = [] {
+				std::ofstream file;
+				if (const char* path = std::getenv("FUSION_LAYOUT_TRACE")) {
+					file.open(path, std::ios::binary | std::ios::trunc);
+				}
+				return file;
+			}();
+			return stream.is_open() ? &stream : nullptr;
+		}
+
+		inline void WarnGrowNormalized(float explicitGrow, float innerExtent) {
+			if (explicitGrow <= 1.0f) {
+				return;
+			}
+			static std::atomic<bool> warned{ false };
+			if (warned.exchange(true, std::memory_order_acq_rel)) {
+				return;
+			}
+			if (std::ostream* stream = LayoutTraceStream()) {
+				utils::console(*stream,
+					"[layout] grow 总和 > 1（Σ={:.3f}, inner={:.1f}）：按 Σgrow 归一化分配\n",
+					explicitGrow, innerExtent);
+			}
+		}
+
+		inline void DistributeFlexMainAxis(std::span<FlexItem> items, float innerExtent, float gap) {
+			const float gapTotal = items.size() > 1
+				? gap * static_cast<float>(items.size() - 1)
+				: 0.0f;
+			float explicitGrow = 0.0f;
+			std::size_t inferCount = 0;
+			for (const FlexItem& item : items) {
+				if (item.grow > 0.0f) {
+					explicitGrow += item.grow;
+				}
+				else if (item.inferGrow) {
+					++inferCount;
+				}
+			}
+			WarnGrowNormalized(explicitGrow, innerExtent);
+			float inferred = 0.0f;
+			if (inferCount > 0) {
+				// 显式权重已占掉 1.0 的一部分时，容器只吃剩下的那一份，保证
+				// "Spacer(0.25) + 推断容器 + Spacer(0.25)" = 25/50/25。
+				inferred = explicitGrow > 0.0f
+					? (std::max)(0.0f, (1.0f - explicitGrow) / static_cast<float>(inferCount))
+					: 1.0f;
+			}
+			float growTotal = 0.0f;
+			float fixedSpace = gapTotal;
+			for (FlexItem& item : items) {
+				if (item.grow <= 0.0f && item.inferGrow) {
+					item.grow = inferred;
+				}
+				if (item.grow > 0.0f) {
+					growTotal += item.grow;
+				}
+				else {
+					fixedSpace += item.natural;
+				}
+			}
+			const float remaining = innerExtent - fixedSpace;
+			for (FlexItem& item : items) {
+				if (item.grow <= 0.0f) {
+					item.extent = item.natural;
+					continue;
+				}
+				float extent = 1.0f;
+				if (growTotal > 0.0f && remaining > 0.0f) {
+					extent = remaining * item.grow / growTotal;
+				}
+				// 边界防呆：remaining <= 0（固定项已写满/写超）时拉伸项保持最小可辨尺寸，
+				// 布局允许溢出，不把控件压成 0 宽 0 高。
+				extent = item.minExtent > 0.0f
+					? (std::max)(extent, item.minExtent)
+					: (std::max)(extent, 1.0f);
+				if (item.maxExtent > 0.0f) {
+					extent = (std::min)(extent, item.maxExtent);
+				}
+				item.extent = extent;
+			}
+		}
+
+	} // namespace detail
 
 	// 布局期写入、绘制期读取的内联裁剪链（终稿 §四 4.1）。
 	struct ClipChain {
@@ -358,7 +495,7 @@ namespace ui {
 	// 按 ContainerKind 选默认策略（定义在 app.hpp）。
 	std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind);
 
-	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add(ui::Row{...}) 创建。
+	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add<ui::Row>({...}) 创建。
 	class Container : public fusion::ui::ContentRoot {
 	public:
 		Container() = default;
@@ -373,11 +510,12 @@ namespace ui {
 		template <typename T>
 		T& Add(typename T::Options options);
 
-		// 子容器（返回它自己的 Container，继续 Add）。
-		Container& Add(Column options);
-		Container& Add(Row options);
-		Container& Add(ScrollView options);
-		Container& Add(Overlay options);
+		// 子容器（返回它自己的 Container，继续 Add）：
+		//   auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
+		// 四种布局规格（Column / Row / ScrollView / Overlay）只能走模板写法，
+		// `Add(ui::Column{...})` 这条老重载已删除（一个容器一条创建路径）。
+		template <ContainerSpec T>
+		Container& Add(T spec);
 
 		// 收养一个**现成组件**参与布局（建造场景时的低层原语）：
 		//   · 所有权仍在调用方/宿主（本容器只记裸指针，不 delete）；
@@ -447,6 +585,11 @@ namespace ui {
 		// 不能拿来当显式宽度（会把 ScrollView 夹成内容最宽子项的 4px）。
 		[[nodiscard]] float ExplicitWidth() const {
 			return preferredWidthValue_;
+		}
+		// 只返回**显式写过的** preferredHeight（0 = 没写）。弹性推断用：写了显式
+		// 高度的容器是"定高"，不该再自动吃剩余。
+		[[nodiscard]] float ExplicitHeight() const {
+			return preferredHeightValue_;
 		}
 		[[nodiscard]] float Stretch() const {
 			return stretchValue_;

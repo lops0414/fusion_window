@@ -1,0 +1,1 @@
+gallery_auto_summary pass=1 ok=1 failed=0 lastFailureLine=0 expandAnim=1 leafSwitch=1 categoryNoSwitch=1 persist=1 scrollbar=1 chevrons=9 badgeCoverage=1 plannedZero=1 scrollOk=1 scrollChecked=54 unexpectedBars=0 rowHeight=40 searchV2=1 noLeafIcon=1 themeV2=1 navBorder=0 navFlat=1 navBorderFocus=0 splitOk=1

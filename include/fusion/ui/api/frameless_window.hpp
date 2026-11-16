@@ -120,7 +120,7 @@ namespace ui {
 					fusion::platform::dwm::StandardCaptionHeight(hwnd_)) / BandDpiScale(hwnd_);
 				content_->stretch = 1.0f;
 				content_->minHeight = 1.0f;
-				auto& overlay = band_->Add(Overlay{});
+				auto& overlay = band_->Add<Overlay>({});
 				overlay.stretch = 1.0f;
 				const float captionDip = band_->PreferredHeight();
 				titleBar_ = std::make_unique<TitleBar>(app_, overlay, TitleBar::Options{

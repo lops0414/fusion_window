@@ -298,7 +298,7 @@ int main() {
 	[[maybe_unused]] auto& subtitle = root.Add<ui::TextBlock>({ .text = L"点击按钮：Light → Dark → brand → Light", .fontSize = 13 });
 
 	{
-		auto& row = root.Add(ui::Row{ .gap = 12, .padding = 0 });
+		auto& row = root.Add<ui::Row>({ .gap = 12, .padding = 0 });
 		auto& button = row.Add<ui::Button>({ .text = L"切换主题", .primary = true });
 		state->button = &button;
 		button.OnClick([state] {
@@ -334,8 +334,8 @@ int main() {
 	}
 
 	{
-		auto& row = root.Add(ui::Row{ .gap = 16, .padding = 0 });
-		auto& sidebar = row.Add(ui::ScrollView{ .gap = 8, .padding = 12 });
+		auto& row = root.Add<ui::Row>({ .gap = 16, .padding = 0 });
+		auto& sidebar = row.Add<ui::ScrollView>({ .gap = 8, .padding = 12 });
 		sidebar.preferredWidth = 280.0f;
 		state->sidebar = &sidebar;
 		[[maybe_unused]] auto& sideTitle = sidebar.Add<ui::TextBlock>({ .text = L"暗色侧栏（子树作用域）", .fontSize = 15, .bold = true });
@@ -344,7 +344,7 @@ int main() {
 		// R19.5：只影响这棵子树；窗口其余部分继续用全局主题。
 		sidebar.theme = ui::Theme::Dark();
 
-		auto& content = row.Add(ui::Column{ .gap = 10, .padding = 0 });
+		auto& content = row.Add<ui::Column>({ .gap = 10, .padding = 0 });
 		content.stretch = 1.0f;
 		auto& progress = content.Add<ui::ProgressBar>({ .label = L"进度条" });
 		progress.value = 0.6f;
@@ -356,7 +356,7 @@ int main() {
 
 	{
 		// R27：可滚动区域（内容远高于视口）。主题切换 × 滚动的组合在这里回归。
-		auto& page = root.Add(ui::ScrollView{ .gap = 6, .padding = 8 });
+		auto& page = root.Add<ui::ScrollView>({ .gap = 6, .padding = 8 });
 		page.preferredHeight = 60.0f;
 		for (int index = 0; index < 5; ++index) {
 			[[maybe_unused]] auto& row = page.Add<ui::TextBlock>({

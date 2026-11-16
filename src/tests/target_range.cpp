@@ -1360,7 +1360,7 @@ int main() {
 	auto& status = root.Add<ui::TextBlock>({ .text = L"轨迹 Lissajous · 目标 8 · 4.0s", .fontSize = 13 });
 	status.accentColor = theme.mutedTextColor;
 
-	auto& controls = root.Add(ui::Row{ .gap = 12 });
+	auto& controls = root.Add<ui::Row>({ .gap = 12 });
 	std::vector<std::wstring> trajectoryItems;
 	trajectoryItems.push_back(TrajectoryName(g_trajectory));
 	for (const wchar_t* name : { L"Lissajous", L"Bounce", L"Figure-8", L"Spiral", L"PingPong", L"Steps" }) {
@@ -1384,7 +1384,7 @@ int main() {
 	countCombo.OnInput([](std::wstring_view value) {
 		g_pendingCount.store(ParseCountText(value));
 	});
-	auto& controls2 = root.Add(ui::Row{ .gap = 12 });
+	auto& controls2 = root.Add<ui::Row>({ .gap = 12 });
 	auto& reduced = controls2.Add<ui::Checkbox>({ .text = L"reduced-motion", .checked = initialReduced });
 	reduced.preferredWidth = 150.0f;
 	reduced.OnChanged([](bool checked) { g_reducedWanted.store(checked, std::memory_order_release); });

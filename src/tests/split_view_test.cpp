@@ -605,7 +605,7 @@ namespace {
 			{ .text = L"右栏：内容区不误触分隔条命中" }).preferredWidth = 100.0f;
 
 		// 嵌套：外层左右 + 内层上下 + 第三层左右，各层独立。
-		auto& nestBox = root.Add(ui::Column{ .gap = 0.0f, .padding = 0.0f });
+		auto& nestBox = root.Add<ui::Column>({ .gap = 0.0f, .padding = 0.0f });
 		nestBox.preferredHeight = 260.0f;
 		scene.outer = std::make_unique<ui::SplitView>(app, nestBox, ui::SplitOrientation::Horizontal,
 			std::vector<ui::PaneSpec>{
@@ -632,7 +632,7 @@ namespace {
 		addLabel(scene.inner2->Pane(1), L"R3", 60.0f);
 
 		// 内容尺寸：左栏长文本 ContentSize=200（显式 SizeHint，R16）。
-		auto& contentBox = root.Add(ui::Column{ .gap = 0.0f, .padding = 0.0f });
+		auto& contentBox = root.Add<ui::Column>({ .gap = 0.0f, .padding = 0.0f });
 		contentBox.preferredHeight = 170.0f;
 		scene.content = std::make_unique<ui::SplitView>(app, contentBox, ui::SplitOrientation::Horizontal,
 			std::vector<ui::PaneSpec>{
@@ -751,7 +751,7 @@ namespace {
 			.text = L"SplitView 交互模式（R37）：窗口停留，不跑断言、不自动拖动、不自动关闭",
 			.fontSize = 16.0f, .bold = true });
 
-		auto& bar = root.Add(ui::Row{ .gap = 8.0f, .padding = 0.0f });
+		auto& bar = root.Add<ui::Row>({ .gap = 8.0f, .padding = 0.0f });
 		ui::Button& reset = bar.Add<ui::Button>({ .text = L"重置 (R)" });
 		reset.preferredWidth = 128.0f;
 		reset.preferredHeight = 34.0f;
@@ -809,9 +809,9 @@ namespace {
 
 		// 嵌套示例：默认隐藏，N 显示/隐藏。外层用 ScrollView 做视口裁剪：
 		// 隐藏时高度 1px，内容被真正裁掉；显示时 232px。
-		scene.nestedBox = &root.Add(ui::ScrollView{ .gap = 0.0f, .padding = 0.0f });
+		scene.nestedBox = &root.Add<ui::ScrollView>({ .gap = 0.0f, .padding = 0.0f });
 		scene.nestedBox->preferredHeight = 1.0f;
-		auto& nestContent = scene.nestedBox->Add(ui::Column{ .gap = 0.0f, .padding = 0.0f });
+		auto& nestContent = scene.nestedBox->Add<ui::Column>({ .gap = 0.0f, .padding = 0.0f });
 		nestContent.preferredHeight = 220.0f;
 		scene.outer = std::make_unique<ui::SplitView>(app, nestContent,
 			ui::SplitOrientation::Horizontal,

@@ -440,7 +440,7 @@ namespace {
 		root.Add<ui::TextBlock>({ .text = L"trace: artifacts/selftest/date_picker_accept.txt / motion_DatePicker.txt；截图 artifacts/date_picker/*.bmp", .fontSize = 12 });
 
 		// 压诊断用的那个：放进 Overlay + 显式 bounds（客户区坐标）+ popupLane，叠在诊断浮层上。
-		auto& overlay = root.Add(ui::Overlay{});
+		auto& overlay = root.Add<ui::Overlay>({});
 		auto& z = overlay.Add<ui::DatePicker>(ui::DatePickerOptions{
 			.mode = ui::DatePickerMode::Date,
 			.min = ui::MakeDate(2026, 1, 1),

@@ -983,17 +983,17 @@ namespace {
 			: L"交互模式：点击按钮打开弹层；Esc 关闭（子菜单逐级）；Tab 在对话框内循环；点击外部关闭。" });
 		hint.preferredHeight = 24.0f;
 
-		auto& triggerRow = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& triggerRow = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		auto& popoverTrigger = triggerRow.Add<ui::OverlayTrigger>({ .text = L"Popover" });
 		auto& dialogTrigger = triggerRow.Add<ui::OverlayTrigger>({ .text = L"Dialog" });
 		auto& alertTrigger = triggerRow.Add<ui::OverlayTrigger>({ .text = L"AlertDialog" });
 
-		auto& triggerRow2 = root.Add(ui::Row{ .gap = 12.0f, .padding = 0.0f });
+		auto& triggerRow2 = root.Add<ui::Row>({ .gap = 12.0f, .padding = 0.0f });
 		auto& dropdownTrigger = triggerRow2.Add<ui::OverlayTrigger>({ .text = L"DropdownMenu" });
 		auto& contextTrigger = triggerRow2.Add<ui::OverlayTrigger>({ .text = L"ContextMenu" });
 		auto& commandTrigger = triggerRow2.Add<ui::OverlayTrigger>({ .text = L"Command" });
 
-		auto& layer = root.Add(ui::Overlay{});
+		auto& layer = root.Add<ui::Overlay>({});
 		layer.stretch = 1.0f;
 
 		auto& popover = layer.Add<ui::Popover>({

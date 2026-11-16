@@ -69,10 +69,10 @@ namespace ui {
 				  }),
 			  htmlFor([this] { return htmlForValue_; },
 				  [this](const std::wstring& value) { htmlForValue_ = value; }) {
-			stack_ = &parent.Add(Column{ .gap = 4.0f, .padding = 0.0f });
+			stack_ = &parent.Add<Column>({ .gap = 4.0f, .padding = 0.0f });
 			labelBlock_ = &stack_->Add<TextBlock>(
 				TextBlock::Options{ .text = labelValue_, .fontSize = 14.0f, .bold = true });
-			controlSlot_ = &stack_->Add(Column{ .gap = 4.0f, .padding = 0.0f });
+			controlSlot_ = &stack_->Add<Column>({ .gap = 4.0f, .padding = 0.0f });
 			descriptionBlock_ = &stack_->Add<TextBlock>(
 				TextBlock::Options{ .text = descriptionValue_, .fontSize = 12.0f });
 			errorBlock_ = &stack_->Add<TextBlock>(

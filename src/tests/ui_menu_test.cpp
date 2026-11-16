@@ -65,7 +65,7 @@ int main() {
 	// the menu to the right edge (R6c needs the right/bottom space to run out).
 	auto& root = app.Root(ui::Column{ .gap = 0, .padding = 0 });
 	root.Add<ui::Spacer>({ .grow = 1.0f });
-	auto& bottom = root.Add(ui::Row{ .gap = 0, .padding = 0 });
+	auto& bottom = root.Add<ui::Row>({ .gap = 0, .padding = 0 });
 	bottom.Add<ui::Spacer>({ .grow = 1.0f });
 	auto& menu = bottom.Add<ui::MenuBar>({ .items = MenuItems() });
 	menu.preferredWidth = 300.0f;

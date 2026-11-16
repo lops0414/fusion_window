@@ -25,7 +25,7 @@ int main() {
 		status.text = std::format(L"事件：{}", what);
 	};
 
-	auto& scroll = form.Add(ui::ScrollView{ .gap = 8 });
+	auto& scroll = form.Add<ui::ScrollView>({ .gap = 8 });
 	scroll.stretch = 1.0f;
 
 	// ---- 1..8 ----

@@ -165,6 +165,43 @@
       ```
       断言：`area` 宽 = 0.5×可用宽（±1px）、`hint`/`name` 撑满 `area`、`ok`/`quit` 保持内容宽且不被拉伸、Spacer 吃掉中间剩余；多层（`Column{grow=.3}`/`Column{grow=.7}`，内层 `Row{grow=1}` 中两块 `.grow=.5`）同样精确。证据 `artifacts/selftest/layout_grow.txt`：`grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1` + 截图 `artifacts/record/layout_case{1,2,3}.png`。
     - **回归**：demo/gallery 双配置绿、R48 静止零重绘、gallery 像素不变（结构性改动必须迁移前后对拍）。
+    - **✅ 已完成（2026-11-16）**：语义文档 `docs/LAYOUT_FLEX.md`。
+      - 算法落在 `ui::detail::FlexItem` + `DistributeFlexMainAxis`（Row/Column 共用一份）：
+        固定项取 natural；`remaining = inner - Σ固定项 - (n-1)*gap`；拉伸项 `extent = remaining*grow/Σgrow`
+        **不叠加测量宽**；`min/max` 只在结果上 clamp 一次，不做二次重分配。
+      - 推断：Row 里的容器（未显式 `preferredWidth`、主轴不滚动）按 `(1-Σ显式grow)/推断项数`
+        补权重；Column **不推断**（实测给 20px 标签自动吃满剩余会把 `Empty` 按钮挤出屏幕，
+        `ui_primitives_test` 报 `OnAction count=0`）——要占剩余高必须显式 `.grow`。
+      - API：四个容器加 `float grow`，`Add` 改为 `template <ContainerSpec T> Add(T)`，
+        旧四重载已删；全仓 30+ 文件（gallery/demo/examples/tests/文档）一次迁完。
+      - 实测（`artifacts/selftest/layout_grow.txt`，Release 与 Debug 数字完全一致）：
+        `grow_ratio scope=964.00 area=482.00 ratio=0.5000`、
+        `fill_children hint=name=482.00`、`leaf_protected ok=56.00 quit=56.00`、
+        `nested_no_collapse area=(482.00x182.48) buttons=(482.00x44.00)`、
+        `grow_split_03_07 (0.3000,0.7000)`、`recursive_halves 144.60/144.60`、
+        `normalize (0.3333,0.6667)`，7/7 `pass=1`、`exit=0`、`closeMs` 20–27ms；
+        汇总行 `grow_ratio=1 nestedNoCollapse=1 leafProtected=1 normalize=1 pass=1`。
+        截图 `artifacts/record/layout_case{1,2,3}.png`。
+      - 连带修掉：`SplitView` 旧编码「起点=下限 + stretch=目标-下限」在新语义下少一段下限
+        （拖拽实测 0.30→0.24），改为直接下发显式尺寸。
+      - 回归实测（2026-11-16，Release + Debug 双配置构建均 `exit=0`）：
+        - 布局敏感 10 个 target 冒烟（`tools/probes/step8_smoke.ps1`）：10/10 起窗、抓图成功、
+          关窗 54–132ms（<2s 门槛）。`fusion_window` 退出码 `0xC000013A` 属第 12 条既有问题
+          （`artifacts/selftest/chrome_smoke.txt` 同样记录该码）。
+        - `--auto` 绿：`ui_gallery`/`ui_animation_test`/`ui_transition_test`/
+          `ui_scrollbar_controls_test`/`ui_tree_view_test`/`ui_overlay_test`/`ui_input_test`/
+          `ui_lifecycle_test`/`ui_hitindex_accept_test`/`ui_api_surface_test`/`ui_spin_button_test`。
+        - `ui_theme_window_test` 走 `tools/probes/theme_accept.ps1`：`result=PASS failures=0`，
+          切换 latency 0.13–0.21ms、`hitIndexRebuilds 1→3`、切换帧 `over=0`。
+        - 既有失败（**用 HEAD 基线单独构建复跑，逐字相同 → 与本次改动无关**）：
+          `ui_color_picker_test`/`ui_date_picker_test` 在 150% DPI 环境下
+          `zorder closedPick=ui.app.widget.4`、`viewport=(-26,-26,1186,826)`、`overall pass=0`，
+          HEAD 构建输出完全一致（入库证据里的 `pass=1` 来自当时 100% DPI 的运行）。
+          `ui_step8_test`/`ui_canvas_test`/`ui_menu_test`/`ui_widgets_smoke`/`ui_virtual_list_test`
+          没有 `--auto` 解析（源码 0 命中），传 `--auto` 必然等到超时 124；已用抓图探针
+          验证起窗/渲染/关窗正常。
+      - 遗留（非本条引入）：`tools/*.py` 里 5 个一次性改写脚本仍以字符串字面量形式保留
+        `Add(ui::Row{` 这类旧写法（无任何文档/工具引用）；源码只剩 3 行注释说明"禁止这样写"。
 ## 3. 验收命令
 
 ```powershell

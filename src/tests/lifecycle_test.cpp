@@ -1762,12 +1762,12 @@ int main(int argc, char** argv) {
 	g_state.hud = &root.Add<ui::TextBlock>({ .text = L"lifecycle: starting...", .fontSize = 12 });
 	g_state.progressBar = &root.Add<ui::ProgressBar>({ .label = L"infinite loop: round 0 / progress 0.000" });
 	// 动态增删演示：20 行 × 50 列彩色方块网格（行容器必须在 Run() 之前创建）。
-	ui::Container& grid = root.Add(ui::Column{ .gap = 2.0f, .padding = 4.0f });
+	ui::Container& grid = root.Add<ui::Column>({ .gap = 2.0f, .padding = 4.0f });
 	for (int row = 0; row < 20; ++row) {
-		g_state.rows.push_back(&grid.Add(ui::Row{ .gap = 2.0f, .padding = 0.0f }));
+		g_state.rows.push_back(&grid.Add<ui::Row>({ .gap = 2.0f, .padding = 0.0f }));
 	}
 	// R4 cross-thread 的 Clear 目标：Run() 前预置的 Row + 5 个控件，后台线程调用 sub->Clear()。
-	ui::Container& sub = root.Add(ui::Row{ .gap = 4.0f, .padding = 0.0f });
+	ui::Container& sub = root.Add<ui::Row>({ .gap = 4.0f, .padding = 0.0f });
 	for (int index = 0; index < kCrossAdded; ++index) {
 		sub.Add<ui::Button>({ .text = std::format(L"sub {}", index) });
 	}

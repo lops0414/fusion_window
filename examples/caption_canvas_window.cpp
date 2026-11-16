@@ -564,14 +564,14 @@ int main() {
 	// band = Overlay：标题行（图标+标题）与 MenuBar 共用同一行、同一基线；
 	// MenuBar 用显式 bounds 从 x=0 贴左（菜单态），标题行只负责标题态的图标/标题。
 	auto& root = app.Root(ui::Column{ .gap = 0, .padding = 2 });
-	auto& band = root.Add(ui::Overlay{});
+	auto& band = root.Add<ui::Overlay>({});
 	band.preferredHeight = captionDip;
 	// 标题态： [图标左空] [HICON 图标 16DIP] [图标→文字空] [标题]
 	// 三段宽度全部由 MeasureCaption 按系统度量算（与 System 原生 caption 同位置），
 	// 不使用 Row.padding：padding 会同时缩上下，导致 16DIP 图标在 28DIP band 里被挤歪。
 	const CaptionMetrics captionMetrics = MeasureCaption(state.hwnd);
 	state.metrics = captionMetrics;
-	auto& titleRow = band.Add(ui::Row{ .gap = 0.0f, .padding = 0.0f });
+	auto& titleRow = band.Add<ui::Row>({ .gap = 0.0f, .padding = 0.0f });
 	auto& iconLead = titleRow.Add<ui::Spacer>({ .width = captionMetrics.IconLeftDip() });
 	auto& icon = titleRow.Add<ui::detail::CaptionIconWidget>(ui::detail::CaptionIconWidget::Options{
 		.hwnd = state.hwnd, .iconPixels = captionMetrics.iconPixels, .leftMarginPixels = 0,
@@ -606,7 +606,7 @@ int main() {
 		ButtonsLeftDip(state.hwnd, kContentWidth)), captionDip);
 	menu.bounds = state.appliedMenu;
 	menu.bandActive = false;
-	auto& content = root.Add(ui::Overlay{});
+	auto& content = root.Add<ui::Overlay>({});
 	content.stretch = 1.0f; content.minHeight = 1.0f;
 	auto& canvas = content.Add<ui::Canvas>({ .width = kContentWidth, .height = kContentHeight,
 		.mode = ui::CanvasMode::Composited });

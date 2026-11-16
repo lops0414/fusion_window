@@ -1436,7 +1436,7 @@ double g_autoStartMs = 0.0;   // R44：自动模式自驱动帧 + 60s 超时
 		}
 
 		auto addRow = [&](float height) -> ui::Container& {
-			auto& row = root.Add(ui::Row{ .gap = 10.0f, .padding = 0.0f });
+			auto& row = root.Add<ui::Row>({ .gap = 10.0f, .padding = 0.0f });
 			row.preferredHeight = height;
 			return row;
 		};

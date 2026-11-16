@@ -75,7 +75,7 @@ namespace ui {
 			const int marginPixels = fusion::platform::icon::IconLeftMarginPixels(hwnd_);
 			const float iconSlotWidth = (static_cast<float>(marginPixels + iconPixels) / scale) + 8.0f;
 
-			auto& row = parent.Add(Row{ .gap = 0.0f, .padding = 0.0f });
+			auto& row = parent.Add<Row>({ .gap = 0.0f, .padding = 0.0f });
 			row.preferredHeight = height_;
 			row_ = &row;
 

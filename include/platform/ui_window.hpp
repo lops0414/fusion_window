@@ -426,6 +426,8 @@ namespace fusion::platform {
 		inline constexpr UINT kHostReadyMessage = WM_APP + 0x52;
 		// 焦点落到输入框：把绑定文本存储"这件事搬回 UI 线程（TSF API 全是窗口线程的）。
 		inline constexpr UINT kTextInputFocusMessage = WM_APP + 0x53;
+		// Show 后把焦点恢复搬回 UI 线程：SetFocus 必须在窗口线程生效。
+		inline constexpr UINT kRestoreFocusMessage = WM_APP + 0x55;
 
 		// 受控诊断：设了 FUSION_WINDOW_TRACE_LOG=<path> 才输出（写文件走异步日志，
 		// 不在渲染线程上做同步 I/O）。窗口层出问题最常见的是"窗口开着但一片白"，
@@ -521,6 +523,8 @@ namespace fusion::platform {
 			if (GetFocus() == state.hwnd) {
 				FocusTextService();
 			}
+			// SetFocus 跨线程可能失败；把恢复动作再投递回窗口线程执行一次。
+			PostMessageW(state.hwnd, kRestoreFocusMessage, 0, 0);
 			// 扩展帧用 SWP_FRAMECHANGED 逼 DWM 重算三键/客户区；普通 System 帧
 			// 隐藏时已按最终几何下发，Show 后再强制一次只会让首个可见帧重录段。
 			if (state.frame.extendIntoClientArea) {
@@ -2000,8 +2004,26 @@ namespace fusion::platform {
 				}
 				return 0;
 			}
+			case kRestoreFocusMessage:
+				SetFocus(hwnd);
+				if (state.config.manageTextService) {
+					if (auto* host = state.publicHost.load(std::memory_order_acquire)) {
+						if (auto* ti = dynamic_cast<ui::detail::TextInput*>(host->FocusedComponent())) {
+							state.pendingBind.store(ti, std::memory_order_release);
+							fusion::platform::detail::TextService::Instance().BindTextInput(ti);
+						}
+					}
+					FocusTextService();
+				}
+				return 0;
 			case WM_SETFOCUS:
 				if (state.config.manageTextService) {
+					if (auto* host = state.publicHost.load(std::memory_order_acquire)) {
+						if (auto* ti = dynamic_cast<ui::detail::TextInput*>(host->FocusedComponent())) {
+							state.pendingBind.store(ti, std::memory_order_release);
+							fusion::platform::detail::TextService::Instance().BindTextInput(ti);
+						}
+					}
 					FocusTextService();
 				}
 				// 焦点不是宿主消息：基线在 WndProc 里处理完就返回，平台兜底也必须

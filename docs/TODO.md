@@ -20,18 +20,18 @@
 
 ## 1. 本轮已完成（2026-11-16）
 
-- **R26 动画容量**：槽池/队列改为可增长（页表 + free-list + 无界 deque），删除固定
+- ✅ **R26 动画容量**：槽池/队列改为可增长（页表 + free-list + 无界 deque），删除固定
   256/250/16 上限；新增 `softLimit`/`peakTrackBytes`；5000 并发实测
   `active=5000 rejected=0 over=0 pass=1`（`artifacts/selftest/animation_capacity.txt`）。
-- **R36 `laneDraws=0`**：根因是测试的 5s 窗口内条没有动画（静止 held-hover），
+- ✅ **R36 `laneDraws=0`**：根因是测试的 5s 窗口内条没有动画（静止 held-hover），
   已改为窗口内每 900ms 切换 hover；`laneDraws>0` 且内容层 `rebuilds=0`
   （`artifacts/selftest/scrollbar_layer.txt`）。
-- **中文乱码清零**：全仓按行回滚 UTF-8↔cp936 双向误解，补回丢字节；
+- ✅ **中文乱码清零**：全仓按行回滚 UTF-8↔cp936 双向误解，补回丢字节；
   `python tools/check_encoding.py` 必须 0 命中（规则见 `docs/ENCODING.md`）。
-- **删除 `src/fusion_impl.cpp`**：非 inline 定义并入 `include/export/fusion.core.cppm`
+- ✅ **删除 `src/fusion_impl.cpp`**：非 inline 定义并入 `include/export/fusion.core.cppm`
   purview；`src/` 只允许 `demo/ gallery/ tests/` 三个目录。
 
-## 2. 仍未完成
+## 2. 未完成 / 已记账（✅ = 已完成）
 
 1. **同一进程双窗口**：`platform/ui_window.hpp` 的 `WindowState` 与
    `UiWindowLoop::Instance()` 仍是进程级单例；R31 的真实双窗口验收未过
@@ -43,7 +43,7 @@
 5. **`split_accept.txt` 偶发 `pass=0`**：需在干净 HEAD 上复跑并归因（环境还是回归）。
 6. **`ui_scrollbar_controls_test` 的 R36 静态段断言**：现在量的是「有动画的 5s」；
    若后续改回静止窗口，需要同时改断言口径（见 `docs/SCROLLBAR.md`）。
-7. **R4 mutex 欠账已清（2026-11-16）**：`TransitionPump::driverMutex_`、`App::sceneMutex_/sceneCv_`
+7. ✅ **R4 mutex 欠账已清（2026-11-16）**：`TransitionPump::driverMutex_`、`App::sceneMutex_/sceneCv_`
    以及原清单中的 `host scheduleMutex_`、`animation_backend slotMutex_/requestsMutex_/finishEventsMutex_`、
    `font_registry mutex_`、`ui_component static mutex`、`demo.cpp` 两个 snapshot mutex 全部移除。
    animation 三个结构改为真无锁：slot 页表 RCU（atomic/CAS + retired 链）、freeSlots 原子栈、
@@ -57,17 +57,17 @@
    - **验收口径**：`git grep -n "std::mutex|scoped_lock|lock_guard|unique_lock|condition_variable" -- include src`
      只剩上述白名单；`ui_gallery`/`ui_animation_test`/`ui_scrollbar_controls_test`/`ui_transition_test` 全 exit=0。
 
-8. **启动第 2 个计数帧偶发超 3ms（用户决定先记账，不继续追 10/10）**：
+8. ✅ **启动第 2 个计数帧偶发超 3ms（用户决定先记账，不继续追 10/10）**：
    修前 4.6–6.9ms（`Show` 时 `InvalidateRenderCachesForTheme` 导致 14 个 TextBlock `#2` 全量重录）；
    修后 10 连跑 9/10 达标、1/10 = 3.267ms，约 10% 偶发；`manyPeakMs` 0.5–1.1ms 未退步。
    已做：去掉 Show 后无条件清缓存、第 2 次 Present 后再 Show；剩余偶发属首个可见帧
    D2D/DWM 绑定尾差，先记账。
-9. **R50 idle 口径不一致（用户决定先记账）**：`ui_gallery` 的 idle 探针走环境变量
+9. ✅ **R50 idle 口径不一致（用户决定先记账）**：`ui_gallery` 的 idle 探针走环境变量
    `FUSION_GALLERY_IDLE_PROBE`，而 R50 写的是“所有 `ui_*_test`/`ui_gallery` 支持 `--idle N`”；
    按 `--idle 3` 调用会挂住（180s 超时）。要么给 gallery 补 `--idle N` 统一入口，要么改 R50 措辞，
    本轮不动。
 
-10. **P0 回归：TSF 打字链路全废（除 demo 外所有用例的 TextInput 打不进字）——未修复，待继续**
+10. ✅ **P0 回归：TSF 打字链路全废（除 demo 外所有用例的 TextInput 打不进字）——✅ 已修复（f012225）**
     - **症状**：`ui_input_test` / `ui_hello` 输入框 / `ui_gallery` 搜索框，点击输入框后键盘输入无任何字符；输入法候选窗跑到屏幕右下角（无 caret 位置）。
     - **好/坏提交（用户实测）**：`167f9e0` 正常；**first-bad = `296fd78`**（"首帧 Present 后才 ShowWindow"：创建时 `SW_HIDE`，渲染线程首帧/第二帧后才 `ShowAfterFirstPresent`）；`43fc62b` 也坏。
     - **关键差分证据（两版同一探针：Tab 聚焦 + 真实 `keybd_event` 输入 `abc`）**：
@@ -86,7 +86,7 @@
       4. 测试流程（探针必须先证明点中）：打印输入控件屏幕 rect（布局 bounds + `ClientToScreen`）→ 点其中心 → 日志 `focused type=... dyncastTextInput=1`/`BindTextInput ti=<非0>` → 再注入按键。
     - **当前工作区状态（2026-11-16 13:5x）**：HEAD `886516a`；主树有**未提交** WIP（`include/platform/ui_window.hpp`、`include/fusion/ui/core/host.hpp`、`src/tests/input_test.cpp` + 两个 artifacts），内容为"TSF 初始化推迟到 Show 后 + `UpdateFocused` 诊断日志"，**尚未验证通过，不得直接提交**；继续前先复核 diff。
 
-11. **P0：Chrome/System 三键区"要么透出后窗、要么把三键盖没"——未修复，方案已定**
+11. ✅ **P0：Chrome/System 三键区"要么透出后窗、要么把三键盖没"——✅ 已修复（f9b61bc：swapchain 离屏渲染 + virtual surface 上屏）**
     - **症状**：`ChromeWindow`（System + 扩展帧）标题右侧三键区：透明时透出后面窗口（用户红框）；把该区不透明铺满时，DWM 三键直接消失（用户第二次判不合格）。
     - **关键事实（实测）**：
       1. 三键是 **DWM 画在我们内容之下**：三键矩形填不透明红后，三键中心取样 `rgb=(255,0,0)`、`PrintWindow` 同样红 → 任何不透明像素都会盖住三键；

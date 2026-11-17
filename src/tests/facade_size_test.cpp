@@ -50,6 +50,13 @@ namespace {
 		float clampMinWidth = 0.0f;
 		float clampMaxWidth = 0.0f;
 		ui::Container* inheritRow = nullptr;
+		// ⑧ 运行时改写：拿到句柄后直接 `button.width = 240.0f`（不是 Add 时写）。
+		ui::Button* runtime = nullptr;
+		ui::Container* runtimeRow = nullptr;
+		float runtimeBefore = 0.0f;
+		float runtimeSet = 0.0f;
+		float runtimeAuto = 0.0f;
+		float runtimeRowWidth = 0.0f;
 
 		std::string report;
 		std::binary_semaphore* finish = nullptr;
@@ -142,6 +149,13 @@ namespace {
 			g_state.inherit = &inherit;
 			g_state.inheritRow = &rowInherit;
 		}
+		{
+			// ⑧ 运行时改写：Add 时**不写** width，等拿句柄后再改（用户最常问的写法）。
+			auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
+			auto& runtime = row.Add<ui::Button>({ .text = L"运行时改写", .height = 40.0f });
+			g_state.runtime = &runtime;
+			g_state.runtimeRow = &row;
+		}
 	}
 
 	void AssertAll() {
@@ -180,6 +194,13 @@ namespace {
 		const float inheritW = WidthOf(*g_state.inherit);
 		Check("inherit", Near(inheritW, autoW + 16.0f, 2.0f),
 			std::format("actual={:.1f} auto={:.1f} delta={:.1f} expect_delta=16.0", inheritW, autoW, inheritW - autoW));
+
+		// ⑧ 运行时改写：句柄上直接 `button.width = 240.0f` → 下一帧布局生效；
+		// 再切成 ui::Size::Auto → 撑满所在行。两条都是"Add 之后"才写的。
+		Check("runtime_set", Near(g_state.runtimeSet, 240.0f),
+			std::format("before={:.1f} after={:.1f} expect=240.0", g_state.runtimeBefore, g_state.runtimeSet));
+		Check("runtime_auto", Near(g_state.runtimeAuto, g_state.runtimeRowWidth, 2.0f),
+			std::format("after={:.1f} rowInner={:.1f}", g_state.runtimeAuto, g_state.runtimeRowWidth));
 	}
 
 	void WriteReport() {
@@ -190,7 +211,8 @@ namespace {
 			const int clampMax = CriterionPassed("clamp_max") ? 1 : 0;
 			const int stretchKeep = CriterionPassed("stretch_keep") ? 1 : 0;
 			const int all = CriterionPassed("fixed") && CriterionPassed("content")
-				&& clampMin && clampMax && stretchKeep && autoFill;
+				&& clampMin && clampMax && stretchKeep && autoFill
+				&& CriterionPassed("runtime_set") && CriterionPassed("runtime_auto");
 			(void)fixed;
 			// 实测值原样落到汇总行（不做"应该是 200"的自我美化）。
 			g_state.report += std::format(
@@ -223,8 +245,24 @@ namespace {
 			return;
 		}
 		if (state.phase == 1) {
-			AssertAll();
+			// ⑧ 拿到句柄后直接写一等尺寸（和 minWidth/stretch 同一套 Property 写法）。
+			// 布局在帧尾跑，所以这一帧写、下一帧才量得到。
+			state.runtimeBefore = WidthOf(*state.runtime);
+			state.runtime->width = 240.0f;
 			state.phase = 2;
+			return;
+		}
+		if (state.phase == 2) {
+			state.runtimeSet = WidthOf(*state.runtime);
+			state.runtime->width = ui::Size::Auto;
+			state.phase = 3;
+			return;
+		}
+		if (state.phase == 3) {
+			state.runtimeAuto = WidthOf(*state.runtime);
+			state.runtimeRowWidth = WidthOf(*state.runtimeRow);
+			AssertAll();
+			state.phase = 4;
 			state.quitDeadline = Clock::now() + std::chrono::milliseconds(600);
 			state.deadlineArmed = !state.hold && state.finish != nullptr;
 			return;

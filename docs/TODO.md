@@ -147,8 +147,15 @@
         `Inherit` 取父容器外框尺寸；未写时行为与改动前完全一致。
       - Options：51 个 facade 的 `Options` 追加 `Size width/height`（放末尾，不打乱既有序）；
         原本就是 `float width/height` 的 18 个（Dialog/Toast/CaptionButton/Canvas…）统一改成
-        `Size`，内部按 `.value` 取数值；`Canvas`/`Skeleton` 自己的 `Property<float> width/height`
-        保留（画布像素/骨架块），`Add` 里按 `WidgetFacade&` 写基类属性，两套语义不打架。
+        `Size`，内部按 `.value` 取数值。
+      - **后续（2026-11-17 用户要求"只留一个语义"）**：`Canvas` / `Skeleton` 自己的
+        `Property<float> width/height` 已**删除**——它们遮蔽基类同名成员，`canvas.width =
+        ui::Size::Auto` 直接编译失败（C2679）。现在 `.width/.height` 对所有控件只有基类
+        `Property<Size>` 一份；Canvas 的像素缓冲改为跟随布局矩形
+        （`CanvasComponent::SyncSizeToBounds()`），并修掉 `Add<Canvas>({.width = Auto})`
+        把缓冲建成 1px 的缺口。顺带修掉同源 bug：`Canvas` 也自己声明了 `component_`，
+        遮蔽基类成员 → `Component()` 对 Canvas 永远返回 `nullptr`，布局/渲染拿不到它。
+        详见 `docs/FACADE_SIZE.md` §5.1。
       - 实测（`artifacts/selftest/facade_size.txt`，Release）：
         `fixed actual=200.0x120.0`、`content width=69.0(=内容 hint) height=44.0`、
         `clamp_min=150.0`、`clamp_max=180.0`、`stretch_keep=120.0`（stretch=1 也没被拉宽）、

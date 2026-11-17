@@ -520,6 +520,24 @@ namespace ui {
 				return height_;
 			}
 
+			// R62 单语义：画布逻辑尺寸 == 布局矩形（不再有独立的"画布像素宽高"属性）。
+			// 绘制前同步一次；尺寸真变了才让缓存失效——静止帧尺寸不变，R48 零重绘不受影响。
+			void SyncSizeToBounds() {
+				const D2D1_RECT_F rect = Bounds();
+				const float width = rect.right - rect.left;
+				const float height = rect.bottom - rect.top;
+				// 布局还没接管 bounds（全 0）：保持构造时的初始尺寸。
+				if (width <= 0.0f || height <= 0.0f) {
+					return;
+				}
+				if (std::fabs(width - width_) <= 0.01f && std::fabs(height - height_) <= 0.01f) {
+					return;
+				}
+				width_ = width;
+				height_ = height;
+				MarkContentChanged();
+			}
+
 			// 层内内容在窗口坐标里的原点（bounds + Canvas::Options 的 origin）。
 			[[nodiscard]] D2D1_POINT_2F LayerOrigin() const {
 				return D2D1::Point2F(Bounds().left + originX_, Bounds().top + originY_);
@@ -581,15 +599,24 @@ namespace ui {
 	class Canvas final : public WidgetFacade {
 	private:
 		std::unique_ptr<detail::CanvasComponent> widget_;
-		detail::CanvasComponent* component_ = nullptr;
+		// 不再有自己的 component_（那会遮蔽基类同名成员，导致 WidgetFacade::Component() 永远
+		// 返回 nullptr，布局/渲染都拿不到这个控件）。只留一个：基类的那份。
+		[[nodiscard]] detail::CanvasComponent* CanvasRaw() const {
+			return component_ != nullptr ? static_cast<detail::CanvasComponent*>(component_) : nullptr;
+		}
 		detail::WidgetContext context_;
 		// App 没有提供 Layer 基础设施时的兜底 Layer 0 句柄（Composited 模式只用
 		// z/visible 两个属性；Canvas::Add 会在断言里拒绝）。
 		Layer fallbackLayer_;
 		Layer* layerPtr_ = nullptr;
-		float widthValue_ = 320.0f;
-		float heightValue_ = 200.0f;
 		std::function<void()> requestRedraw_;
+
+		// 初始逻辑尺寸：显式数字用它；Unset / Auto / Inherit 的 value 都是 0，
+		// 一律退回默认值——避免首帧前把缓冲建成 1×1（R62 缺口）。
+		// 布局一跑，CanvasComponent 会按 Bounds 把逻辑尺寸改过来。
+		static float InitialExtent(const Size& spec, float fallback) {
+			return spec.IsFixed() ? (std::max)(1.0f, spec.value) : fallback;
+		}
 
 	public:
 		struct Options {
@@ -616,7 +643,7 @@ namespace ui {
 		T& Add(typename T::Options options = {}) {
 			static_assert(std::is_base_of_v<WidgetFacade, T>,
 				"Canvas::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类（ui::Button/TextBlock/...）");
-			aver::verify(component_ != nullptr && component_->mode == CanvasMode::Swapchain,
+			aver::verify(CanvasRaw() != nullptr && CanvasRaw()->mode == CanvasMode::Swapchain,
 				"Canvas::Add 失败：只有 Swapchain 模式的 Canvas 才是独立 Layer；Composited 画布与宿主同层，"
 				"请直接用父容器的 Add<T>");
 			return layer.Add<T>(std::move(options));
@@ -625,24 +652,18 @@ namespace ui {
 		CanvasRenderingContext2D& ctx;
 		CanvasValue<CanvasMode> mode;
 		Layer& layer;
-		Property<float> width = Property<float>(
-			[this] { return widthValue_; },
-			[this](float value) {
-				widthValue_ = (std::max)(1.0f, value);
-				if (component_) {
-					component_->Invalidate();
-				}
-				RequestCanvasRedraw();
-			});
-		Property<float> height = Property<float>(
-			[this] { return heightValue_; },
-			[this](float value) {
-				heightValue_ = (std::max)(1.0f, value);
-				if (component_) {
-					component_->Invalidate();
-				}
-				RequestCanvasRedraw();
-			});
+
+		// 画布像素尺寸**不单独设属性**（R62 单语义）：它就是布局矩形。
+		// `width` / `height` 只有基类 WidgetFacade 的 Property<Size> 一份——
+		// 写 `.width = 300` 或 `= ui::Size::Auto` 改的是布局，缓冲下一帧跟着变。
+		// 这里只提供只读口，给验收与 DPI 换算用（逻辑像素，非物理像素）。
+		[[nodiscard]] float PixelWidth() const {
+			return CanvasRaw() ? CanvasRaw()->Width() : 0.0f;
+		}
+
+		[[nodiscard]] float PixelHeight() const {
+			return CanvasRaw() ? CanvasRaw()->Height() : 0.0f;
+		}
 
 		void OnHostDestroyed() override {
 			component_ = nullptr;
@@ -1772,6 +1793,7 @@ namespace ui {
 			if (mode == CanvasMode::Swapchain) {
 				return;
 			}
+			SyncSizeToBounds();
 			DrainPendingCommands();
 			static int renderTraceCount = 0;
 			if (renderTraceCount < 40) {
@@ -1786,6 +1808,7 @@ namespace ui {
 		}
 
 		inline inline void CanvasComponent::RenderLayerContent(ID2D1DeviceContext* context) {
+			SyncSizeToBounds();
 			const size_t before = commands_.size();
 			const bool drained = DrainPendingCommands();
 			static int layerTraceCount = 0;
@@ -1805,38 +1828,42 @@ namespace ui {
 	// Canvas facade 实现
 	// ------------------------------------------------------------------
 	inline Canvas::Canvas(const detail::WidgetContext& context, Options options)
-		: widget_(std::make_unique<detail::CanvasComponent>(options.width.value, options.height.value, options.mode, context.dwriteFactory.Get())),
-		  component_(widget_.get()),
+		: widget_(std::make_unique<detail::CanvasComponent>(InitialExtent(options.width, 320.0f),
+			  InitialExtent(options.height, 200.0f), options.mode, context.dwriteFactory.Get())),
 		  context_(context),
 		  fallbackLayer_(nullptr, &context_, 0, false),
 		  layerPtr_(context.createCanvasLayer
-			  ? context.createCanvasLayer(widget_.get(), options.width.value, options.height.value, options.mode)
+			  ? context.createCanvasLayer(widget_.get(), InitialExtent(options.width, 320.0f),
+				  InitialExtent(options.height, 200.0f), options.mode)
 			  : &fallbackLayer_),
-		  widthValue_((std::max)(1.0f, options.width.value)),
-		  heightValue_((std::max)(1.0f, options.height.value)),
 		  requestRedraw_(context.requestRedraw),
 		  ctx(widget_->ctx),
+		  // 这里读 widget_ 而不是 component_：基类那份要等函数体才能写，初始化期间是空。
 		  mode(
-			  [this] { return component_ ? component_->mode : CanvasMode::Composited; },
+			  [this] { return widget_ ? widget_->mode : CanvasMode::Composited; },
 			  [this](CanvasMode value) {
-				  aver::verify(component_ != nullptr && component_->mode == value,
+				  aver::verify(widget_ != nullptr && widget_->mode == value,
 					  "CanvasMode 运行期切换（Composited ⇄ Swapchain）本步未实现：请在 Canvas::Options 里指定 mode");
 			  }),
 		  layer(RequireCanvasLayer(layerPtr_)) {
-		component_->ctx.SetContentChangedCallback([this] {
-			if (component_) {
-				component_->Invalidate();
+		// 基类 component_ 只能在这里写（它属于 WidgetFacade，不在初始化列表范围内）；
+		// 必须早于下面任何 CanvasRaw() 调用。
+		component_ = widget_.get();
+		CanvasRaw()->ctx.SetContentChangedCallback([this] {
+			if (CanvasRaw() != nullptr) {
+				CanvasRaw()->Invalidate();
 			}
 			RequestCanvasRedraw();
 		});
-		component_->SetOrigin(options.originX, options.originY);
-		component_->SetInvalidationCallback([this] {
+		CanvasRaw()->SetOrigin(options.originX, options.originY);
+		CanvasRaw()->SetInvalidationCallback([this] {
 			if (layerPtr_) {
 				layerPtr_->MarkDirty();
 			}
 		});
-		InitPreferredHeight(context, options.height.value);
-		preferredWidth = options.width.value;
+		// 首帧布局接管前用的建议尺寸：显式数字；Unset/Auto/Inherit 退回默认 320×200。
+		InitPreferredHeight(context, InitialExtent(options.height, 200.0f));
+		preferredWidth = InitialExtent(options.width, 320.0f);
 	}
 
 	inline void Canvas::RequestCanvasRedraw() {
@@ -1847,7 +1874,7 @@ namespace ui {
 
 	inline void Canvas::MarkContentChanged() {
 		if (component_) {
-			component_->Invalidate();
+			CanvasRaw()->Invalidate();
 		}
 		RequestCanvasRedraw();
 	}

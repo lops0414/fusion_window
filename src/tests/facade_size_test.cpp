@@ -57,6 +57,16 @@ namespace {
 		float runtimeSet = 0.0f;
 		float runtimeAuto = 0.0f;
 		float runtimeRowWidth = 0.0f;
+		// ⑨⑩ Canvas / Skeleton：只有一个 width 语义。
+		ui::Canvas* canvas = nullptr;
+		ui::Container* canvasRow = nullptr;
+		float canvasPixel = 0.0f;
+		float canvasLayoutW = 0.0f;
+		float canvasPixelH = 0.0f;
+		float canvasRowWidth = 0.0f;
+		ui::Skeleton* skeleton = nullptr;
+		float skeletonBefore = 0.0f;
+		float skeletonAfter = 0.0f;
 
 		std::string report;
 		std::binary_semaphore* finish = nullptr;
@@ -156,6 +166,20 @@ namespace {
 			g_state.runtime = &runtime;
 			g_state.runtimeRow = &row;
 		}
+		{
+			// ⑨ Canvas：只有基类一份 width。Auto 撑满所在行，像素缓冲跟着布局走
+			// （旧实现里 Canvas 有自己的 Property<float>，Auto 会把缓冲建成 1px）。
+			auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
+			auto& canvas = row.Add<ui::Canvas>({ .width = ui::Size::Auto, .height = 40.0f });
+			g_state.canvas = &canvas;
+			g_state.canvasRow = &row;
+		}
+		{
+			// ⑩ Skeleton：同样只有一份 width；运行时改成 120 就是 120。
+			auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
+			auto& skeleton = row.Add<ui::Skeleton>({ .width = 200.0f, .height = 16.0f });
+			g_state.skeleton = &skeleton;
+		}
 	}
 
 	void AssertAll() {
@@ -201,6 +225,16 @@ namespace {
 			std::format("before={:.1f} after={:.1f} expect=240.0", g_state.runtimeBefore, g_state.runtimeSet));
 		Check("runtime_auto", Near(g_state.runtimeAuto, g_state.runtimeRowWidth, 2.0f),
 			std::format("after={:.1f} rowInner={:.1f}", g_state.runtimeAuto, g_state.runtimeRowWidth));
+
+		// ⑨ Canvas 的宽高只有一个语义：像素缓冲 = 布局矩形（Auto 撑满行，不再是 1px）。
+		Check("canvas_auto",
+			g_state.canvasPixel > 2.0f && Near(g_state.canvasPixel, g_state.canvasRowWidth, 2.0f),
+			std::format("pixel={:.1f}x{:.1f} layout={:.1f} rowInner={:.1f}",
+				g_state.canvasPixel, g_state.canvasPixelH, g_state.canvasLayoutW, g_state.canvasRowWidth));
+
+		// ⑩ Skeleton 的宽高也只有一个语义：句柄上写 120，布局就是 120。
+		Check("skeleton_runtime", Near(g_state.skeletonAfter, 120.0f),
+			std::format("before={:.1f} after={:.1f} expect=120.0", g_state.skeletonBefore, g_state.skeletonAfter));
 	}
 
 	void WriteReport() {
@@ -212,7 +246,8 @@ namespace {
 			const int stretchKeep = CriterionPassed("stretch_keep") ? 1 : 0;
 			const int all = CriterionPassed("fixed") && CriterionPassed("content")
 				&& clampMin && clampMax && stretchKeep && autoFill
-				&& CriterionPassed("runtime_set") && CriterionPassed("runtime_auto");
+				&& CriterionPassed("runtime_set") && CriterionPassed("runtime_auto")
+				&& CriterionPassed("canvas_auto") && CriterionPassed("skeleton_runtime");
 			(void)fixed;
 			// 实测值原样落到汇总行（不做"应该是 200"的自我美化）。
 			g_state.report += std::format(
@@ -261,8 +296,20 @@ namespace {
 		if (state.phase == 3) {
 			state.runtimeAuto = WidthOf(*state.runtime);
 			state.runtimeRowWidth = WidthOf(*state.runtimeRow);
-			AssertAll();
+			// ⑩ Skeleton 句柄上只有一个 width：运行时直接改写。
+			state.skeletonBefore = WidthOf(*state.skeleton);
+			state.skeleton->width = 120.0f;
 			state.phase = 4;
+			return;
+		}
+		if (state.phase == 4) {
+			state.canvasPixel = state.canvas->PixelWidth();
+			state.canvasLayoutW = WidthOf(*state.canvas);
+			state.canvasPixelH = state.canvas->PixelHeight();
+			state.canvasRowWidth = WidthOf(*state.canvasRow);
+			state.skeletonAfter = WidthOf(*state.skeleton);
+			AssertAll();
+			state.phase = 5;
 			state.quitDeadline = Clock::now() + std::chrono::milliseconds(600);
 			state.deadlineArmed = !state.hold && state.finish != nullptr;
 			return;

@@ -159,13 +159,8 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		// 可设宽高/圆角：宽高走布局度量，圆角走组件属性。
-		Property<float> width = Property<float>(
-			[this] { return PreferredWidth(); },
-			[this](float value) { preferredWidth = value; });
-		Property<float> height = Property<float>(
-			[this] { return PreferredHeight(); },
-			[this](float value) { preferredHeight = value; });
+		// 宽高只有基类那份 Property<Size>（R62 单语义）：`skeleton.width = 120` 改的就是
+		// 布局尺寸，`= ui::Size::Auto` 就是撑满。这里只留组件自己的圆角。
 		Property<float> radius = Property<float>(
 			[this] { const auto* widget = Raw(); return widget ? widget->RadiusProperty().Get() : options_.radius; },
 			[this](float value) { if (auto* widget = Raw()) { widget->RadiusProperty() = value; } });

@@ -255,9 +255,9 @@
       3. 验收门禁：`python tools/build_time.py`（默认 Debug / clean-first / 预算 600 s），跑完写
          `artifacts/selftest/build_perf.txt`。
     - **判据**：`cmake --build build --config Debug --clean-first` 墙钟 **≤600 s**，41 个 exe 齐；本机 22 逻辑核实测
-      **93 / 105 / 120 / 105 s**（四次），不带 `--parallel` 同样 93 s，强制串行 `-m:1` 363 s。
+      **93 / 105 / 120 / 105 / 120 s**（五次，含提交后重建），不带 `--parallel` 同样 93 s，强制串行 `-m:1` 363 s。
     - **证据**：`artifacts/selftest/build_perf.txt`：
-      `build_perf config=Debug clean=1 elapsed_s=105 exes=41 cores=22 budget_s=600 pass=1`；
+      `build_perf config=Debug clean=1 elapsed_s=120 exes=41 cores=22 budget_s=600 pass=1`；
       明细与串行对照见 `docs/BUILD_PERF.md` §10。
     - **仍未做（记账）**：41 次模块扫描 + 41 次链接是剩下地板，要再压到 60 s 以内只能拆模块分区
       （R57 目前是 3 分区，动之前先改规则）。

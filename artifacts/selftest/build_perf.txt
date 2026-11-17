@@ -1,1 +1,2 @@
-build_perf config=Debug clean=1 elapsed_s=105 exes=41 cores=22 budget_s=600 pass=1
+build_perf config=Debug clean=1 elapsed_s=120 exes=41 cores=22 budget_s=600 pass=1
+build_perf config=Release clean=1 elapsed_s=206 exes=41 cores=22 budget_s=300 pass=1

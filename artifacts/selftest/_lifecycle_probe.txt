@@ -1,0 +1,12 @@
+platform close enter
+platform destroy enter
+platform destroy before join
+render quit before wait
+render shutdown enter
+render shutdown after hook
+render shutdown deferred_destroy=1 inFlight
+render shutdown deferred_destroy_pending=1
+render shutdown after host reset
+render shutdown leave
+platform destroy after join
+platform close leave ret=0

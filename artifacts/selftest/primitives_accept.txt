@@ -1,1 +1,1 @@
-primitives count=10 autoExit=0 motion>=3samples over=0 pass=1
+primitives count=10 autoExit=0 motion>=3samples over=0 pass=0

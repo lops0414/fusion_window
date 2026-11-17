@@ -1586,6 +1586,142 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		return 0.0f;
 	}
 
+	namespace detail {
+		// 一个子项在网格里占的格位（1-based、左闭右开 `[start, end)`，与 `ui::GridSpan` 同语义）。
+		struct GridPlacement {
+			int columnStart = 1;
+			int columnEnd = 2;
+			int rowStart = 1;
+			int rowEnd = 2;
+		};
+
+		// 轨道列表为空时补一条隐式轨道：列取 `Fr(1)`（吃满可用宽，CSS 隐式列的等价物），
+		// 行取 `Auto`（按内容高）。没有这一步，`Add<ui::Grid>({})` 会让 Arrange 去索引
+		// 空的 `spec.columns` / `spec.rows`——同样是越界，只是换了个位置。
+		inline std::vector<GridTrack> NormalizeGridTracks(const std::vector<GridTrack>& tracks,
+			GridTrack implicit) {
+			if (!tracks.empty()) {
+				return tracks;
+			}
+			std::vector<GridTrack> fallback;
+			fallback.push_back(implicit);
+			return fallback;
+		}
+
+		// **唯一的自动排布实现**：显式项先占位，其余按 Add 顺序填第一个空位，
+		// 网格满了压到最后一格（溢出可见，不静默丢子项）。
+		//
+		// Measure（PreferredWidth / PreferredHeight）与 Arrange 必须共用这一份。
+		// v7 的 "vector subscript out of range" 就是两边各写一套的后果：测量用的是
+		// 一个只自增、不回绕的游标，`rows = {Auto, Auto}` 配 3 个自动子项时游标走到
+		// 索引 2，`rowHeights[2]`（size 2）直接越界——Debug 弹断言，Release 静默踩内存。
+		inline std::vector<GridPlacement> ResolveGridPlacements(const std::vector<GridSpan>& columns,
+			const std::vector<GridSpan>& rows, int columnCount, int rowCount) {
+			columnCount = (std::max)(1, columnCount);
+			rowCount = (std::max)(1, rowCount);
+			const std::size_t count = columns.size();
+			std::vector<GridPlacement> placements(count);
+			std::vector<bool> occupied(static_cast<std::size_t>(columnCount) * static_cast<std::size_t>(rowCount), false);
+
+			const auto cellIndex = [columnCount](int row, int column) {
+				return static_cast<std::size_t>((row - 1) * columnCount + (column - 1));
+			};
+			const auto spanEnd = [](int start, int end, int limit) {
+				const int wanted = end > start ? end : start + 1;
+				return (std::clamp)(wanted, start + 1, limit + 1);
+			};
+			const auto isFree = [&](const GridPlacement& placement) {
+				for (int row = placement.rowStart; row < placement.rowEnd; ++row) {
+					for (int column = placement.columnStart; column < placement.columnEnd; ++column) {
+						if (occupied[cellIndex(row, column)]) {
+							return false;
+						}
+					}
+				}
+				return true;
+			};
+			const auto occupy = [&](const GridPlacement& placement) {
+				for (int row = placement.rowStart; row < placement.rowEnd; ++row) {
+					for (int column = placement.columnStart; column < placement.columnEnd; ++column) {
+						occupied[cellIndex(row, column)] = true;
+					}
+				}
+			};
+
+			// 1) 显式区间夹进网格（越界的 1-based 值不会变成非法下标）。
+			for (std::size_t index = 0; index < count; ++index) {
+				GridPlacement& placement = placements[index];
+				if (!columns[index].IsAuto()) {
+					placement.columnStart = (std::clamp)(columns[index].start, 1, columnCount);
+					placement.columnEnd = spanEnd(placement.columnStart, columns[index].end, columnCount);
+				}
+				if (index < rows.size() && !rows[index].IsAuto()) {
+					placement.rowStart = (std::clamp)(rows[index].start, 1, rowCount);
+					placement.rowEnd = spanEnd(placement.rowStart, rows[index].end, rowCount);
+				}
+			}
+			// 2) 行列都显式的先占位。
+			for (std::size_t index = 0; index < count; ++index) {
+				if (!columns[index].IsAuto() && index < rows.size() && !rows[index].IsAuto()) {
+					occupy(placements[index]);
+				}
+			}
+			// 3) 其余按顺序找第一个空位。
+			for (std::size_t index = 0; index < count; ++index) {
+				GridPlacement& placement = placements[index];
+				const bool explicitColumn = !columns[index].IsAuto();
+				const bool explicitRow = index < rows.size() && !rows[index].IsAuto();
+				if (explicitColumn && explicitRow) {
+					continue;
+				}
+				const int columnSpan = (std::max)(1, placement.columnEnd - placement.columnStart);
+				const int rowSpan = (std::max)(1, placement.rowEnd - placement.rowStart);
+				bool found = false;
+				if (explicitColumn) {
+					for (int row = 1; row + rowSpan - 1 <= rowCount && !found; ++row) {
+						GridPlacement candidate = placement;
+						candidate.rowStart = row;
+						candidate.rowEnd = row + rowSpan;
+						if (isFree(candidate)) {
+							placement = candidate;
+							found = true;
+						}
+					}
+				}
+				else if (explicitRow) {
+					for (int column = 1; column + columnSpan - 1 <= columnCount && !found; ++column) {
+						GridPlacement candidate = placement;
+						candidate.columnStart = column;
+						candidate.columnEnd = column + columnSpan;
+						if (isFree(candidate)) {
+							placement = candidate;
+							found = true;
+						}
+					}
+				}
+				else {
+					for (int row = 1; row <= rowCount && !found; ++row) {
+						for (int column = 1; column <= columnCount && !found; ++column) {
+							const GridPlacement candidate{ column, column + 1, row, row + 1 };
+							if (isFree(candidate)) {
+								placement = candidate;
+								found = true;
+							}
+						}
+					}
+				}
+				if (!found) {
+					placement.columnStart = columnCount;
+					placement.columnEnd = columnCount + 1;
+					placement.rowStart = rowCount;
+					placement.rowEnd = rowCount + 1;
+				}
+				occupy(placement);
+			}
+			return placements;
+		}
+	} // namespace detail
+
 	inline float Container::PreferredHeight(float availableWidth) const {
 		if (preferredHeightValue_ > 0.0f) {
 			return preferredHeightValue_;
@@ -1632,25 +1768,54 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		}
 		// ---- Grid（契约 §3.3.1）：按行取最大子项高 ----
 		if (kind_ == ContainerKind::Grid) {
-			const int rowCount = (std::max)(1, static_cast<int>(grid_.rows.size()));
-			std::vector<float> rowHeights(static_cast<std::size_t>(rowCount), 0.0f);
-			int autoRow = 0;
+			const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
+			const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
+			const int rowCount = static_cast<int>(rowTracks.size());
+
+			// 只看真正参与网格流的子项（锚定子项由 SolveAnchoredChildren 接管，不占格位）。
+			std::vector<const Child*> items;
+			std::vector<GridSpan> columnSpans;
+			std::vector<GridSpan> rowSpans;
+			items.reserve(children_.size());
 			for (const Child& child : children_) {
 				if (!ChildVisible(child)) {
 					continue;
 				}
-				int row = autoRow;
-				if (child.facade && !child.facade->gridRow.IsAuto()) {
-					row = (std::clamp)(child.facade->gridRow.start, 1, rowCount) - 1;
+				GridSpan column;
+				GridSpan row;
+				if (child.facade) {
+					if (child.facade->HasAnyAnchor()) {
+						continue;
+					}
+					column = child.facade->gridColumn;
+					row = child.facade->gridRow;
 				}
-				else if (child.container && !child.container->gridRow.IsAuto()) {
-					row = (std::clamp)(child.container->gridRow.start, 1, rowCount) - 1;
+				else if (child.container) {
+					column = child.container->gridColumn;
+					row = child.container->gridRow;
 				}
-				else {
-					++autoRow;
+				items.push_back(&child);
+				columnSpans.push_back(column);
+				rowSpans.push_back(row);
+			}
+
+			std::vector<float> rowHeights(static_cast<std::size_t>(rowCount), 0.0f);
+			for (int index = 0; index < rowCount; ++index) {
+				if (rowTracks[static_cast<std::size_t>(index)].kind == GridTrack::Kind::Fixed) {
+					rowHeights[static_cast<std::size_t>(index)] =
+						(std::max)(0.0f, rowTracks[static_cast<std::size_t>(index)].value);
 				}
-				rowHeights[static_cast<std::size_t>(row)] = (std::max)(
-					rowHeights[static_cast<std::size_t>(row)], ChildMeasureHeight(child, 0.0f));
+			}
+			const std::vector<detail::GridPlacement> placements = detail::ResolveGridPlacements(
+				columnSpans, rowSpans, static_cast<int>(columnTracks.size()), rowCount);
+			for (std::size_t index = 0; index < items.size(); ++index) {
+				const detail::GridPlacement& placement = placements[index];
+				const int span = (std::max)(1, placement.rowEnd - placement.rowStart);
+				const float share = ChildMeasureHeight(*items[index], 0.0f) / static_cast<float>(span);
+				for (int row = placement.rowStart; row < placement.rowEnd && row <= rowCount; ++row) {
+					float& target = rowHeights[static_cast<std::size_t>(row - 1)];
+					target = (std::max)(target, share);
+				}
 			}
 			float sum = 0.0f;
 			for (const float height : rowHeights) {
@@ -1692,31 +1857,53 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		}
 		float best = 0.0f;
 		if (kind_ == ContainerKind::Grid) {
-			const int columnCount = (std::max)(1, static_cast<int>(grid_.columns.size()));
-			std::vector<float> columnWidths(static_cast<std::size_t>(columnCount), 0.0f);
-			for (int index = 0; index < columnCount; ++index) {
-				if (grid_.columns[static_cast<std::size_t>(index)].kind == GridTrack::Kind::Fixed) {
-					columnWidths[static_cast<std::size_t>(index)] =
-						(std::max)(0.0f, grid_.columns[static_cast<std::size_t>(index)].value);
-				}
-			}
-			int autoColumn = 0;
+			const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
+			const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
+			const int columnCount = static_cast<int>(columnTracks.size());
+
+			std::vector<const Child*> items;
+			std::vector<GridSpan> columnSpans;
+			std::vector<GridSpan> rowSpans;
+			items.reserve(children_.size());
 			for (const Child& child : children_) {
 				if (!ChildVisible(child)) {
 					continue;
 				}
-				int column = autoColumn;
-				if (child.facade && !child.facade->gridColumn.IsAuto()) {
-					column = (std::clamp)(child.facade->gridColumn.start, 1, columnCount) - 1;
+				GridSpan column;
+				GridSpan row;
+				if (child.facade) {
+					if (child.facade->HasAnyAnchor()) {
+						continue;
+					}
+					column = child.facade->gridColumn;
+					row = child.facade->gridRow;
 				}
-				else if (child.container && !child.container->gridColumn.IsAuto()) {
-					column = (std::clamp)(child.container->gridColumn.start, 1, columnCount) - 1;
+				else if (child.container) {
+					column = child.container->gridColumn;
+					row = child.container->gridRow;
 				}
-				else {
-					++autoColumn;
+				items.push_back(&child);
+				columnSpans.push_back(column);
+				rowSpans.push_back(row);
+			}
+
+			std::vector<float> columnWidths(static_cast<std::size_t>(columnCount), 0.0f);
+			for (int index = 0; index < columnCount; ++index) {
+				if (columnTracks[static_cast<std::size_t>(index)].kind == GridTrack::Kind::Fixed) {
+					columnWidths[static_cast<std::size_t>(index)] =
+						(std::max)(0.0f, columnTracks[static_cast<std::size_t>(index)].value);
 				}
-				columnWidths[static_cast<std::size_t>(column)] = (std::max)(
-					columnWidths[static_cast<std::size_t>(column)], ChildMeasureWidth(child));
+			}
+			const std::vector<detail::GridPlacement> placements = detail::ResolveGridPlacements(
+				columnSpans, rowSpans, columnCount, static_cast<int>(rowTracks.size()));
+			for (std::size_t index = 0; index < items.size(); ++index) {
+				const detail::GridPlacement& placement = placements[index];
+				const int span = (std::max)(1, placement.columnEnd - placement.columnStart);
+				const float share = ChildMeasureWidth(*items[index]) / static_cast<float>(span);
+				for (int column = placement.columnStart; column < placement.columnEnd && column <= columnCount; ++column) {
+					float& target = columnWidths[static_cast<std::size_t>(column - 1)];
+					target = (std::max)(target, share);
+				}
 			}
 			float sum = 0.0f;
 			for (const float width : columnWidths) {
@@ -2714,8 +2901,11 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
 		const float availableWidth = (std::max)(1.0f, inner.right - inner.left);
 		const float availableHeight = (std::max)(0.0f, inner.bottom - inner.top);
-		const int columnCount = (std::max)(1, static_cast<int>(spec.columns.size()));
-		const int rowCount = (std::max)(1, static_cast<int>(spec.rows.size()));
+		// 轨道为空时补隐式轨道（列 Fr(1)、行 Auto），否则下面会索引空的 spec.columns/rows。
+		const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(spec.columns, GridTrack::Fr(1.0f));
+		const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(spec.rows, GridTrack::Auto());
+		const int columnCount = static_cast<int>(columnTracks.size());
+		const int rowCount = static_cast<int>(rowTracks.size());
 		owner.SplitAnchoredChildren();
 
 		struct Cell {
@@ -2786,92 +2976,36 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 
 		// ---- 自动排布（契约 §3.3.2）：显式项先占位，其余按 Add 顺序填第一个空位 ----
-		std::vector<std::vector<bool>> occupied(static_cast<std::size_t>(rowCount),
-			std::vector<bool>(static_cast<std::size_t>(columnCount), false));
-		const auto isFree = [&](int columnStart, int columnEnd, int rowStart, int rowEnd) {
-			for (int row = rowStart; row < rowEnd; ++row) {
-				for (int column = columnStart; column < columnEnd; ++column) {
-					if (row > rowCount || column > columnCount) {
-						return false;
-					}
-					if (occupied[static_cast<std::size_t>(row - 1)][static_cast<std::size_t>(column - 1)]) {
-						return false;
-					}
-				}
-			}
-			return true;
-		};
-		const auto occupy = [&](const Cell& cell) {
-			for (int row = cell.rowStart; row < cell.rowEnd; ++row) {
-				for (int column = cell.columnStart; column < cell.columnEnd; ++column) {
-					if (row <= rowCount && column <= columnCount) {
-						occupied[static_cast<std::size_t>(row - 1)][static_cast<std::size_t>(column - 1)] = true;
-					}
-				}
-			}
-		};
+		// 与 Measure 共用 detail::ResolveGridPlacements：v7 的 "vector subscript out of range"
+		// 就是这里和测量各写一套、测量那套游标不回绕造成的（详见该函数注释）。
+		std::vector<GridSpan> columnSpans;
+		std::vector<GridSpan> rowSpans;
+		columnSpans.reserve(cells.size());
+		rowSpans.reserve(cells.size());
 		for (const Cell& cell : cells) {
-			if (cell.explicitColumn && cell.explicitRow) {
-				occupy(cell);
-			}
+			columnSpans.push_back(cell.explicitColumn ? GridSpan(cell.columnStart, cell.columnEnd) : GridSpan{});
+			rowSpans.push_back(cell.explicitRow ? GridSpan(cell.rowStart, cell.rowEnd) : GridSpan{});
 		}
-		for (Cell& cell : cells) {
-			if (cell.explicitColumn && cell.explicitRow) {
-				continue;
-			}
-			bool found = false;
-			if (cell.explicitColumn) {
-				for (int row = 1; row <= rowCount && !found; ++row) {
-					if (isFree(cell.columnStart, cell.columnEnd, row, row + 1)) {
-						cell.rowStart = row;
-						cell.rowEnd = row + 1;
-						found = true;
-					}
-				}
-			}
-			else if (cell.explicitRow) {
-				for (int column = 1; column <= columnCount && !found; ++column) {
-					if (isFree(column, column + 1, cell.rowStart, cell.rowEnd)) {
-						cell.columnStart = column;
-						cell.columnEnd = column + 1;
-						found = true;
-					}
-				}
-			}
-			else {
-				for (int row = 1; row <= rowCount && !found; ++row) {
-					for (int column = 1; column <= columnCount && !found; ++column) {
-						if (isFree(column, column + 1, row, row + 1)) {
-							cell.columnStart = column;
-							cell.columnEnd = column + 1;
-							cell.rowStart = row;
-							cell.rowEnd = row + 1;
-							found = true;
-						}
-					}
-				}
-			}
-			if (!found) {
-				// 网格已满：压到最后一格（溢出可见，不静默丢子项）。
-				cell.columnStart = columnCount;
-				cell.columnEnd = columnCount + 1;
-				cell.rowStart = rowCount;
-				cell.rowEnd = rowCount + 1;
-			}
-			occupy(cell);
+		const std::vector<detail::GridPlacement> placements =
+			detail::ResolveGridPlacements(columnSpans, rowSpans, columnCount, rowCount);
+		for (std::size_t index = 0; index < cells.size(); ++index) {
+			cells[index].columnStart = placements[index].columnStart;
+			cells[index].columnEnd = placements[index].columnEnd;
+			cells[index].rowStart = placements[index].rowStart;
+			cells[index].rowEnd = placements[index].rowEnd;
 		}
 
 		// ---- 阶段一：Fixed 与内容轨道 ----
 		std::vector<float> columnSizes(static_cast<std::size_t>(columnCount), 0.0f);
 		std::vector<float> rowSizes(static_cast<std::size_t>(rowCount), 0.0f);
 		for (int index = 0; index < columnCount; ++index) {
-			const GridTrack& track = spec.columns[static_cast<std::size_t>(index)];
+			const GridTrack& track = columnTracks[static_cast<std::size_t>(index)];
 			if (track.kind == GridTrack::Kind::Fixed) {
 				columnSizes[static_cast<std::size_t>(index)] = (std::max)(0.0f, track.value);
 			}
 		}
 		for (int index = 0; index < rowCount; ++index) {
-			const GridTrack& track = spec.rows[static_cast<std::size_t>(index)];
+			const GridTrack& track = rowTracks[static_cast<std::size_t>(index)];
 			if (track.kind == GridTrack::Kind::Fixed) {
 				rowSizes[static_cast<std::size_t>(index)] = (std::max)(0.0f, track.value);
 			}
@@ -2880,7 +3014,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		for (const Cell& cell : cells) {
 			const float columnShare = cell.naturalWidth / static_cast<float>(cell.columnEnd - cell.columnStart);
 			for (int column = cell.columnStart; column < cell.columnEnd; ++column) {
-				const GridTrack& track = spec.columns[static_cast<std::size_t>(column - 1)];
+				const GridTrack& track = columnTracks[static_cast<std::size_t>(column - 1)];
 				if (!track.IsContentTrack()) {
 					continue;
 				}
@@ -2889,7 +3023,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			}
 			const float rowShare = cell.naturalHeight / static_cast<float>(cell.rowEnd - cell.rowStart);
 			for (int row = cell.rowStart; row < cell.rowEnd; ++row) {
-				const GridTrack& track = spec.rows[static_cast<std::size_t>(row - 1)];
+				const GridTrack& track = rowTracks[static_cast<std::size_t>(row - 1)];
 				if (!track.IsContentTrack()) {
 					continue;
 				}
@@ -2934,8 +3068,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				sizes[index] = (std::max)(0.0f, share);
 			}
 		};
-		distributeFr(spec.columns, columnSizes, availableWidth, spec.gapX, "column");
-		distributeFr(spec.rows, rowSizes, availableHeight, spec.gapY, "row");
+		distributeFr(columnTracks, columnSizes, availableWidth, spec.gapX, "column");
+		distributeFr(rowTracks, rowSizes, availableHeight, spec.gapY, "row");
 
 		// ---- 网格线坐标 + 放置 ----
 		const auto buildLines = [](const std::vector<float>& sizes, float origin, float gap) {

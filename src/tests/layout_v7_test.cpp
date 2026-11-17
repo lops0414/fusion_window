@@ -1,4 +1,5 @@
 #include "prelude/legacy_prelude.hpp"
+#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出，不弹窗
 #include <windows.h>
 #include <stdio.h>
 #include <d2d1.h>
@@ -73,6 +74,7 @@ namespace {
 		bool deadlineArmed = false;
 		double closeMs = -1.0;
 		double frameMs = -1.0;
+		int hoverSweep = 0;
 		Clock::time_point frameStart{};
 		Clock::time_point quitat{};
 
@@ -562,6 +564,19 @@ namespace {
 			state.deadlineArmed = !state.hold && state.finish != nullptr;
 			return;
 		}
+		// 交互回归：断言跑完后按 8×8 网格扫过内容区（64 步 WM_MOUSEMOVE），
+		// 驱动 hover/过渡/命中测试路径。布局断言的 23 条 criterion 覆盖不到
+		// "鼠标真的经过每个控件"这条路径，这里补上（不改变任何断言，只多走一遍派发）。
+		if (state.hoverSweep < 64) {
+			HWND window = FindWindowW(nullptr, L"ui_layout_v7_test");
+			if (window != nullptr) {
+				const int step = state.hoverSweep;
+				const int x = 40 + (step % 8) * 110;
+				const int y = 40 + (step / 8) * 70;
+				PostMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
+			}
+			++state.hoverSweep;
+		}
 		if (state.deadlineArmed && Clock::now() >= state.quitDeadline) {
 			state.deadlineArmed = false;
 			state.quitat = Clock::now();
@@ -584,6 +599,16 @@ namespace {
 		config.title = L"ui_layout_v7_test";
 		config.logicalWidth = 960;
 		config.logicalHeight = 640;
+		// 窗口尺寸可用环境变量覆盖：布局对可用宽高的依赖必须经得起不同视口
+		// （FUSION_V7_WINDOW=1920x1080），否则测试只在一种机型上成立。
+		if (const char* window = std::getenv("FUSION_V7_WINDOW")) {
+			int width = 0;
+			int height = 0;
+			if (std::sscanf(window, "%dx%d", &width, &height) == 2 && width >= 320 && height >= 240) {
+				config.logicalWidth = width;
+				config.logicalHeight = height;
+			}
+		}
 		config.resizable = true;
 		config.manageTextService = false;
 		fusion::platform::UiWindowHooks hooks{};

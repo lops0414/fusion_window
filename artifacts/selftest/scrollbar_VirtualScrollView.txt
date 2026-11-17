@@ -1,2 +1,2 @@
 scrollbar=VirtualScrollView idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=24.0 trackPx=130.0 drag=ok wheel=ok page=ok reserve=8 overlayPass=1 over=0 pass=1
-detail: name=VirtualScrollView mode=auto idleOpacity=0.000 fadeInMs=188.9 fadeInSamples=7 holdMs=849.5 fadeOutMs=177.2 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=148.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=12 clickContent=1 overFrames=0
+detail: name=VirtualScrollView mode=auto idleOpacity=0.000 fadeInMs=172.7 fadeInSamples=7 holdMs=844.7 fadeOutMs=174.5 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=148.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=12 clickContent=1 overFrames=0

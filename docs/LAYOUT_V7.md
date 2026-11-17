@@ -88,6 +88,13 @@ WidgetFacade        // Node 层：bounds / anchors / parent / dependents / width
      `frRemaining < 0` → Fr 轨道 0 + Debug warning。Fr 结果再按子项 `min/max` 裁剪一次、差额回流。
 - Arrange 用实际可用尺寸**重算两阶段**（契约 §3.3.3），再按网格线坐标放子项。
 - Grid 自身被 `MinContent/MaxContent` 询问时递归问最内层子项；空 Grid 返回 `2×padding`。
+- **排布解算只有一份**：`detail::ResolveGridPlacements(columnSpans, rowSpans, columnCount, rowCount)`
+  （显式项先占位 → 按 Add 序找第一个空位 → 满则压最后一格），Measure（`PreferredWidth/Height`）
+  与 Arrange 必须共用。**踩过的坑**：两边各写一套、测量那套用"只自增不回绕"的游标，
+  `rows={Auto,Auto}` + 3 个自动子项时 `rowHeights[2]` 越界（Debug 断言 `vector subscript out of
+  range`，Release 静默踩内存——所以只跑 Release 是发现不了的）。
+- 轨道列表为空时由 `detail::NormalizeGridTracks` 补隐式轨道：列 `Fr(1)`、行 `Auto()`
+  （`Add<ui::Grid>({})` 不会去索引空的 `spec.columns/rows`）。
 
 ## 6. Anchors
 

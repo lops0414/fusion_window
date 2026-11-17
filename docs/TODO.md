@@ -263,7 +263,8 @@
       （R57 目前是 3 分区，动之前先改规则）。
     - **红线**：同一时刻只允许一个构建（R6/R10）、构建期间不跑 `--auto` 全屏测试；两者叠加会把 ~100 s 拉成 15 分钟。
 
-17. ✅ **UI 布局引擎 v7（架构重整 + Flex 柔性约束 + Flow + Grid + Anchors + 依赖图）—— 已落地（2026-11-17）**
+17. ✅ **UI 布局引擎 v7（架构重整 + Flex 柔性约束 + Flow + Grid + Anchors + 依赖图）—— 已落地（2026-11-17）；
+    当日复测发现并修复一处 Grid 测量越界（Debug 断言 `vector subscript out of range`）**
     - **契约来源**：用户下发的《UI 布局引擎重构升级 · 完整终极版契约》（只规定 Facade 与行为语义，
       内部实现由本项目调查后决定）。落地设计、Facade 差异处理、算法复杂度记账：`docs/LAYOUT_V7.md`。
     - **五块**：
@@ -292,11 +293,19 @@
         其中 8 条是**编译期**守门（`Leaf 没有 Add` / `fill = anchors.left` / `parent` 转组件指针
         全部 static_assert 成"必须不成立"）。
       - 复杂度：200 节点 `fill` 长链首帧整树 **≈17.8 ms**（线性；阈值 200 ms 兜底）。
-      - 回归：`ui_layout_grow_test`（grow 7 条）、`ui_facade_size_test`、`ui_primitives_test`、
-        `ui_gallery`、`ui_split_view/ui_virtual_list/ui_tree_view/ui_menu/ui_overlay/ui_step8/
-        ui_scrollbar_controls/ui_date_picker/ui_spin_button/ui_canvas/ui_animation/ui_theme/
-        ui_input/ui_color_picker` 全部 rc=0（Release），关键三项 Debug 亦 rc=0。
-    - **落地时被契约逼出来的 5 个修正**（都已写进 `docs/LAYOUT_V7.md`）：
+      - 回归：`ui_layout_grow_test`（grow 7 条）、`ui_gallery`、`ui_split_view/ui_virtual_list/
+        ui_tree_view/ui_menu/ui_overlay/ui_step8/ui_scrollbar_controls/ui_spin_button/ui_canvas/
+        ui_animation/ui_theme/ui_input` 全部 rc=0（Release），`ui_layout_v7_test`/`ui_gallery`
+        Debug 亦 rc=0。
+      - **仍未绿（上一轮误记成全绿，此处纠正；均与本次 Grid 崩溃无关）**：
+        `ui_facade_size_test`（`criterion=content actual=69.0 hint=69.0 height=120.0 pass=0`）、
+        `ui_primitives_test`（`Skeleton shimmer intermediate=0` / `value did not change`）、
+        `ui_date_picker_test`（theme 行：dark 下 `field=#09090B` 但 `popup=#FFFFFF`）、
+        `ui_color_picker_test`（zorder 行：`panel=(708,-22,1178,78)`、`borderPixel=#000000`）。
+        已用「把 `app.hpp` 退回 HEAD 重新构建」的方式证明 `ui_primitives_test` 在**本次修复前就是红的**
+        （同样 `motionTraces=5`），即四条都不是 Grid 改动引入；四条各自的根因（R62 内容高、
+        Skeleton 无限动画未启动、弹层主题作用域、弹层定位/描边）待单独处理。
+    - **落地时被契约逼出来的 6 个修正**（都已写进 `docs/LAYOUT_V7.md`）：
       1. `node.anchors.left` 作右值必须表示**本节点自己的边**（原实现返回"绑到了谁"，
          `btn.anchors.left = root.anchors.left + 10` 语义就错了）→ `AnchorLine` 记 owner。
       2. `a.anchors.baseline = b.anchors.baseline` 会被**隐式拷贝赋值**抢走（拷槽指针、不建边）
@@ -309,6 +318,25 @@
          → 测量优先级改为 **显式尺寸 > ideal > preferred**，且先夹 min/max 再量高。
       5. 锚点求解的"定宽/定高"分支漏了 `HCenter/VCenter/Baseline`（`centerIn` + 显式尺寸的弹窗
          根本居中不了）→ 补齐；NaN 兜底改为**逐轴**，一个坏偏移不再吞掉另一条正确锚边。
+      6. **[崩溃修复] Grid 的测量与排布各写了一套自动排布**：`PreferredWidth/PreferredHeight`
+         用的是"只自增、不回绕"的游标（`row = autoRow++`），`rows={Auto,Auto}` 配 3 个自动子项
+         时游标走到索引 2，`rowHeights[2]`（size 2）越界。Debug 走 `_STL_VERIFY` 弹
+         "Debug Assertion Failed: vector subscript out of range"，**Release 静默踩内存**（所以
+         首轮 Release 全绿完全没暴露）。修复：抽出唯一的 `detail::ResolveGridPlacements`
+         （显式先占位 → 按 Add 序找第一个空位 → 网格满压最后一格），Measure 与 Arrange 共用；
+         同时补 `detail::NormalizeGridTracks`（轨道为空时列补 `Fr(1)`、行补 `Auto`），
+         否则 `Add<ui::Grid>({})` 会索引空的 `spec.columns/rows`——同一类越界的第二个入口。
+    - **复测证据（2026-11-17 晚，重启后）**：
+      - 症状：用户双击 `build\Debug\ui_layout_v7_test.exe` 弹 CRT 断言框（模态，挂住进程）。
+      - 定位手段：`deps/utils/fatal_trap.hpp`（新增）——把 CRT 报告钩子/invalid-parameter/
+        purecall/terminate/SEH 全部改成「写证据 + `TerminateProcess` 非 0 退出（3=断言、4=SEH）」，
+        并用 DbgHelp 就地符号化调用栈。**本机没有 cdb/windbg，这是唯一能拿到越界行号的途径**。
+        首次运行即打印：`#02 vector:2021 std::vector<float>::operator[]` →
+        `#03 app.hpp:1709 Container::PreferredHeight` → `#04 ChildMeasureHeight` →
+        `#05 ColumnLayout::Arrange`，退出码 3。所有 `src/tests/*.cpp` 都已包含该头（不再需要人点弹窗）。
+      - 修复后：Debug/Release `--auto` 均 **rc=0**，23 条 criterion 全 pass=1；视口矩阵
+        （960x640 / 800x600 / 1280x720 / 1920x1080 / 2560x1440 / 1024x1400）与 64 步
+        `WM_MOUSEMOVE` hover 扫掠全 rc=0。
 
 ## 3. 验收命令
 

@@ -1,5 +1,6 @@
 #define _CRTDBG_MAP_ALLOC
 #include "prelude/legacy_prelude.hpp"
+#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
 #include <windows.h>
 #include <windowsx.h>
 #include <stdio.h>

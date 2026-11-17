@@ -92,8 +92,12 @@ endif()
 # Debug 全量从 ~100 s 变成 363 s（串行实测，见 BUILD_PERF §10.4），预算只剩 40% 余量。
 # 在**构建目录**（不是仓库根）放一份 Directory.Build.rsp，MSBuild 构建 build/ 下的工程时
 # 会自动读它（实测：不带 --parallel 也是 93 s），于是任何入口都并行。
+# 只在顶层工程写：被 add_subdirectory 时 CMAKE_BINARY_DIR 是宿主工程的构建目录，
+# 往别人的树里塞构建开关不合适（宿主自己决定并行度）。
 # 仓库根仍然只有 .gitignore / AGENTS.md / CMakeLists.txt 三个文件。
-file(WRITE "${CMAKE_BINARY_DIR}/Directory.Build.rsp" "/m\n")
+if(PROJECT_IS_TOP_LEVEL)
+    file(WRITE "${CMAKE_BINARY_DIR}/Directory.Build.rsp" "/m\n")
+endif()
 
 # ==================== 整库 C++20 模块（唯一构建路径） ====================
 # include/ui + include/platform + include/gallery + include/demo + deps 全部编进一个模块

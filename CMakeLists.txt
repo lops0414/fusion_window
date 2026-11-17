@@ -20,6 +20,11 @@ else()
 	set(_fusion_build_apps_default OFF)
 endif()
 option(FUSION_BUILD_APPS "Build demo/gallery/tests executables" ${_fusion_build_apps_default})
+# Debug 全量构建预算见 docs/TODO.md 第 16 条（≤600 s，实测 93–120 s；强制串行 363 s）。
+# 默认 /Zi 会让 41 个工程各写一份编译期 PDB（build/<target>.dir/Debug/vc145.pdb，ui_hello 一份 5.2 MB），
+# 41 路并发编译时全挤在 mspdbsrv 上；/Z7（CMake 的 Embedded）把调试信息直接写进 .obj，少这一层。
+# 数字与 A/B 见 docs/BUILD_PERF.md §10。
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")
 option(FUSION_ASAN "Enable MSVC AddressSanitizer" OFF)
 if(FUSION_ASAN)
 	# ASan 插桩放大帧耗时：测试里只关闭性能类断言，功能断言保留。
@@ -70,8 +75,9 @@ target_link_libraries(fusion_ui INTERFACE d2d1 dwrite dcomp dwmapi windowscodecs
 
 # ==================== 并行编译 ====================
 # 并行编译：生成器 = Visual Studio 18 2026（见 BUILD_PERF.md §0）。
-# 项目级并行靠命令行 `cmake --build build --config Release --parallel`（映射 MSBuild /m）；
-# 根目录不再放 Directory.Build.rsp，也**不要漏掉 --parallel**（漏了就是串行 560 s）。
+# 项目级并行靠 MSBuild 的 /m：命令行 `--parallel` 会翻译成 /m，另外 configure 时还会在构建目录
+# 写一份 Directory.Build.rsp（见下），所以漏写 `--parallel` 也不会退化成串行。
+# 实测 Debug 全量：并行 93–120 s，强制串行 363 s（docs/BUILD_PERF.md §10）。
 # /MP 是 cl 的"同工程多 .cpp"并行（本工程每个 exe 只有一个 .cpp，主要靠 /m 的项目级并行）；
 # /FS 是 MSBuild 并发写 PDB 撞 C1041 的解药。
 if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
@@ -80,6 +86,14 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
     # MSBuild 并行写 PDB 会撞 C1041 → /FS 强制串行写 PDB。
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/FS>")
 endif()
+
+# ==================== 并行度兜底（防止漏写 --parallel 退化成串行） ====================
+# VS 生成器的并行度只来自 MSBuild 的 /m 开关。漏写 --parallel 后 41 个工程会排队编译，
+# Debug 全量从 ~100 s 变成 363 s（串行实测，见 BUILD_PERF §10.4），预算只剩 40% 余量。
+# 在**构建目录**（不是仓库根）放一份 Directory.Build.rsp，MSBuild 构建 build/ 下的工程时
+# 会自动读它（实测：不带 --parallel 也是 93 s），于是任何入口都并行。
+# 仓库根仍然只有 .gitignore / AGENTS.md / CMakeLists.txt 三个文件。
+file(WRITE "${CMAKE_BINARY_DIR}/Directory.Build.rsp" "/m\n")
 
 # ==================== 整库 C++20 模块（唯一构建路径） ====================
 # include/ui + include/platform + include/gallery + include/demo + deps 全部编进一个模块

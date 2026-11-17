@@ -442,3 +442,81 @@ cmake --build build --config Release             # 日常构建（本文件所�
 
 > 注：本机自动化环境里 gallery 自检的滚轮注入没被窗口接住（`scroll sweep offset=0→0`），所以“滚动”
 > 单独口径没测到；`peakMs` 是包含切页的全局峰值，仍 < 3 ms 且 over=0。R1 静止基线 0.63–0.85 ms 未退化。
+
+## 10. 2026-11-17：Debug 全量构建预算（≤600 s）+ 并行度兜底
+
+### 10.1 现象
+
+2026-11-17 11:52 的 `cmake --build build --config Debug --parallel` 跑了 **15 分 32 秒**仍未结束
+（42 个工程里只剩 `ui_canvas_test` / `ui_frameless` / `ui_theme_test` / `ui_virtual_list_test`
+没链接完）。此前每次「提交后双配置重建」都被 Debug 拖住，Release 只用 2–3 分钟。
+
+新判据（`docs/TODO.md` 第 16 条）：**Debug 全量（clean-first）墙钟 ≤600 s**。
+
+### 10.2 时间花在哪
+
+`/clp:PerformanceSummary`（22 逻辑核，2026-11-17，41 exe）：
+
+| 项 | 累计 | 次数 |
+|---|---|---|
+| `ClCompile` | 1015 s | 42 |
+| `Link` | 228 s | 41 |
+| `SetModuleDependencies`（消费端模块扫描） | 406 s | 42 |
+| `MSBuild`（含工程引用递归） | 1755 s | 256 |
+
+分步计时：
+
+| 场景 | 墙钟 |
+|---|---|
+| 只建 `fusion_ui_module`（4 个 `.cppm`，`--target`） | **41 s** |
+| 单消费端 TU + 链接（`ui_hello`，`--target`） | **10 s** |
+| 全量 clean Debug（并行，`--parallel`） | **93 s**（另三次 105 / 120 / 105 s） |
+| 全量 clean Debug（**强制串行**，`-- "-m:1"`） | **363 s** |
+| 全量 clean Debug（并行，**不写 `--parallel`**，靠 rsp） | **93 s** |
+| 全量 clean Release（并行） | 177 s |
+
+Debug 全量 ≈ 模块串行前置 41 s + 41 个消费端（各 8–10 s，22 路摊薄）+ 41 次链接/PDB。
+**并行 93–120 s，强制串行 363 s，两种口径都在 600 s 预算内。**
+
+所以 15 分 32 秒那次不是"Debug 天生慢"，而是当次叠加了额外开销：
+
+* 上一次调试前刚跑完 Release 全量，紧接着 8 个 `--auto` 全屏测试同跑，GPU/CPU 被吃满；
+* 编译期每个工程都写一份 `vc145.pdb`（实测 `ui_hello` 一份 5.2 MB，大 TU 更大），41 份全走
+  `mspdbsrv`——MSVC 并发编译里最容易卡住的位置；
+* 首次往 2.7 GB 新 PDB 写入，触发杀软实时扫描。
+
+> 注意：`/clp:PerformanceSummary` 的累计值（`ClCompile 1015 s`）**不能**用"累计 ÷ 并发"去推串行墙钟：
+> 它把每个消费端的模块扫描与编译各算一次，且并行时单 TU 会因超线程/降频膨胀。串行口径只认实测值 363 s。
+
+### 10.3 修复
+
+1. **并行度兜底**：CMake configure 时在**构建目录**写 `build/Directory.Build.rsp`（内容 `/m`）。
+   MSBuild 构建 `build/` 下的工程会自动读它（日志里能看到
+   `从以下响应文件中读取了一些命令行开关: ... build\Directory.Build.rsp`），
+   于是**任何入口都并行**：`cmake --build build --config Debug`（不写 `--parallel`）实测 **93 s**，
+   与带 `--parallel` 完全相同。仓库根仍然只有 `.gitignore` / `AGENTS.md` / `CMakeLists.txt`，
+   rsp 落在已被 gitignore 的 `build/`。
+2. **Debug 调试信息 `/Z7`**：`set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug>:Embedded>")`。
+   编译期不再为每个工程各写一份 PDB（A/B 实测：默认 `/Zi` 会在 `build/<target>.dir/Debug/` 生成
+   `vc145.pdb`，`ui_hello` 一份 5.2 MB；改 `/Z7` 后该目录下 0 份），`build/Debug` 总量 **3.0 GB → 2.8 GB**，
+   41 路并发编译时不再挤在 `mspdbsrv` 上。代价是调试信息进了 `.obj`，链接后的 exe PDB 略大
+   （`ui_hello` 59 MB → 97 MB），总量持平。
+   （`/DEBUG:FASTLINK` 在 VS 2022+ 工具链已废弃，实测 `LNK4315` 并回退到 FULL，不能用。）
+3. **预算门禁**：`python tools/build_time.py` 跑一轮 Debug clean 全量并写
+   `artifacts/selftest/build_perf.txt`：
+   `build_perf config=Debug clean=1 elapsed_s=105 exes=41 cores=22 budget_s=600 pass=1`。
+
+### 10.4 串行口径（对照）
+
+`cmake --build build --config Debug --clean-first -- "-m:1"`（强制单节点，41 个 exe 齐）实测 = **363 s**。
+即使完全不并行也在 600 s 预算内；并行只是把 363 s 压到 ~100 s。串行也远慢于预算 15 分钟，
+说明 15 分 32 秒那次的主因是 10.2 列出的叠加项，而不是"Debug 编译量本身超预算"。
+
+### 10.5 红线和残余风险
+
+- **同一时刻只允许一个构建**（R6/R10）；构建期间不要跑 `--auto` 全屏测试（吃满 GPU/CPU）。
+  两者叠加能把 ~100 s 变成 15 分钟——这正是本次要修的现象。
+- 预算按 22 逻辑核测得；探针把 `cores=` 写进证据，换机器/降频按比例看。串行（1 核）口径 363 s，
+  仍是预算的 60%，所以即使环境只给单核也有余量。
+- 剩下的地板：41 次模块扫描（406 s 合计）+ 41 次链接。要再压到 60 s 以内只能拆模块分区
+  （R57 现在是 3 分区，动之前先改规则）。

@@ -11,10 +11,12 @@
 | 编译器 | MSVC 19.52 / toolset 14.52 |
 | Release | `cmake --build build --config Release --parallel` |
 | Debug | `cmake --build build --config Debug --parallel` |
-| 输出 | `build\Release\*.exe` / `build\Debug\*.exe`（各 39 个） |
+| 输出 | `build\Release\*.exe` / `build\Debug\*.exe`（各 41 个） |
+| Debug 全量预算 | **≤600 s**（clean-first；本机 22 逻辑核实测 93–120 s，见第 16 条） |
 
-- `CMakePresets.json` / `build.ps1` / `Directory.Build.rsp` 均已删除；根目录只留
-  `.gitignore`、`AGENTS.md`、`CMakeLists.txt`。
+- `CMakePresets.json` / `build.ps1` 已删除；根目录只留 `.gitignore`、`AGENTS.md`、`CMakeLists.txt`。
+  根目录不再放 `Directory.Build.rsp`，改由 CMake configure 时写进 **`build/Directory.Build.rsp`**（`/m`），
+  所以漏写 `--parallel` 也不会退化成串行（第 16 条）。
 - 曾试过 Ninja Multi-Config，因 Ninja+MSVC 需要 VS 开发环境而未采用，已回退 VS 生成器；
   结论记录在 `docs/BUILD_PERF.md`。
 
@@ -232,10 +234,40 @@
           验证起窗/渲染/关窗正常。
       - 遗留（非本条引入）：`tools/*.py` 里 5 个一次性改写脚本仍以字符串字面量形式保留
         `Add(ui::Row{` 这类旧写法（无任何文档/工具引用）；源码只剩 3 行注释说明"禁止这样写"。
+
+16. ✅ **Debug 全量构建慢（15 分钟级）→ 预算 ≤600 s，已修复（2026-11-17）**
+    - **现象**：2026-11-17 11:52 的 `cmake --build build --config Debug --parallel` 跑了 **15 分 32 秒**仍未结束
+      （42 个工程还剩 4 个 exe 没链接完）；此前每次「提交后双配置重建」都被 Debug 拖住。
+    - **归因**（MSBuild `/clp:PerformanceSummary` + 分步计时，22 逻辑核）：
+      - 关键路径：模块（4 个 `.cppm`）串行前置 **41 s**；单消费端 TU+链接 **10 s**；41 个消费端各自还要跑一次
+        模块扫描（`SetModuleDependencies` 406 s 合计，每次加载 36 MiB ifc）。
+      - 实测口径（同一棵树，clean-first）：并行 **93–120 s**、**强制串行（`-m:1`）363 s**、Release 177 s。
+        两种口径都 <600 s，所以「Debug 天生超预算」不成立。
+      - 15 分 32 秒那次是**叠加开销**：调试前刚跑完 Release 全量、紧接着 8 个 `--auto` 全屏测试同跑（吃满 GPU/CPU）；
+        编译期 41 个工程各写一份 `vc145.pdb`（`ui_hello` 一份 5.2 MB）全走 `mspdbsrv`；首次往 2.7 GB PDB 写入触发杀软扫描。
+      - `ClCompile` 累计 1015 s 不能用「累计 ÷ 并发」推墙钟：它把模块扫描与编译各算一次，并行时单 TU 还会因超线程/降频膨胀。
+    - **修复**：
+      1. CMake configure 时在**构建目录**写 `build/Directory.Build.rsp`（内容 `/m`）：MSBuild 构建 `build/` 下的工程
+         会自动读它，于是**任何入口都并行**。实测 `cmake --build build --config Debug`（不写 `--parallel`）也是 **93 s**。
+         仓库根仍然只有 3 个文件，rsp 落在已被 gitignore 的 `build/`。
+      2. Debug 调试信息改 `/Z7`（`CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`）：编译期不再为 41 个工程各写一份
+         PDB，`build/Debug` 3.0 GB → 2.8 GB，编译期不再挤 `mspdbsrv`。
+      3. 验收门禁：`python tools/build_time.py`（默认 Debug / clean-first / 预算 600 s），跑完写
+         `artifacts/selftest/build_perf.txt`。
+    - **判据**：`cmake --build build --config Debug --clean-first` 墙钟 **≤600 s**，41 个 exe 齐；本机 22 逻辑核实测
+      **93 / 105 / 120 / 105 s**（四次），不带 `--parallel` 同样 93 s，强制串行 `-m:1` 363 s。
+    - **证据**：`artifacts/selftest/build_perf.txt`：
+      `build_perf config=Debug clean=1 elapsed_s=105 exes=41 cores=22 budget_s=600 pass=1`；
+      明细与串行对照见 `docs/BUILD_PERF.md` §10。
+    - **仍未做（记账）**：41 次模块扫描 + 41 次链接是剩下地板，要再压到 60 s 以内只能拆模块分区
+      （R57 目前是 3 分区，动之前先改规则）。
+    - **红线**：同一时刻只允许一个构建（R6/R10）、构建期间不跑 `--auto` 全屏测试；两者叠加会把 ~100 s 拉成 15 分钟。
+
 ## 3. 验收命令
 
 ```powershell
 python tools/check_encoding.py                 # files with mojibake: 0
+python tools/build_time.py                     # Debug 全量 ≤600 s（写 artifacts/selftest/build_perf.txt）
 cmake --build build --config Release --parallel
 build\Release\ui_gallery.exe --auto --exit-after-tests
 build\Release\ui_animation_test.exe --auto --exit-after-tests

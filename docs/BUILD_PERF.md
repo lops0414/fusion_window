@@ -470,7 +470,7 @@ cmake --build build --config Release             # 日常构建（本文件所�
 |---|---|
 | 只建 `fusion_ui_module`（4 个 `.cppm`，`--target`） | **41 s** |
 | 单消费端 TU + 链接（`ui_hello`，`--target`） | **10 s** |
-| 全量 clean Debug（并行，`--parallel`） | **93 s**（另四次 105 / 120 / 105 / 120 s） |
+| 全量 clean Debug（并行，`--parallel`） | **93 s**（另四次 105 / 120 / 105 / 108 s） |
 | 全量 clean Debug（**强制串行**，`-- "-m:1"`） | **363 s** |
 | 全量 clean Debug（并行，**不写 `--parallel`**，靠 rsp） | **93 s** |
 | 全量 clean Release（并行） | 177–206 s |
@@ -504,7 +504,7 @@ Debug 全量 ≈ 模块串行前置 41 s + 41 个消费端（各 8–10 s，22 �
    （`/DEBUG:FASTLINK` 在 VS 2022+ 工具链已废弃，实测 `LNK4315` 并回退到 FULL，不能用。）
 3. **预算门禁**：`python tools/build_time.py` 跑一轮 Debug clean 全量并写
    `artifacts/selftest/build_perf.txt`：
-   `build_perf config=Debug clean=1 elapsed_s=120 exes=41 cores=22 budget_s=600 pass=1`。
+   `build_perf config=Debug clean=1 elapsed_s=108 exes=41 cores=22 budget_s=600 pass=1`。
 
 ### 10.4 串行口径（对照）
 

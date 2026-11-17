@@ -28,7 +28,7 @@
 
 namespace ui {
 
-	class MenuBar final : public WidgetFacade {
+	class MenuBar final : public LeafFacade {
 	public:
 		using Item = fusion::ui::detail::MenuEntry;
 

@@ -263,12 +263,61 @@
       （R57 目前是 3 分区，动之前先改规则）。
     - **红线**：同一时刻只允许一个构建（R6/R10）、构建期间不跑 `--auto` 全屏测试；两者叠加会把 ~100 s 拉成 15 分钟。
 
+17. ✅ **UI 布局引擎 v7（架构重整 + Flex 柔性约束 + Flow + Grid + Anchors + 依赖图）—— 已落地（2026-11-17）**
+    - **契约来源**：用户下发的《UI 布局引擎重构升级 · 完整终极版契约》（只规定 Facade 与行为语义，
+      内部实现由本项目调查后决定）。落地设计、Facade 差异处理、算法复杂度记账：`docs/LAYOUT_V7.md`。
+    - **五块**：
+      1. **架构重整**：`WidgetFacade`（Node 层：rect/anchors/parent/dependents，无 children）→
+         `ComponentFacade`（+ `Add<T>` + 内嵌布局容器）/ `LeafFacade`（编译期无 `Add`）。
+         Panel / Button / TextInput / Card 能 Add；Label / Icon / Tag / TextBlock 不能（`Add` 不在基类上）。
+         新增 `ui::Panel` / `ui::Icon` / `ui::Tag`；`Add` 是建立父子关系的唯一入口。
+      2. **Flex 柔性约束**：`grow + min/max + ideal`，grow 分配后按区间裁剪、差额回流**最多两轮**；
+         只有 grow 时与 v6 逐字一致（向后兼容）；min>max / 负值 Debug 报错、Release 按 max/0。
+      3. **Flow**：假想宽度折行 → Arrange 按实际宽重算行数并覆盖 Measure 高度；`mainAlign`/`crossAlign`。
+      4. **Grid**：`GridTrack{Fixed/Fr/Auto/MinContent/MaxContent}` + `gridColumn/gridRow`（1-based 半开区间）
+         + 自动排布；两阶段测量（内容轨道先测、Fr 后分配）；Arrange 按实际尺寸重算。
+      5. **Anchors + 依赖图**：6 锚线 + baseline + `fill`/`centerIn`/父哨兵/unset；
+         边在**注册阶段展开**（fill→4、centerIn→2）、解绑同步注销；**Kahn 拓扑排序 O(V+E)**；
+         任意长度间接环用 DFS 三色检出，Debug 抛错带环路径、Release 全部 unset 降级流式。
+    - **硬性禁止**（摘要）：只有布局容器能 Add；`setParent/attach`；父哨兵隐式转组件；
+      `fill = anchors.left`；while 反复扫边；只检直接反边；解绑后残留边；求解期动态展开边；
+      Release 遇环崩溃；循环引用持有；Measure 阶段假设锚点尺寸；Flow/Grid 沿用 Measure 高度；
+      写 NaN；grow+min/max 无限二次分配。
+    - **判据**：契约 §4 全部用例（主场景 / 架构层 / Flex 专项 / Flow 专项 / Grid 专项 / Anchors 10 项 /
+      依赖图 5 项 / 边界 4 项）在 `ui_layout_v7_test` 里全绿，证据 `artifacts/selftest/layout_v7.txt`；
+      `ui_layout_grow_test` / `ui_facade_size_test` / `ui_primitives_test` / `ui_gallery` 不回归。
+    - **实测（2026-11-17）**：
+      - 构建：Release 全量 **exit 0**、Debug 全量 **exit 0**（双配置 41 exe 全出）。
+      - 断言：`ui_layout_v7_test` **23 条 criterion 全 pass=1**（`artifacts/selftest/layout_v7.txt`），
+        其中 8 条是**编译期**守门（`Leaf 没有 Add` / `fill = anchors.left` / `parent` 转组件指针
+        全部 static_assert 成"必须不成立"）。
+      - 复杂度：200 节点 `fill` 长链首帧整树 **≈17.8 ms**（线性；阈值 200 ms 兜底）。
+      - 回归：`ui_layout_grow_test`（grow 7 条）、`ui_facade_size_test`、`ui_primitives_test`、
+        `ui_gallery`、`ui_split_view/ui_virtual_list/ui_tree_view/ui_menu/ui_overlay/ui_step8/
+        ui_scrollbar_controls/ui_date_picker/ui_spin_button/ui_canvas/ui_animation/ui_theme/
+        ui_input/ui_color_picker` 全部 rc=0（Release），关键三项 Debug 亦 rc=0。
+    - **落地时被契约逼出来的 5 个修正**（都已写进 `docs/LAYOUT_V7.md`）：
+      1. `node.anchors.left` 作右值必须表示**本节点自己的边**（原实现返回"绑到了谁"，
+         `btn.anchors.left = root.anchors.left + 10` 语义就错了）→ `AnchorLine` 记 owner。
+      2. `a.anchors.baseline = b.anchors.baseline` 会被**隐式拷贝赋值**抢走（拷槽指针、不建边）
+         → 显式定义 `operator=(const AnchorLine&)` 为"绑定"。
+      3. `Container` 也要有 `anchors`（`root.anchors.left`），但把 `anchors::Set` 作值成员会让
+         导入方报 MSVC **C2079**（导出模块时类体内实例化嵌套命名空间类型）→ 懒分配 `Set*` +
+         `Set&` 引用成员。
+      4. `ChildMeasureWidth/Height` 原先不认 R62 的 `width/height` 与 `min/max`：
+         `.width = 120` 的 Tag 在 Flow 里被当成内容宽（折行算错）、容器 `maxWidth=500` 仍按 964 折行
+         → 测量优先级改为 **显式尺寸 > ideal > preferred**，且先夹 min/max 再量高。
+      5. 锚点求解的"定宽/定高"分支漏了 `HCenter/VCenter/Baseline`（`centerIn` + 显式尺寸的弹窗
+         根本居中不了）→ 补齐；NaN 兜底改为**逐轴**，一个坏偏移不再吞掉另一条正确锚边。
+
 ## 3. 验收命令
 
 ```powershell
 python tools/check_encoding.py                 # files with mojibake: 0
 python tools/build_time.py                     # Debug 全量 ≤600 s（写 artifacts/selftest/build_perf.txt）
 cmake --build build --config Release --parallel
+build\Release\ui_layout_v7_test.exe --auto            # 布局 v7（契约 §4，写 artifacts/selftest/layout_v7.txt）
+build\Release\ui_layout_grow_test.exe --auto          # grow 向后兼容（7 条）
 build\Release\ui_gallery.exe --auto --exit-after-tests
 build\Release\ui_animation_test.exe --auto --exit-after-tests
 build\Release\ui_scrollbar_controls_test.exe --auto --exit-after-tests

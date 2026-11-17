@@ -29,6 +29,9 @@
 //   Checkbox 32 / Switch 32。
 
 #include "fusion/ui/core/animation.hpp"
+#include "fusion/ui/core/align.hpp"
+#include "fusion/ui/core/anchors.hpp"
+#include "fusion/ui/core/grid_track.hpp"
 #include "fusion/ui/detail/font_registry.hpp"
 #include "fusion/ui/components/primitives/button.hpp"
 #include "fusion/ui/components/primitives/checkbox.hpp"
@@ -61,6 +64,8 @@
 
 namespace ui {
 
+	class App;
+
 	// R16：公开 API 用 ui::FontSpec / ui::FontRegistry（实现类型在 fusion::ui）。
 	using fusion::ui::FontFormatOptions;
 	using fusion::ui::FontHandle;
@@ -84,6 +89,9 @@ namespace ui {
 		// App 在构造时创建 DirectWrite 工厂，之后每个 facade 用它建文本格式。
 		// WidgetContext 只在 App::Run() 之前的构建阶段被读；Host 建好后不再修改。
 		struct WidgetContext {
+			// 拥有本控件的 App（ComponentFacade::Add / 内嵌容器分配用）。
+			// 只在 App 构造期写入一次；facade 只读。
+			ui::App* app = nullptr;
 			Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
 			// R16：App 拥有的字体注册表。所有 facade 的 format 都从这里 Resolve，
 			// 禁止再自己 CreateTextFormat；为空时退化为旧行为（仅迁移期测试）。
@@ -206,24 +214,80 @@ namespace ui {
 	//   Stretch：默认——有 preferredWidth 就按它、左对齐；没有就撑满可用宽度。
 	//   Left / Center / Right：按控件自身宽度（preferredWidth，缺省=可用宽度）摆放。
 	// 迁移自 v1 VerticalStackLayout 的 LayoutHorizontalAlign；只在父布局里生效。
-	enum class Align {
-		Stretch,
-		Left,
-		Center,
-		Right,
-	};
+	// （定义在 core/align.hpp：布局策略与 Flow/Grid 也要用，见那里的 NormalizeAlign。）
 
 	// 一等尺寸（R62 / docs/FACADE_SIZE.md）：见 fusion/ui/core/size.hpp 的取值域说明。
 	// 浮点隐式构造让 `Add<Button>({ .width = 200 })` 直接可写；枚举值写 `ui::Size::Inherit`。
 
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。
+	//
+	// 能力分层（docs/LAYOUT_V7.md §2，契约 §2.1）：
+	//   WidgetFacade    = Node 层：rect / anchors / parent / 尺寸；**没有** Add
+	//   ComponentFacade = Component 层：+ Add<T> + 内嵌布局容器（Panel/Button/TextInput/...）
+	//   LeafFacade      = Leaf 层：编译期没有 Add（TextBlock/Label/Icon/Tag/...）
+	// `WidgetFacade` 故意不提供 Add：Leaf 的"不能容纳子节点"因此是**类型层面**的，
+	// 不是运行期检查，也不是文档约定。
 	class WidgetFacade : public DragTarget {
 	public:
+		WidgetFacade() {
+			anchors.Attach(this);
+		}
+
 		virtual ~WidgetFacade() {
 			// api/3：facade 销毁前停掉隐式过渡（避免动画继续写已释放的 facade setter）。
 			if (transitions_) {
 				transitions_->CancelAll();
 			}
+		}
+
+		// ---- Node 层：锚点（契约 §2.6 / §3.4）----
+		// 用户直接写 `node.anchors.left = other.anchors.left + 8.0f`。
+		// 绑定只在赋值（注册阶段）与解绑时改；求解器按绑定建边、拓扑排序。
+		ui::anchors::Set anchors;
+
+		// 父节点（`ui::anchors::parent` 的解析目标）。由 Add 建立父子关系时写入。
+		void SetParentNodes(WidgetFacade* facade, Container* container) {
+			parentFacade_ = facade;
+			parentContainer_ = container;
+		}
+
+		[[nodiscard]] WidgetFacade* ParentFacade() const {
+			return parentFacade_;
+		}
+
+		[[nodiscard]] Container* ParentContainer() const {
+			return parentContainer_;
+		}
+
+		[[nodiscard]] bool HasAnyAnchor() const {
+			return anchors.Any();
+		}
+
+		// ---- Grid 占位（契约 §2.4）----
+		// 1-based、左闭右开：`gridColumn = 1` 占一格，`= {1,3}` 跨两格；不写 = 自动排布。
+		// 只在 Grid 父容器里生效；其它容器忽略。
+		ui::GridSpan gridColumn{};
+		ui::GridSpan gridRow{};
+
+		// 目标销毁时清掉指向它的绑定（契约 §3.6：无悬空、无残留边）。
+		void ClearAnchorTargets(const void* node) {
+			anchors.ClearTarget(node);
+		}
+
+		// 父布局把 bounds 写进本节点后调用：有内嵌容器的 facade 在这里递归排子节点
+		// （"先定框、再排内"）。默认 no-op。
+		virtual void ArrangeInner(const D2D1_RECT_F& bounds) {
+			(void)bounds;
+		}
+
+		// Leaf 能力声明：只有 ComponentFacade 覆盖成 true。
+		[[nodiscard]] virtual bool AcceptsChildren() const {
+			return false;
+		}
+
+		// 文本度量（baseline 锚线用）：< 0 = 没有文本度量（对端退化为 bottom）。
+		[[nodiscard]] virtual float BaselineOffset() const {
+			return -1.0f;
 		}
 
 		// 把底层 UIComponent 交给 UiHost。调用后 facade 仍保留 raw 指针用于属性转发，
@@ -317,6 +381,15 @@ namespace ui {
 			return maxHeightValue_;
 		}
 
+		// 理想尺寸（契约 §2.5）：Unset = 按 Measure；写数字 = grow==0 项的首选尺寸。
+		[[nodiscard]] Size IdealWidth() const {
+			return idealWidthValue_;
+		}
+
+		[[nodiscard]] Size IdealHeight() const {
+			return idealHeightValue_;
+		}
+
 		Property<float> preferredWidth = Property<float>(
 			[this] { return preferredWidthValue_; },
 			[this](float value) {
@@ -356,6 +429,20 @@ namespace ui {
 			[this] { return maxHeightValue_; },
 			[this](float value) {
 				maxHeightValue_ = value > 0.0f ? value : 0.0f;
+				RequestLayoutAfterPropertyChange();
+			});
+
+		Property<Size> idealWidth = Property<Size>(
+			[this] { return idealWidthValue_; },
+			[this](const Size& value) {
+				idealWidthValue_ = value;
+				RequestLayoutAfterPropertyChange();
+			});
+
+		Property<Size> idealHeight = Property<Size>(
+			[this] { return idealHeightValue_; },
+			[this](const Size& value) {
+				idealHeightValue_ = value;
 				RequestLayoutAfterPropertyChange();
 			});
 
@@ -618,7 +705,9 @@ namespace ui {
 		Property<Align> align = Property<Align>(
 			[this] { return alignValue_; },
 			[this](Align value) {
-				alignValue_ = value;
+				// Start/End 是 Left/Right 的同义写法（core/align.hpp），这里归一化，
+				// 下游布局 switch 只处理 Stretch/Left/Center/Right。
+				alignValue_ = NormalizeAlign(value);
 				RequestLayoutAfterPropertyChange();
 			});
 
@@ -772,6 +861,7 @@ namespace ui {
 			defaultHeightValue_ = value > 0.0f ? value : 0.0f;
 			requestRedraw_ = context.requestRedraw;
 			requestLayout_ = context.requestLayout;
+			app_ = context.app;
 		}
 
 		// 布局输入变了：优先请求重排（App::RequestLayout 内部也会叫醒渲染线程）。
@@ -806,6 +896,12 @@ namespace ui {
 
 		fusion::ui::UIComponent* component_ = nullptr;
 
+		// 拥有本控件的 App。ComponentFacade::Add 用它分配内嵌容器
+		// （Add 的模板体在使用方 TU 实例化，派生类不能读基类私有成员）。
+		[[nodiscard]] App* OwnerApp() const {
+			return app_;
+		}
+
 	private:
 		// 8b：用户显式值（0 = 未指定）与构造时登记的兜底高度分开存。
 		float preferredHeightValue_ = 0.0f;
@@ -816,9 +912,16 @@ namespace ui {
 		float maxWidthValue_ = 0.0f;
 		float minHeightValue_ = 0.0f;
 		float maxHeightValue_ = 0.0f;
+		Size idealWidthValue_{};
+		Size idealHeightValue_{};
 		// R62：宽度/高度的一等取值（Unset = 走 preferred*/内容/默认）。
 		Size widthSpec_{};
 		Size heightSpec_{};
+		// 拥有本控件的 App（ComponentFacade::Add 分配内嵌容器用）。
+		App* app_ = nullptr;
+		// 父节点（Add 建立父子关系时写入；`anchors::parent` 与 Layout Protocol 都要）。
+		WidgetFacade* parentFacade_ = nullptr;
+		Container* parentContainer_ = nullptr;
 		int layerValue_ = 0;
 		D2D1_RECT_F explicitBoundsValue_{};
 		bool explicitBounds_ = false;
@@ -837,9 +940,68 @@ namespace ui {
 	};
 
 	// ------------------------------------------------------------------
+	// 能力分层：Component 层 / Leaf 层（docs/LAYOUT_V7.md §2）
+	// ------------------------------------------------------------------
+
+	// Component 层：能容纳子节点。`Add<T>` 只在这里，所以 Leaf 的"不能 Add"
+	// 是**类型层面**保证的（契约 §5：不许靠运行期检查）。
+	//
+	// 内嵌容器由 App 持有（`containers_`），facade 只留裸指针：`Add` 是建立父子关系的
+	// 唯一入口；容器类型固定为 `ContainerKind::Free`（自由定位 —— 子节点靠 anchors 摆，
+	// 既没 anchors 也没显式 bounds 的子节点会被 Debug warning 提示，不静默）。
+	class ComponentFacade : public WidgetFacade {
+	public:
+		// 返回具体类型引用（契约 §2.1：`auto& btn = panel.Add<ui::Button>(...)`）。
+		template <typename T>
+		T& Add(typename T::Options options = {});
+
+		[[nodiscard]] Container* InnerContainer() const {
+			return inner_;
+		}
+
+		// App 在第一次 Add 时分配内嵌容器后写回。
+		void AttachInnerContainer(Container* container) {
+			inner_ = container;
+		}
+
+		// 父布局写完 bounds 后递归排自己的子节点（定义在 app.hpp）。
+		void ArrangeInner(const D2D1_RECT_F& bounds) override;
+
+		[[nodiscard]] bool AcceptsChildren() const override {
+			return true;
+		}
+
+		// 内嵌容器的 padding/gap（Panel 等可在 Options 里指定，第一次 Add 时生效）。
+		void SetInnerSpacing(float padding, float gap) {
+			innerPadding_ = padding;
+			innerGap_ = gap;
+		}
+
+		[[nodiscard]] float InnerPadding() const {
+			return innerPadding_;
+		}
+
+		[[nodiscard]] float InnerGap() const {
+			return innerGap_;
+		}
+
+		// 内容高度 = 内嵌容器的自然高度（有流式子节点时才 > 0；锚定子节点不贡献）。
+		[[nodiscard]] float ContentHeight(float availableWidth) const override;
+
+	protected:
+		Container* inner_ = nullptr;
+		float innerPadding_ = 0.0f;
+		float innerGap_ = 0.0f;
+	};
+
+	// Leaf 层：纯终端组件（文本/图标/徽标…）。编译期没有 Add。
+	class LeafFacade : public WidgetFacade {};
+
+
+	// ------------------------------------------------------------------
 	// TextBlock
 	// ------------------------------------------------------------------
-	class TextBlock final : public WidgetFacade {
+	class TextBlock final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -973,6 +1135,13 @@ namespace ui {
 			return std::move(widget_);
 		}
 
+		// 文本度量：baseline 锚线用（相对 bounds.top）。TextBlock 是文本节点，
+		// 所以 `label.anchors.baseline = x.anchors.baseline` 有确定语义。
+		[[nodiscard]] float BaselineOffset() const override {
+			const float size = options_.fontSize > 0.0f ? options_.fontSize : 13.0f;
+			return size * 0.8f;
+		}
+
 		void CommitFrame() override {
 			textCell_.Commit();
 			accentCell_.Commit();
@@ -1071,7 +1240,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Button
 	// ------------------------------------------------------------------
-	class Button final : public WidgetFacade {
+	class Button final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -1146,7 +1315,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// TextInput
 	// ------------------------------------------------------------------
-	class TextInput final : public WidgetFacade {
+	class TextInput final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -1290,7 +1459,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ListBox
 	// ------------------------------------------------------------------
-	class ListBox final : public WidgetFacade {
+	class ListBox final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
@@ -1345,7 +1514,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Checkbox
 	// ------------------------------------------------------------------
-	class Checkbox final : public WidgetFacade {
+	class Checkbox final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -1429,7 +1598,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Switch
 	// ------------------------------------------------------------------
-	class Switch final : public WidgetFacade {
+	class Switch final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -1509,6 +1678,12 @@ namespace ui {
 		Signal<bool> onChanged_;
 		WidgetCell<std::wstring> textCell_;
 	};
+
+	// anchors::AnchorNodeRef 的 facade 形态（core/anchors.hpp 只声明，避免循环依赖）。
+	// 来源只有 facade / 容器 / 父哨兵三种，所以 `fill = anchors.left` 必然编译失败。
+	namespace anchors {
+		inline AnchorNodeRef::AnchorNodeRef(ui::WidgetFacade& node) : facade_(&node) {}
+	} // namespace anchors
 
 } // namespace ui
 

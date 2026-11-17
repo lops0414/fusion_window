@@ -22,6 +22,10 @@
 // 包含写法保持 "ui/api/layout.hpp"（include/ 是搜索根）。
 
 #include "fusion/ui/core/property.hpp"
+#include "fusion/ui/core/align.hpp"
+#include "fusion/ui/core/anchors.hpp"
+#include "fusion/ui/core/grid_track.hpp"
+#include "fusion/ui/core/size.hpp"
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/components/data/scroll_lane.hpp"
 #include "fusion/ui/theme/theme.hpp"
@@ -39,6 +43,7 @@
 #include <memory>
 #include <ostream>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -283,6 +288,13 @@ namespace ui {
 		Overflow overflowY = Overflow::Visible;
 		// 主轴权重：>0 = 参与父容器剩余空间按比例瓜分（= 旧写法 `<容器>.stretch`）。
 		float grow = 0.0f;
+		// ---- 柔性约束（契约 §2.5）：min/max 裁剪 + ideal 首选值 ----
+		float minWidth = 0.0f;
+		float maxWidth = 0.0f;
+		float minHeight = 0.0f;
+		float maxHeight = 0.0f;
+		Size idealWidth{};
+		Size idealHeight{};
 	};
 
 	struct Row {
@@ -292,6 +304,12 @@ namespace ui {
 		Overflow overflowY = Overflow::Visible;
 		// 主轴权重（横向）：>0 = 按比例瓜分剩余宽度。
 		float grow = 0.0f;
+		float minWidth = 0.0f;
+		float maxWidth = 0.0f;
+		float minHeight = 0.0f;
+		float maxHeight = 0.0f;
+		Size idealWidth{};
+		Size idealHeight{};
 	};
 
 	// 竖向滚动容器：内容按 Column 规则堆叠，视口裁剪 + 滚轮滚动。
@@ -306,6 +324,12 @@ namespace ui {
 		Overflow overflowY = Overflow::Auto;
 		// 主轴权重（纵向）：>0 = 按比例瓜分剩余高度。
 		float grow = 0.0f;
+		float minWidth = 0.0f;
+		float maxWidth = 0.0f;
+		float minHeight = 0.0f;
+		float maxHeight = 0.0f;
+		Size idealWidth{};
+		Size idealHeight{};
 	};
 
 	// 层内绝对定位：子项直接写 `child.bounds = ...`，z 序 = 子项加入顺序，
@@ -315,13 +339,55 @@ namespace ui {
 	// 诊断浮层 1000 / Popup lane 2000；Overlay 只在**本层内**改序，不做跨层搬家。
 	struct Overlay {};
 
-	enum class ContainerKind { Column, Row, ScrollView, Overlay };
+	// 一维流式折行（契约 §2.3 / §3.2）：标签云、工具栏、自适应按钮组。
+	// Measure 用假想宽度 W 估算行数/高度；Arrange 按实际宽度**重算并覆盖**。
+	struct Flow {
+		float gapX = 8.0f;
+		float gapY = 8.0f;
+		float padding = 0.0f;
+		// 行内交叉轴对齐（Start/Center/End/Stretch，= Align::Left/Center/Right/Stretch）。
+		Align crossAlign = Align::Stretch;
+		// 未排满行的主轴对齐（Start/Center/End）。
+		Align mainAlign = Align::Start;
+		Overflow overflowX = Overflow::Visible;
+		Overflow overflowY = Overflow::Visible;
+		// 主轴权重（参与父容器剩余高度分配）。
+		float grow = 0.0f;
+		float minWidth = 0.0f;
+		float maxWidth = 0.0f;
+		float minHeight = 0.0f;
+		float maxHeight = 0.0f;
+		Size idealWidth{};
+		Size idealHeight{};
+	};
 
-	// 四种布局规格是 `Add<T>` 的模板实参（`page.Add<ui::Row>({ .gap = 0 })`）。
+	// 二维网格（契约 §2.4 / §3.3）。轨道列表长度决定网格维度。
+	struct Grid {
+		std::vector<GridTrack> columns{ GridTrack::Fr(1.0f) };
+		std::vector<GridTrack> rows{ GridTrack::Auto() };
+		float gapX = 8.0f;
+		float gapY = 8.0f;
+		float padding = 0.0f;
+		Overflow overflowX = Overflow::Visible;
+		Overflow overflowY = Overflow::Visible;
+		float grow = 0.0f;
+		float minWidth = 0.0f;
+		float maxWidth = 0.0f;
+		float minHeight = 0.0f;
+		float maxHeight = 0.0f;
+		Size idealWidth{};
+		Size idealHeight{};
+	};
+
+	enum class ContainerKind { Column, Row, ScrollView, Overlay, Flow, Grid, Free };
+
+	// 布局规格是 `Add<T>` 的模板实参（`page.Add<ui::Row>({ .gap = 0 })`）。
 	// 禁止 `Add(ui::Column{...})` 这种非模板写法：容器创建只有一条路径。
+	// `Free` 不在此列：它只由 ComponentFacade 的 Add 内部创建（契约 §2.1 自由定位容器）。
 	template <typename T>
 	concept ContainerSpec = std::same_as<T, Column> || std::same_as<T, Row>
-		|| std::same_as<T, ScrollView> || std::same_as<T, Overlay>;
+		|| std::same_as<T, ScrollView> || std::same_as<T, Overlay>
+		|| std::same_as<T, Flow> || std::same_as<T, Grid>;
 
 	namespace detail {
 
@@ -401,6 +467,17 @@ namespace ui {
 					? (std::max)(0.0f, (1.0f - explicitGrow) / static_cast<float>(inferCount))
 					: 1.0f;
 			}
+			// 契约 §3.1：柔性约束的裁剪必须对**固定项**也生效（min/max 不依赖 grow）。
+			const auto clampExtent = [](const FlexItem& item, float extent) {
+				float value = extent;
+				if (item.minExtent > 0.0f) {
+					value = (std::max)(value, item.minExtent);
+				}
+				if (item.maxExtent > 0.0f) {
+					value = (std::min)(value, item.maxExtent);
+				}
+				return (std::max)(value, 0.0f);
+			};
 			float growTotal = 0.0f;
 			float fixedSpace = gapTotal;
 			for (FlexItem& item : items) {
@@ -411,28 +488,61 @@ namespace ui {
 					growTotal += item.grow;
 				}
 				else {
-					fixedSpace += item.natural;
+					item.extent = clampExtent(item, item.natural);
+					fixedSpace += item.extent;
 				}
 			}
 			const float remaining = innerExtent - fixedSpace;
-			for (FlexItem& item : items) {
+
+			// 第一轮：按权重分剩余，再裁剪到 [min, max]；被裁剪项的差额进 delta。
+			std::vector<float> initial(items.size(), 0.0f);
+			std::vector<bool> growable(items.size(), false);
+			std::vector<bool> frozen(items.size(), false);
+			for (std::size_t i = 0; i < items.size(); ++i) {
+				FlexItem& item = items[i];
 				if (item.grow <= 0.0f) {
-					item.extent = item.natural;
 					continue;
 				}
-				float extent = 1.0f;
-				if (growTotal > 0.0f && remaining > 0.0f) {
-					extent = remaining * item.grow / growTotal;
+				growable[i] = true;
+				initial[i] = (growTotal > 0.0f && remaining > 0.0f)
+					? remaining * item.grow / growTotal
+					: 0.0f;
+				const float clamped = clampExtent(item, initial[i]);
+				if (std::fabs(clamped - initial[i]) > 0.01f) {
+					frozen[i] = true;
 				}
-				// 边界防呆：remaining <= 0（固定项已写满/写超）时拉伸项保持最小可辨尺寸，
-				// 布局允许溢出，不把控件压成 0 宽 0 高。
-				extent = item.minExtent > 0.0f
-					? (std::max)(extent, item.minExtent)
-					: (std::max)(extent, 1.0f);
-				if (item.maxExtent > 0.0f) {
-					extent = (std::min)(extent, item.maxExtent);
+				item.extent = clamped;
+			}
+			// 第二轮：差额回流给**未被裁剪**的 grow 项；再裁剪后不再回流（契约 §2.5.3）。
+			float delta = 0.0f;
+			for (std::size_t i = 0; i < items.size(); ++i) {
+				if (growable[i]) {
+					delta += initial[i] - items[i].extent;
 				}
-				item.extent = extent;
+			}
+			if (std::fabs(delta) > 0.01f) {
+				float openWeight = 0.0f;
+				for (std::size_t i = 0; i < items.size(); ++i) {
+					if (growable[i] && !frozen[i]) {
+						openWeight += items[i].grow;
+					}
+				}
+				if (openWeight > 0.0f) {
+					for (std::size_t i = 0; i < items.size(); ++i) {
+						if (!growable[i] || frozen[i]) {
+							continue;
+						}
+						const float candidate = items[i].extent + delta * items[i].grow / openWeight;
+						items[i].extent = clampExtent(items[i], candidate);
+					}
+				}
+			}
+			// 边界防呆：remaining <= 0（固定项已写满/写超）时拉伸项保持最小可辨尺寸，
+			// 布局允许溢出，不把控件压成 0 宽 0 高。
+			for (std::size_t i = 0; i < items.size(); ++i) {
+				if (growable[i] && items[i].extent < 1.0f && items[i].minExtent <= 0.0f) {
+					items[i].extent = 1.0f;
+				}
 			}
 		}
 
@@ -489,6 +599,28 @@ namespace ui {
 			float scrollX, float scrollY) override;
 	};
 
+	// 一维折行（契约 §3.2）。
+	class FlowLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	// 二维网格（契约 §3.3）：两阶段测量（内容轨道 → Fr 分配），Arrange 按实际尺寸重算。
+	class GridLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
+	// 自由定位（契约 §2.1：Panel / Button / TextInput 的内嵌容器）：
+	// 子节点靠 anchors 摆；既没 anchors 也没显式 bounds 的子节点按流式堆叠 + Debug warning。
+	class FreeLayout final : public LayoutPolicy {
+	public:
+		float Arrange(Container& owner, const D2D1_RECT_F& contentRect,
+			float scrollX, float scrollY) override;
+	};
+
 	// 内容内缩（与 ScrollArea 的 2 DIP 布局/命中契约同口径）。
 	inline constexpr float kContentInset = 2.0f;
 
@@ -498,7 +630,7 @@ namespace ui {
 	// 一棵布局树。根容器由 App::Root(...) 返回；子容器用 Add<ui::Row>({...}) 创建。
 	class Container : public fusion::ui::ContentRoot {
 	public:
-		Container() = default;
+		Container() : anchors(ui::anchors::EnsureContainerSet(anchorSet_, this)) {}
 		Container(App* owner, ContainerKind kind, Column options);
 		~Container();
 
@@ -508,14 +640,14 @@ namespace ui {
 		// ---- 添加子项 ----
 		// 控件：T 必须是 WidgetFacade 的派生类。
 		template <typename T>
-		T& Add(typename T::Options options);
+		T& Add(typename T::Options options = {});
 
 		// 子容器（返回它自己的 Container，继续 Add）：
 		//   auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });
 		// 四种布局规格（Column / Row / ScrollView / Overlay）只能走模板写法，
 		// `Add(ui::Column{...})` 这条老重载已删除（一个容器一条创建路径）。
 		template <ContainerSpec T>
-		Container& Add(T spec);
+		Container& Add(T spec = {});
 
 		// 收养一个**现成组件**参与布局（建造场景时的低层原语）：
 		//   · 所有权仍在调用方/宿主（本容器只记裸指针，不 delete）；
@@ -571,6 +703,54 @@ namespace ui {
 			return column_;
 		}
 
+		// ---- 能力分层 / 内嵌容器（docs/LAYOUT_V7.md §2）----
+		// 本容器是某个 ComponentFacade 的内嵌容器时记录宿主，供 `anchors::parent` 解析。
+		void SetOwnerFacade(WidgetFacade* facade) {
+			ownerFacade_ = facade;
+		}
+
+		[[nodiscard]] WidgetFacade* OwnerFacade() const {
+			return ownerFacade_;
+		}
+
+	private:
+		// 必须在 `anchors` 之前声明：引用成员的初始化式依赖它。
+		ui::anchors::Set* anchorSet_ = nullptr;
+
+	public:
+		// 锚点（契约 §2.6）：容器可以作为**锚定目标**被读边
+		// （`btn.anchors.left = root.anchors.left + 10`，root 是根容器）。
+		// 容器自身不参与 SplitAnchoredChildren —— 它由父策略布局。
+		// 实现：懒分配的 Set + 引用成员。引用/指针的**声明**不要求完整类型，
+		// 于是导入本模块的使用方不必在类体内实例化 anchors::Set（MSVC C2079）。
+		ui::anchors::Set& anchors;
+
+		// 父布局把 bounds 写进宿主 facade 之后递归进来（ComponentFacade::ArrangeInner）。
+		void ArrangeInto(const D2D1_RECT_F& rect) {
+			ArrangeInternal(rect);
+		}
+
+		// Flow / Grid 的规格（App 创建容器时写入；运行期改需显式请求重排）。
+		void SetFlowOptions(Flow options) {
+			flow_ = options;
+		}
+
+		void SetGridOptions(Grid options) {
+			grid_ = options;
+		}
+
+		[[nodiscard]] Flow FlowOptions() const {
+			return flow_;
+		}
+
+		[[nodiscard]] Grid GridOptions() const {
+			return grid_;
+		}
+
+		// Grid 占位（与 WidgetFacade 同语义：1-based、左闭右开；不写 = 自动排布）。
+		ui::GridSpan gridColumn{};
+		ui::GridSpan gridRow{};
+
 		void SetLayoutOptions(Column options) {
 			column_ = options;
 		}
@@ -611,6 +791,15 @@ namespace ui {
 			return maxHeightValue_;
 		}
 
+		// 理想尺寸（契约 §2.5）：Unset = 按 Measure；写数字 = grow==0 项的首选尺寸。
+		[[nodiscard]] Size IdealWidth() const {
+			return idealWidthValue_;
+		}
+
+		[[nodiscard]] Size IdealHeight() const {
+			return idealHeightValue_;
+		}
+
 		// 容器自身的布局参数（R29：属性，不是 SetXxx）。
 		Property<float> preferredHeight = Property<float>(
 			[this] { return preferredHeightValue_; },
@@ -633,6 +822,12 @@ namespace ui {
 		Property<float> maxHeight = Property<float>(
 			[this] { return maxHeightValue_; },
 			[this](float value) { maxHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
+		Property<Size> idealWidth = Property<Size>(
+			[this] { return idealWidthValue_; },
+			[this](const Size& value) { idealWidthValue_ = value; RequestRedraw(); });
+		Property<Size> idealHeight = Property<Size>(
+			[this] { return idealHeightValue_; },
+			[this](const Size& value) { idealHeightValue_ = value; RequestRedraw(); });
 
 		// ScrollView 的滚动偏移（R29 属性）。读 = 当前偏移；写 = 夹到
 		// [0, maxScroll] 并请求下一帧重排。其它容器上写是 no-op。
@@ -649,6 +844,10 @@ namespace ui {
 		bool overlay = false;         // R35 例外位：条浮在内容上、不挤内容
 
 		[[nodiscard]] D2D1_RECT_F ContentClipRect() const;
+		// 本容器本帧的布局矩形（锚点求解拿目标帧用，不含内缩）。
+		[[nodiscard]] D2D1_RECT_F Bounds() const {
+			return bounds_;
+		}
 		// 内容自然宽度（横向滚动用）：Row 是子项宽度和，Column/Overlay 是最大右缘。
 		[[nodiscard]] float ContentWidth() const {
 			return contentWidth_;
@@ -736,12 +935,23 @@ namespace ui {
 		// Overlay：按层内 z 从上到下命中（考虑可见性与显式 bounds）。未命中返回 nullptr。
 		[[nodiscard]] WidgetFacade* HitTest(D2D1_POINT_2F point);
 
+		// ---- 锚点校验（契约 §3.4.4：Debug 抛错 / Release 降级）----
+		// Arrange 恒不抛异常（渲染线程不能崩）：环与冲突在 Arrange 里按 Release 语义降级并 warning。
+		// 需要"Debug 抛错并打印环路径"的调用方（验收/工具）显式调用本函数：
+		//   Debug   → 抛 std::runtime_error（消息含 `A → B → C → A` 完整路径）
+		//   Release → 返回违规列表（不抛），调用方自行决定是否降级。
+		// 两者共用同一套 Kahn 拓扑排序 + 环路径还原代码。
+		[[nodiscard]] std::vector<std::string> ValidateAnchors() const;
+
 	private:
 		friend class App;
 		friend class ColumnLayout;
 		friend class RowLayout;
 		friend class ScrollLayout;
 		friend class OverlayLayout;
+		friend class FlowLayout;
+		friend class GridLayout;
+		friend class FreeLayout;
 
 		struct Child {
 			WidgetFacade* facade = nullptr;
@@ -749,6 +959,8 @@ namespace ui {
 			// AddRaw 收养的现成组件（所有权不在本容器）。
 			fusion::ui::UIComponent* raw = nullptr;
 			float rawHeight = 0.0f;
+			// 本轮 Arrange 该子项是否有 anchors 绑定（= 从流式布局里剥离，最后按拓扑序解）。
+			bool anchored = false;
 		};
 
 		void AddFacade(WidgetFacade* facade);
@@ -790,12 +1002,23 @@ namespace ui {
 		// 策略实现公用：把子项 bounds 写进组件（含 parent=最近滚动视口）。
 		void PlaceChild(const Child& child, const D2D1_RECT_F& bounds);
 
+		// ---- 锚点融合（契约 §3.8）：所有策略统一三步 ----
+		//   ① SplitAnchoredChildren()：把有绑定的子项标 anchored 并返回；
+		//   ② 策略自己排流式子项；
+		//   ③ SolveAnchoredChildren()：建图 → Kahn 拓扑排序（O(V+E)）→ 环检测 → 按序解。
+		std::vector<const Child*> SplitAnchoredChildren();
+		void SolveAnchoredChildren(const D2D1_RECT_F& frame);
+
 		App* owner_ = nullptr;
 		Container* parent_ = nullptr;
 		ContainerKind kind_ = ContainerKind::Column;
 		Column column_{};
 		Row row_{};
 		ScrollView scroll_{};
+		Flow flow_{};
+		Grid grid_{};
+		// 内嵌容器的宿主 facade（普通容器为 nullptr）。
+		WidgetFacade* ownerFacade_ = nullptr;
 		std::vector<Child> children_;
 		std::vector<std::unique_ptr<Container>> ownedChildren_;
 		std::unique_ptr<LayoutPolicy> policy_;
@@ -841,6 +1064,8 @@ namespace ui {
 		float maxWidthValue_ = 0.0f;
 		float minHeightValue_ = 0.0f;
 		float maxHeightValue_ = 0.0f;
+		Size idealWidthValue_{};
+		Size idealHeightValue_{};
 		// 能力属性的存储（Property 的 getter/setter 直读直写）。
 		Overflow overflowXValue_ = Overflow::Visible;
 		Overflow overflowYValue_ = Overflow::Visible;

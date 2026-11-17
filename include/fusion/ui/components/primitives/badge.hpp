@@ -3,6 +3,7 @@
 
 // Badge：Radix 风格的胶囊徽标（accent 浅底 + accent 文字）。
 
+#include "fusion/ui/components/data/text_layout_cache.hpp"
 #include "fusion/ui/components/primitives/switch_toggle.hpp"
 #include "fusion/ui/core/surface_style.hpp"
 
@@ -46,10 +47,32 @@ namespace fusion::ui {
 					text_.Get(), SurfaceViewport(bounds_, frame), &effectiveStyle);
 			}
 
+			// 内容尺寸：胶囊 = 文本宽 + 左右留白 24，高 >= 22（Flow/Grid 测量要用）。
+			[[nodiscard]] D2D1_SIZE_F ContentSize(float width) const override {
+				const std::wstring& content = text_.Get();
+				if (!dwriteFactory_ || !format_ || content.empty()) {
+					return D2D1::SizeF(0.0f, 0.0f);
+				}
+				const float layoutWidth = width > 0.0f ? width : 4096.0f;
+				auto* layout = measureCache_.GetOrCreate(dwriteFactory_.Get(), format_.Get(), content,
+					layoutWidth, 4096.0f, &textStyle_.Get(), {},
+					DWRITE_WORD_WRAPPING_NO_WRAP);
+				if (layout == nullptr) {
+					return D2D1::SizeF(0.0f, 0.0f);
+				}
+				DWRITE_TEXT_METRICS metrics{};
+				if (FAILED(layout->GetMetrics(&metrics))) {
+					return D2D1::SizeF(0.0f, 0.0f);
+				}
+				return D2D1::SizeF(metrics.widthIncludingTrailingWhitespace + 24.0f,
+					(std::max)(22.0f, metrics.height));
+			}
+
 			Property<std::wstring>& text;
 			TextStyleProperty& textStyle;
 
 		private:
+			mutable TextLayoutCache measureCache_;
 			Property<std::wstring> text_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

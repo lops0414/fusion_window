@@ -40,7 +40,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Avatar
 	// ------------------------------------------------------------------
-	class Avatar final : public WidgetFacade {
+	class Avatar final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring initials;
@@ -81,7 +81,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Badge
 	// ------------------------------------------------------------------
-	class Badge final : public WidgetFacade {
+	class Badge final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -125,7 +125,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ChipStrip
 	// ------------------------------------------------------------------
-	class ChipStrip final : public WidgetFacade {
+	class ChipStrip final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -166,7 +166,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ComboBox
 	// ------------------------------------------------------------------
-	class ComboBox final : public WidgetFacade {
+	class ComboBox final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
@@ -208,7 +208,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ExpandableNote
 	// ------------------------------------------------------------------
-	class ExpandableNote final : public WidgetFacade {
+	class ExpandableNote final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring title;
@@ -266,7 +266,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ImageButton
 	// ------------------------------------------------------------------
-	class ImageButton final : public WidgetFacade {
+	class ImageButton final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -318,7 +318,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ImageFrame
 	// ------------------------------------------------------------------
-	class ImageFrame final : public WidgetFacade {
+	class ImageFrame final : public LeafFacade {
 	public:
 		struct Options {
 			// 0 = 未指定比例（不参与 SizeHint，沿用默认高度）；>0 时按比例算高度。
@@ -388,7 +388,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Knob
 	// ------------------------------------------------------------------
-	class Knob final : public WidgetFacade {
+	class Knob final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -449,7 +449,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ProgressBar
 	// ------------------------------------------------------------------
-	class ProgressBar final : public WidgetFacade {
+	class ProgressBar final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -504,7 +504,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// RadioButton
 	// ------------------------------------------------------------------
-	class RadioButton final : public WidgetFacade {
+	class RadioButton final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -562,7 +562,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ScrollArea
 	// ------------------------------------------------------------------
-	class ScrollArea final : public WidgetFacade {
+	class ScrollArea final : public ComponentFacade {
 	public:
 		struct Options {
 			float contentHeight = 0.0f;
@@ -682,7 +682,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Separator
 	// ------------------------------------------------------------------
-	class Separator final : public WidgetFacade {
+	class Separator final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -725,7 +725,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Slider
 	// ------------------------------------------------------------------
-	class Slider final : public WidgetFacade {
+	class Slider final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring label;
@@ -785,7 +785,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Spinner
 	// ------------------------------------------------------------------
-	class Spinner final : public WidgetFacade {
+	class Spinner final : public LeafFacade {
 	public:
 		struct Options {
 			float strokeWidth = 3.0f;
@@ -813,7 +813,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Table
 	// ------------------------------------------------------------------
-	class Table final : public WidgetFacade {
+	class Table final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> headers;
@@ -852,7 +852,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Tabs
 	// ------------------------------------------------------------------
-	class Tabs final : public WidgetFacade {
+	class Tabs final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
@@ -905,7 +905,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ToggleButton
 	// ------------------------------------------------------------------
-	class ToggleButton final : public WidgetFacade {
+	class ToggleButton final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -962,7 +962,7 @@ namespace ui {
 	//   · grow：>0 时按权重吃父容器的剩余空间（= stretch）。
 	// 用法：form.Add<ui::Spacer>({ .height = 12.0f }); 或 { .grow = 1.0f }。
 	// ------------------------------------------------------------------
-	class Spacer final : public WidgetFacade {
+	class Spacer final : public LeafFacade {
 	public:
 		struct Options {
 			Size width = 0.0f;

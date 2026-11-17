@@ -77,7 +77,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// OverlayTrigger：可点击的"打开弹层"按钮；弹层打开时退出 Tab 遍历。
 	// ------------------------------------------------------------------
-	class OverlayTrigger final : public WidgetFacade {
+	class OverlayTrigger final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -117,7 +117,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Popover
 	// ------------------------------------------------------------------
-	class Popover final : public WidgetFacade {
+	class Popover final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring title = L"Popover";
@@ -193,7 +193,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Dialog
 	// ------------------------------------------------------------------
-	class Dialog final : public WidgetFacade {
+	class Dialog final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring title = L"对话框";
@@ -270,7 +270,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// AlertDialog
 	// ------------------------------------------------------------------
-	class AlertDialog final : public WidgetFacade {
+	class AlertDialog final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring title = L"确认操作";
@@ -373,7 +373,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// DropdownMenu
 	// ------------------------------------------------------------------
-	class DropdownMenu final : public WidgetFacade {
+	class DropdownMenu final : public ComponentFacade {
 	public:
 		static constexpr float RowHeight = fusion::ui::detail::overlay::MenuOverlay::kRowHeight;
 
@@ -489,7 +489,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ContextMenu
 	// ------------------------------------------------------------------
-	class ContextMenu final : public WidgetFacade {
+	class ContextMenu final : public ComponentFacade {
 	public:
 		static constexpr float RowHeight = DropdownMenu::RowHeight;
 
@@ -567,7 +567,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Command
 	// ------------------------------------------------------------------
-	class Command final : public WidgetFacade {
+	class Command final : public LeafFacade {
 	public:
 		struct Options {
 			std::vector<CommandItem> items;

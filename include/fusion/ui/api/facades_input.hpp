@@ -280,7 +280,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Select
 	// ------------------------------------------------------------------
-	class Select final : public WidgetFacade {
+	class Select final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
@@ -387,7 +387,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Combobox（Select 弹层 + 可输入过滤）
 	// ------------------------------------------------------------------
-	class Combobox final : public WidgetFacade {
+	class Combobox final : public ComponentFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;

@@ -7,6 +7,8 @@ module;
 export module fusion:core;
 import :base;
 export {
+// ==== core 类型（先声明，供 layout/widgets 使用）====
+#include "fusion/ui/core/anchors.hpp"
 // ==== gfx ====
 #include "fusion/ui/gfx/canvas.hpp"
 #include "fusion/ui/gfx/color.hpp"

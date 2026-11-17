@@ -219,6 +219,15 @@ target_link_options(ui_layout_grow_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mai
 target_compile_options(ui_layout_grow_test PRIVATE "/bigobj")
 target_compile_definitions(ui_layout_grow_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+# ==================== TODO#17：布局引擎 v7 验收（契约 §4） ====================
+# 架构分层 / Flex 柔性约束 / Flow / Grid / Anchors + 依赖图 / 边界；
+# 结果写 artifacts/selftest/layout_v7.txt。
+add_executable(ui_layout_v7_test WIN32 "${FUSION_TESTS_DIR}/layout_v7_test.cpp")
+target_link_libraries(ui_layout_v7_test PRIVATE fusion_ui)
+target_link_options(ui_layout_v7_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+target_compile_options(ui_layout_v7_test PRIVATE "/bigobj")
+target_compile_definitions(ui_layout_v7_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 # R62：一等尺寸 width/height 验收（docs/TODO.md 第 14 条）。
 add_executable(ui_facade_size_test WIN32 "${FUSION_TESTS_DIR}/facade_size_test.cpp")
 target_link_libraries(ui_facade_size_test PRIVATE fusion_ui)

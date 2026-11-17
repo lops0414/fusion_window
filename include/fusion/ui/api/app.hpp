@@ -75,6 +75,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <stdexcept>
+#include <optional>
 
 namespace ui {
 
@@ -521,10 +523,15 @@ namespace ui {
 		void EraseContainer(Container& container);
 		void DetachComponentForRemoval(fusion::ui::UIComponent* component);
 
-		// 创建子容器（Column/Row/ScrollView/Overlay），由父 Container::Add 调用。
+		// 创建子容器（Column/Row/ScrollView/Overlay/Flow/Grid），由父 Container::Add 调用。
 		Container& CreateContainer(Container& parent, ContainerKind kind, Column column, Row row, ScrollView scroll);
 
+		// 给 ComponentFacade 分配内嵌容器（ContainerKind::Free）：facade 自身不持有
+		// unique_ptr（不完整类型析构问题），容器统一由 App 的 containers_ 持有。
+		Container* CreateInnerContainer(ComponentFacade& owner);
+
 		friend class Container;
+		friend class ComponentFacade;
 
 		void ApplyTitle(const std::wstring& value);
 		void OnWindowCreated(HWND hwnd);
@@ -671,6 +678,8 @@ namespace ui {
 		aver::verify(SUCCEEDED(hr) && dwriteFactory,
 			"App 构造失败：DirectWrite 工厂创建失败，所有文本控件都无法排版");
 		widgetContext_.dwriteFactory = dwriteFactory;
+		// ComponentFacade::Add 需要 App 才能建内嵌容器与登记场景项。
+		widgetContext_.app = this;
 		// D2D 工厂 + 窗口注入 + 主题/唤醒回调，统一在 CreateWidgetFactories 里（5d：
 		// App(config, hooks) 的内置场景模式也走这一条）。
 		CreateWidgetFactories();
@@ -798,6 +807,8 @@ namespace ui {
 			"App(config, hooks) 失败：初始逻辑尺寸必须为正，否则算出来的物理宽高不是合法窗口尺寸");
 
 		InitLayerInfra();
+		// ComponentFacade::Add 需要 App 才能建内嵌容器与登记场景项（同 AppOptions 构造）。
+		widgetContext_.app = this;
 		// api/1b：本窗口专属的 Property 帧尾派发队列（同 AppOptions 构造）。
 		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
 		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
@@ -1411,7 +1422,8 @@ namespace ui {
 	// ------------------------------------------------------------------
 
 inline Container::Container(App* owner, ContainerKind kind, Column options)
-		: owner_(owner), kind_(kind), column_(options) {
+		: owner_(owner), kind_(kind), column_(options),
+		  anchors(ui::anchors::EnsureContainerSet(anchorSet_, this)) {
 		policy_ = MakeLayoutPolicy(kind_);
 		overflowX = Property<Overflow>(
 			[this] { return overflowXValue_; },
@@ -1442,7 +1454,9 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 			});
 	}
 
-	inline Container::~Container() = default;
+	inline Container::~Container() {
+		anchors::ReleaseContainerSet(anchorSet_);
+	}
 
 	inline void Container::RequestRedraw() const {
 		if (owner_) {
@@ -1514,17 +1528,46 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 
 	inline float Container::ChildMeasureWidth(const Child& child) const {
 		if (child.facade) {
+			// 契约 §3.5：锚定节点在 Measure 阶段不参与父级自然尺寸累加。
+			if (child.facade->HasAnyAnchor()) {
+				return 0.0f;
+			}
+			// 契约 §2.5 优先级：显式 width > ideal > preferred。
+			// （R62 的一等尺寸写在 `width` 上，不是 `preferredWidth`；漏了它会让
+			//  Flow/Grid 的 Measure 把"120 宽的标签"当成 0 宽，折行行数算错。）
+			if (const float fixed = child.facade->FixedWidthOrZero(); fixed > 0.0f) {
+				return fixed;
+			}
+			if (child.facade->IdealWidth().IsFixed()) {
+				return child.facade->ClampWidth(child.facade->IdealWidth().value);
+			}
 			return child.facade->PreferredWidth();
 		}
 		if (child.raw) {
 			const D2D1_RECT_F rawBounds = child.raw->Bounds();
 			return (std::max)(0.0f, rawBounds.right - rawBounds.left);
 		}
-		return child.container ? child.container->PreferredWidth() : 0.0f;
+		if (child.container != nullptr) {
+			if (child.container->IdealWidth().IsFixed()) {
+				return child.container->IdealWidth().value;
+			}
+			return child.container->PreferredWidth();
+		}
+		return 0.0f;
 	}
 
 	inline float Container::ChildMeasureHeight(const Child& child, float availableWidth) const {
 		if (child.facade) {
+			if (child.facade->HasAnyAnchor()) {
+				return 0.0f;
+			}
+			// 契约 §2.5 优先级：显式 height > ideal > 内容测量（与宽度同口径）。
+			if (const float fixed = child.facade->FixedHeightOrZero(); fixed > 0.0f) {
+				return fixed;
+			}
+			if (child.facade->IdealHeight().IsFixed()) {
+				return child.facade->ClampHeight(child.facade->IdealHeight().value);
+			}
 			return child.facade->PreferredHeight(availableWidth);
 		}
 		if (child.raw) {
@@ -1534,7 +1577,13 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 			const D2D1_RECT_F rawBounds = child.raw->Bounds();
 			return (std::max)(0.0f, rawBounds.bottom - rawBounds.top);
 		}
-		return child.container ? child.container->PreferredHeight(availableWidth) : 0.0f;
+		if (child.container != nullptr) {
+			if (child.container->IdealHeight().IsFixed()) {
+				return child.container->IdealHeight().value;
+			}
+			return child.container->PreferredHeight(availableWidth);
+		}
+		return 0.0f;
 	}
 
 	inline float Container::PreferredHeight(float availableWidth) const {
@@ -1543,10 +1592,72 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		}
 		const float padding = kind_ == ContainerKind::Row ? row_.padding
 			: kind_ == ContainerKind::ScrollView ? scroll_.padding
-			: kind_ == ContainerKind::Column ? column_.padding : 0.0f;
+			: kind_ == ContainerKind::Flow ? flow_.padding
+			: kind_ == ContainerKind::Grid ? grid_.padding
+			: column_.padding;
 		const float gap = kind_ == ContainerKind::Row ? row_.gap
 			: kind_ == ContainerKind::ScrollView ? scroll_.gap
-			: kind_ == ContainerKind::Column ? column_.gap : 0.0f;
+			: kind_ == ContainerKind::Flow ? flow_.gapY
+			: kind_ == ContainerKind::Grid ? grid_.gapY
+			: column_.gap;
+		// ---- Flow（契约 §3.2.1）：按假想可用宽度 W 折行，返回理想高度 ----
+		if (kind_ == ContainerKind::Flow) {
+			const float flowWidth = availableWidth > 0.0f
+				? (std::max)(1.0f, availableWidth - padding * 2.0f) : 0.0f;
+			float lineWidth = 0.0f;
+			float lineHeight = 0.0f;
+			float total = 0.0f;
+			bool hasLine = false;
+			for (const Child& child : children_) {
+				if (!ChildVisible(child)) {
+					continue;
+				}
+				float width = ChildMeasureWidth(child);
+				if (width <= 0.0f && child.facade) {
+					width = (std::max)(0.0f, child.facade->ContentSize(0.0f).width);
+				}
+				const float height = ChildMeasureHeight(child, width);
+				if (flowWidth > 0.0f && hasLine && lineWidth + flow_.gapX + width > flowWidth) {
+					total += lineHeight + flow_.gapY;
+					lineWidth = width;
+					lineHeight = height;
+				}
+				else {
+					lineWidth += (hasLine ? flow_.gapX : 0.0f) + width;
+					lineHeight = (std::max)(lineHeight, height);
+				}
+				hasLine = true;
+			}
+			return total + (hasLine ? lineHeight : 0.0f) + padding * 2.0f;
+		}
+		// ---- Grid（契约 §3.3.1）：按行取最大子项高 ----
+		if (kind_ == ContainerKind::Grid) {
+			const int rowCount = (std::max)(1, static_cast<int>(grid_.rows.size()));
+			std::vector<float> rowHeights(static_cast<std::size_t>(rowCount), 0.0f);
+			int autoRow = 0;
+			for (const Child& child : children_) {
+				if (!ChildVisible(child)) {
+					continue;
+				}
+				int row = autoRow;
+				if (child.facade && !child.facade->gridRow.IsAuto()) {
+					row = (std::clamp)(child.facade->gridRow.start, 1, rowCount) - 1;
+				}
+				else if (child.container && !child.container->gridRow.IsAuto()) {
+					row = (std::clamp)(child.container->gridRow.start, 1, rowCount) - 1;
+				}
+				else {
+					++autoRow;
+				}
+				rowHeights[static_cast<std::size_t>(row)] = (std::max)(
+					rowHeights[static_cast<std::size_t>(row)], ChildMeasureHeight(child, 0.0f));
+			}
+			float sum = 0.0f;
+			for (const float height : rowHeights) {
+				sum += height;
+			}
+			return sum + grid_.gapY * static_cast<float>(rowCount - 1) + padding * 2.0f;
+		}
 		// 子项可用宽度：父级没给就用本容器的 preferredWidth（仍未知则 0 = 按内容自身宽度）。
 		const float contentWidth = availableWidth > 0.0f
 			? (std::max)(1.0f, availableWidth - padding * 2.0f)
@@ -1580,14 +1691,48 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 			return preferredWidthValue_;
 		}
 		float best = 0.0f;
+		if (kind_ == ContainerKind::Grid) {
+			const int columnCount = (std::max)(1, static_cast<int>(grid_.columns.size()));
+			std::vector<float> columnWidths(static_cast<std::size_t>(columnCount), 0.0f);
+			for (int index = 0; index < columnCount; ++index) {
+				if (grid_.columns[static_cast<std::size_t>(index)].kind == GridTrack::Kind::Fixed) {
+					columnWidths[static_cast<std::size_t>(index)] =
+						(std::max)(0.0f, grid_.columns[static_cast<std::size_t>(index)].value);
+				}
+			}
+			int autoColumn = 0;
+			for (const Child& child : children_) {
+				if (!ChildVisible(child)) {
+					continue;
+				}
+				int column = autoColumn;
+				if (child.facade && !child.facade->gridColumn.IsAuto()) {
+					column = (std::clamp)(child.facade->gridColumn.start, 1, columnCount) - 1;
+				}
+				else if (child.container && !child.container->gridColumn.IsAuto()) {
+					column = (std::clamp)(child.container->gridColumn.start, 1, columnCount) - 1;
+				}
+				else {
+					++autoColumn;
+				}
+				columnWidths[static_cast<std::size_t>(column)] = (std::max)(
+					columnWidths[static_cast<std::size_t>(column)], ChildMeasureWidth(child));
+			}
+			float sum = 0.0f;
+			for (const float width : columnWidths) {
+				sum += width;
+			}
+			return sum + grid_.gapX * static_cast<float>(columnCount - 1) + grid_.padding * 2.0f;
+		}
 		if (kind_ == ContainerKind::Column || kind_ == ContainerKind::Overlay
-			|| kind_ == ContainerKind::ScrollView) {
+			|| kind_ == ContainerKind::ScrollView || kind_ == ContainerKind::Free) {
 			for (const Child& child : children_) {
 				if (ChildVisible(child)) {
 					best = (std::max)(best, ChildMeasureWidth(child));
 				}
 			}
-			const float padding = kind_ == ContainerKind::Column ? column_.padding
+			const float padding = kind_ == ContainerKind::Column || kind_ == ContainerKind::Free
+				? column_.padding
 				: kind_ == ContainerKind::ScrollView ? scroll_.padding : 0.0f;
 			return best + padding * 2.0f;
 		}
@@ -1630,6 +1775,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		case ContainerKind::Row: return std::make_unique<RowLayout>();
 		case ContainerKind::ScrollView: return std::make_unique<ScrollLayout>();
 		case ContainerKind::Overlay: return std::make_unique<OverlayLayout>();
+		case ContainerKind::Flow: return std::make_unique<FlowLayout>();
+		case ContainerKind::Grid: return std::make_unique<GridLayout>();
+		case ContainerKind::Free: return std::make_unique<FreeLayout>();
 		}
 		return std::make_unique<ColumnLayout>();
 	}
@@ -1798,6 +1946,11 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			component->parent = scrollRaw_;
 		}
 		component->SetLayoutManagedBounds(bounds);
+		// 契约 §3.5：先定框、再排内。Component 层 facade 的内嵌容器在这里递归布局，
+		// 与容器的 ArrangeChild（子容器递归）是同一条时序。
+		if (child.facade != nullptr) {
+			child.facade->ArrangeInner(bounds);
+		}
 	}
 
 	inline void Container::ArrangeChild(const Child& child, const D2D1_RECT_F& bounds) {
@@ -1955,12 +2108,14 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		slots.reserve(owner.children_.size());
 		flex.reserve(owner.children_.size());
 		const float available = (std::max)(1.0f, inner.right - inner.left);
+		// 契约 §3.8：有 anchors 的子项剥离出流式，最后按拓扑序解。
+		owner.SplitAnchoredChildren();
 		// 纵向**不做**弹性推断：列的主轴尺寸就是内容高度（文本行、卡片、按钮行都有
 		// 自己的高），让没写 grow 的容器去吃剩余高度会把"一行 20px 的标签"拉成整屏，
 		// 也会把上层控件（Empty/Card）的内部几何挤出 bounds（实测按钮变成点不到）。
 		// 要占剩余高度请显式写 `.grow`（= 旧 `stretch`），语义与迁移前一致。
 		for (const Child& child : owner.children_) {
-			if (!owner.ChildVisible(child)) {
+			if (!owner.ChildVisible(child) || child.anchored) {
 				continue;
 			}
 			Slot slot;
@@ -2031,7 +2186,23 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			// 只有固定项需要自然高度：拉伸项的主轴尺寸由剩余空间按比例给（旧实现拿
 			// minHeight 当基准再叠剩余，嵌套的中间容器就永远吃不到那块空间）。
 			if (item.grow <= 0.0f && !slot.heightExact) {
-				item.natural = (std::max)(1.0f, owner.ChildMeasureHeight(child, available));
+				// 契约 §3.2/§3.3：Flow/Grid 的高度依赖**最终**宽度，所以测量宽度必须
+				// 先按 min/max 夹紧（否则"容器宽 500 却按 964 折行"，高度会停在一行）。
+				float measureWidth = available;
+				if (child.facade != nullptr) {
+					measureWidth = child.facade->ClampWidth(available);
+				}
+				else if (child.container != nullptr) {
+					const Container* box = child.container;
+					if (box->MaxWidth() > 0.0f) {
+						measureWidth = (std::min)(measureWidth, box->MaxWidth());
+					}
+					if (box->MinWidth() > 0.0f) {
+						measureWidth = (std::max)(measureWidth, box->MinWidth());
+					}
+					measureWidth = (std::max)(1.0f, measureWidth);
+				}
+				item.natural = (std::max)(1.0f, owner.ChildMeasureHeight(child, measureWidth));
 			}
 			slots.push_back(slot);
 			flex.push_back(item);
@@ -2046,9 +2217,23 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			if (flex[index].grow > 0.0f) {
 				anyGrow = true;
 			}
-			const float width = slot.widthExact
+			float width = slot.widthExact
 				? slot.width
 				: (slot.width > 0.0f ? (std::min)(slot.width, available) : available);
+			// 契约 §2.5：min/max 是**协商约束**，对"撑满列宽"和"容器子项"同样生效
+			// （只写 grow 的旧场景 min/max 都是 0，行为与 v6 逐字一致）。
+			if (slot.child->facade != nullptr) {
+				width = slot.child->facade->ClampWidth(width);
+			}
+			else if (slot.child->container != nullptr) {
+				const Container* box = slot.child->container;
+				if (box->MaxWidth() > 0.0f) {
+					width = (std::min)(width, box->MaxWidth());
+				}
+				if (box->MinWidth() > 0.0f) {
+					width = (std::max)(width, box->MinWidth());
+				}
+			}
 			float x = inner.left;
 			if (slot.align == Align::Center) {
 				x = inner.left + (available - width) * 0.5f;
@@ -2065,6 +2250,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		// Column 的子项默认撑满可用宽，自然宽度 = 内容区宽度（不会横向溢出）。
 		owner.contentWidth_ = contentRect.right - contentRect.left;
+		owner.SolveAnchoredChildren(contentRect);
 		if (anyGrow) {
 			// 有拉伸子项时，整列高度由父容器分配（已经吃掉剩余空间）；
 			// 再把自然内容高度报给外层，会让滚动容器多出一条不需要的滚动条。
@@ -2094,8 +2280,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		flex.reserve(owner.children_.size());
 		// 横向可滚动时"剩余宽度"不存在（宽度由内容决定），不做弹性推断。
 		const bool mainAxisScrolls = OverflowScrolls(owner.overflowXValue_);
+		owner.SplitAnchoredChildren();
 		for (const Child& child : owner.children_) {
-			if (!owner.ChildVisible(child)) {
+			if (!owner.ChildVisible(child) || child.anchored) {
 				continue;
 			}
 			Slot slot;
@@ -2172,6 +2359,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			owner.ArrangeChild(*slots[index].child, childRect);
 			x += width + owner.row_.gap;
 		}
+		owner.SolveAnchoredChildren(contentRect);
 		return (inner.bottom - inner.top) + padding * 2.0f;
 	}
 
@@ -2192,8 +2380,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		const float viewportHeight = (std::max)(1.0f, (rect.bottom - rect.top) - padY * 2.0f);
 		std::vector<const Container::Child*> visible;
 		visible.reserve(owner.children_.size());
+		owner.SplitAnchoredChildren();
 		for (const Container::Child& child : owner.children_) {
-			if (owner.ChildVisible(child)) {
+			if (owner.ChildVisible(child) && !child.anchored) {
 				visible.push_back(&child);
 			}
 		}
@@ -2263,6 +2452,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		owner.contentWidth_ = rect.right - rect.left;
 		owner.lastScrollOffset_ = offset;
+		owner.SolveAnchoredChildren(rect);
 		return contentHeight;
 	}
 
@@ -2272,8 +2462,9 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		// 普通控件是 z=2、滚动容器是 z=1；Overlay 必须压在所有常规内容之上。
 		int z = 3;
 		float contentHeight = 0.0f;
+		owner.SplitAnchoredChildren();
 		for (const Container::Child& child : owner.children_) {
-			if (!owner.ChildVisible(child)) {
+			if (!owner.ChildVisible(child) || child.anchored) {
 				continue;
 			}
 			if (child.facade) {
@@ -2325,6 +2516,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 	}
 	owner.contentWidth_ = maxRight - rect.left;
+	owner.SolveAnchoredChildren(rect);
 	return contentHeight;
 	}
 
@@ -2365,6 +2557,922 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 
 	inline float Container::ContentHeight() const {
 		return scrollRaw_ ? scrollRaw_->contentHeight.Get() : 0.0f;
+	}
+
+	// ==================================================================
+	// Flow / Grid / Free 三种策略（契约 §3.2 / §3.3 / §2.1）
+	// ==================================================================
+
+	inline float FlowLayout::Arrange(Container& owner, const D2D1_RECT_F& contentRect, float scrollX, float scrollY) {
+		(void)scrollX;
+		using Child = Container::Child;
+		const Flow spec = owner.flow_;
+		const float padding = spec.padding;
+		const D2D1_RECT_F inner = D2D1::RectF(
+			contentRect.left + padding, contentRect.top + padding,
+			(std::max)(contentRect.left + padding, contentRect.right - padding),
+			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
+		const float available = (std::max)(1.0f, inner.right - inner.left);
+		owner.SplitAnchoredChildren();
+
+		struct Item {
+			const Child* child = nullptr;
+			float width = 0.0f;
+			float height = 0.0f;
+			bool heightExact = false;
+		};
+		std::vector<Item> items;
+		items.reserve(owner.children_.size());
+		for (const Child& child : owner.children_) {
+			if (!owner.ChildVisible(child) || child.anchored) {
+				continue;
+			}
+			Item item;
+			item.child = &child;
+			if (child.facade) {
+				const float fixedWidth = child.facade->FixedWidthOrZero();
+				const float fixedHeight = child.facade->FixedHeightOrZero();
+				const D2D1_SIZE_F hint = child.facade->ContentSize(available);
+				item.width = fixedWidth > 0.0f ? fixedWidth
+					: (child.facade->PreferredWidth() > 0.0f
+						? child.facade->PreferredWidth()
+						: (hint.width > 0.0f ? hint.width : 0.0f));
+				if (item.width <= 0.0f) {
+					item.width = (std::min)(available, 64.0f);
+				}
+				item.width = (std::min)(item.width, available);
+				item.height = fixedHeight > 0.0f ? fixedHeight : child.facade->PreferredHeight(item.width);
+				item.heightExact = fixedHeight > 0.0f;
+			}
+			else if (child.container) {
+				item.width = (std::min)((std::max)(1.0f, child.container->PreferredWidth()), available);
+				item.height = child.container->PreferredHeight(item.width);
+			}
+			else if (child.raw) {
+				const D2D1_RECT_F rawBounds = child.raw->Bounds();
+				item.width = (std::min)(available, (std::max)(1.0f, rawBounds.right - rawBounds.left));
+				item.height = child.rawHeight > 0.0f ? child.rawHeight
+					: (std::max)(1.0f, rawBounds.bottom - rawBounds.top);
+			}
+			items.push_back(item);
+		}
+
+		// ---- 折行：按**实际可用宽度**算行（Measure 的理想高度在这里被覆盖）----
+		struct Line {
+			std::size_t first = 0;
+			std::size_t count = 0;
+			float width = 0.0f;
+			float height = 0.0f;
+		};
+		std::vector<Line> lines;
+		{
+			std::size_t index = 0;
+			while (index < items.size()) {
+				Line line;
+				line.first = index;
+				float x = 0.0f;
+				while (index + line.count < items.size()) {
+					const Item& item = items[index + line.count];
+					const float advance = (line.count == 0 ? 0.0f : spec.gapX) + item.width;
+					if (line.count > 0 && x + advance > available + 0.01f) {
+						break;
+					}
+					x += advance;
+					line.height = (std::max)(line.height, item.height);
+					++line.count;
+				}
+				if (line.count == 0) {
+					line.count = 1;
+					line.width = items[index].width;
+					line.height = items[index].height;
+				}
+				else {
+					line.width = x;
+				}
+				lines.push_back(line);
+				index += line.count;
+			}
+		}
+
+		const Align mainAlign = NormalizeAlign(spec.mainAlign);
+		const Align crossAlign = NormalizeAlign(spec.crossAlign);
+		float y = inner.top - scrollY;
+		float maxRight = inner.left;
+		for (const Line& line : lines) {
+			float startX = inner.left;
+			if (mainAlign == Align::Center) {
+				startX += (available - line.width) * 0.5f;
+			}
+			else if (mainAlign == Align::Right) {
+				startX += available - line.width;
+			}
+			float x = startX;
+			for (std::size_t k = 0; k < line.count; ++k) {
+				const Item& item = items[line.first + k];
+				float top = y;
+				float height = item.height;
+				if (!item.heightExact) {
+					if (crossAlign == Align::Center) {
+						top = y + (line.height - height) * 0.5f;
+					}
+					else if (crossAlign == Align::Right) {
+						top = y + line.height - height;
+					}
+					else if (crossAlign == Align::Stretch) {
+						height = line.height;
+					}
+				}
+				owner.ArrangeChild(*item.child, D2D1::RectF(x, top, x + item.width, top + height));
+				maxRight = (std::max)(maxRight, x + item.width);
+				x += item.width + spec.gapX;
+			}
+			y += line.height + spec.gapY;
+		}
+		const float usedHeight = lines.empty() ? 0.0f : (y - spec.gapY - inner.top);
+		owner.contentWidth_ = (std::max)(inner.right - inner.left, maxRight - inner.left) + padding * 2.0f;
+		owner.SolveAnchoredChildren(contentRect);
+		return usedHeight + padding * 2.0f;
+	}
+
+	// ---- Grid（契约 §3.3）----
+	namespace detail {
+		// 一条轴上的轨道解算结果。
+		struct GridAxis {
+			std::vector<float> sizes;   // 每条轨道的最终尺寸
+			std::vector<float> lines;   // 网格线坐标（size + 1 个）
+		};
+	} // namespace detail
+
+	inline float GridLayout::Arrange(Container& owner, const D2D1_RECT_F& contentRect, float scrollX, float scrollY) {
+		(void)scrollX;
+		using Child = Container::Child;
+		const Grid spec = owner.grid_;
+		const float padding = spec.padding;
+		const D2D1_RECT_F inner = D2D1::RectF(
+			contentRect.left + padding, contentRect.top + padding,
+			(std::max)(contentRect.left + padding, contentRect.right - padding),
+			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
+		const float availableWidth = (std::max)(1.0f, inner.right - inner.left);
+		const float availableHeight = (std::max)(0.0f, inner.bottom - inner.top);
+		const int columnCount = (std::max)(1, static_cast<int>(spec.columns.size()));
+		const int rowCount = (std::max)(1, static_cast<int>(spec.rows.size()));
+		owner.SplitAnchoredChildren();
+
+		struct Cell {
+			const Child* child = nullptr;
+			int columnStart = 1;
+			int columnEnd = 2;
+			int rowStart = 1;
+			int rowEnd = 2;
+			float naturalWidth = 0.0f;
+			float naturalHeight = 0.0f;
+			bool explicitColumn = false;
+			bool explicitRow = false;
+		};
+		std::vector<Cell> cells;
+		cells.reserve(owner.children_.size());
+		for (const Child& child : owner.children_) {
+			if (!owner.ChildVisible(child) || child.anchored) {
+				continue;
+			}
+			Cell cell;
+			cell.child = &child;
+			if (child.facade) {
+				const float fixedWidth = child.facade->FixedWidthOrZero();
+				const float fixedHeight = child.facade->FixedHeightOrZero();
+				const D2D1_SIZE_F hint = child.facade->ContentSize(availableWidth);
+				cell.naturalWidth = fixedWidth > 0.0f ? fixedWidth
+					: (child.facade->PreferredWidth() > 0.0f ? child.facade->PreferredWidth() : hint.width);
+				cell.naturalHeight = fixedHeight > 0.0f ? fixedHeight : child.facade->PreferredHeight(cell.naturalWidth);
+				const GridSpan column = child.facade->gridColumn;
+				const GridSpan row = child.facade->gridRow;
+				if (!column.IsAuto()) {
+					cell.columnStart = (std::clamp)(column.start, 1, columnCount);
+					cell.columnEnd = (std::clamp)(column.end > column.start ? column.end : column.start + 1,
+						cell.columnStart + 1, columnCount + 1);
+					cell.explicitColumn = true;
+				}
+				if (!row.IsAuto()) {
+					cell.rowStart = (std::clamp)(row.start, 1, rowCount);
+					cell.rowEnd = (std::clamp)(row.end > row.start ? row.end : row.start + 1,
+						cell.rowStart + 1, rowCount + 1);
+					cell.explicitRow = true;
+				}
+			}
+			else if (child.container) {
+				cell.naturalWidth = child.container->PreferredWidth();
+				cell.naturalHeight = child.container->PreferredHeight(cell.naturalWidth);
+				const GridSpan column = child.container->gridColumn;
+				const GridSpan row = child.container->gridRow;
+				if (!column.IsAuto()) {
+					cell.columnStart = (std::clamp)(column.start, 1, columnCount);
+					cell.columnEnd = (std::clamp)(column.end > column.start ? column.end : column.start + 1,
+						cell.columnStart + 1, columnCount + 1);
+					cell.explicitColumn = true;
+				}
+				if (!row.IsAuto()) {
+					cell.rowStart = (std::clamp)(row.start, 1, rowCount);
+					cell.rowEnd = (std::clamp)(row.end > row.start ? row.end : row.start + 1,
+						cell.rowStart + 1, rowCount + 1);
+					cell.explicitRow = true;
+				}
+			}
+			else if (child.raw) {
+				const D2D1_RECT_F rawBounds = child.raw->Bounds();
+				cell.naturalWidth = (std::max)(1.0f, rawBounds.right - rawBounds.left);
+				cell.naturalHeight = (std::max)(1.0f, rawBounds.bottom - rawBounds.top);
+			}
+			cells.push_back(cell);
+		}
+
+		// ---- 自动排布（契约 §3.3.2）：显式项先占位，其余按 Add 顺序填第一个空位 ----
+		std::vector<std::vector<bool>> occupied(static_cast<std::size_t>(rowCount),
+			std::vector<bool>(static_cast<std::size_t>(columnCount), false));
+		const auto isFree = [&](int columnStart, int columnEnd, int rowStart, int rowEnd) {
+			for (int row = rowStart; row < rowEnd; ++row) {
+				for (int column = columnStart; column < columnEnd; ++column) {
+					if (row > rowCount || column > columnCount) {
+						return false;
+					}
+					if (occupied[static_cast<std::size_t>(row - 1)][static_cast<std::size_t>(column - 1)]) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		const auto occupy = [&](const Cell& cell) {
+			for (int row = cell.rowStart; row < cell.rowEnd; ++row) {
+				for (int column = cell.columnStart; column < cell.columnEnd; ++column) {
+					if (row <= rowCount && column <= columnCount) {
+						occupied[static_cast<std::size_t>(row - 1)][static_cast<std::size_t>(column - 1)] = true;
+					}
+				}
+			}
+		};
+		for (const Cell& cell : cells) {
+			if (cell.explicitColumn && cell.explicitRow) {
+				occupy(cell);
+			}
+		}
+		for (Cell& cell : cells) {
+			if (cell.explicitColumn && cell.explicitRow) {
+				continue;
+			}
+			bool found = false;
+			if (cell.explicitColumn) {
+				for (int row = 1; row <= rowCount && !found; ++row) {
+					if (isFree(cell.columnStart, cell.columnEnd, row, row + 1)) {
+						cell.rowStart = row;
+						cell.rowEnd = row + 1;
+						found = true;
+					}
+				}
+			}
+			else if (cell.explicitRow) {
+				for (int column = 1; column <= columnCount && !found; ++column) {
+					if (isFree(column, column + 1, cell.rowStart, cell.rowEnd)) {
+						cell.columnStart = column;
+						cell.columnEnd = column + 1;
+						found = true;
+					}
+				}
+			}
+			else {
+				for (int row = 1; row <= rowCount && !found; ++row) {
+					for (int column = 1; column <= columnCount && !found; ++column) {
+						if (isFree(column, column + 1, row, row + 1)) {
+							cell.columnStart = column;
+							cell.columnEnd = column + 1;
+							cell.rowStart = row;
+							cell.rowEnd = row + 1;
+							found = true;
+						}
+					}
+				}
+			}
+			if (!found) {
+				// 网格已满：压到最后一格（溢出可见，不静默丢子项）。
+				cell.columnStart = columnCount;
+				cell.columnEnd = columnCount + 1;
+				cell.rowStart = rowCount;
+				cell.rowEnd = rowCount + 1;
+			}
+			occupy(cell);
+		}
+
+		// ---- 阶段一：Fixed 与内容轨道 ----
+		std::vector<float> columnSizes(static_cast<std::size_t>(columnCount), 0.0f);
+		std::vector<float> rowSizes(static_cast<std::size_t>(rowCount), 0.0f);
+		for (int index = 0; index < columnCount; ++index) {
+			const GridTrack& track = spec.columns[static_cast<std::size_t>(index)];
+			if (track.kind == GridTrack::Kind::Fixed) {
+				columnSizes[static_cast<std::size_t>(index)] = (std::max)(0.0f, track.value);
+			}
+		}
+		for (int index = 0; index < rowCount; ++index) {
+			const GridTrack& track = spec.rows[static_cast<std::size_t>(index)];
+			if (track.kind == GridTrack::Kind::Fixed) {
+				rowSizes[static_cast<std::size_t>(index)] = (std::max)(0.0f, track.value);
+			}
+		}
+		// 内容轨道：子项按占用的轨道等分计入（跨轨道规则，写死在 docs/LAYOUT_V7.md §5）。
+		for (const Cell& cell : cells) {
+			const float columnShare = cell.naturalWidth / static_cast<float>(cell.columnEnd - cell.columnStart);
+			for (int column = cell.columnStart; column < cell.columnEnd; ++column) {
+				const GridTrack& track = spec.columns[static_cast<std::size_t>(column - 1)];
+				if (!track.IsContentTrack()) {
+					continue;
+				}
+				float& target = columnSizes[static_cast<std::size_t>(column - 1)];
+				target = (std::max)(target, columnShare);
+			}
+			const float rowShare = cell.naturalHeight / static_cast<float>(cell.rowEnd - cell.rowStart);
+			for (int row = cell.rowStart; row < cell.rowEnd; ++row) {
+				const GridTrack& track = spec.rows[static_cast<std::size_t>(row - 1)];
+				if (!track.IsContentTrack()) {
+					continue;
+				}
+				float& target = rowSizes[static_cast<std::size_t>(row - 1)];
+				target = (std::max)(target, rowShare);
+			}
+		}
+
+		// ---- 阶段二：Fr 分配 ----
+		const auto distributeFr = [](const std::vector<GridTrack>& tracks, std::vector<float>& sizes,
+			float available, float gap, const char* axis) {
+			float used = 0.0f;
+			float frTotal = 0.0f;
+			for (std::size_t index = 0; index < tracks.size(); ++index) {
+				if (tracks[index].kind == GridTrack::Kind::Fr) {
+					frTotal += (std::max)(0.0f, tracks[index].value);
+				}
+				else {
+					used += sizes[index];
+				}
+			}
+			const float gapTotal = tracks.size() > 1
+				? gap * static_cast<float>(tracks.size() - 1)
+				: 0.0f;
+			const float remaining = available - used - gapTotal;
+			if (remaining < 0.0f && frTotal > 0.0f) {
+				static std::atomic<bool> warned{ false };
+				if (!warned.exchange(true, std::memory_order_acq_rel)) {
+					if (std::ostream* stream = detail::LayoutTraceStream()) {
+						utils::console(*stream, "[grid] Fr 轨道剩余空间为负（axis={}, remaining={:.1f}）：按 0 处理\n",
+							axis, remaining);
+					}
+				}
+			}
+			for (std::size_t index = 0; index < tracks.size(); ++index) {
+				if (tracks[index].kind != GridTrack::Kind::Fr) {
+					continue;
+				}
+				const float share = (frTotal > 0.0f && remaining > 0.0f)
+					? remaining * (std::max)(0.0f, tracks[index].value) / frTotal
+					: 0.0f;
+				sizes[index] = (std::max)(0.0f, share);
+			}
+		};
+		distributeFr(spec.columns, columnSizes, availableWidth, spec.gapX, "column");
+		distributeFr(spec.rows, rowSizes, availableHeight, spec.gapY, "row");
+
+		// ---- 网格线坐标 + 放置 ----
+		const auto buildLines = [](const std::vector<float>& sizes, float origin, float gap) {
+			std::vector<float> lines(sizes.size() + 1, origin);
+			for (std::size_t index = 0; index < sizes.size(); ++index) {
+				lines[index + 1] = lines[index] + sizes[index] + (index + 1 < sizes.size() ? gap : 0.0f);
+			}
+			return lines;
+		};
+		const std::vector<float> columnLines = buildLines(columnSizes, inner.left, spec.gapX);
+		const std::vector<float> rowLines = buildLines(rowSizes, inner.top - scrollY, spec.gapY);
+		for (const Cell& cell : cells) {
+			const float left = columnLines[static_cast<std::size_t>(cell.columnStart - 1)];
+			const float right = columnLines[static_cast<std::size_t>(cell.columnEnd - 1)];
+			const float top = rowLines[static_cast<std::size_t>(cell.rowStart - 1)];
+			const float bottom = rowLines[static_cast<std::size_t>(cell.rowEnd - 1)];
+			owner.ArrangeChild(*cell.child, D2D1::RectF(left, top, (std::max)(left, right), (std::max)(top, bottom)));
+		}
+		owner.contentWidth_ = inner.right - inner.left;
+		owner.SolveAnchoredChildren(contentRect);
+		if (columnLines.empty() || rowLines.empty()) {
+			return padding * 2.0f;
+		}
+		return (rowLines.back() - (inner.top - scrollY)) + padding * 2.0f;
+	}
+
+	// ---- Free（契约 §2.1：自由定位容器）----
+	inline float FreeLayout::Arrange(Container& owner, const D2D1_RECT_F& contentRect, float scrollX, float scrollY) {
+		(void)scrollX;
+		(void)scrollY;
+		using Child = Container::Child;
+		const float padding = owner.column_.padding;
+		const float gap = owner.column_.gap;
+		const D2D1_RECT_F inner = D2D1::RectF(
+			contentRect.left + padding, contentRect.top + padding,
+			(std::max)(contentRect.left + padding, contentRect.right - padding),
+			(std::max)(contentRect.top + padding, contentRect.bottom - padding));
+		const float available = (std::max)(1.0f, inner.right - inner.left);
+		owner.SplitAnchoredChildren();
+
+		// 没写 anchors 的子节点：按流式堆叠（可见、可点），并在 Debug 下提示一次。
+		float y = inner.top;
+		std::size_t flowCount = 0;
+		for (const Child& child : owner.children_) {
+			if (!owner.ChildVisible(child) || child.anchored) {
+				continue;
+			}
+			if (child.facade != nullptr && !child.facade->HasExplicitBounds()) {
+				static std::atomic<bool> warned{ false };
+				if (!warned.exchange(true, std::memory_order_acq_rel)) {
+					if (std::ostream* stream = detail::LayoutTraceStream()) {
+						utils::console(*stream,
+							"[layout] 自由定位容器里的子节点既没有 anchors 也没有显式 bounds：按流式堆叠（Debug 提示一次）\n");
+					}
+				}
+			}
+			const float width = child.facade
+				? (child.facade->FixedWidthOrZero() > 0.0f ? child.facade->FixedWidthOrZero() : available)
+				: available;
+			const float height = (std::max)(1.0f, owner.ChildMeasureHeight(child, width));
+			owner.ArrangeChild(child, D2D1::RectF(inner.left, y, inner.left + width, y + height));
+			y += height + (flowCount == 0 ? 0.0f : gap);
+			++flowCount;
+		}
+		owner.contentWidth_ = inner.right - inner.left;
+		owner.SolveAnchoredChildren(contentRect);
+		return (std::max)(0.0f, y - inner.top) + padding * 2.0f;
+	}
+
+	// 容器锚点集合的懒分配（声明在 core/anchors.hpp，避免布局头依赖完整类型）。
+	inline anchors::Set& anchors::EnsureContainerSet(anchors::Set*& slot, const void* owner) {
+		if (slot == nullptr) {
+			slot = new anchors::Set();
+			slot->AttachOwner(const_cast<void*>(owner), true);
+		}
+		return *slot;
+	}
+
+	inline void anchors::ReleaseContainerSet(anchors::Set*& slot) {
+		delete slot;
+		slot = nullptr;
+	}
+
+	// ==================================================================
+	// 锚点依赖图 + 拓扑排序 + 环检测（契约 §3.4）
+	// ==================================================================
+	//
+	// 边来自**注册阶段已展开的绑定**（fill → 4 条、centerIn → 2 条），求解期只读不展开。
+	// Kahn 拓扑排序 O(V+E)：一次线性扫描出队，禁止"while 扫边到无变化"。
+	// 环 = 出队结束后仍有剩余节点；环路径沿剩余边还原，供 Debug 报错。
+	namespace detail {
+
+		struct AnchorSolveGraph {
+			std::vector<WidgetFacade*> vertices;
+			std::vector<std::vector<int>> out;      // out[i] = 依赖 i 的节点（i → dependent）
+			std::vector<int> indegree;
+			std::vector<int> order;                 // 拓扑序（被依赖者先）
+			bool hasCycle = false;
+			std::vector<WidgetFacade*> cycleNodes;
+			std::string cyclePath;                  // `A → B → C → A`
+		};
+
+		inline std::string AnchorNodeName(std::size_t index) {
+			return std::string(1, static_cast<char>('A' + (index % 26)));
+		}
+
+		inline AnchorSolveGraph BuildAnchorSolveGraph(const std::vector<WidgetFacade*>& dependents) {
+			AnchorSolveGraph graph;
+			std::unordered_map<const void*, int> index;
+			const auto touch = [&](WidgetFacade* node) {
+				const auto it = index.find(node);
+				if (it != index.end()) {
+					return it->second;
+				}
+				const int id = static_cast<int>(graph.vertices.size());
+				index.emplace(node, id);
+				graph.vertices.push_back(node);
+				graph.out.emplace_back();
+				graph.indegree.push_back(0);
+				return id;
+			};
+			for (WidgetFacade* dependent : dependents) {
+				if (dependent == nullptr) {
+					continue;
+				}
+				const int to = touch(dependent);
+				const anchors::Set& set = dependent->anchors;
+				const anchors::AnchorBinding* bindings[7] = { &set.Left(), &set.Right(), &set.Top(),
+					&set.Bottom(), &set.HCenter(), &set.VCenter(), &set.Baseline() };
+				for (const anchors::AnchorBinding* binding : bindings) {
+					if (!binding->bound) {
+						continue;
+					}
+					// 父哨兵在本轮解析成 owner 的父节点（延迟解析，契约 §2.6 末条）。
+					WidgetFacade* source = binding->parentTarget ? dependent->ParentFacade() : binding->facade;
+					if (source == nullptr) {
+						// 目标是容器或父帧：容器不是依赖者，不参与拓扑。
+						continue;
+					}
+					const int from = touch(source);
+					graph.out[static_cast<std::size_t>(from)].push_back(to);
+					++graph.indegree[static_cast<std::size_t>(to)];
+				}
+			}
+			std::vector<int> queue;
+			queue.reserve(graph.vertices.size());
+			for (std::size_t i = 0; i < graph.vertices.size(); ++i) {
+				if (graph.indegree[i] == 0) {
+					queue.push_back(static_cast<int>(i));
+				}
+			}
+			for (std::size_t head = 0; head < queue.size(); ++head) {
+				const int node = queue[head];
+				graph.order.push_back(node);
+				for (const int next : graph.out[static_cast<std::size_t>(node)]) {
+					if (--graph.indegree[static_cast<std::size_t>(next)] == 0) {
+						queue.push_back(next);
+					}
+				}
+			}
+			if (graph.order.size() < graph.vertices.size()) {
+				graph.hasCycle = true;
+				for (std::size_t i = 0; i < graph.vertices.size(); ++i) {
+					if (graph.indegree[i] > 0) {
+						graph.cycleNodes.push_back(graph.vertices[i]);
+					}
+				}
+				// 环路径：沿"仍在环内"的出边走，直到回到起点。
+				WidgetFacade* start = graph.cycleNodes.front();
+				std::vector<WidgetFacade*> path{ start };
+				WidgetFacade* current = start;
+				for (std::size_t guard = 0; guard < graph.cycleNodes.size() + 1; ++guard) {
+					WidgetFacade* nextNode = nullptr;
+					for (const int candidate : graph.out[static_cast<std::size_t>(index[current])]) {
+						if (graph.indegree[static_cast<std::size_t>(candidate)] > 0) {
+							nextNode = graph.vertices[static_cast<std::size_t>(candidate)];
+							break;
+						}
+					}
+					if (nextNode == nullptr || nextNode == start) {
+						break;
+					}
+					path.push_back(nextNode);
+					current = nextNode;
+				}
+				graph.cyclePath.clear();
+				for (std::size_t i = 0; i < path.size(); ++i) {
+					if (i > 0) {
+						graph.cyclePath += " -> ";
+					}
+					graph.cyclePath += AnchorNodeName(static_cast<std::size_t>(index[path[i]]));
+				}
+				graph.cyclePath += " -> " + AnchorNodeName(static_cast<std::size_t>(index[start]));
+			}
+			return graph;
+		}
+
+	} // namespace detail
+
+	inline std::vector<const Container::Child*> Container::SplitAnchoredChildren() {
+		std::vector<const Child*> anchored;
+		for (Child& child : children_) {
+			child.anchored = child.facade != nullptr && child.facade->HasAnyAnchor();
+			if (child.anchored) {
+				anchored.push_back(&child);
+			}
+		}
+		return anchored;
+	}
+
+	inline void Container::SolveAnchoredChildren(const D2D1_RECT_F& frame) {
+		std::vector<WidgetFacade*> dependents;
+		std::unordered_map<WidgetFacade*, const Child*> byFacade;
+		for (const Child& child : children_) {
+			if (child.facade != nullptr && ChildVisible(child) && child.facade->HasAnyAnchor()) {
+				dependents.push_back(child.facade);
+				byFacade.emplace(child.facade, &child);
+			}
+		}
+		if (dependents.empty()) {
+			return;
+		}
+
+		detail::AnchorSolveGraph graph = detail::BuildAnchorSolveGraph(dependents);
+
+		// Release 语义（契约 §3.4.4）：环内节点强制 unset，降级为流式；本轮先堆叠摆放。
+		if (graph.hasCycle) {
+			static std::atomic<bool> warned{ false };
+			if (!warned.exchange(true, std::memory_order_acq_rel)) {
+				if (std::ostream* stream = detail::LayoutTraceStream()) {
+					utils::console(*stream, "[anchors] 检测到环（{}）：环内节点降级为流式布局\n", graph.cyclePath);
+				}
+			}
+			for (WidgetFacade* node : graph.cycleNodes) {
+				node->anchors.ClearAll();
+			}
+		}
+
+		const auto frameOf = [&](WidgetFacade* dependent,
+			const anchors::AnchorBinding& binding) -> std::optional<D2D1_RECT_F> {
+			if (binding.parentTarget) {
+				// 父哨兵延迟解析：owner->parent。根节点没有父 → 用本容器帧（契约 §2.6 末条）。
+				if (dependent != nullptr && dependent->ParentFacade() != nullptr
+					&& dependent->ParentFacade()->Component() != nullptr) {
+					return dependent->ParentFacade()->Component()->Bounds();
+				}
+				return frame;
+			}
+			if (binding.facade != nullptr) {
+				if (auto* component = binding.facade->Component()) {
+					return component->Bounds();
+				}
+				return std::nullopt;
+			}
+			if (binding.container != nullptr) {
+				return binding.container->Bounds();
+			}
+			return std::nullopt;
+		};
+
+		const auto lineOf = [&](WidgetFacade* dependent,
+			const anchors::AnchorBinding& binding) -> std::optional<float> {
+			const auto rect = frameOf(dependent, binding);
+			if (!rect) {
+				return std::nullopt;
+			}
+			switch (binding.targetLine) {
+			case anchors::AnchorLineId::Left:
+				return rect->left + binding.offset;
+			case anchors::AnchorLineId::Right:
+				return rect->right + binding.offset;
+			case anchors::AnchorLineId::Top:
+				return rect->top + binding.offset;
+			case anchors::AnchorLineId::Bottom:
+				return rect->bottom + binding.offset;
+			case anchors::AnchorLineId::HorizontalCenter:
+				return (rect->left + rect->right) * 0.5f + binding.offset;
+			case anchors::AnchorLineId::VerticalCenter:
+				return (rect->top + rect->bottom) * 0.5f + binding.offset;
+			case anchors::AnchorLineId::Baseline: {
+				if (binding.facade != nullptr && binding.facade->BaselineOffset() >= 0.0f) {
+					return rect->top + binding.facade->BaselineOffset() + binding.offset;
+				}
+				// 契约 §2.7：非文本目标 → 退化为 bottom + Debug warning。
+				static std::atomic<bool> warned{ false };
+				if (!warned.exchange(true, std::memory_order_acq_rel)) {
+					if (std::ostream* stream = detail::LayoutTraceStream()) {
+						utils::console(*stream, "[anchors] baseline 目标是容器/非文本控件：退化为 bottom\n");
+					}
+				}
+				return rect->bottom + binding.offset;
+			}
+			}
+			return std::nullopt;
+		};
+
+		std::size_t zOrder = 0;
+		for (const int id : graph.order) {
+			WidgetFacade* node = graph.vertices[static_cast<std::size_t>(id)];
+			if (node == nullptr || !node->HasAnyAnchor()) {
+				continue;   // 源节点 / 本轮已降级
+			}
+			auto* component = node->Component();
+			if (component == nullptr) {
+				// 目标已销毁：安全跳过并 unset 该边（契约 §3.4.5）。
+				node->anchors.ClearAll();
+				continue;
+			}
+			const anchors::Set& set = node->anchors;
+			const D2D1_RECT_F current = component->Bounds();
+			const float currentWidth = (std::max)(1.0f, current.right - current.left);
+			const float currentHeight = (std::max)(1.0f, current.bottom - current.top);
+			const D2D1_SIZE_F hint = node->ContentSize(currentWidth);
+			const float naturalWidth = node->PreferredWidth() > 0.0f ? node->PreferredWidth()
+				: (hint.width > 0.0f ? hint.width : currentWidth);
+			const float naturalHeight = node->PreferredHeight(naturalWidth) > 0.0f
+				? node->PreferredHeight(naturalWidth)
+				: currentHeight;
+
+			float left = current.left;
+			float top = current.top;
+			float width = node->ClampWidth(naturalWidth);
+			float height = node->ClampHeight(naturalHeight);
+
+			// ---- 水平（契约 §3.9 优先级：显式宽度 > 对拉 > 单侧锚定）----
+			const float fixedWidth = node->FixedWidthOrZero();
+			bool placedX = false;
+			if (fixedWidth > 0.0f) {
+				width = fixedWidth;
+				if (set.Left().bound && set.Right().bound) {
+					static std::atomic<bool> warned{ false };
+					if (!warned.exchange(true, std::memory_order_acq_rel)) {
+						if (std::ostream* stream = detail::LayoutTraceStream()) {
+							utils::console(*stream, "[anchors] 显式 width 与 left+right 对拉并存：width 优先\n");
+						}
+					}
+				}
+				// 定宽只锁尺寸，单侧锚定 / centerIn 仍然决定位置（契约 §3.9 优先级）。
+				if (const auto value = lineOf(node, set.Left())) {
+					left = *value;
+					placedX = true;
+				}
+				else if (const auto value = lineOf(node, set.Right())) {
+					left = *value - width;
+					placedX = true;
+				}
+				else if (set.HCenter().bound) {
+					if (const auto value = lineOf(node, set.HCenter())) {
+						left = *value - width * 0.5f;
+						placedX = true;
+					}
+				}
+			}
+			else if (set.Left().bound && set.Right().bound) {
+				const auto l = lineOf(node, set.Left());
+				const auto r = lineOf(node, set.Right());
+				if (l && r) {
+					left = *l;
+					width = node->ClampWidth((std::max)(0.0f, *r - *l));
+					placedX = true;
+				}
+			}
+			else if (set.HCenter().bound) {
+				if (const auto value = lineOf(node, set.HCenter())) {
+					left = *value - width * 0.5f;
+					placedX = true;
+				}
+			}
+			else if (set.Left().bound) {
+				if (const auto value = lineOf(node, set.Left())) {
+					left = *value;
+					placedX = true;
+				}
+			}
+			else if (set.Right().bound) {
+				if (const auto value = lineOf(node, set.Right())) {
+					left = *value - width;
+					placedX = true;
+				}
+			}
+
+			// ---- 垂直（含 baseline 特化）----
+			const float fixedHeight = node->FixedHeightOrZero();
+			bool placedY = false;
+			if (fixedHeight > 0.0f) {
+				height = fixedHeight;
+				if (const auto value = lineOf(node, set.Top())) {
+					top = *value;
+					placedY = true;
+				}
+				else if (const auto value = lineOf(node, set.Bottom())) {
+					top = *value - height;
+					placedY = true;
+				}
+				else if (set.VCenter().bound) {
+					if (const auto value = lineOf(node, set.VCenter())) {
+						top = *value - height * 0.5f;
+						placedY = true;
+					}
+				}
+				else if (set.Baseline().bound) {
+					if (const auto value = lineOf(node, set.Baseline())) {
+						const float offset = node->BaselineOffset();
+						top = *value - (offset >= 0.0f ? offset : height);
+						placedY = true;
+					}
+				}
+			}
+			else if (set.Top().bound && set.Bottom().bound) {
+				const auto t = lineOf(node, set.Top());
+				const auto b = lineOf(node, set.Bottom());
+				if (t && b) {
+					top = *t;
+					height = node->ClampHeight((std::max)(0.0f, *b - *t));
+					placedY = true;
+				}
+			}
+			else if (set.VCenter().bound) {
+				if (const auto value = lineOf(node, set.VCenter())) {
+					top = *value - height * 0.5f;
+					placedY = true;
+				}
+			}
+			else if (set.Baseline().bound) {
+				if (const auto value = lineOf(node, set.Baseline())) {
+					const float offset = node->BaselineOffset();
+					top = *value - (offset >= 0.0f ? offset : height);
+					placedY = true;
+				}
+			}
+			else if (set.Top().bound) {
+				if (const auto value = lineOf(node, set.Top())) {
+					top = *value;
+					placedY = true;
+				}
+			}
+			else if (set.Bottom().bound) {
+				if (const auto value = lineOf(node, set.Bottom())) {
+					top = *value - height;
+					placedY = true;
+				}
+			}
+
+			// 未定值不写 NaN / 非法值（契约 §3.4.5）：**逐轴**兜底成当前几何，
+			// 合法的那一轴保留（否则一个 NaN 偏移会吞掉另一条正确的锚边）。
+			if (!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(width) || !std::isfinite(height)) {
+				if (!std::isfinite(left)) {
+					left = current.left;
+				}
+				if (!std::isfinite(top)) {
+					top = current.top;
+				}
+				if (!std::isfinite(width)) {
+					width = currentWidth;
+				}
+				if (!std::isfinite(height)) {
+					height = currentHeight;
+				}
+				static std::atomic<bool> warned{ false };
+				if (!warned.exchange(true, std::memory_order_acq_rel)) {
+					if (std::ostream* stream = detail::LayoutTraceStream()) {
+						utils::console(*stream, "[anchors] 求解结果非法（NaN/Inf）：兜底为当前 bounds\n");
+					}
+				}
+			}
+			(void)placedX;
+			(void)placedY;
+
+			const auto it = byFacade.find(node);
+			if (it != byFacade.end()) {
+				PlaceChild(*it->second, D2D1::RectF(left, top, left + width, top + height));
+			}
+			// 契约 §3.8-4：锚定节点渲染层级高于所有流式节点（同组按 Add 顺序）。
+			component->zIndex = 3 + static_cast<int>(zOrder++);
+		}
+
+		// 环内降级节点：本轮按堆叠摆放（下一帧它们已经是普通流式子项）。
+		float degradeY = frame.top;
+		for (WidgetFacade* node : graph.cycleNodes) {
+			auto* component = node->Component();
+			if (component == nullptr) {
+				continue;
+			}
+			const float width = (std::max)(1.0f, node->PreferredWidth() > 0.0f
+				? node->PreferredWidth() : frame.right - frame.left);
+			const float height = (std::max)(1.0f, node->PreferredHeight(width));
+			PlaceChild(*byFacade[node], D2D1::RectF(frame.left, degradeY, frame.left + width, degradeY + height));
+			degradeY += height + 4.0f;
+		}
+	}
+
+	inline std::vector<std::string> Container::ValidateAnchors() const {
+		std::vector<std::string> violations;
+		for (const Child& child : children_) {
+			if (child.container != nullptr) {
+				for (std::string nested : child.container->ValidateAnchors()) {
+					violations.push_back(std::move(nested));
+				}
+			}
+		}
+		std::vector<WidgetFacade*> dependents;
+		for (const Child& child : children_) {
+			if (child.facade != nullptr && child.facade->HasAnyAnchor()) {
+				dependents.push_back(child.facade);
+			}
+		}
+		if (dependents.empty()) {
+			return violations;
+		}
+		const detail::AnchorSolveGraph graph = detail::BuildAnchorSolveGraph(dependents);
+		if (graph.hasCycle) {
+#ifndef NDEBUG
+			throw std::runtime_error("anchors 检测到环：" + graph.cyclePath);
+#else
+			violations.push_back("anchors cycle: " + graph.cyclePath);
+#endif
+		}
+		for (WidgetFacade* node : dependents) {
+			if (node->anchors.FillBound()
+				&& (node->FixedWidthOrZero() > 0.0f || node->FixedHeightOrZero() > 0.0f)) {
+#ifndef NDEBUG
+				throw std::runtime_error("anchors: fill 与显式 width/height 并存（过约束）");
+#else
+				violations.push_back("anchors: fill + explicit size");
+#endif
+			}
+			if (node->anchors.CenterInBound() && !node->anchors.FillBound()
+				&& (node->anchors.Left().bound || node->anchors.Right().bound
+					|| node->anchors.Top().bound || node->anchors.Bottom().bound)) {
+#ifndef NDEBUG
+				throw std::runtime_error("anchors: centerIn 与水平/垂直锚线并存（过约束）");
+#else
+				violations.push_back("anchors: centerIn + edge anchors");
+#endif
+			}
+		}
+		return violations;
 	}
 
 	inline bool Container::SyncScrollState() {
@@ -2509,6 +3617,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			std::is_same_v<T, Column> ? ContainerKind::Column
 			: std::is_same_v<T, Row> ? ContainerKind::Row
 			: std::is_same_v<T, ScrollView> ? ContainerKind::ScrollView
+			: std::is_same_v<T, Flow> ? ContainerKind::Flow
+			: std::is_same_v<T, Grid> ? ContainerKind::Grid
 			: ContainerKind::Overlay;
 		Column column = column_;
 		Row row = row_;
@@ -2526,9 +3636,41 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			scroll = spec;
 			grow = spec.grow;
 		}
+		else if constexpr (std::is_same_v<T, Flow> || std::is_same_v<T, Grid>) {
+			grow = spec.grow;
+		}
 		Container& child = owner_ == nullptr
 			? AddOwnedContainer(kind, column, row, scroll)
 			: owner_->CreateContainer(*this, kind, column, row, scroll);
+		if constexpr (!std::is_same_v<T, Overlay>) {
+			// 契约 §2.5：min/max/ideal 三件套与 grow 一起构成协商模型。
+			if (spec.minWidth > 0.0f) {
+				child.minWidth = spec.minWidth;
+			}
+			if (spec.maxWidth > 0.0f) {
+				child.maxWidth = spec.maxWidth;
+			}
+			if (spec.minHeight > 0.0f) {
+				child.minHeight = spec.minHeight;
+			}
+			if (spec.maxHeight > 0.0f) {
+				child.maxHeight = spec.maxHeight;
+			}
+			if (spec.idealWidth.IsSet()) {
+				child.idealWidth = spec.idealWidth;
+			}
+			if (spec.idealHeight.IsSet()) {
+				child.idealHeight = spec.idealHeight;
+			}
+		}
+		if constexpr (std::is_same_v<T, Flow>) {
+			child.SetFlowOptions(spec);
+			child.SetOverflowOptions(spec.overflowX, spec.overflowY);
+		}
+		else if constexpr (std::is_same_v<T, Grid>) {
+			child.SetGridOptions(spec);
+			child.SetOverflowOptions(spec.overflowX, spec.overflowY);
+		}
 		if (grow > 0.0f) {
 			child.stretch = grow;
 		}
@@ -2583,6 +3725,49 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		return *raw;
 	}
 
+	inline Container* App::CreateInnerContainer(ComponentFacade& owner) {
+		Column options;
+		options.gap = owner.InnerGap();
+		options.padding = owner.InnerPadding();
+		options.overflowX = Overflow::Visible;
+		options.overflowY = Overflow::Visible;
+		auto owned = std::make_unique<Container>(this, ContainerKind::Free, options);
+		Container* raw = owned.get();
+		raw->SetOwnerFacade(&owner);
+		containers_.push_back(std::move(owned));
+		return raw;
+	}
+
+	// Component 层的 Add：把子项挂到**内嵌容器**上（第一次 Add 时分配）。
+	// 与 Container::Add 走同一个 App::AddWidget，所以父子关系、场景登记、结构变更
+	// 队列、命中索引都是同一条路径（契约 §2.1：Add 是唯一入口）。
+	template <typename T>
+	T& ComponentFacade::Add(typename T::Options options) {
+		static_assert(std::is_base_of_v<WidgetFacade, T>,
+			"ComponentFacade::Add<T> 的 T 必须是 ui::WidgetFacade 的派生类（ui::TextBlock/Button/...）");
+		App* owner = OwnerApp();
+		aver::verify(owner != nullptr,
+			"ComponentFacade::Add 失败：控件没有绑定 App（只能通过 App::Root() 的场景树创建）");
+		if (inner_ == nullptr) {
+			inner_ = owner->CreateInnerContainer(*this);
+		}
+		return owner->AddWidget<T>(std::move(options), *inner_);
+	}
+
+	inline void ComponentFacade::ArrangeInner(const D2D1_RECT_F& bounds) {
+		if (inner_ != nullptr) {
+			inner_->ArrangeInto(bounds);
+		}
+	}
+
+	inline float ComponentFacade::ContentHeight(float availableWidth) const {
+		// 内嵌容器的自然高度（锚定子节点贡献 0，所以 Panel 不会被浮层子节点撑高）。
+		return inner_ != nullptr ? inner_->PreferredHeight(availableWidth) : 0.0f;
+	}
+
+	// anchors::AnchorNodeRef 的容器形态（core/anchors.hpp 只声明，避免循环依赖）。
+	inline anchors::AnchorNodeRef::AnchorNodeRef(ui::Container& node) : container_(&node) {}
+
 	template <typename T>
 	T& App::AddWidget(typename T::Options options, Container& parent) {
 		static_assert(std::is_base_of_v<WidgetFacade, T>,
@@ -2602,6 +3787,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
+		// 父子关系唯一入口：`Add` 同时写父指针（`ui::anchors::parent` 的解析目标）。
+		handle.SetParentNodes(parent.OwnerFacade(), &parent);
 		// 显式按基类写：Canvas/Skeleton 自己有同名 Property<float> width/height
 		// （画布像素尺寸/骨架块尺寸），不能挡住一等尺寸这条通路。
 		WidgetFacade& sized = handle;

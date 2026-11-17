@@ -61,6 +61,13 @@ namespace fusion::ui {
 	inline constexpr Size Size::Inherit{ Kind::Inherit, 0.0f };
 	inline constexpr Size Size::Auto{ Kind::Auto, 0.0f };
 
+	// 契约 §2.5 的写法：`.idealWidth = ui::size::unset`（= 按 Measure）。
+	namespace size {
+		inline constexpr Size unset{};
+		inline constexpr Size autoSize{ Size::Kind::Auto, 0.0f };
+		inline constexpr Size inherit{ Size::Kind::Inherit, 0.0f };
+	} // namespace size
+
 } // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_SIZE_HPP

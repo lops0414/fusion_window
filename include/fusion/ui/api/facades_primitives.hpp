@@ -19,10 +19,13 @@
 #include "fusion/ui/components/data/breadcrumb.hpp"
 #include "fusion/ui/components/data/card.hpp"
 #include "fusion/ui/components/data/empty_state.hpp"
+#include "fusion/ui/components/primitives/badge.hpp"
 #include "fusion/ui/components/primitives/kbd.hpp"
+#include "fusion/ui/components/primitives/panel.hpp"
 #include "fusion/ui/components/primitives/label.hpp"
 #include "fusion/ui/components/data/pagination.hpp"
 #include "fusion/ui/components/primitives/skeleton.hpp"
+#include "fusion/ui/components/text/text_block.hpp"
 #include "fusion/ui/components/overlays/toast.hpp"
 #include "fusion/ui/components/overlays/tooltip.hpp"
 
@@ -35,7 +38,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Label
 	// ------------------------------------------------------------------
-	class Label final : public WidgetFacade {
+	class Label final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -64,6 +67,9 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
+		// 文本度量：baseline 锚线用（相对 bounds.top）。
+		[[nodiscard]] float BaselineOffset() const override { return options_.fontSize * 0.8f; }
+
 		Connection OnClick(std::function<void()> callback) {
 			return onClick_.Connect(std::move(callback));
 		}
@@ -91,7 +97,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Kbd
 	// ------------------------------------------------------------------
-	class Kbd final : public WidgetFacade {
+	class Kbd final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring text;
@@ -133,7 +139,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Skeleton
 	// ------------------------------------------------------------------
-	class Skeleton final : public WidgetFacade {
+	class Skeleton final : public LeafFacade {
 	public:
 		struct Options {
 			Size width = 0.0f;
@@ -181,7 +187,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Empty
 	// ------------------------------------------------------------------
-	class Empty final : public WidgetFacade {
+	class Empty final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring title = L"暂无内容";
@@ -250,7 +256,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Alert
 	// ------------------------------------------------------------------
-	class Alert final : public WidgetFacade {
+	class Alert final : public LeafFacade {
 	public:
 		using Variant = fusion::ui::detail::AlertVariant;
 
@@ -322,7 +328,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Toast
 	// ------------------------------------------------------------------
-	class Toast final : public WidgetFacade {
+	class Toast final : public LeafFacade {
 	public:
 		using Placement = fusion::ui::detail::ToastPlacement;
 
@@ -411,7 +417,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Tooltip
 	// ------------------------------------------------------------------
-	class Tooltip final : public WidgetFacade {
+	class Tooltip final : public LeafFacade {
 	public:
 		struct Options {
 			std::wstring trigger = L"悬停查看";
@@ -515,7 +521,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Card
 	// ------------------------------------------------------------------
-	class Card final : public WidgetFacade {
+	class Card final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring header;
@@ -577,7 +583,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Pagination
 	// ------------------------------------------------------------------
-	class Pagination final : public WidgetFacade {
+	class Pagination final : public LeafFacade {
 	public:
 		struct Options {
 			int current = 1;
@@ -655,7 +661,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Breadcrumb
 	// ------------------------------------------------------------------
-	class Breadcrumb final : public WidgetFacade {
+	class Breadcrumb final : public LeafFacade {
 	public:
 		struct Options {
 			std::vector<std::wstring> items;
@@ -715,6 +721,161 @@ namespace ui {
 		Options options_;
 		std::unique_ptr<fusion::ui::detail::Breadcrumb> widget_;
 		Signal<int> onItemClicked_;
+	};
+
+	// ------------------------------------------------------------------
+	// Panel（契约 §2.1）：Component 层 —— 自由定位表面，能 Add 子节点
+	// ------------------------------------------------------------------
+	//
+	//   auto& panel = page.Add<ui::Panel>({ .height = 200 });
+	//   auto& btn   = panel.Add<ui::Button>({ .text = L"OK" });
+	//   btn.anchors.centerIn = panel;
+	//
+	// 子节点由内嵌容器（ContainerKind::Free）摆放：有 anchors 的按锚点解，
+	// 没有 anchors 也没有显式 bounds 的会在 Debug 下 warning（不静默）。
+	class Panel final : public ComponentFacade {
+	public:
+		struct Options {
+			D2D1_COLOR_F background{};   // a == 0 → tokens.card
+			D2D1_COLOR_F border{};       // a == 0 → tokens.border
+			float radius = -1.0f;        // < 0 → tokens.radiusLg
+			float borderWidth = 1.0f;
+			float padding = 0.0f;        // 内嵌容器 padding（子节点定位原点）
+			float gap = 0.0f;            // 内嵌容器 gap（自由流式子节点之间）
+			Size width{};                // R62 一等尺寸
+			Size height{};
+		};
+
+		Panel(const detail::WidgetContext& context, Options options)
+			: options_(std::move(options)),
+			  widget_(std::make_unique<fusion::ui::detail::PanelSurface>(
+				  options_.background.a > 0.0f ? options_.background : context.tokens.card,
+				  options_.border.a > 0.0f ? options_.border : context.tokens.border,
+				  options_.radius >= 0.0f ? options_.radius : context.tokens.radiusLg,
+				  options_.borderWidth)) {
+			component_ = widget_.get();
+			InitPreferredHeight(context, 0.0f);
+			SetInnerSpacing(options_.padding, options_.gap);
+		}
+
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
+			return std::move(widget_);
+		}
+
+		Property<D2D1_COLOR_F> background = Property<D2D1_COLOR_F>(
+			[this] { const auto* widget = Raw(); return widget ? widget->background : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
+			[this](const D2D1_COLOR_F& value) {
+				if (auto* widget = Raw()) {
+					widget->background = value;
+					widget->MarkContentChanged();
+				}
+			});
+		Property<D2D1_COLOR_F> borderColor = Property<D2D1_COLOR_F>(
+			[this] { const auto* widget = Raw(); return widget ? widget->borderColor : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
+			[this](const D2D1_COLOR_F& value) {
+				if (auto* widget = Raw()) {
+					widget->borderColor = value;
+					widget->MarkContentChanged();
+				}
+			});
+
+	private:
+		fusion::ui::detail::PanelSurface* Raw() const {
+			return static_cast<fusion::ui::detail::PanelSurface*>(component_);
+		}
+
+		Options options_;
+		std::unique_ptr<fusion::ui::detail::PanelSurface> widget_;
+	};
+
+	// ------------------------------------------------------------------
+	// Icon（契约 §2.1 的 Leaf 层）：字体图标，编译期没有 Add
+	// ------------------------------------------------------------------
+	class Icon final : public LeafFacade {
+	public:
+		struct Options {
+			std::wstring glyph;                 // Segoe Fluent Icons 码位
+			float size = 16.0f;
+			D2D1_COLOR_F color{};               // a == 0 → tokens.foreground
+			Size width{};
+			Size height{};
+		};
+
+		Icon(const detail::WidgetContext& context, Options options)
+			: options_(std::move(options)),
+			  widget_(std::make_unique<fusion::ui::detail::TextBlock>(
+				  options_.glyph,
+				  context.dwriteFactory,
+				  detail::CreateWidgetTextFormat(context,
+					  detail::MakeWidgetFontSpec(context, FontSpec{},
+						  options_.size > 0.0f ? options_.size : 16.0f, false, false,
+						  std::wstring{ L"Segoe Fluent Icons" }),
+					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					  DWRITE_WORD_WRAPPING_NO_WRAP),
+				  options_.color.a > 0.0f ? options_.color : context.tokens.foreground,
+				  false,
+				  context.fonts)) {
+			component_ = widget_.get();
+			InitPreferredHeight(context, options_.size > 0.0f ? options_.size : 16.0f);
+		}
+
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
+			return std::move(widget_);
+		}
+
+		Property<std::wstring> glyph = Property<std::wstring>(
+			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
+			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
+
+	private:
+		fusion::ui::detail::TextBlock* Raw() const {
+			return static_cast<fusion::ui::detail::TextBlock*>(component_);
+		}
+
+		Options options_{};
+		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
+	};
+
+	// ------------------------------------------------------------------
+	// Tag（契约 §2.3）：Leaf 层的小号胶囊标签，Flow 里最常用的子项
+	// ------------------------------------------------------------------
+	class Tag final : public LeafFacade {
+	public:
+		struct Options {
+			std::wstring text;
+			float fontSize = 12.0f;
+			Size width{};
+			Size height{};
+		};
+
+		Tag(const detail::WidgetContext& context, Options options)
+			: options_(std::move(options)),
+			  widget_(std::make_unique<fusion::ui::detail::Badge>(
+				  options_.text,
+				  context.dwriteFactory,
+				  detail::CreateWidgetTextFormat(context, options_.fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
+				  context.tokens.primary,
+				  context.tokens.primaryForeground)) {
+			component_ = widget_.get();
+			InitPreferredHeight(context, 22.0f);
+		}
+
+		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
+			return std::move(widget_);
+		}
+
+		Property<std::wstring> text = Property<std::wstring>(
+			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
+			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
+
+	private:
+		fusion::ui::detail::Badge* Raw() const {
+			return static_cast<fusion::ui::detail::Badge*>(component_);
+		}
+
+		Options options_{};
+		std::unique_ptr<fusion::ui::detail::Badge> widget_;
 	};
 
 } // namespace ui

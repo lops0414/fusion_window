@@ -1,6 +1,6 @@
-mode=auto hold=0 closeMs=25.535
+mode=auto hold=0 closeMs=36.490
 criterion=fixed actual=200.0x120.0 expect=200.0x120.0 pass=1
-criterion=content actual=69.0 hint=69.0 height=120.0 pass=0
+criterion=content actual=69.0 hint=69.0 height=44.0 pass=1
 criterion=clamp_min actual=150.0 expect=150.0 pass=1
 criterion=clamp_max actual=180.0 expect=180.0 pass=1
 criterion=stretch_keep actual=120.0 expect=120.0 pass=1
@@ -10,4 +10,4 @@ criterion=runtime_set before=95.0 after=240.0 expect=240.0 pass=1
 criterion=runtime_auto after=924.0 rowInner=924.0 pass=1
 criterion=canvas_auto pixel=924.0x40.0 layout=924.0 rowInner=924.0 pass=1
 criterion=skeleton_runtime before=200.0 after=120.0 expect=120.0 pass=1
-facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=0
+facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1

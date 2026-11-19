@@ -2460,6 +2460,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			const Child* child = nullptr;
 			float height = 0.0f;      // >0 且 heightExact = 用固定高；否则撑满 inner
 			bool heightExact = false;
+			bool heightIntrinsic = false;   // 未写高：height 待定，按子树内容测量
 		};
 		std::vector<Slot> slots;
 		std::vector<detail::FlexItem> flex;
@@ -2499,7 +2500,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 					// Auto = 撑满父级可用内宽，等价于 stretch=1（多子项时按权重分）。
 					item.grow = 1.0f;
 				}
-				// R62：交叉轴（高）——固定高/继承父高，未写则撑满行高（历史口径）。
+				// R62：交叉轴（高）——固定高/继承父高用数值；显式 `Auto` 才撑满行高；
+				// **未写**则保持自身固有高（兄弟姐妹再高也不把按钮拉长）。
 				if (const float fixedHeight = child.facade->FixedHeightOrZero(); fixedHeight > 0.0f) {
 					slot.height = fixedHeight;
 					slot.heightExact = true;
@@ -2507,6 +2509,12 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				else if (heightSpec.IsInherit()) {
 					slot.height = (std::max)(1.0f, contentRect.bottom - contentRect.top);
 					slot.heightExact = true;
+				}
+				else if (!heightSpec.IsAuto()) {
+					// 未写高：按自身内容排；测量为 0（Spacer/纯装饰）时才退回撑满行高。
+					slot.height = 0.0f;
+					slot.heightExact = true;
+					slot.heightIntrinsic = true;
 				}
 			}
 			else if (child.container) {
@@ -2541,7 +2549,17 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		float x = inner.left - scrollX;
 		for (std::size_t index = 0; index < flex.size(); ++index) {
 			const float width = flex[index].extent;
-			const float bottom = slots[index].heightExact ? inner.top + slots[index].height : inner.bottom;
+			float height = inner.bottom - inner.top;
+			if (slots[index].heightExact) {
+				height = slots[index].height;
+			}
+			if (slots[index].heightIntrinsic) {
+				// 未写高：用自身固有高（此时宽度已定，文本会按宽折行）；纯占位（Spacer）
+				// 没有固有高，保持撑满行高。
+				const float intrinsic = owner.ChildMeasureHeight(*slots[index].child, width);
+				height = intrinsic > 0.0f ? intrinsic : (inner.bottom - inner.top);
+			}
+			const float bottom = inner.top + height;
 			const D2D1_RECT_F childRect = D2D1::RectF(x, inner.top, x + width, bottom);
 			owner.ArrangeChild(*slots[index].child, childRect);
 			x += width + owner.row_.gap;

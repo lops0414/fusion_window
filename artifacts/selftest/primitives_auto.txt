@@ -1,3 +1,1 @@
-mode=auto primitives=10 elapsed=5152.1ms ready=82.4ms motionTraces=5 over=0 peak=2.30ms first=0.00ms close=24.5ms exit=0 pass=0
-failure=Skeleton shimmer intermediate=0
-failure=Skeleton shimmer value did not change
+mode=auto primitives=10 elapsed=5135.9ms ready=44.4ms motionTraces=6 over=0 peak=1.50ms first=0.00ms close=14.8ms exit=0 pass=1

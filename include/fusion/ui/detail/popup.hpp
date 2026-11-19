@@ -394,8 +394,12 @@ namespace fusion::ui::detail {
 		shadow.Warmup(context, tokens);
 		shadow.Draw(context, panel, r, tokens, a);
 		const D2D1_ROUNDED_RECT rounded = D2D1::RoundedRect(panel, r, r);
+		// R19：弹层表面同样要过绘制期角色映射。控件是"构造期 tokens"建的，运行期
+		// 切主题后 tokens.popover 仍是旧主题的值；不走 ResolveThemeColor 就会出现
+		// "输入框已经是深色、弹层还是白底"的半帧混色（DatePicker/ColorPicker 都中招）。
+		const D2D1_COLOR_F fillColor = ::ui::detail::ResolveThemeColor(tokens.popover);
 		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> fill;
-		if (FAILED(context->CreateSolidColorBrush(tokens.popover, &fill)) || !fill) {
+		if (FAILED(context->CreateSolidColorBrush(fillColor, &fill)) || !fill) {
 			return;
 		}
 		fill->SetOpacity(a);
@@ -403,8 +407,9 @@ namespace fusion::ui::detail {
 		if (tokens.border.a <= 0.001f) {
 			return;
 		}
+		const D2D1_COLOR_F borderColor = ::ui::detail::ResolveThemeColor(tokens.border);
 		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> stroke;
-		if (FAILED(context->CreateSolidColorBrush(tokens.border, &stroke)) || !stroke) {
+		if (FAILED(context->CreateSolidColorBrush(borderColor, &stroke)) || !stroke) {
 			return;
 		}
 		stroke->SetOpacity(a);

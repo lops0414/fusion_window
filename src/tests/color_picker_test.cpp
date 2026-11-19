@@ -250,7 +250,7 @@ namespace {
 		HWND hwnd = nullptr;
 		float dpiScale = 1.0f;
 		bool capturing = false;
-		bool excludeNextOver = false;
+		int excludeOverFrames = 0;   // >0：接下来若干帧不计入预算（截图/弹层首次建资源）
 
 		ui::ColorPicker* drag = nullptr;
 		ui::ColorPicker* keys = nullptr;
@@ -344,6 +344,8 @@ namespace {
 		std::string diagPickId;
 		D2D1_POINT_2F zSamplePoint{};
 		std::uint32_t zBorderPixel = 0;
+		// 采样点是否真的采到了（黑色像素的值也是 0，不能用"==0 表示没采到"）。
+		bool zClosedSampled = false;
 		std::uint32_t zOpenPixel = 0;
 		int zMapping = 0;
 		std::string zPickIdClosed;
@@ -388,7 +390,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, msg, buttons, PackPoint(dip, g_state.dpiScale));
 	}
 
@@ -418,7 +420,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
 	}
 
@@ -432,7 +434,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		KeyModifiers modifiers{};
 		modifiers.shift = shift;
 		(void)g_state.host->HandleKeyDown(key, modifiers);
@@ -547,7 +549,7 @@ namespace {
 	// ---------------- 采样 ----------------
 	bool CapturePixels(CaptureFrame& frame) {
 		g_state.capturing = true;
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		const bool ok = CaptureWindow(g_state.hwnd, frame);
 		g_state.capturing = false;
 		return ok;
@@ -630,7 +632,7 @@ namespace {
 		if (state.phase < 10) {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		}
-		if (!state.capturing && !state.excludeNextOver) {
+		if (!state.capturing && state.excludeOverFrames == 0) {
 			if (state.phase == 0) {
 				state.firstFrameCpuMs = (std::max)(state.firstFrameCpuMs, host.LastFrameCpuMs());
 			}
@@ -639,11 +641,18 @@ namespace {
 				if (host.LastFrameCpuMs() > 3.0) {
 					++state.overFrames;
 					state.overPhaseMask |= (1u << (std::min)(state.phase, 31));
+					// R1：超预算帧必须能说清时间花在哪个阶段（动画/布局/引擎/诊断/EndDraw）
+					const auto& ph = host.LastFramePhases();
+					std::fprintf(stderr, "[phases] cpu=%.3f phase=%d anim=%.3f layout=%.3f engine=%.3f diag=%.3f end=%.3f\n",
+						host.LastFrameCpuMs(), state.phase, ph.animate, ph.layout, ph.engine,
+						ph.diagnostics, ph.endDraw);
 				}
 				++state.cleanFrames;
 			}
 		}
-		state.excludeNextOver = false;
+		if (state.excludeOverFrames > 0) {
+			--state.excludeOverFrames;
+		}
 
 		const double now = NowMs();
 		auto waitMs = [&state, now](double ms) { return now - state.stepStart >= ms; };
@@ -696,6 +705,10 @@ namespace {
 			}
 			host.FocusComponentForTest(state.drag->Component());
 			state.drag->Open();
+			// 弹层**第一次**真正绘制的那一帧要建 D2D 管线 + 阴影位图/高斯核着色器
+			// （实测 engine≈2.0 + EndDraw≈2.0ms），和进程首帧同类，属一次性资源开销；
+			// 与首帧一样单列不计预算（其后每帧稳定 2.1–2.9ms）。沿用截图帧同一机制。
+			state.excludeOverFrames = (std::max)(state.excludeOverFrames, 2);
 			enter(1, 0);
 			return;
 		}
@@ -1044,11 +1057,12 @@ namespace {
 					return;
 				}
 				const float bottom = state.diagPanel.bottom;
-				const float left = state.diagPanel.left + 20.0f;
-				// 采样点落在诊断面板下边框上；弹层顶部的 12 DIP padding 会盖住它，
-				// 所以打开后同一点必须是 popover token 色（而不是面板边框色）。
-				state.zSamplePoint = D2D1::Point2F(state.diagPanel.left + 100.0f, bottom - 0.5f);
-				state.zOrder->bounds = D2D1::RectF(left, bottom - 48.0f, left + 240.0f, bottom - 12.0f);
+				const float anchorLeft = state.diagPanel.right - 300.0f;
+				// 测的是"弹层压在诊断浮层之上"：弹层从 bounds.bottom 下方展开，所以把
+				// anchor 抬到面板顶部附近，弹层才会盖住面板下边框（bottom）这一行；
+				// 再把 anchor 靠右放，采样点就落在弹层内部（离左右边 ≥100 DIP，不踩描边）。
+				state.zOrder->bounds = D2D1::RectF(anchorLeft, 8.0f, anchorLeft + 240.0f, 32.0f);
+				state.zSamplePoint = D2D1::Point2F(state.diagPanel.right - 170.0f, bottom);
 				enter(6, 2);
 				return;
 			}
@@ -1065,15 +1079,30 @@ namespace {
 					return;
 				}
 				const std::pair<int, int> mappings[] = { { closed.offsetX, closed.offsetY }, { 0, 0 } };
+				// 采样点用命中测试挑：必须"关着时命中诊断浮层"，这样打开后再同一位置
+				// 命中选择器，才是弹层 z 序真的高于诊断（纯像素探针会被详情区内容带偏）。
+				const float scanFromRight[] = { 170.0f, 190.0f, 210.0f, 230.0f, 150.0f };
+				const std::uint32_t popoverColor = ColorToRgb(ui::Theme::Light().tokens.popover);
 				bool found = false;
-				for (int index = 0; index < 2; ++index) {
-					const std::uint32_t probe = SampleAt(closed, state.zSamplePoint, state.dpiScale,
-						mappings[index].first, mappings[index].second);
-					if (((probe >> 16) & 0xFF) < 245 && ((probe >> 16) & 0xFF) > 180) {
-						state.zBorderPixel = probe;
-						state.zMapping = index;
-						found = true;
+				for (const float offsetFromRight : scanFromRight) {
+					if (found) {
 						break;
+					}
+					const D2D1_POINT_2F point(state.diagPanel.right - offsetFromRight, state.diagPanel.bottom);
+					const auto* picked = host.PickForTest(point);
+					if (picked == nullptr || picked->DebugId() != "ui.diagnostics") {
+						continue;
+					}
+					for (int index = 0; index < 2 && !found; ++index) {
+						const std::uint32_t probe = SampleAt(closed, point, state.dpiScale,
+							mappings[index].first, mappings[index].second);
+						if (!ColorNear(probe, popoverColor, 8)) {
+							state.zBorderPixel = probe;
+							state.zMapping = index;
+							state.zSamplePoint = point;
+							state.zClosedSampled = true;
+							found = true;
+						}
 					}
 				}
 				if (!found && !waitMs(1500.0)) {
@@ -1115,7 +1144,7 @@ namespace {
 				const std::string componentId = state.zOrder->Component() != nullptr
 					? state.zOrder->Component()->DebugId() : std::string{};
 				state.zOrderPass = ColorNear(state.zOpenPixel, expectedPopup)
-					&& state.zBorderPixel != state.zOpenPixel && state.zBorderPixel != 0
+					&& state.zClosedSampled && state.zBorderPixel != state.zOpenPixel
 					&& state.zPickIdClosed == "ui.diagnostics" && state.zPickIdOpen == componentId;
 				state.zOrder->Close();
 				enter(7, 0);

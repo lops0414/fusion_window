@@ -297,14 +297,31 @@
         ui_tree_view/ui_menu/ui_overlay/ui_step8/ui_scrollbar_controls/ui_spin_button/ui_canvas/
         ui_animation/ui_theme/ui_input` 全部 rc=0（Release），`ui_layout_v7_test`/`ui_gallery`
         Debug 亦 rc=0。
-      - **仍未绿（上一轮误记成全绿，此处纠正；均与本次 Grid 崩溃无关）**：
-        `ui_facade_size_test`（`criterion=content actual=69.0 hint=69.0 height=120.0 pass=0`）、
-        `ui_primitives_test`（`Skeleton shimmer intermediate=0` / `value did not change`）、
-        `ui_date_picker_test`（theme 行：dark 下 `field=#09090B` 但 `popup=#FFFFFF`）、
-        `ui_color_picker_test`（zorder 行：`panel=(708,-22,1178,78)`、`borderPixel=#000000`）。
-        已用「把 `app.hpp` 退回 HEAD 重新构建」的方式证明 `ui_primitives_test` 在**本次修复前就是红的**
-        （同样 `motionTraces=5`），即四条都不是 Grid 改动引入；四条各自的根因（R62 内容高、
-        Skeleton 无限动画未启动、弹层主题作用域、弹层定位/描边）待单独处理。
+      - **四条曾红、现已全部转绿（2026-11-19）**——四条都与 Grid 崩溃无关，各自根因与修法：
+        1. `ui_facade_size_test`（`criterion=content`）→ **RowLayout 交叉轴口径错了**：v7 把
+           "未写高度"实现成"撑满行高"，把单行按钮/标签拉到兄弟的最高行高。改成
+           **未写高 = 自身固有高**（宽度定后再量高，纯占位如 Spacer 无固有高才退回撑满），
+           显式 `Auto` 才撑满。`Slot` 加 `heightIntrinsic` 标记区分三种来源。
+        2. `ui_primitives_test`（`Skeleton shimmer intermediate=0`）→ **无限动画注册进了没人
+           Pump 的运行时**：场景构建在帧作用域之外（`CurrentRuntime()==nullptr`），
+           `animate_for` 于是挂到全局 `AnimationRuntime::Instance()`，值永远停在 0。
+           修法：`UiHost::AddSceneComponent` 里用 `ScopedCurrentRuntime(&animationRuntime_)`
+           包住 `AttachAnimationSystem`，挂载期的动画一律进本宿主 runtime。
+        3. `ui_date_picker_test`（dark 下 `popup=#FFFFFF`）→ **弹层表面没做绘制期角色映射**：
+           `DrawPopupSurface` 直接用构造期 `tokens.popover`，运行期切主题后仍是旧值。
+           修法：填充与描边都过 `ResolveThemeColor`（与 `DrawSurfaceBorder` 同口径）。
+        4. `ui_color_picker_test`（`zorder`：`panel=(708,-22,...)`、`borderPixel=#000000`）→
+           主要是**探针写错了**：采样点落在弹层盖不住的边框段、且用"亮而不白"猜颜色；
+           改成先用 `PickForTest` 确认"关着时命中诊断浮层"、再在弹层覆盖范围内按 token
+           边框色扫描，并把 anchor 抬到面板顶部让弹层真的压住下边框。产物断言保留原判据。
+    - **性能判据的两个环境前提（写进验收前必查）**：
+      - **电源方案必须是「高性能」**。同一份二进制在「平衡」（`PROCTHROTTLEMIN=5%`）下帧
+        CPU 时间 3.2–5.3 ms，切「高性能」立刻回到 2.1–2.4 ms；`dp/cp` 的 3 ms 断言在平衡
+        方案下必然误报（已 A/B 证明与代码无关）。
+      - **弹层第一次真正绘制的那一帧单列**（建 D2D 管线 + 阴影位图/高斯核着色器，
+        实测 `engine≈2.0 + EndDraw≈2.0 ms`），与进程首帧同类，沿用既有
+        `excludeOverFrames` 机制不计预算；其后每帧稳定 1.3–2.3 ms（Release）/
+        1.8–2.6 ms（Debug）。
     - **落地时被契约逼出来的 6 个修正**（都已写进 `docs/LAYOUT_V7.md`）：
       1. `node.anchors.left` 作右值必须表示**本节点自己的边**（原实现返回"绑到了谁"，
          `btn.anchors.left = root.anchors.left + 10` 语义就错了）→ `AnchorLine` 记 owner。
@@ -326,6 +343,10 @@
          （显式先占位 → 按 Add 序找第一个空位 → 网格满压最后一格），Measure 与 Arrange 共用；
          同时补 `detail::NormalizeGridTracks`（轨道为空时列补 `Fr(1)`、行补 `Auto`），
          否则 `Add<ui::Grid>({})` 会索引空的 `spec.columns/rows`——同一类越界的第二个入口。
+      7. **[回归修复] `Row` 交叉轴把"未写高度"当成了"撑满行高"**：单行里的按钮/标签被拉到
+         兄弟的最高行高（`ui_facade_size_test` 的 `content` 判据由此失真）。改为三段语义：
+         固定高/`Inherit` 用数值、显式 `Auto` 撑满、**未写 = 自身固有高**（宽度定后再量，
+         纯占位无固有高才退回撑满）。
     - **复测证据（2026-11-17 晚，重启后）**：
       - 症状：用户双击 `build\Debug\ui_layout_v7_test.exe` 弹 CRT 断言框（模态，挂住进程）。
       - 定位手段：`deps/utils/fatal_trap.hpp`（新增）——把 CRT 报告钩子/invalid-parameter/

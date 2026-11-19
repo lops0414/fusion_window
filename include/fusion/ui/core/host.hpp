@@ -1409,7 +1409,15 @@ template <typename THost>
 				raw->SetPopupLayer(true);
 			}
 			raw->SetDebugId(id);
-			raw->AttachAnimationSystem(&animationSystem_);
+			// 挂载期必须把"本宿主 runtime"钉在线程上：组件的 OnAttachAnimations 里普遍
+			// 用 `ui::animate_for(this, ...)`，它优先取 CurrentRuntime()。场景构建/动态 Add
+			// 都在帧作用域之外（CurrentRuntime()==nullptr），不钉就会注册进全局
+			// AnimationRuntime::Instance()——那份没有任何人 Pump，动画值永远停在 0
+			// （Skeleton shimmer 就是这样"挂上了却不跑"）。
+			{
+				::ui::AnimationRuntime::ScopedCurrentRuntime runtimeScope(&animationRuntime_);
+				raw->AttachAnimationSystem(&animationSystem_);
+			}
 			raw->AttachFrameScheduler(this);
 			components_.push_back(std::move(component));
 			sceneGraph_.AddNode(std::move(id), raw, raw->Parent(), lane, focusable);

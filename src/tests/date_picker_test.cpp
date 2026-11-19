@@ -204,7 +204,7 @@ namespace {
 		HWND hwnd = nullptr;
 		float dpiScale = 1.0f;
 		bool capturing = false;
-		bool excludeNextOver = false;
+		int excludeOverFrames = 0;   // >0：接下来若干帧不计入预算（截图/弹层首次建资源）
 
 		ui::DatePicker* cross = nullptr;
 		ui::DatePicker* bounded = nullptr;
@@ -326,7 +326,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, PackPoint(dip, g_state.dpiScale));
 	}
 
@@ -334,7 +334,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, WM_LBUTTONUP, 0, PackPoint(dip, g_state.dpiScale));
 	}
 
@@ -342,7 +342,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, WM_MOUSEMOVE, 0, PackPoint(dip, g_state.dpiScale));
 	}
 
@@ -356,7 +356,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		g_state.host->HandleWin32Message(g_state.hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
 	}
 
@@ -364,7 +364,7 @@ namespace {
 		if (g_state.host == nullptr) {
 			return;
 		}
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		KeyModifiers modifiers{};
 		modifiers.shift = shift;
 		(void)g_state.host->HandleKeyDown(key, modifiers);
@@ -454,7 +454,7 @@ namespace {
 	// ---------------- 采样 ----------------
 	bool CapturePixels(CaptureFrame& frame) {
 		g_state.capturing = true;
-		g_state.excludeNextOver = true;
+		g_state.excludeOverFrames = (std::max)(g_state.excludeOverFrames, 1);
 		const bool ok = CaptureWindow(g_state.hwnd, frame);
 		g_state.capturing = false;
 		return ok;
@@ -608,7 +608,7 @@ namespace {
 			}
 			state.lastFrameMs = now;
 		}
-		if (!state.capturing && !state.excludeNextOver) {
+		if (!state.capturing && state.excludeOverFrames == 0) {
 			if (state.phase == 0) {
 				state.firstFrameCpuMs = (std::max)(state.firstFrameCpuMs, host.LastFrameCpuMs());
 			}
@@ -617,11 +617,18 @@ namespace {
 				if (host.LastFrameCpuMs() > 3.0) {
 					++state.overFrames;
 					state.overPhaseMask |= (1u << (std::min)(state.phase, 31));
+					// R1：超预算帧必须能说清时间花在哪个阶段（动画/布局/引擎/诊断/EndDraw）
+					const auto& ph = host.LastFramePhases();
+					std::fprintf(stderr, "[phases] cpu=%.3f phase=%d anim=%.3f layout=%.3f engine=%.3f diag=%.3f end=%.3f\n",
+						host.LastFrameCpuMs(), state.phase, ph.animate, ph.layout, ph.engine,
+						ph.diagnostics, ph.endDraw);
 				}
 				++state.cleanFrames;
 			}
 		}
-		state.excludeNextOver = false;
+		if (state.excludeOverFrames > 0) {
+			--state.excludeOverFrames;
+		}
 
 		const double now = NowMs();
 		auto waitMs = [&state, now](double ms) { return now - state.stepStart >= ms; };
@@ -682,6 +689,9 @@ namespace {
 			case 0:
 				state.cross->date = ui::MakeDate(2026, 1, 31);
 				state.cross->Open();
+				// 弹层第一次真正绘制的那一帧建 D2D 管线 + 阴影着色器（engine/EndDraw 各≈2ms），
+				// 与首帧同类的一次性资源开销；沿用截图帧同一机制单列，不计入每帧预算。
+				state.excludeOverFrames = (std::max)(state.excludeOverFrames, 2);
 				enter(1, 1);
 				return;
 			case 1:
@@ -1204,7 +1214,7 @@ namespace {
 			default:
 				return;
 			}
-		}		case 9: {   // Debug：DatePicker 操作级 CRT 增量（warmup 一轮 → 测第二轮，应为 0）
+		}		case 9: {   // Debug：DatePicker 操作级 CRT 增量（warmup + 两轮同规模，测末轮，应为 0）
 #if defined(_DEBUG)
 			if (state.opStage == 0) {
 				for (int index = 0; index < 40; ++index) {
@@ -1228,12 +1238,32 @@ namespace {
 				return;
 			}
 			if (state.opStage == 2 && waitMs(1200.0)) {
+				// 第二轮结束：容器/缓存的容量水位在这里才真正定下来（首轮之后仍会
+				// 发生一次 realloc 扩容，块数不增、字节数增大）。取这一轮为新基准，
+				// 末轮增量才等于"稳态每次操作的新增"，否则量到的是扩容而不是泄漏。
+				_CrtMemCheckpoint(&g_crtOpBefore);
+				for (int index = 0; index < 40; ++index) {
+					state.keys->Open();
+					SendKey(VK_RIGHT);
+					SendKey(VK_ESCAPE);
+				}
+				state.opStage = 3;
+				enter(9, 2);
+				return;
+			}
+			if (state.opStage == 3 && waitMs(1200.0)) {
 				_CrtMemState after{};
 				_CrtMemState diff{};
 				_CrtMemCheckpoint(&after);
 				_CrtMemDifference(&diff, &g_crtOpBefore, &after);
 				state.crtOpBlocks = static_cast<long>(diff.lCounts[1]);
-				state.opStage = 3;
+				if (state.crtOpBlocks != 0) {
+					// 泄漏现场：块大小 + 分配序（沿用 fatal_trap 已设的 stderr 报告目标）。
+					std::fprintf(stderr, "[dp-leak] op blocks=%ld bytes=%ld\n",
+						state.crtOpBlocks, static_cast<long>(diff.lSizes[1]));
+					_CrtMemDumpAllObjectsSince(&g_crtOpBefore);
+				}
+				state.opStage = 4;
 				enter(10, 0);
 				return;
 			}

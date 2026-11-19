@@ -1,6 +1,6 @@
 expand3: rows=15 expected=15
 collapse: parentRows=1 collapsed=1 secondRowHidden=1
-anim: property=height from=0 to=1 samples=10 span=208.3ms retries=0
+anim: property=height from=0 to=1 samples=10 span=206.5ms retries=0
 hit: afterScroll200 sameRowMatched=1 oldPointChanged=1
 hit: emptyAreaNull=1
 delete: selectedAfterEqualsParent=1 nodesBefore=1000 nodesAfter=993
@@ -9,17 +9,17 @@ multi: afterScrollStable=1 size=4
 keys: EndLastRow=1 visible=1
 keys: CtrlEndVisible=1
 treeB: rows=10116 nodes=10116 depth10=1
-virt=TreeView rows=10116 visible=9 overscan=4 p50=17.40 p99=18.30 drop=0.0000 over=0 rebuilds=2 pass=1
-virt=VirtualList rows=100000 visible=5 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=TreeView rows=10116 visible=9 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=2 pass=1
+virt=VirtualList rows=100000 visible=4 overscan=4 p50=17.10 p99=18.00 drop=0.0000 over=0 rebuilds=0 pass=1
 memory: rows=1000000 deltaBytes=0
-virt=VirtualList rows=1000000 visible=5 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=0 pass=1
-virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.30 p99=18.20 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
+virt=VirtualList rows=1000000 visible=4 overscan=4 p50=17.10 p99=18.00 drop=0.0000 over=0 rebuilds=0 pass=1
+virt=VirtualListVariable rows=10000 visible=3 overscan=4 p50=17.10 p99=18.00 drop=0.0000 over=0 hitRate=1.0000 rebuilds=0 pass=1
 row_layout probes=4 overlaps=0 clipped=0 emptyPoolRows=0 rowHeight=28 indent=16 ellipsis=1 pass=1
 tree_expand_20 nodes=1000 expanded=20 minSamples=10 allAnimated=20 viewportIn=2 viewportOut=18 pass=1
 tree_check_20 clicks=20 events=20 callbacks=20 checked=20 rowSelectionChanged=0 pass=1
 tree_inline_button hit=1 clicks=1 hitId=inlinebtn rowSelectionChanged=0 pass=1
-memory: treeRows=1000000 nodes=1010117 deltaBytes=218308608
-virt=TreeView rows=1010117 visible=10 overscan=4 p50=17.30 p99=18.00 drop=0.0000 over=0 rebuilds=1 pass=1
+memory: treeRows=1000000 nodes=1010117 deltaBytes=218312704
+virt=TreeView rows=1010117 visible=10 overscan=4 p50=17.20 p99=18.00 drop=0.0000 over=0 rebuilds=2 pass=1
 shot: ok=1
-close: ms=123.8 under2s=1 exit=0
+close: ms=120.6 under2s=1 exit=0
 failures=0 exit=0 pass=1

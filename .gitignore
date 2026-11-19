@@ -32,3 +32,10 @@ artifacts/dist/
 
 /custom-chrome-master/
 /tetrisBot/
+
+# 测试/诊断跑出来的临时日志（根目录，不是证据；证据只认 artifacts/selftest）
+/*.log
+/*.txt
+
+# 工作区私有数据（记忆日志、会话状态）：留在本地，不入库
+/.workbuddy/

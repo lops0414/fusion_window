@@ -1,4 +1,4 @@
-mode=auto hold=0 closeMs=38.855
+mode=auto hold=0 closeMs=19.227
 criterion=fixed actual=200.0x120.0 expect=200.0x120.0 pass=1
 criterion=content actual=69.0 hint=69.0 height=44.0 pass=1
 criterion=clamp_min actual=150.0 expect=150.0 pass=1

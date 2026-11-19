@@ -2,13 +2,13 @@ dp: cross month/year trace=click01-31=2026-01-31 closed=1 pageDownSelected=2026-
 dp: minmax min=2026-01-10 outEnabled=0 inEnabled=1 afterOutClick=2026-01-20 afterValidClick=2026-01-15 pass=1
 dp: input invalidValue=2026-01-20 invalidBuffer=2026-01-20 reverts=1 validValue=2026-03-15 pass=1
 dp: keyboard cases=11 trace=Right(2026-03-11->2026-03-11)Down(2026-03-18->2026-03-18)Left(2026-03-17->2026-03-17)Up(2026-03-10->2026-03-10)PageUp(2026-02-10->2026-02-10)PageDown(2026-03-10->2026-03-10)Shift+PageUp(2025-03-10->2025-03-10)Shift+PageDown(2026-03-10->2026-03-10)Home(2026-03-09->2026-03-09)End(2026-03-15->2026-03-15)Enter(commit)(2026-03-15->2026-03-15) pass=1
-dp: popup escClosed=1 outsideClosed=1 frames=25 p50=16.48ms p99=17.14ms fps=60.7 pass=1
+dp: popup escClosed=1 outsideClosed=1 frames=25 p50=16.56ms p99=17.91ms fps=60.4 pass=1
 dp: zorder borderPixel=#E3E3E8 openPixel=#FFFFFF popoverToken=#FFFFFF sample=(748.0,78.0) panel=(648,-22,1118,78) closedPick=ui.diagnostics openPick=ui.app.widget.7 pass=1
 dp: geom viewport=(-26,-26,1126,786) diagExpanded=1 diagExpansion=0.00 pick700_70= zField=(640,4,880,40) zPopup=(640,46,918,356)
-dp: motion month samples=17 span=153.4ms intermediates=8 token=150+-20%; select samples=17 span=134.1ms intermediates=7 token=120+-20% pass=1
-dp: motion-month-samples 0.0:1.000 18.1:1.000 35.5:0.966 52.4:0.867 68.4:0.716 85.1:0.564 102.2:0.405 118.5:0.242 135.5:0.106 153.4:0.022 170.2:0.000 186.8:0.000 
-dp: motion-select-samples 0.0:0.000 16.0:0.000 33.0:0.042 49.0:0.180 65.8:0.369 83.3:0.568 100.3:0.777 117.1:0.936 134.1:0.998 150.6:1.000 166.6:1.000 183.2:1.000 
+dp: motion month samples=17 span=164.8ms intermediates=9 token=150+-20%; select samples=17 span=132.9ms intermediates=7 token=120+-20% pass=1
+dp: motion-month-samples 0.0:1.000 16.1:1.000 32.1:0.973 48.1:0.892 64.7:0.757 81.4:0.599 97.9:0.440 114.8:0.283 131.3:0.132 147.3:0.037 164.8:0.001 181.7:0.000 
+dp: motion-select-samples 0.0:0.000 16.0:0.000 32.6:0.042 48.6:0.175 66.3:0.364 82.8:0.575 98.8:0.771 116.8:0.925 132.9:0.998 149.1:1.000 165.1:1.000 182.1:1.000 
 dp: theme light(light) field=#FFFFFF popup=#FFFFFF selected=#18181B dark(dark) field=#09090B popup=#09090B selected=#FAFAFA tokens(light bg=#FFFFFF popover=#FFFFFF primary=#18181B dark bg=#09090B popover=#09090B primary=#FAFAFA) pass=1
 dp: theme-probe globalBg=#09090B darkThemePublished=1 fg=1
-dp: window config=debug exit=0 closeMs=16.6 firstFrameCpuMs=8.271 peakCpuMs=1.899 over=0 overPhaseMask=0x0 cleanFrames=548 crtWarmupBlocks=243 crtOpBlocks=0 pass=1
+dp: window config=debug exit=0 closeMs=13.3 firstFrameCpuMs=6.994 peakCpuMs=2.316 over=0 overPhaseMask=0x0 cleanFrames=549 crtWarmupBlocks=243 crtOpBlocks=0 pass=1
 dp: overall pass=1

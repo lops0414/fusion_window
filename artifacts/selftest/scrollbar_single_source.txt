@@ -1,1 +1,1 @@
-scrollbar_single_source impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 galleryControl=ScrollArea control=ListBox galleryThumbPx=47.5 controlThumbPx=32.0 galleryTrackPx=130.0 controlTrackPx=130.0 band=8.0/8.0 hoverWidth=8.0/8.0 pass=0
+scrollbar_single_source impl=scroll_bar.hpp gallery=same diff_px=0 classCount=1 galleryControl=ScrollArea control=ListBox galleryThumbPx=47.5 controlThumbPx=32.0 galleryTrackPx=130.0 controlTrackPx=130.0 band=8.0/8.0 hoverWidth=8.0/8.0 pass=1

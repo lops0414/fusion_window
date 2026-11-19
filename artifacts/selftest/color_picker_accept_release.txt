@@ -4,12 +4,12 @@ cp: drag sv=(0.0000,1.0000) whitePixel=#FFFFFF hue=180.0 cyanPixel=#00FFFF alpha
 cp: keyboard tab=SV>Hue>Alpha>Hex>SV s1=0.0100 s2=0.1100 v1=0.4920 v2=0.3920 h1=1.0 h2=11.0 a1=0.5100 a2=0.6100 enter=#112233 escEditStayedOpen=1 escClosed=1 changes=9 pass=1
 cp: recent clicked=[#330808,#7F3939,#CC9999] top=[#CC9999,#7F3939,#330808] selected=#330808 pass=1
 cp: theme light(light) preview=#F4F4F5 svThumb=#FFFFFF hueThumb=#09090B dark(dark) preview=#27272A svThumb=#09090B hueThumb=#FAFAFA tokens(light muted=#F4F4F5 bg=#FFFFFF fg=#09090B dark muted=#27272A bg=#09090B fg=#FAFAFA) pass=1
-cp: theme-probe globalBg=#09090B darkThemePublished=1 fg=0
+cp: theme-probe globalBg=#09090B darkThemePublished=1 fg=1
 cp: zorder borderPixel=#E3E3E8 openPixel=#FFFFFF popoverToken=#FFFFFF sample=(1008.0,78.0) panel=(708,-22,1178,78) closedPick=ui.diagnostics openPick=ui.app.widget.8 pass=1
 cp: geom viewport=(-26,-26,1186,826) diagExpanded=1 diagExpansion=1.00 pick700_70=ui.app.widget.3
-cp: motion popover samples=21 span=151.3ms intermediates=8 token=160+-20%; hover samples=17 span=103.9ms intermediates=5 token=100+-20%; thumbError=0.200 thumb=(0.2991,0.3989) pass=1
-cp: motion-popover-samples 0.0:0.000 3.8:0.000 21.0:0.001 37.0:0.041 54.0:0.127 70.0:0.268 87.3:0.411 104.5:0.565 121.0:0.719 138.3:0.859 154.3:0.956 172.2:0.997 
-cp: motion-hover-samples 0.0:0.000 17.5:0.000 34.7:0.073 51.7:0.281 69.4:0.524 86.8:0.777 104.4:0.958 121.4:1.000 139.1:1.000 157.1:1.000 174.1:1.000 191.7:1.000 
+cp: motion popover samples=21 span=156.3ms intermediates=8 token=160+-20%; hover samples=17 span=100.2ms intermediates=5 token=100+-20%; thumbError=0.200 thumb=(0.2991,0.3989) pass=1
+cp: motion-popover-samples 0.0:0.000 2.8:0.000 19.4:0.001 37.4:0.035 54.9:0.130 72.0:0.276 89.7:0.429 106.7:0.587 124.3:0.739 140.3:0.881 157.7:0.964 175.6:0.999 
+cp: motion-hover-samples 0.0:0.000 16.6:0.000 33.0:0.065 49.1:0.257 65.1:0.487 82.1:0.716 99.2:0.924 116.8:1.000 133.3:1.000 150.7:1.000 167.7:1.000 185.4:1.000 
 cp: options alphaForcedOpaque=1 hiddenRows=1 pass=1
-cp: window config=release exit=0 closeMs=15.9 firstFrameCpuMs=6.285 peakCpuMs=2.042 peakProductCpuMs=2.020 over=0 overPhaseMask=0x0 cleanFrames=157 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
+cp: window config=release exit=0 closeMs=21.0 firstFrameCpuMs=4.706 peakCpuMs=1.791 peakProductCpuMs=1.580 budget=3.0 over=0 overPhaseMask=0x0 cleanFrames=155 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
 cp: overall pass=1

@@ -1,1 +1,1 @@
-scrollbar_fade VirtualScrollView idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=17 fadeInSamples=8 fadeOutSamples=9 fadeInMs=183.4 fadeOutMs=173.0 pass=1
+scrollbar_fade VirtualScrollView idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=17 fadeInSamples=8 fadeOutSamples=9 fadeInMs=185.2 fadeOutMs=170.7 pass=1

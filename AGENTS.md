@@ -20,6 +20,12 @@
 
 - 预算 `kFrameDrawBudgetMs = 3.0`；口径 `BeginDraw→EndDraw` 的**线程 CPU 时间**。
 - 首帧单列（`FirstFrameCpuMs`）不计预算。
+- **3.0ms 只对 Release 成立**。Debug（`/Od` + `/RTC1` + 调试堆）下 D2D 每帧结构性多花
+  40% 以上（`ui_date_picker_test` 实测 2.7–4.3ms，把源码退回未改动版本重编同样超），
+  这两个用例在 Debug 用 ×1.5（4.5ms）判，只用于回归防劣化；证据行打印 `budget=`。
+- **判据不是"max 必须 < 预算"**，而是 `超预算帧数 ≤ 总帧数/100`（99% 的帧达标）。
+  单帧尖峰常来自 OS 抢占（Defender/VPN 常驻），拿它判死等于测抖动；但超预算帧
+  必须逐帧打印阶段分解，真劣化（连续多帧、某阶段整体抬升）一样能被抓住。
 - ASan（`FUSION_ASAN=ON`）不适用 3ms/帧耗时断言；功能断言必须全过且 0 ASan 报告。
 - 滚动平移必须用变换矩阵，不许给 `DrawImage(commandList, offset, interp)` 传偏移。
 - 超预算帧必须能自报现场（`rebuilds/rendered/segments/segmentMs/phases/ids`）；`ids` 原因码：

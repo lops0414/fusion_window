@@ -25,7 +25,6 @@
 #include "fusion/ui/core/align.hpp"
 #include "fusion/ui/core/anchors.hpp"
 #include "fusion/ui/core/grid_track.hpp"
-#include "fusion/ui/core/size.hpp"
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/components/data/scroll_lane.hpp"
 #include "fusion/ui/theme/theme.hpp"

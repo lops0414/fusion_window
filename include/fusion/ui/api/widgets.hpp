@@ -42,7 +42,6 @@
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/core/property.hpp"
-#include "fusion/ui/core/size.hpp"
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/core/transition.hpp"
 #include "fusion/ui/core/widget_cell.hpp"
@@ -216,7 +215,7 @@ namespace ui {
 	// 迁移自 v1 VerticalStackLayout 的 LayoutHorizontalAlign；只在父布局里生效。
 	// （定义在 core/align.hpp：布局策略与 Flow/Grid 也要用，见那里的 NormalizeAlign。）
 
-	// 一等尺寸（R62 / docs/FACADE_SIZE.md）：见 fusion/ui/core/size.hpp 的取值域说明。
+	// 一等尺寸（R62 / docs/FACADE_SIZE.md）：见 fusion/ui/core/align.hpp 的取值域说明。
 	// 浮点隐式构造让 `Add<Button>({ .width = 200 })` 直接可写；枚举值写 `ui::Size::Inherit`。
 
 	// 所有 facade 的基类：Container::Add<T> 用它统一取底层组件与默认高度。

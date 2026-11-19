@@ -34,7 +34,7 @@
 
 #include "fusion/ui/components/inputs/calendar.hpp"
 #include "fusion/ui/core/ui_component.hpp"
-#include "fusion/ui/core/size.hpp"   // R62：一等尺寸（Size）
+#include "fusion/ui/core/align.hpp"   // R62：一等尺寸（Size，与 Align 同宿主）
 #include "fusion/ui/detail/popup.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"

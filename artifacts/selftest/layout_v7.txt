@@ -1,4 +1,4 @@
-mode=auto hold=0 closeMs=22.752
+mode=auto hold=0 closeMs=10.261
 criterion=arch_compile_time_guards leaf_no_add=1 fill_rejects_line=1 parent_no_ptr=1 pass=1
 criterion=arch_component_add innerContainer=1 children=2 pass=1
 criterion=arch_leaf_no_children panel=1 label=0 button=1 pass=1
@@ -17,7 +17,7 @@ criterion=anchor_parent_sentinel delta=(7.00,5.00) expect=(7,5) pass=1
 criterion=anchor_baseline labelTop=436.00 childTop=436.00 expect=436.00 any=1 baselineBound=1 pass=1
 criterion=anchor_unset any=0 width=30.00 pass=1
 criterion=graph_chain holder=300.00 a=300.00 b=300.00 c=300.00 pass=1
-criterion=graph_topological_linear nodes=200 frameMs=41.741 chainOk=1 pass=1
+criterion=graph_topological_linear nodes=200 frameMs=19.172 chainOk=1 pass=1
 criterion=graph_cycle_downgrade clearedA=1 clearedB=1 finite=1 pass=1
 criterion=edge_zero_parent parent=1x1 child=1.00x1.00 pass=1
 criterion=edge_nan_guard bounds=(0.00,1081.00,20.00,1101.00) pass=1

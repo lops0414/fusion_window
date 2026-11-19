@@ -25,7 +25,7 @@
 
 #include "fusion/ui/components/inputs/text_input.hpp"
 #include "fusion/ui/core/surface_style.hpp"
-#include "fusion/ui/core/size.hpp"   // R62：一等尺寸（Size）
+#include "fusion/ui/core/align.hpp"   // R62：一等尺寸（Size，与 Align 同宿主）
 
 #include <algorithm>
 #include <cerrno>

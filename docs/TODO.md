@@ -156,7 +156,7 @@
       `width`/`height` 各自独立解析；优先级：数字（显式固定） > `min/max` 夹紧 > `inherit`/`auto` > `preferred*`/内容 SizeHint > 默认。容器 stretch/align 对显式尺寸不再覆盖；全部走 `Property`（R4 无锁路径）；`Add<T>({.width=200,.height=120})` 聚合初始化可直接写，也可写 `ui::Size::Inherit` / `ui::Size::Auto`；补"尺寸语义表"文档。
     - 验收：①`Add<Button>({.width=200,.height=120})` → 组件 `bounds` = 200×120（误差 ≤1px）；②`width=0` 时按内容/preferred；③`width=100, minWidth=150` → 取 150；④`width=200, maxWidth=180` → 取 180；⑤在 stretch 容器里显式 `width` 不被覆盖；⑥`ui_gallery`/`ui_hello` 回归 exit=0，`artifacts/selftest/facade_size.txt`：`facade_size fixed=200x120 auto=1 clampMin=150 clampMax=180 stretchKeep=1 pass=1`。
     - **✅ 已完成（2026-11-17）**：语义表文档 `docs/FACADE_SIZE.md`。
-      - 类型：`ui::Size`（`include/fusion/ui/core/size.hpp`，8 字节平凡类型）四态
+      - 类型：`ui::Size`（`include/fusion/ui/core/align.hpp`，8 字节平凡类型）四态
         `Unset / Fixed / Inherit / Auto`；浮点隐式构造让 `.width = 200` 直接可写，
         枚举写 `ui::Size::Inherit` / `ui::Size::Auto`。
       - 属性：`WidgetFacade::width/height` 是 `Property<Size>`（R4 无锁，写后只请求重排）；

@@ -11,9 +11,32 @@ a.width = 240;                  // 运行期照旧可写（属性路径 R4，写
 b.height = ui::Size::Auto;
 ```
 
-类型定义在 `include/fusion/ui/core/size.hpp`（`ui::Size`）；属性在
+类型定义在 `include/fusion/ui/core/align.hpp`（`ui::Size`，与 `ui::Align` 同宿主）；属性在
 `WidgetFacade`（`include/fusion/ui/api/widgets.hpp`）；布局消费在
 `include/fusion/ui/api/app.hpp` 的 `ColumnLayout` / `RowLayout` / `OverlayLayout`。
+
+## 0. 只有一个名字：`ui::Size`
+
+尺寸类型**只有一个**：`ui::Size`（内部定义在 `fusion::ui`，`::ui` 里 `using` 暴露，
+两者是同一个类型，`static_assert` 锁在 `ui_facade_size_test` 里）。取值也**只有一套**
+类内静态常量，全部首字母大写：
+
+| 唯一写法 | 含义 |
+|---|---|
+| `ui::Size::Unset`（= `ui::Size{}` / 不写 / `0`） | 走 preferred → 内容 → 默认 |
+| 数字（`200.0f`） | 显式固定 DIP |
+| `ui::Size::Auto` | 撑满父级同轴可用内尺寸 |
+| `ui::Size::Inherit` | 取父容器同轴外框尺寸 |
+
+**不存在** `ui::size::unset` / `ui::size::autoSize` / `ui::size::inherit` 这类小写别名，
+也没有 `SizeKind` 之类的第二个枚举入口——要写尺寸就写 `ui::Size::Xxx`。
+
+```cpp
+b.width = ui::Size::Auto;        // ✅
+b.width = ui::Size::Unset;       // ✅ 显式回到"按内容"
+b.width = 200.0f;                // ✅ 数字隐式构造
+b.width = ui::size::unset;       // ❌ 编译失败：没有这个命名空间
+```
 
 ## 1. 尺寸语义表
 

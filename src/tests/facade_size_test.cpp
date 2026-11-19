@@ -12,6 +12,15 @@
 #include <thread>
 import fusion;
 import fusion.testing;
+
+// 宿主合并（core/align.hpp 同时是 Align 与 Size 的家）：下面这些写法必须继续成立。
+// 编译期就锁住，避免以后有人把 Size 又拆回独立头文件（AGENTS.md R54）。
+// 另：`Size` 只有**一套**取值名（类内静态常量，首字母大写），不存在 `ui::size::unset` 之类别名。
+static_assert(std::is_same_v<ui::Size, fusion::ui::Size>, "ui::Size 必须是 fusion::ui::Size 的别名");
+static_assert(ui::Size::Unset == ui::Size{}, "Size::Unset 必须等于默认值");
+static_assert(ui::Size::Auto == ui::Size(ui::Size::Kind::Auto, 0.0f), "Size::Auto 必须等价 Kind::Auto");
+static_assert(ui::Size::Inherit == ui::Size(ui::Size::Kind::Inherit, 0.0f), "Size::Inherit 必须等价 Kind::Inherit");
+
 // ui_facade_size_test —— R62 一等尺寸（width / height）的真实窗口验收。
 //
 // 判据来源 docs/todo.md 第 14 条（尺寸语义见 docs/FACADE_SIZE.md）：

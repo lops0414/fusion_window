@@ -688,6 +688,13 @@
 - **一个概念一个文件**：布局只有 `ui/api/layout.hpp`（ContentRoot/LayoutBase/栈布局/Container）；
   事件+拖拽只有 `ui/core/events.hpp`；弹层只有 `ui/detail/popup.hpp`（placement+shadow）；
   主题颜色映射 `ui/theme/theme_color_map.hpp`；demo 场景只有 `demo/demo_scene.hpp`（**含实现，禁 `src/demo_scene.cpp`**）。
+- **`ui/core/` 禁止再新增"单类型小文件"**：新的布局取值类型必须并进现存宿主，不许再开
+  `size.hpp` 之类的几十行文件。现有宿主只有两个：
+  - `ui/core/align.hpp` —— `ui::Align` + `ui::Size`（尺寸**只有 `ui::Size` 一个名字**，
+    取值只用类内静态常量 `ui::Size::Unset/Auto/Inherit` 或数字；**禁止** `ui::size::unset`
+    这类小写别名/第二套枚举入口）；
+  - `ui/core/grid_track.hpp` —— `ui::GridTrack` + `ui::GridSpan`。
+  新增类型优先并入这两处；确实无处可归时并入 `ui/api/layout.hpp`，**不要再加第三个类型头**。
 - 非 inline 定义写进对应 `include/export/*.cppm` 的 purview；`src/` 只允许 `demo/ gallery/ tests/` 三个目录。
 - 源码/文档必须 UTF-8 无 BOM，禁止乱码：`python tools/check_encoding.py` 必须 0 命中。
 - 验收 `ui_tree.txt`：`fusionOnlyUi=1 siblings=5 relativeIncludes=0 guards=N/N build=1 gallery=pass pass=1`

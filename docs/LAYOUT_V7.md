@@ -16,7 +16,7 @@
 | `grow` 只有权重分配，没有 `min/max/ideal` | 三件套 + 两轮差额回流 | `DistributeFlexMainAxis` 升级；`idealWidth/idealHeight` 新增 |
 | 无 Flow / Grid | 新增 | 新增 `ContainerKind::Flow/Grid` + `FlowLayout`/`GridLayout` 策略 |
 | 无 anchors | 6 线 + baseline + fill/centerIn + 父哨兵 | 新增 `ui/core/anchors.hpp` + `WidgetFacade::anchors` + Container 端求解器 |
-| 契约写 `ui::Size::Auto`、`ui::size::unset` | 本项目 `ui::Size::Auto` 已有 | 补 `ui::size::unset` 等别名 |
+| 契约写 `ui::Size::Auto`、`ui::size::unset` | 本项目统一为**一个** `ui::Size` | 取值一律 `ui::Size::Unset/Auto/Inherit`（首字母大写）；不提供 `ui::size::*` 小写别名，见 `docs/FACADE_SIZE.md` §0 |
 | 布局策略 `LayoutPolicy` 已经是可替换对象 | §7 要求容器与算法解耦 | 保持现状：容器只负责容纳/生命周期/调 `policy_->Arrange`；Flow/Grid 也走同一接口 |
 
 `Add` 是唯一入口（禁止 `setParent/attach`）：父子关系只能由

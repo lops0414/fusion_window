@@ -92,6 +92,21 @@ namespace ui {
 			}
 		};
 
+		// Property 订阅槽的堆分配计数（进程级）：内联 8 槽是内嵌节点，不计；
+		// 只有溢出链节点才 ++。测试用它证明"8 个以内零堆分配"（R4 订阅槽无上限）。
+		inline std::uint64_t& ChangedSlotHeapAllocationCounter() {
+			static std::uint64_t counter = 0;
+			return counter;
+		}
+
+		inline std::uint64_t ChangedSlotHeapAllocationCount() {
+			return ChangedSlotHeapAllocationCounter();
+		}
+
+		inline void NoteChangedSlotHeapAllocation() {
+			++ChangedSlotHeapAllocationCounter();
+		}
+
 		// Signal / Property / Connection 共享的取消标志。用 shared_ptr 持有（不是
 		// atomic<shared_ptr>）：这里是订阅表，不在属性路径上；每个槽与外部句柄
 		// 各持一份，最后一份释放时统一回收。

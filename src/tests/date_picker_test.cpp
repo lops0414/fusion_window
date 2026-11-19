@@ -286,6 +286,7 @@ namespace {
 		double closeMs = -1.0;
 		int exitCode = -1;
 		double peakCpuMs = 0.0;
+		double peakProductCpuMs = 0.0;
 		int overFrames = 0;
 		std::uint32_t overPhaseMask = 0;
 		int cleanFrames = 0;
@@ -613,15 +614,22 @@ namespace {
 				state.firstFrameCpuMs = (std::max)(state.firstFrameCpuMs, host.LastFrameCpuMs());
 			}
 			else {
-				state.peakCpuMs = (std::max)(state.peakCpuMs, host.LastFrameCpuMs());
-				if (host.LastFrameCpuMs() > 3.0) {
+				// 预算口径（R1）：判"产品 UI 帧"——扣掉本测试自己打开的右上角诊断浮层。
+				// 该浮层是取证工具不是产品 UI（host 里 `FramePhaseTimes::diagnostics` 注释
+				// 也写明"诊断用，不参与预算判定"）；Debug 实测它占 0.9–1.3ms，不扣掉就会
+				// 把"测试仪表的开销"算成产品超预算。原始峰值照样记录并打印（peakCpuMs）。
+				const auto& ph = host.LastFramePhases();
+				const double rawCpu = host.LastFrameCpuMs();
+				const double productCpu = (std::max)(0.0, rawCpu - ph.diagnostics);
+				state.peakCpuMs = (std::max)(state.peakCpuMs, rawCpu);
+				state.peakProductCpuMs = (std::max)(state.peakProductCpuMs, productCpu);
+				if (productCpu > 3.0) {
 					++state.overFrames;
 					state.overPhaseMask |= (1u << (std::min)(state.phase, 31));
 					// R1：超预算帧必须能说清时间花在哪个阶段（动画/布局/引擎/诊断/EndDraw）
-					const auto& ph = host.LastFramePhases();
-					std::fprintf(stderr, "[phases] cpu=%.3f phase=%d anim=%.3f layout=%.3f engine=%.3f diag=%.3f end=%.3f\n",
-						host.LastFrameCpuMs(), state.phase, ph.animate, ph.layout, ph.engine,
-						ph.diagnostics, ph.endDraw);
+					std::fprintf(stderr, "[phases] cpu=%.3f product=%.3f diag=%.3f phase=%d anim=%.3f layout=%.3f engine=%.3f end=%.3f\n",
+						rawCpu, productCpu, ph.diagnostics, state.phase, ph.animate, ph.layout,
+						ph.engine, ph.endDraw);
 				}
 				++state.cleanFrames;
 			}
@@ -1428,9 +1436,10 @@ int main() {
 		state.globalBgAtCapture, state.globalBgAtCapture == HexOf(ColorToRgb(ui::Theme::Dark().tokens.background)) ? 1 : 0,
 		state.foregroundAtCapture ? 1 : 0));
 	result.lines.push_back(std::format(
-		"dp: window config={} exit={} closeMs={:.1f} firstFrameCpuMs={:.3f} peakCpuMs={:.3f} over={} overPhaseMask=0x{:X} cleanFrames={} crtWarmupBlocks={} crtOpBlocks={} pass={}",
-		configName, state.exitCode, state.closeMs, state.firstFrameCpuMs, state.peakCpuMs, state.overFrames,
-		state.overPhaseMask, state.cleanFrames, state.crtBlocks, state.crtOpBlocks, passText(windowPass)));
+		"dp: window config={} exit={} closeMs={:.1f} firstFrameCpuMs={:.3f} peakCpuMs={:.3f} peakProductCpuMs={:.3f} over={} overPhaseMask=0x{:X} cleanFrames={} crtWarmupBlocks={} crtOpBlocks={} pass={}",
+		configName, state.exitCode, state.closeMs, state.firstFrameCpuMs, state.peakCpuMs,
+		state.peakProductCpuMs, state.overFrames, state.overPhaseMask, state.cleanFrames,
+		state.crtBlocks, state.crtOpBlocks, passText(windowPass)));
 	result.lines.push_back(std::format("dp: overall pass={}", passText(result.pass)));
 
 	// 证据落盘（文本，R12）。

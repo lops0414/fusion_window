@@ -57,6 +57,10 @@
   框架负责线程安全（seqlock 存储 + 帧首 commit）；定宽单行文本更新只重绘、**不得触发重排**。
   验收必须录屏 **≥60s**（覆盖秒个位、十位、分钟进位），逐帧只允许**变化位**翻页，
   禁止整段时钟位移/连带；记录 `artifacts/selftest/clock_flip.txt` 或等价证据。
+- **`Property` 订阅槽禁止固定上限**：内联 8 槽（registry 内嵌节点，claim-once 发布、零堆分配）
+  + 溢出链（CAS 头插、按需分配、**永不拒绝**）；订阅数只受内存限制，`RejectedCount()` 对订阅路径恒为 0。
+  节点内容发布后**永不改写**（派发端无锁读才安全），节点统一在 Property 析构时回收。
+  验收 `artifacts/selftest/property_subscribers.txt`：`subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
 - 文本唯一副本在 `TextInput::text_`，见 R5。
 
 ## R5 — 文档文本：唯一副本、零额外拷贝

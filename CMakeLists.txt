@@ -298,6 +298,13 @@ add_executable(ui_api_surface_window_test WIN32 "${FUSION_TESTS_DIR}/api_surface
 target_link_libraries(ui_api_surface_window_test PRIVATE fusion_ui d2d1 windowscodecs ole32)
 target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
 
+# R4：Property 订阅槽无上限（内联 8 + 溢出链）headless 验收。
+# 1000 订阅全回调 / 取消 500 后 500 / 8 个以内零堆分配 / 并发零拒绝 residual=0。
+add_executable(ui_property_subscribers_test WIN32 "${FUSION_TESTS_DIR}/property_subscribers_test.cpp")
+target_link_libraries(ui_property_subscribers_test PRIVATE fusion_ui)
+target_compile_definitions(ui_property_subscribers_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_property_subscribers_test PRIVATE "/bigobj")
+
 # api/3：隐式过渡（widget.transition / transitionCancel / clearTransition）真实窗口验收。
 # 数值 trace（中间值/时长/改向连续性/显式覆盖/取消冻结/100 控件 over）写 ui_transition_trace.txt。
 add_executable(ui_transition_test WIN32 "${FUSION_TESTS_DIR}/ui_transition_test.cpp")
@@ -316,7 +323,8 @@ target_compile_options(ui_theme_test PRIVATE "/bigobj")
 # WIN32 子系统但源码用 main()：显式 CRT 入口，避免 LNK2019 WinMain；绝不弹控制台。
 foreach(_fusion_win32_test IN ITEMS
 	ui_cellbench ui_hitindex_concurrency_test ui_hitindex_accept_test
-	ui_api_surface_test ui_api_surface_window_test ui_transition_test ui_theme_test)
+	ui_api_surface_test ui_api_surface_window_test ui_transition_test ui_theme_test
+	ui_property_subscribers_test)
 	target_link_options(${_fusion_win32_test} PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 endforeach()
 

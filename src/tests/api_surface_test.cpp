@@ -13,7 +13,7 @@ import fusion;
 //
 // 覆盖：
 //   1) Property<T>::OnChanged 语义：真值变化才通知、同值不通知、Disconnect 幂等、
-//      8 槽上限 + RejectedCount、持有型 Connection 的移动/析构自动断开；
+//      订阅槽无上限（内联 8 + 溢出链，零拒绝）、持有型 Connection 的移动/析构自动断开；
 //   2) LifetimeToken：owner 析构后写属性 → 回调计数不变、无悬垂；
 //   3) api/1b 帧尾队列：1000 属性同帧写 3 次 → 入队 1000、回调 1000、全部读末值；
 //   4) Property 先于帧尾销毁：析构时从队列摘除 + alive 令牌二次校验（回调 0 次、无崩溃）；
@@ -115,7 +115,7 @@ namespace {
 	}
 
 	// ------------------------------------------------------------------
-	// 2) Connection 移动 / 析构自动断开 + 槽位上限
+	// 2) Connection 移动 / 析构自动断开 + 订阅槽无上限（R4：内联 8 + 溢出链）
 	// ------------------------------------------------------------------
 	void RunPropertyHandleAndSlots() {
 		fusion::ui::Property<int> property{ 0 };
@@ -138,15 +138,19 @@ namespace {
 		}
 		Expect(slotProperty.ChangedSubscriberCount() == 8, "8 个订阅全部成活");
 		Expect(slotProperty.RejectedCount() == 0, "未超限时 Rejected == 0");
+		Expect(slotProperty.InlineChangedCount() == 8, "8 个订阅全部落在内联槽");
+		Expect(slotProperty.OverflowChangedCount() == 0, "8 个以内不进溢出链");
 
+		// R4：订阅槽无上限——第 9 个起挂溢出链，**不再拒绝**（旧 api/1a 的 8 槽上限已废）。
 		auto ninth = slotProperty.OnChanged([](const int&) {});
-		Expect(!ninth.Connected(), "第 9 个订阅被显式拒绝（空句柄）");
-		Expect(slotProperty.RejectedCount() == 1, "超限 Rejected 计数 +1");
-		Expect(slotProperty.ChangedSubscriberCount() == 8, "超限后仍是 8 个有效订阅");
+		Expect(ninth.Connected(), "第 9 个订阅成功（内联 8 + 溢出链，无上限）");
+		Expect(slotProperty.RejectedCount() == 0, "第 9 个不再计入 Rejected（订阅路径零拒绝）");
+		Expect(slotProperty.ChangedSubscriberCount() == 9, "第 9 个计入有效订阅数");
+		Expect(slotProperty.OverflowChangedCount() == 1, "第 9 个落在溢出链");
 
 		connections[0].Disconnect();
 		auto reused = slotProperty.OnChanged([](const int&) {});
-		Expect(reused.Connected() && slotProperty.ChangedSubscriberCount() == 8, "失效槽可复用");
+		Expect(reused.Connected() && slotProperty.ChangedSubscriberCount() == 9, "断开后可继续订阅（仍 9 个有效）");
 	}
 
 	// ------------------------------------------------------------------

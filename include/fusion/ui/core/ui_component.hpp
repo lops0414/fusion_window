@@ -838,8 +838,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	template <typename T, typename Equal = std::equal_to<>>
 	class Property {
 	public:
-		// 值变化订阅（api/1a）：每属性最多 8 槽，超过显式拒绝（RejectedCount++）。
-		static constexpr std::size_t kMaxChangedSubscribers = 8;
+		// 值变化订阅（api/1a）：**内联 8 槽 + 溢出链，订阅数只受内存限制**。
+		// 8 只是"内联容量"（零堆分配的快路径），不是上限：第 9 个起挂溢出链，永不拒绝。
+		static constexpr std::size_t kInlineChangedSlots = 8;
+		// 历史名（api/1a 时期是硬上限）：保留给旧调用点，语义已改为内联容量。
+		static constexpr std::size_t kMaxChangedSubscribers = kInlineChangedSlots;
 		using ChangedCallback = std::function<void(const T&)>;
 
 		Property() = default;
@@ -996,7 +999,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		//       写线程立即派发（无窗口工具），FUSION_PROPERTY_IMMEDIATE=1 可强制后者。
 		//       回调执行时不持任何锁；回调里再写同一属性会落到下一帧（不递归）。
 		// 句柄：返回**持有型** ui::Connection（析构自动断开、Disconnect 幂等、Connected() 可查）。
-		// 槽位：每个属性最多 8 个订阅；第 9 个返回空 Connection 且 RejectedCount()++（不静默丢）。
+		// 槽位：内联 8 个（零堆分配）+ 溢出链（按需分配、无上限）；**任何数量都不会被拒绝**，
+		//       `RejectedCount()` 对订阅路径恒为 0（保留接口给"队列满"等其它兜底统计）。
 		// 线程：任意线程可订阅/退订/写；回调在宿主帧尾线程执行。
 		template <typename Callback>
 			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
@@ -1014,14 +1018,20 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return AddChangedSubscriber(lifetime.State(), MakeChangedCallback(std::forward<Callback>(callback)));
 		}
 
-		// 槽满被拒的累计次数（含 LifetimeToken 失效后复用槽时不计入）。
+		// 槽满被拒的累计次数（api/1a 遗留）：订阅路径现在不再拒绝（内联 + 溢出链无上限），
+		// 因此恒为 0；保留接口是给"派发队列满"等其它兜底统计复用。
 		[[nodiscard]] std::uint64_t RejectedCount() const {
 			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
 			return registry != nullptr ? registry->rejected.load(std::memory_order_relaxed) : 0;
 		}
 
-		// 当前有效订阅数（诊断/测试用，任意线程）。
+		// 当前有效订阅数（诊断/测试用，任意线程）：内联 + 溢出链合计。
 		[[nodiscard]] std::size_t ChangedSubscriberCount() const {
+			return InlineChangedCount() + OverflowChangedCount();
+		}
+
+		// 内联 / 溢出两档的**有效**订阅数（证据用：`inline=8 overflow=992`）。
+		[[nodiscard]] std::size_t InlineChangedCount() const {
 			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
 			if (registry == nullptr) {
 				return 0;
@@ -1034,6 +1044,26 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				}
 			}
 			return count;
+		}
+
+		[[nodiscard]] std::size_t OverflowChangedCount() const {
+			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
+			if (registry == nullptr) {
+				return 0;
+			}
+			std::size_t count = 0;
+			for (const ChangedSlot* node = registry->overflowHead.load(std::memory_order_acquire);
+				node != nullptr; node = node->nextOverflow) {
+				if (node->token && node->token->Active()) {
+					++count;
+				}
+			}
+			return count;
+		}
+
+		// 溢出链节点累计堆分配次数（进程级）：内联 8 槽走完全内嵌路径，此处不增加。
+		[[nodiscard]] static std::uint64_t ChangedSlotHeapAllocations() {
+			return ::ui::detail::ChangedSlotHeapAllocationCount();
 		}
 
 		void UseEqualComparator(Equal equal) {
@@ -1083,14 +1113,32 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		// ---- OnChanged 订阅表（api/1b：惰性分配 + 宿主队列路由）----
 		// 惰性分配：没有订阅时 changed_ 为 nullptr，属性写路径只多一次 relaxed load。
+		//
+		// 槽位结构（R4：订阅数只受内存限制）：
+		//   · 内联 8 槽 = **内嵌在 registry 里的节点**，claim-once：某个格被认领后
+		//     填充一次、release 发布指针，之后内容永不改写 → 派发端无锁读永远安全，
+		//     且 ≤8 个订阅**零堆分配**（只有 registry 本身 + ConnectionToken）。
+		//   · 第 9 个起挂 `overflowHead` 原子链（CAS 头插，无上限、永不拒绝）。
+		//   · 两类节点都进 `owned` 链：Property 析构时统一 Disconnect，堆节点顺带 delete。
+		//     订阅路径上**不回收**节点（派发可能正读到它），代价是"订阅次数 = 节点数"，
+		//     与改动前的 owned 链行为一致（同样只在析构时回收）。
 		struct ChangedSlot {
 			std::shared_ptr<::ui::detail::ConnectionToken> token;
 			ChangedCallback callback;
-			ChangedSlot* nextOwned = nullptr;
+			ChangedSlot* nextOwned = nullptr;      // 生命周期链（析构统一断开/回收）
+			ChangedSlot* nextOverflow = nullptr;   // 溢出链（只有堆节点会挂）
+			bool heapOwned = false;                // true = new 出来的，析构时要 delete
 		};
 
 		struct ChangedRegistry {
-			std::array<std::atomic<ChangedSlot*>, kMaxChangedSubscribers> slots{};
+			// 内联槽指针（nullptr = 未认领）；发布后指向 inlineNodes[index]。
+			std::array<std::atomic<ChangedSlot*>, kInlineChangedSlots> slots{};
+			// 内联节点本体：随 registry 一起分配，不再单独 new。
+			std::array<ChangedSlot, kInlineChangedSlots> inlineNodes{};
+			// 认领位（CAS false→true）：保证一个格只被一个线程填充。
+			std::array<std::atomic<bool>, kInlineChangedSlots> claimed{};
+			// 溢出链头（CAS 头插，节点不可变，可安全并发遍历）。
+			std::atomic<ChangedSlot*> overflowHead{ nullptr };
 			std::atomic<std::uint64_t> rejected{ 0 };
 			// 分配过的槽（含被替换下来的）：派发可能并发读到旧槽，所以不能在订阅
 			// 路径上 free，统一在 Property 析构时回收（对象生命周期契约同 Signal）。
@@ -1155,32 +1203,48 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 			ChangedRegistry* registry = EnsureChangedRegistry();
 
-			auto slot = std::make_unique<ChangedSlot>();
-			slot->token = token;
-			slot->callback = std::move(callback);
-			ChangedSlot* raw = slot.release();
-
-			for (std::size_t index = 0; index < kMaxChangedSubscribers; ++index) {
-				for (int attempt = 0; attempt < 4; ++attempt) {
-					ChangedSlot* existing = registry->slots[index].load(std::memory_order_acquire);
-					if (existing != nullptr && existing->token && existing->token->Active()) {
-						break;   // 槽被有效订阅占用，换下一个
-					}
-					if (registry->slots[index].compare_exchange_weak(existing, raw,
-						std::memory_order_acq_rel, std::memory_order_acquire)) {
-						// 发布成功后才进 owned 链：被拒绝的槽由 rollback 释放，不会双 free。
-						raw->nextOwned = registry->owned.load(std::memory_order_relaxed);
-						while (!registry->owned.compare_exchange_weak(raw->nextOwned, raw,
-							std::memory_order_release, std::memory_order_relaxed)) {
-						}
-						// Subscription -> Connection：升级成持有句柄（析构自动断开）。
-						return ::ui::Connection(::ui::Subscription(std::move(token)));
-					}
+			// 快路径：内联 8 槽。认领（CAS）之后本线程独占该节点，填完再 release 发布，
+			// 派发端 acquire 读到指针就一定能看到完整内容。节点内容发布后永不改写，
+			// 因此"边派发边订阅"不会撕裂 std::function / shared_ptr。
+			for (std::size_t index = 0; index < kInlineChangedSlots; ++index) {
+				bool expected = false;
+				if (!registry->claimed[index].compare_exchange_strong(expected, true,
+					std::memory_order_acq_rel, std::memory_order_relaxed)) {
+					continue;   // 已被认领（含已断开的历史订阅：内联节点不回收，见上）
 				}
+				ChangedSlot& node = registry->inlineNodes[index];
+				node.token = token;
+				node.callback = std::move(callback);
+				node.heapOwned = false;
+				LinkOwned(*registry, node);
+				registry->slots[index].store(&node, std::memory_order_release);
+				return ::ui::Connection(::ui::Subscription(std::move(token)));
 			}
-			registry->rejected.fetch_add(1, std::memory_order_relaxed);
-			std::unique_ptr<ChangedSlot> rollback(raw);
-			return {};
+
+			// 溢出链：按需分配、CAS 头插、无上限。节点同样"填完再发布"。
+			auto nodeOwner = std::make_unique<ChangedSlot>();
+			ChangedSlot* raw = nodeOwner.get();
+			raw->token = token;
+			raw->callback = std::move(callback);
+			raw->heapOwned = true;
+			LinkOwned(*registry, *raw);
+			nodeOwner.release();   // 所有权交给 owned 链（析构时回收）
+			::ui::detail::NoteChangedSlotHeapAllocation();
+			ChangedSlot* head = registry->overflowHead.load(std::memory_order_relaxed);
+			do {
+				raw->nextOverflow = head;
+			} while (!registry->overflowHead.compare_exchange_weak(head, raw,
+				std::memory_order_release, std::memory_order_relaxed));
+			return ::ui::Connection(::ui::Subscription(std::move(token)));
+		}
+
+		// 生命周期链：所有节点（内联 + 溢出）都挂进来，析构时统一 Disconnect。
+		static void LinkOwned(ChangedRegistry& registry, ChangedSlot& node) {
+			ChangedSlot* head = registry.owned.load(std::memory_order_relaxed);
+			do {
+				node.nextOwned = head;
+			} while (!registry.owned.compare_exchange_weak(head, &node,
+				std::memory_order_release, std::memory_order_relaxed));
 		}
 
 		// 值变化后：无订阅时只有 Assign/Mutate 里的一次 relaxed 原子 load（没有额外函数调用）。
@@ -1217,6 +1281,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 
 		// 立即派发：逐个复查令牌（owner 可能刚失效），回调与 token 各拷一份，
 		// 这样回调里 Disconnect 自己/别人不会破坏本次遍历。
+		// 内联 8 槽 + 溢出链两段：节点内容不可变，读不需要任何锁。
 		void DispatchChanged() {
 			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
 			if (registry == nullptr) {
@@ -1227,32 +1292,48 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 				return;
 			}
 			const T& value = value_;
-			for (std::size_t index = 0; index < kMaxChangedSubscribers; ++index) {
+			for (std::size_t index = 0; index < kInlineChangedSlots; ++index) {
 				ChangedSlot* slot = registry->slots[index].load(std::memory_order_acquire);
-				if (slot == nullptr || !slot->token || !slot->token->Active()) {
+				if (slot == nullptr) {
 					continue;
 				}
-				std::shared_ptr<::ui::detail::ConnectionToken> token = slot->token;
-				ChangedCallback callback = slot->callback;
-				::ui::detail::InvokeIfActive(*token, [&] { callback(value); });
+				DispatchSlot(*slot, value);
 			}
+			for (ChangedSlot* node = registry->overflowHead.load(std::memory_order_acquire);
+				node != nullptr; node = node->nextOverflow) {
+				DispatchSlot(*node, value);
+			}
+		}
+
+		static void DispatchSlot(ChangedSlot& slot, const T& value) {
+			if (!slot.token || !slot.token->Active()) {
+				return;
+			}
+			std::shared_ptr<::ui::detail::ConnectionToken> token = slot.token;
+			ChangedCallback callback = slot.callback;
+			::ui::detail::InvokeIfActive(*token, [&] { callback(value); });
 		}
 
 		void ReleaseChangedRegistry(ChangedRegistry* registry) {
 			if (registry == nullptr) {
 				return;
 			}
-			// registry 的所有权在 changedOwner_（shared_ptr）：这里只清槽，不 delete。
-			// 先断开全部令牌（含已经被替换下来的孤儿槽），再释放槽内存。
+			// registry 的所有权在 changedOwner_（shared_ptr）：这里只清槽，不 delete 表本身。
+			// 先断开全部令牌（含已经被替换下来的孤儿槽），再释放堆节点。
 			for (ChangedSlot* slot = registry->owned.load(std::memory_order_acquire);
 				slot != nullptr; slot = slot->nextOwned) {
 				if (slot->token) {
 					slot->token->Disconnect();
 				}
 			}
-			while (ChangedSlot* head = registry->owned.load(std::memory_order_relaxed)) {
-				registry->owned.store(head->nextOwned, std::memory_order_relaxed);
-				std::unique_ptr<ChangedSlot> slotOwner(head);
+			// 内联节点是 registry 的成员（heapOwned == false），只摘链不 delete。
+			ChangedSlot* slot = registry->owned.exchange(nullptr, std::memory_order_acq_rel);
+			while (slot != nullptr) {
+				ChangedSlot* next = slot->nextOwned;
+				if (slot->heapOwned) {
+					std::unique_ptr<ChangedSlot> nodeOwner(slot);
+				}
+				slot = next;
 			}
 		}
 

@@ -1,1 +1,1 @@
-scrollbar_fade ListBox idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=15 fadeInSamples=6 fadeOutSamples=9 fadeInMs=163.6 fadeOutMs=173.1 pass=1
+scrollbar_fade ListBox idleOpacity=0 fadeIn=150 fadeOut=200 hold=800 samples=16 fadeInSamples=7 fadeOutSamples=9 fadeInMs=198.9 fadeOutMs=174.3 pass=1

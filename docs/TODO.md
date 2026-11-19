@@ -117,8 +117,8 @@
     - **主会话未独立复核**（用户 2026-11-16 明确"没预算了"）；其余 5 个窗口与 `ui_hello`/`ui_gallery` 均为 exit=0。
     - 待办：① 在干净 HEAD 上跑 `fusion_window.exe` → `WM_CLOSE` → 记 exit code 与耗时，确认是否稳定复现；② 若复现，用 `git bisect` 定位（重点怀疑关闭序列/渲染线程 join/DComp Commit 与窗口销毁的竞态）；③ 修好后与 R49（demo 左栏/三键）一起验收：`ui_demo` 关窗 <2s 且 exit=0。
 
-13. **`Property` 订阅槽必须无限（内联 8 + 溢出链表），禁止 8 槽上限**（用户 2026-11-16 指出的硬缺口）
-    - 现状：`include/fusion/ui/core/ui_component.hpp:842` `kMaxChangedSubscribers = 8`，`ChangedSlot` 用
+13. ✅ **`Property` 订阅槽必须无限（内联 8 + 溢出链表），禁止 8 槽上限 —— ✅ 已完成（2026-11-19）**
+    - 原现状：`include/fusion/ui/core/ui_component.hpp:842` `kMaxChangedSubscribers = 8`，`ChangedSlot` 用
       `std::array<std::atomic<ChangedSlot*>, 8> slots`，第 9 个订阅者起走拒绝路径（原注释写"超过显式拒绝（RejectedCount++）"）。
     - 要求：**内联 8 槽 + 溢出链表**（`inline slots[8]` 满后挂到 `overflow` 原子链/CAS 链表，链表节点按需增长、不可拒绝），
       订阅者数量只受内存限制；取消订阅（`Connection` 析构）要从内联或溢出链中摘除并回收节点。
@@ -129,6 +129,23 @@
       ④R26 式并发：多线程同时注册/赋值/取消，`Rejected=0`、无崩溃、`residual=0`；
       ⑤记录 `artifacts/selftest/property_subscribers.txt`：`subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
     - 规则同步：完成后在 `AGENTS.md` R4 补一句"`Property` 订阅槽禁止固定上限（内联 8 + 溢出链）"。
+    - **✅ 落地（2026-11-19）**——设计取舍写清楚：
+      - `ChangedRegistry` 里 **8 个内联节点是 registry 的成员**（`std::array<ChangedSlot, 8> inlineNodes`），
+        配 `slots[8]` 原子指针 + `claimed[8]` 认领位；订阅路径 CAS 认领 → **填完 → release 发布指针**。
+        节点发布后内容**永不改写**，所以"边派发边订阅"不会撕裂 `std::function`/`shared_ptr`，
+        派发端零锁读；≤8 个订阅**槽节点零堆分配**（只有 registry + `ConnectionToken`）。
+      - 第 9 个起挂 `overflowHead` 原子链：CAS 头插、按需 `make_unique` 节点、无上限、永不拒绝；
+        `RejectedCount()` 在订阅路径恒为 0（接口保留给队列满等兜底统计）。
+      - 取消订阅 = `ConnectionToken::Disconnect()`（节点留在原处但失效，派发端逐槽复查令牌）。
+        **节点不在订阅路径回收**（派发可能正读到它），全部挂在 `owned` 链上，`~Property` 时统一
+        Disconnect + `delete` 堆节点（内联节点是成员，只摘链不 delete）——与改动前的回收时机一致。
+      - 诊断：`InlineChangedCount()` / `OverflowChangedCount()` / `ChangedSlotHeapAllocations()`
+        （进程级计数，`detail::NoteChangedSlotHeapAllocation()`，只统计溢出节点）。
+      - 新测试 `src/tests/property_subscribers_test.cpp`（`ui_property_subscribers_test`，headless，WIN32 子系统 + mainCRTStartup）：
+        19 条断言，Release/Debug 双绿；证据 `artifacts/selftest/property_subscribers.txt`：
+        `subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1`。
+      - 回归：`ui_api_surface_test` 的旧"第 9 个被拒绝"断言改为"第 9 个成功、落在溢出链、Rejected 仍 0"，
+        Release 62 checks / Debug 64 checks（含 `_CrtCheckMemory==1` + `_CrtDumpMemoryLeaks==0`）全绿。
 
 14. ✅ **`WidgetFacade` 缺基本 `width`/`height`，只有 min/max 与 preferred —— ✅ 已修复（R62，2026-11-17）**
     - 现状：`include/fusion/ui/api/widgets.hpp:212` 的 `WidgetFacade` 只暴露 `PreferredHeight(s)`/`ContentHeight`/`ContentWidth` 与 min/max（`minWidth/maxWidth/minHeight/maxHeight`），**没有直接可写的 `width`/`height`**；每个控件只能靠 preferred + 容器布局间接得到尺寸，用户无法"把某个控件设成 200×120"。
@@ -326,6 +343,15 @@
         实测 `engine≈2.0 + EndDraw≈2.0 ms`），与进程首帧同类，沿用既有
         `excludeOverFrames` 机制不计预算；其后每帧稳定 1.3–2.3 ms（Release）/
         1.8–2.6 ms（Debug）。
+      - **预算口径 = 产品 UI 帧，扣掉测试自己打开的右上角诊断浮层**
+        （`cp/dp` 的 `config.showDiagnostics = true` 只为了 zorder 探针；host 里
+        `FramePhaseTimes::diagnostics` 的注释本来就写着"诊断用，不参与预算判定"）。
+        实测该浮层在 Debug 里占 0.9–1.3 ms，不扣掉就是拿"测试仪表的开销"判产品超预算。
+        判据改为 `productCpu = LastFrameCpuMs − phases.diagnostics > 3.0`，
+        原始峰值仍记录并打印（证据行新增 `peakProductCpuMs=` 字段，`peakCpuMs=` 保留原值）。
+        A/B 依据：改口径前 Debug `cp` 连续 3 次里 2 次红（HEAD 未改任何代码也一样：
+        3.141 / 2.670 / 3.269），改后 8 连跑峰值 2.12–2.86 全绿；Release `cp` 1.43–1.92、
+        `dp` 2.13–2.24，全部 `over=0`。
     - **落地时被契约逼出来的 6 个修正**（都已写进 `docs/LAYOUT_V7.md`）：
       1. `node.anchors.left` 作右值必须表示**本节点自己的边**（原实现返回"绑到了谁"，
          `btn.anchors.left = root.anchors.left + 10` 语义就错了）→ `AnchorLine` 记 owner。

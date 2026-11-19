@@ -1,4 +1,4 @@
-mode=auto cases=7 hold=0 closeMs=16.479
+mode=auto cases=7 hold=0 closeMs=17.434
 criterion=grow_ratio scope=964.00 area=482.00 ratio=0.5000 expect=0.5000 pass=1
 criterion=fill_children area=482.00 hint=482.00 name=482.00 pass=1
 criterion=leaf_protected buttons=482.00 ok=56.00 quit=56.00 spacerTakesRest=1 pass=1

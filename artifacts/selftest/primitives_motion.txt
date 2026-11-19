@@ -1,6 +1,6 @@
-motion=Skeleton property=shimmer samples=68 intermediate=67 span=784.6ms from=0.000 to=0.654 reached=0 pass=1
-motion=Alert property=appear samples=86 intermediate=7 span=1166.3ms from=0.000 to=1.000 reached=1 pass=1
-motion=Toast property=enter samples=87 intermediate=10 span=1398.7ms from=0.000 to=1.000 reached=1 pass=1
-motion=Toast property=exit samples=18 intermediate=8 span=289.5ms from=0.000 to=1.000 reached=1 pass=1
-motion=Tooltip property=show samples=28 intermediate=8 span=465.7ms from=0.000 to=1.000 reached=1 pass=1
-motion=Empty property=actionHover samples=10 intermediate=5 span=133.3ms from=0.000 to=1.000 reached=1 pass=1
+motion=Skeleton property=shimmer samples=70 intermediate=69 span=799.3ms from=0.000 to=0.669 reached=0 pass=1
+motion=Alert property=appear samples=85 intermediate=7 span=1174.2ms from=0.000 to=1.000 reached=1 pass=1
+motion=Toast property=enter samples=87 intermediate=9 span=1410.0ms from=0.000 to=1.000 reached=1 pass=1
+motion=Toast property=exit samples=19 intermediate=8 span=298.5ms from=0.000 to=1.000 reached=1 pass=1
+motion=Tooltip property=show samples=28 intermediate=8 span=452.1ms from=0.000 to=1.000 reached=1 pass=1
+motion=Empty property=actionHover samples=10 intermediate=5 span=137.1ms from=0.000 to=1.000 reached=1 pass=1

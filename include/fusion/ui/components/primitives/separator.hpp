@@ -10,18 +10,42 @@ namespace fusion::ui {
 
 		class Separator final : public UIComponent {
 		public:
-			Separator(ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& mutedTextColor,
-				std::wstring label = {})
-				: label_(std::move(label), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })),
-				  label(label_),
+			// ---- 三件套（R62 / 阶段 3）：Options 是唯一存储，构造期常量保持裸值 ----
+			struct Options {
+				Property<std::wstring> label{};
+				// a == 0 → 跟随主题 border 色。
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Separator(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  label_(options.label),
+				  dwriteFactory_(context.dwriteFactory),
+				  outlineColor_(options.outlineColor),
+				  textStyle_(),
+				  label(options.label),
 				  textStyle(textStyle_) {
+				WireProperties();
+			}
+
+			// 框架引导（facade 构造后立刻调一次）：format 依赖 WidgetContext 的 FontRegistry。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& mutedTextColor) {
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), mutedTextColor);
+				});
+				if (options_.outlineColor.Get().a <= 0.0f) {
+					options_.outlineColor.StoreSilently(outlineColor);
+				}
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -41,15 +65,23 @@ namespace fusion::ui {
 					label_.Get(), D2D1::RectF(midX - 44.0f, bounds_.top, midX + 44.0f, bounds_.bottom), &effectiveStyle);
 			}
 
-			Property<std::wstring>& label;
-			TextStyleProperty& textStyle;
-
 		private:
-			Property<std::wstring> label_;
+			void WireProperties() {
+				label_.AddOnDirty([this] { MarkContentChanged(); });
+				options_.outlineColor.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			Options& options_;
+			Property<std::wstring>& label_;      // = options_.label
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty outlineColor_;
-			TextStyleProperty textStyle_;
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+			TextStyleProperty textStyle_;   // 派生：format + mutedForeground 合成
+
+		public:
+			// 对外名字（与改造前同形）。
+			Property<std::wstring>& label;      // = options_.label
+			TextStyleProperty& textStyle;       // = textStyle_
 		};
 
 	} // namespace detail

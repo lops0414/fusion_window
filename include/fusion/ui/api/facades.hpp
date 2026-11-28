@@ -682,44 +682,24 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Separator
 	// ------------------------------------------------------------------
-	class Separator final : public LeafFacade {
+	class Separator final
+		: public fusion::ui::FacadeBase<Separator, fusion::ui::detail::Separator, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Separator, fusion::ui::detail::Separator, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring label;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Separator::Options;
+		using Slots = fusion::ui::detail::Separator::Slots;
+		using Events = fusion::ui::detail::Separator::Events;
 
 		Separator(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Separator>(
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.border, context.tokens.mutedForeground, options_.label)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.border, context.tokens.mutedForeground);
 			InitPreferredHeight(context, 24.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::wstring&> label = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { labelCell_.Store(value); });
-
-		void CommitFrame() override { labelCell_.Commit(); }
-
-
-	private:
-		fusion::ui::detail::Separator* Raw() const {
-			return static_cast<fusion::ui::detail::Separator*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Separator> widget_;
-		WidgetCell<std::wstring> labelCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->label = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

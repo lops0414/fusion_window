@@ -27,22 +27,100 @@ namespace fusion::ui {
 			// R24：竖条 10 DIP；overlay=false 时内容右侧扣掉条宽（默认 overlay 不挤压）。
 			static constexpr float kScrollbarThickness = 10.0f;
 
-			ListBox(std::vector<std::wstring> items,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				std::function<void(std::wstring_view)> onChanged)
-				: items_(std::move(items)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), onChanged_(std::move(onChanged)), textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f, EdgeInsets{ kContentInset, kContentInset, kContentInset, kContentInset });
-				// R21：固定行高 + 行数交给 VirtualList（O(1)，不逐行建控件）。
+			// ---- 三件套（R62 / 阶段 4，双向状态：选中项由控件自己改）----
+			struct Options {
+				// 只读镜像：组件在选中变化时**写回**它（外壳读、外部写不生效，与改造前一致）。
+				Property<std::wstring> selected{};
+				std::vector<std::wstring> items;      // 构造期常量
+				D2D1_COLOR_F surfaceColor{};
+				D2D1_COLOR_F accentColor{};
+				D2D1_COLOR_F outlineColor{};
+				D2D1_COLOR_F textColor{};
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<std::wstring_view> selectionChanged; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			ListBox(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  items_(options.items),
+				  dwriteFactory_(context.dwriteFactory),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  textColor_(options.textColor) {
+				onChanged_ = [this](std::wstring_view value) {
+					options_.selected.StoreSilently(std::wstring(value));
+					events_.selectionChanged.Emit(value);
+				};
+				SyncSurface();
 				SetFixedRowHeight(kRowStride);
 				SetRowCount(items_.size());
-				// R24：滚动条唯一实现，内容只提供 ScrollableContent 量。
 				scrollbar_.Bind(this);
 			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ListBox(std::vector<std::wstring> items, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, std::function<void(std::wstring_view)> onChanged)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  items_(std::move(items)),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  surfaceColor_(surfaceColor),
+				  accentColor_(accentColor),
+				  outlineColor_(outlineColor),
+				  textColor_(textColor),
+				  onChanged_(std::move(onChanged)),
+				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
+				options_.items = items_;
+				SyncSurface();
+				SetFixedRowHeight(kRowStride);
+				SetRowCount(items_.size());
+				scrollbar_.Bind(this);
+			}
+
+		public:
+			// 框架引导：format 与主题色由 facade 注入（颜色是构造期常量）。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				surfaceColor_ = surfaceColor;
+				accentColor_ = accentColor;
+				outlineColor_ = outlineColor;
+				textColor_ = textColor;
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor_);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor_, 12.0f,
+					EdgeInsets{ kContentInset, kContentInset, kContentInset, kContentInset });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }

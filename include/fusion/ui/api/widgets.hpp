@@ -1279,56 +1279,35 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ListBox
 	// ------------------------------------------------------------------
-	class ListBox final : public ComponentFacade {
+	class ListBox final
+		: public fusion::ui::FacadeBase<ListBox, fusion::ui::detail::ListBox, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ListBox, fusion::ui::detail::ListBox, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ListBox::Options;
+		using Slots = fusion::ui::detail::ListBox::Slots;
+		using Events = fusion::ui::detail::ListBox::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ListBox(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ListBox>(
-				  options_.items,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background,
-				  context.tokens.primary,
-				  context.tokens.border,
-				  context.tokens.foreground,
-				  [this](std::wstring_view value) {
-					  selected_.assign(value);
-					  onSelectionChanged_.Emit(value);
-				  })),
-			  selected([this] { return selected_; }) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 132.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
 		Connection OnSelectionChanged(std::function<void(std::wstring_view)> callback) {
-			return onSelectionChanged_.Connect(std::move(callback));
+			return EventsRef().selectionChanged.Connect(std::move(callback));
 		}
-
-		// 只读：选中项由用户点击驱动，赋值是 no-op。
-		Property<std::wstring&> selected;
-
-	private:
-		fusion::ui::detail::ListBox* Raw() const {
-			return static_cast<fusion::ui::detail::ListBox*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ListBox> widget_;
-		std::wstring selected_;
-		Signal<std::wstring_view> onSelectionChanged_;
 	};
 
 	// ------------------------------------------------------------------

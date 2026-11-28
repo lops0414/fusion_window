@@ -426,8 +426,33 @@ namespace fusion::ui::detail::overlay {
 	// ------------------------------------------------------------------
 	class OverlayTrigger : public UIComponent {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  text 在外壳上是**只读**（setter 是空实现），所以按值放 Options 即可。
+		struct Options {
+			std::wstring text;
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+			Size width{};
+			Size height{};
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<> click; };
+
+		static constexpr bool kAcceptsChildren = false;
+
+		template <class Context>
+		OverlayTrigger(Options& options, Slots&, Events& events, const Context&)
+			: text_(options.text), events_(events) {
+			zIndex = 2;
+			onClick_ = [this]() { events_.click.Emit(); };
+		}
+
+		void InitializeLook(OverlayStyle style) { style_ = std::move(style); }
+
+		// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
 		OverlayTrigger(std::wstring text, OverlayStyle style, std::function<void()> onClick)
-			: text_(std::move(text)), style_(std::move(style)), onClick_(std::move(onClick)) {
+			: text_(std::move(text)), events_(legacyEvents_), style_(std::move(style)),
+			  onClick_(std::move(onClick)) {
 			zIndex = 2;
 		}
 
@@ -499,6 +524,8 @@ namespace fusion::ui::detail::overlay {
 
 	private:
 		std::wstring text_;
+		Events legacyEvents_;   // 仅"旧构造"路径使用
+		Events& events_;
 		OverlayStyle style_;
 		std::function<void()> onClick_;
 		bool pressed_ = false;

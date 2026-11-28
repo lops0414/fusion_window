@@ -73,41 +73,35 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// OverlayTrigger：可点击的"打开弹层"按钮；弹层打开时退出 Tab 遍历。
 	// ------------------------------------------------------------------
-	class OverlayTrigger final : public LeafFacade {
+	class OverlayTrigger final
+		: public fusion::ui::FacadeBase<OverlayTrigger, fusion::ui::detail::overlay::OverlayTrigger, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<OverlayTrigger, fusion::ui::detail::overlay::OverlayTrigger, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::overlay::OverlayTrigger::Options;
+		using Slots = fusion::ui::detail::overlay::OverlayTrigger::Slots;
+		using Events = fusion::ui::detail::overlay::OverlayTrigger::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		OverlayTrigger(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::OverlayTrigger>(
-				  options_.text, detail::MakeOverlayStyle(context),
-				  [this] { onClick_.Emit(); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 36.0f);
 			preferredWidth = 132.0f;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Connection OnClick(std::function<void()> callback) { return onClick_.Connect(std::move(callback)); }
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->Text() : std::wstring{}; },
-			[this](const std::wstring&) {});
-
-	private:
-		fusion::ui::detail::overlay::OverlayTrigger* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::OverlayTrigger*>(component_);
+		Connection OnClick(std::function<void()> callback) {
+			return EventsRef().click.Connect(std::move(callback));
 		}
 
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::OverlayTrigger> widget_;
-		Signal<> onClick_;
+		// 只读：文案在构造时定下（改造前 setter 本就是空实现）。
+		Property<const std::wstring&> text = Property<const std::wstring&>(
+			[this]() -> const std::wstring& { return this->Options::text; });
 	};
 
 	// ------------------------------------------------------------------

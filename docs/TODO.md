@@ -517,3 +517,17 @@ overlay 测试立刻报 `itemRects 不是成员`。
 2. 清掉各处 `Raw()`（现在只剩视图里的转发用途）；
 3. 收口 `ui::` / `fusion::ui::` 双命名空间；
 4. 复查 `docs/FACADE_MIGRATION.md` 的坑 1–9 是否都已固化进代码或注释。
+
+### 阶段 4 薄转发批次：现状分类（本轮普查）
+
+| 控件 | 当前位置 | 底层组件 | 迁移要点 |
+|---|---|---|---|
+| `Command` | facades_overlay.hpp | `overlay::CommandPalette` | ✅ 已迁（`d79ede0`，浮层模板） |
+| `ScrollBar` | facades.hpp:417 | `detail::ScrollBar`（**已有自己的 Options**：vertical/overlay/alwaysVisible） | 外壳 Options 的 `value`/`pageSize` 被**Adatper**（`ScrollableContent` 适配器）消费，不在组件里。要迁就把 Adapter 搬进组件、Options 合并成 `{orientation, value, pageSize, width, height}` |
+| `Input` | facades_input.hpp:57 | `detail::InputField` | Options 字段多（text/placeholder/prefix/suffix/icon/clearable/disabled/error/fontSize…），按 §7 双向状态配方处理 text |
+| `Textarea` | facades_input.hpp:178 | `detail::Textarea` | 同 Input，多行 |
+| `OverlayTrigger` | facades_overlay.hpp:76 | `overlay::OverlayTrigger` | 文本是**只读**（setter 当前为空实现），最简单的一个 |
+| `Icon` | facades_primitives.hpp | `detail::TextBlock` | 预置包装例外（§5），不改 |
+| `Spacer` | facades.hpp:678 | 无 | 无 Options 可托管，不改 |
+
+**下一轮建议顺序**：`OverlayTrigger`（最简单）→ `ScrollBar`（Adatper 搬家）→ `Input` → `Textarea`。

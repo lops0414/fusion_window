@@ -11,30 +11,120 @@ namespace fusion::ui {
 
 		class ToggleButton final : public UIComponent {
 		public:
-			ToggleButton(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				bool initialValue,
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<bool> pressed{ false };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<bool> input; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			ToggleButton(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  pressedValue_(options.pressed),
+				  text(options.text),
+				  pressed(options.pressed) {
+				onChanged_ = [this](bool v) { events_.input.Emit(v); };
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ToggleButton(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, bool initialValue,
 				std::function<void(bool)> onChanged)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  pressedValue_(initialValue, [this]() { MarkDirty(); }),
+				  text_(options_.text),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
+				  pressedValue_(options_.pressed),
 				  onChanged_(std::move(onChanged)),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
-				  pressed(pressedValue_) {
-				// 外框（圆角 6、1px 描边）统一成 SurfaceStyle；颜色仍按按下进度混合。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f,
+				  text(options_.text),
+				  pressed(options_.pressed) {
+				options_.text = std::move(text);
+				options_.pressed.StoreSilently(initialValue);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 6.0f,
 					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 			}
+
+			void WireProperties() {
+				text_.AddOnDirty([this]() { MarkContentChanged(); });
+				pressedValue_.AddOnDirty([this]() { MarkDirty(); });
+				surfaceColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this]() { SyncSurface(); MarkContentChanged(); });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& text_;          // = options_.text
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
@@ -92,13 +182,7 @@ namespace fusion::ui {
 			Property<bool>& pressed;
 
 		private:
-			Property<std::wstring> text_;
-			ComPtr<IDWriteFactory> dwriteFactory_;
-			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
-			Property<bool> pressedValue_;
+			Property<bool>& pressedValue_;   // = options_.pressed
 			UIAnimation pressAnimation_{};
 			std::function<void(bool)> onChanged_;
 			TextStyleProperty textStyle_;

@@ -129,7 +129,7 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 3. `git grep -c "WidgetCell"` / 手写视图计数**只减不增**；
 4. `ui_hello` 关窗 < 2s，`python tools/probes/close_ms_probe.py build/Release/ui_hello.exe`。
 
-## 5. 已知坑
+## 4.5 已知坑（更新：暗礁清单）
 
 - **替换构造时最容易丢成员**：`Tooltip` 的 `showDriver_`/`hoverDriver_` 被整段漏掉后，
   `Property<float&>` 默认构造 = 空 getter/setter，`ui::animate_for` 一写值就
@@ -156,6 +156,13 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
   （split 的 1:1 跟随会出现稳定 47px 误差）。
 - `FacadeBase` 用 `unique_ptr` 持组件 + `implRaw_` 存活指针：`ReleaseComponent()` 之后
   外壳仍要能度量（`*impl_` 会空指针崩溃）。
+
+
+### 坑 6：在类中间插入 `private:` 会把后面的公开 API 一起关进去（踩了 3 次）
+
+闭合方式固定为：私有成员块写完**立刻重开 `public:`**，并在动手前 `grep -n "public:\|private:" 文件`
+看清后面还有哪些「外部要用的方法」（`ApplyScrollOffset` / `VerticalBar` / `SelectionKey` /
+`PaintBounds` / `CheckAmount` …）——它们大多是被 app.hpp / gallery 直接调用的。
 
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 

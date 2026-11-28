@@ -679,58 +679,38 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ToggleButton
 	// ------------------------------------------------------------------
-	class ToggleButton final : public ComponentFacade {
+	class ToggleButton final
+		: public fusion::ui::FacadeBase<ToggleButton, fusion::ui::detail::ToggleButton, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ToggleButton, fusion::ui::detail::ToggleButton, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			bool pressed = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ToggleButton::Options;
+		using Slots = fusion::ui::detail::ToggleButton::Slots;
+		using Events = fusion::ui::detail::ToggleButton::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ToggleButton(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ToggleButton>(
-				  options_.text, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background, context.tokens.primary,
-				  context.tokens.border, context.tokens.foreground, options_.pressed,
-				  [this](bool value) { onInput_.Emit(value); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 44.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnInput(std::function<void(bool)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { textCell_.Store(value); });
-		Property<bool&> pressed = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->pressed.Get() : false; },
-			[this](bool value) { if (auto* widget = Raw()) { widget->pressed = value; } });
-
-		void CommitFrame() override { textCell_.Commit(); }
-
-
-	private:
-		fusion::ui::detail::ToggleButton* Raw() const {
-			return static_cast<fusion::ui::detail::ToggleButton*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ToggleButton> widget_;
-		Signal<bool> onInput_;
-		WidgetCell<std::wstring> textCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->text = value; }
-		} };
 	};
 
-// ------------------------------------------------------------------
+	// ------------------------------------------------------------------
 	// Spacer（5c）：纯占位，没有底层组件；只参与布局。
 	//   · width / height：固定占位尺寸（Column 里用 height，Row 里用 width）；
 	//   · grow：>0 时按权重吃父容器的剩余空间（= stretch）。

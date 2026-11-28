@@ -211,53 +211,36 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ImageButton
 	// ------------------------------------------------------------------
-	class ImageButton final : public ComponentFacade {
+	class ImageButton final
+		: public fusion::ui::FacadeBase<ImageButton, fusion::ui::detail::ImageButton, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ImageButton, fusion::ui::detail::ImageButton, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			float fontSize = 0.0f;
-			fusion::ui::detail::ImageButtonGlyph glyph = fusion::ui::detail::ImageButtonGlyph::Default;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ImageButton::Options;
+		using Slots = fusion::ui::detail::ImageButton::Slots;
+		using Events = fusion::ui::detail::ImageButton::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ImageButton(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ImageButton>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background, context.tokens.primary,
-				  context.tokens.border, context.tokens.foreground,
-				  [this] { onClick_.Emit(); }, options_.glyph)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context,
+					detail::ResolveFontSize(context, this->Options::fontSize),
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 44.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnClick(std::function<void()> callback) {
-			return onClick_.Connect(std::move(callback));
+			return EventsRef().click.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { textCell_.Store(value); });
-
-
-	private:
-		fusion::ui::detail::ImageButton* Raw() const {
-			return static_cast<fusion::ui::detail::ImageButton*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ImageButton> widget_;
-		Signal<> onClick_;
-		WidgetCell<std::wstring> textCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->text = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

@@ -20,35 +20,124 @@ namespace fusion::ui {
 
 		class ImageButton final : public UIComponent {
 		public:
-			ImageButton(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				std::function<void()> onClick,
-				ImageButtonGlyph glyph = ImageButtonGlyph::Default)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  horizontalAlign_(HorizontalAlign::Left, [this]() { MarkContentChanged(); }),
-				  verticalAlign_(VerticalAlign::Center, [this]() { MarkContentChanged(); }),
-				  glyph_(glyph),
-				  onClick_(std::move(onClick)),
-				  text(text_),
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				float fontSize = 0.0f;                                  // 构造期
+				ImageButtonGlyph glyph = ImageButtonGlyph::Default;      // 构造期
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> click; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			ImageButton(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  glyph_(options.glyph),
+				  text(options.text),
 				  textStyle(textStyle_),
 				  horizontalAlign(horizontalAlign_),
 				  verticalAlign(verticalAlign_) {
-				// 表面：旧硬编码是 `RoundedRect(bounds_, 12, 12)` + 1px 描边，文字内边距 6/12。
-				// 图标底板、折线与圆点是图标装饰（不是表面），仍按原样硬编码。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+				onClick_ = [this]() { events_.click.Emit(); };
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ImageButton(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, std::function<void()> onClick,
+				ImageButtonGlyph glyph)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  text_(options_.text),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
+				  glyph_(glyph),
+				  onClick_(std::move(onClick)),
+				  text(options_.text),
+				  textStyle(textStyle_),
+				  horizontalAlign(horizontalAlign_),
+				  verticalAlign(verticalAlign_) {
+				options_.text = std::move(text);
+				options_.glyph = glyph;
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 12.0f,
 					EdgeInsets{ 6.0f, 12.0f, 6.0f, 12.0f });
 			}
+
+			void WireProperties() {
+				text_.AddOnDirty([this]() { MarkContentChanged(); });
+				surfaceColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this]() { SyncSurface(); MarkContentChanged(); });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& text_;          // = options_.text
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
@@ -128,12 +217,7 @@ namespace fusion::ui {
 			Property<VerticalAlign>& verticalAlign;
 
 		private:
-			Property<std::wstring> text_;
-			ComPtr<IDWriteFactory> dwriteFactory_;
-			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
+
 			TextStyleProperty textStyle_;
 			std::function<void()> onClick_;
 			ImageButtonGlyph glyph_ = ImageButtonGlyph::Default;

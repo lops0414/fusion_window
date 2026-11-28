@@ -381,79 +381,41 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Pagination
 	// ------------------------------------------------------------------
-	class Pagination final : public LeafFacade {
+	class Pagination final
+		: public fusion::ui::FacadeBase<Pagination, fusion::ui::detail::Pagination, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Pagination, fusion::ui::detail::Pagination, LeafFacade>;
+
 	public:
-		struct Options {
-			int current = 1;
-			int totalPages = 10;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Pagination::Options;
+		using Slots = fusion::ui::detail::Pagination::Slots;
+		using Events = fusion::ui::detail::Pagination::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Pagination(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Pagination>(
-				  options_.current,
-				  options_.totalPages,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  [this](int page) { onPageChanged_.Emit(page); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 36.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnPageChanged(std::function<void(int)> callback) {
-			return onPageChanged_.Connect(std::move(callback));
+			return EventsRef().pageChanged.Connect(std::move(callback));
 		}
 
-		// 动作（R29）：切页（clamp 后回调一次）。
-		void goTo(int page) {
-			if (auto* widget = Raw()) {
-				widget->GoTo(page);
-			}
-		}
+		void goTo(int page) { GetImpl().GoTo(page); }
 
-		[[nodiscard]] D2D1_RECT_F RectForPage(int page) const {
-			const auto* widget = Raw();
-			return widget ? widget->RectForPage(page) : D2D1::RectF();
-		}
-		[[nodiscard]] D2D1_RECT_F PrevRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->PrevRect() : D2D1::RectF();
-		}
-		[[nodiscard]] D2D1_RECT_F NextRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->NextRect() : D2D1::RectF();
-		}
-		[[nodiscard]] int EllipsisCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->EllipsisCount() : 0;
-		}
-
-		Property<int&> current = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->current.Get() : options_.current; },
-			[this](int value) { if (auto* widget = Raw()) { widget->GoTo(value); } });
-		Property<int&> totalPages = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->totalPages.Get() : options_.totalPages; },
-			[this](int value) {
-				if (auto* widget = Raw()) {
-					widget->totalPages = (std::max)(1, value);
-					widget->GoTo(widget->current.Get());
-				}
-			});
-
-	private:
-		fusion::ui::detail::Pagination* Raw() const {
-			return static_cast<fusion::ui::detail::Pagination*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Pagination> widget_;
-		Signal<int> onPageChanged_;
+		// 探针（测试用）。
+		[[nodiscard]] D2D1_RECT_F RectForPage(int page) const { return GetImpl().RectForPage(page); }
+		[[nodiscard]] D2D1_RECT_F PrevRect() const { return GetImpl().PrevRect(); }
+		[[nodiscard]] D2D1_RECT_F NextRect() const { return GetImpl().NextRect(); }
+		[[nodiscard]] int EllipsisCount() const { return GetImpl().EllipsisCount(); }
 	};
 
 	// ------------------------------------------------------------------

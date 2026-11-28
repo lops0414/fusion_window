@@ -12,22 +12,60 @@ namespace fusion::ui {
 
 		class Pagination final : public UIComponent {
 		public:
-			Pagination(int current,
-				int totalPages,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<int> current{ 1 };
+				Property<int> totalPages{ 10 };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<int> pageChanged; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Pagination(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  current_(options.current),
+				  totalPages_(options.totalPages),
+				  current(options.current),
+				  totalPages(options.totalPages) {
+				onPageChanged_ = [this](int page) { events_.pageChanged.Emit(page); };
+				WireProperties();
+				ClampCurrent();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Pagination(int current, int totalPages, const ::ui::ThemeTokens& tokens,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
 				std::function<void(int)> onPageChanged)
-				: current_(current, [this]() { MarkContentChanged(); }),
-				  totalPages_((std::max)(1, totalPages), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  tokens_(tokens),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
 				  onPageChanged_(std::move(onPageChanged)),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  current(current_),
-				  totalPages(totalPages_) {
+				  current_(options_.current),
+				  totalPages_(options_.totalPages),
+				  current(options_.current),
+				  totalPages(options_.totalPages) {
+				options_.current.StoreSilently(current);
+				options_.totalPages.StoreSilently((std::max)(1, totalPages));
+				WireProperties();
 				ClampCurrent();
+			}
+
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> format) {
+				tokens_ = tokens;
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
 			}
 
 			[[nodiscard]] bool IsFocusable() const override { return enabled_; }
@@ -336,8 +374,21 @@ namespace fusion::ui {
 				GoTo(page);
 			}
 
-			Property<int> current_;
-			Property<int> totalPages_;
+			void WireProperties() {
+				current_.AddOnDirty([this] { MarkContentChanged(); });
+				totalPages_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<int>& current_;      // = options_.current
+			Property<int>& totalPages_;   // = options_.totalPages
 			::ui::ThemeTokens tokens_{};
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

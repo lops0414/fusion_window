@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 import fusion.testing;
 // R24/R35/R38 验收：五控件（ListBox / Table / VirtualScrollView / ScrollArea / ComboBox）
 // 统一 ScrollBar —— 自动隐藏 + 淡入淡出、thumb 比例、拖动/滚轮/翻页同步、hover 10→12、

@@ -35,16 +35,6 @@
 #include <dxgi1_3.h>
 #include <wrl.h>
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <functional>
-#include <memory>
-#include <fstream>
-#include <string>
-#include <thread>
-#include <utility>
-#include <vector>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")

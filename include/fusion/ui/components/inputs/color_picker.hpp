@@ -52,18 +52,6 @@
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <format>
-#include <functional>
-#include <span>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace ui {
 	// R17.5：公开 API 用 ui::ColorF（与 ui::rgb/rgba 的返回类型一致）。

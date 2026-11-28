@@ -6,11 +6,6 @@
 #include "fusion/ui/components/primitives/progress_bar.hpp"
 #include "fusion/ui/core/surface_style.hpp"
 
-#include <fstream>
-#include <ostream>
-#include <deque>
-#include <optional>
-#include <sstream>
 
 namespace fusion::ui {
 
@@ -3181,8 +3176,8 @@ namespace fusion::ui {
 			// 注意：滚动 / 选区 / 视口尺寸 / 滚动条透明度 变化均不触发重建
 			mutable ComPtr<ID2D1CommandList> staticLayerCache_;
 			mutable uint64_t staticLayerTextVersion_ = 0;
-			mutable size_t   staticLayerWindowStart_ = SIZE_MAX;
-			mutable size_t   staticLayerMultilineWindowStart_ = SIZE_MAX;
+			mutable size_t   staticLayerWindowStart_ = (std::numeric_limits<size_t>::max)();
+			mutable size_t   staticLayerMultilineWindowStart_ = (std::numeric_limits<size_t>::max)();
 			mutable size_t   staticLayerLayoutLimit_ = 0;
 
 			float scrollX_ = 0.0f;

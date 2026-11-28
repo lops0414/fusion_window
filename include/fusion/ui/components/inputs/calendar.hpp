@@ -45,19 +45,6 @@
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cwctype>
-#include <format>
-#include <memory>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <unordered_map>
-#include <utility>
 
 namespace ui {
 

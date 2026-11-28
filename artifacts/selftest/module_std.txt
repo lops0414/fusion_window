@@ -1,0 +1,11 @@
+mode=release platform=win32 compiler=MSVC_19.52 cmake=4.5.0
+std=c++23 std_entry="import std; + import std.compat;" generator="Ninja Multi-Config"
+build release_exes=43 release_errors=0 release_s=179.9 debug_exes=43 debug_errors=0 debug_s=92.7
+std_includes removed=703 files=123 remaining=0
+encoding files=664 mojibake=0 bom=0
+modules fusion=1 fusion_base=1 fusion_core=1 fusion_testing=1 utils_aver=1 utils_console=1 utils_fatal_trap=1 utils_property=1
+regress gallery_auto=pass property_subscribers=19/19 layout_v7=rc0 layout_grow=rc0 animation=rc0 scrollbar_controls=rc0 auto_tests=10/10
+perf gallery firstMs=0.60 peakMs=2.18 wallPeakMs=11.80 over=0 budgetMs=3.00
+close hello=78.0 gallery=139.3 animation_internal=114.0 scrollbar_controls=207.1 layout_v7=53.7 tree_view=212.6
+notes gallery_legacy_selftest=keys-not-dispatched(前台缺失,R6 已注明的假失败) tree_view_exit=1(未跑完自检)
+pass=1

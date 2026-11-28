@@ -1,6 +1,5 @@
 #ifndef FUSION_UI_CORE_PROPERTY_HPP
 #define FUSION_UI_CORE_PROPERTY_HPP
-#include <thread>
 
 // ui::Property<T> —— 对外状态的唯一写法（AGENTS.md R29）。
 //
@@ -20,13 +19,6 @@
 //
 // 只读属性：只给 getter（例如 ListBox::selected）——赋值是 no-op，不要用它当 setter。
 
-#include <concepts>
-#include <format>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
 
 namespace ui {
 

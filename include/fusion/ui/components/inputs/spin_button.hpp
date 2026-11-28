@@ -27,18 +27,6 @@
 #include "fusion/ui/core/surface_style.hpp"
 #include "fusion/ui/core/align.hpp"   // R62：一等尺寸（Size，与 Align 同宿主）
 
-#include <algorithm>
-#include <cerrno>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <cwchar>
-#include <cwctype>
-#include <format>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace fusion::ui {
 	namespace detail {
@@ -65,7 +53,8 @@ namespace fusion::ui {
 				value = 0.0;   // 归一化 -0
 			}
 			wchar_t buffer[96]{};
-			(void)swprintf_s(buffer, L"%.*f", decimals, value);
+			// swprintf_s 是 CRT 全局名（模块不导出 CRT 函数）；用 std::swprintf 保持同一 printf 语义。
+			(void)std::swprintf(buffer, 96, L"%.*f", decimals, value);
 			return std::wstring(buffer);
 		}
 
@@ -665,12 +654,13 @@ namespace fusion::ui {
 				}
 				std::wstring slice(text.substr(begin, end - begin));
 				wchar_t* parseEnd = nullptr;
-				errno = 0;
+				// errno / ERANGE 是 CRT 宏，模块不导出（R0/R57）；上溢由 !isfinite 判定，
+				// 下溢得到 0，随后按 min/max 夹紧，与"非法输入回退"语义一致。
 				const double parsed = std::wcstod(slice.c_str(), &parseEnd);
 				if (parseEnd == nullptr || parseEnd != slice.c_str() + slice.size()) {
 					return false;
 				}
-				if (errno == ERANGE || !std::isfinite(parsed)) {
+				if (!std::isfinite(parsed)) {
 					return false;
 				}
 				out = parsed;

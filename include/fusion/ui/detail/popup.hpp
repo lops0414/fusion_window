@@ -19,10 +19,6 @@
 // 线程契约（R4）：只在渲染线程调用；无锁、无全局状态。
 
 #include <d2d1_1.h>
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <vector>
 
 #include "fusion/ui/theme/theme.hpp"
 

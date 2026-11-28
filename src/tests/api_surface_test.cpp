@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // ui_api_surface_test —— api/1a + api/1b 的 headless 验收（控制台工具，无窗口）。
 //
 // 覆盖：

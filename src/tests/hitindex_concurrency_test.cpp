@@ -1,15 +1,14 @@
 #define _CRTDBG_MAP_ALLOC
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // 四叉树命中索引「读快照 + 原子换根 + std::pmr 快照槽 + semaphore 环」验收（控制台）。
 //
 // 覆盖（docs/HIT_TEST_QUADTREE.md §9 阶段 B 的 MVP 口径 + 本轮补充硬验收）：

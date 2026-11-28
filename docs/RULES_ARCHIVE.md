@@ -21,7 +21,18 @@
 
 ## R0 — 总则
 
-- 中文交流；C++20（`std::format`/`std::ranges`/Concepts）；资源 RAII/`ComPtr`，不出现裸 `new`/`delete`。
+- 中文交流；**C++23**（`std::format`/`std::ranges`/Concepts/`std::span` 等）；资源 RAII/`ComPtr`，不出现裸 `new`/`delete`。
+- **std 只走模块导入，禁止任何 std 文本包含**（2026-11-28 用户定稿）：
+  1. std 的唯一入口是 `import std;`（:base 里 `export import std;`，消费端 `import fusion;` 即得）；
+     另加 `import std.compat;` 只是为拿 C 全局名（`int64_t`/`size_t`/`printf`），同样是标准模块、不是文本包含。
+  2. **禁止任何 `#include <std 头>`**（`<string>`、`<vector>`、`<cstdint>`、`<stdio.h>`…，含 C 头），
+     也禁止再出现"专门用来 `#include` std 的单独文件"（旧 `prelude/std_prelude.hpp` 已删除）。
+     同一个 TU 里 `import std;` 与 `#include <string>` 并存必然 C1116，这不是风格问题。
+  3. 宏（`stdout`/`stderr`/`errno`/`ERANGE`/`SIZE_MAX`/`ATOMIC_FLAG_INIT`/`min`/`max`）不会被模块导出，
+     用到时改标准库等价物（`std::cerr`、`std::numeric_limits<T>::max()`、`std::atomic_flag f{}`…）。
+  4. Win32/D2D/DWrite/DComp/TSF 头仍然只进 GMF（`prelude/win32_prelude.hpp` 一支），由 `/FI` 注入。
+  5. 构建生成器必须 **Ninja Multi-Config**：CMake 4.5 手册 cmake-cxxmodules(7) 写明 `import std` 只有
+     Ninja 生成器支持（VS 生成器不能为 IMPORTED 目标建 BMI），`CMakeLists.txt` 顶部对此有 FATAL_ERROR 守门。
 - **先问再加戏**：觉得"能不能更简单"、想缩减或替换需求时**先停下来问**，不许自己改需求。
 - **结论必须有实测证据**（截图/日志/数字）；"应该是吧"不算。
 - **禁止绕过**：不许用"装证书/换目录/关掉测试/删掉功能"去通过验收；验收失败就修代码。
@@ -700,7 +711,7 @@
 - 与 `fusion` 平级：`include/platform/`、`include/gallery/`、`include/demo/`、`include/export/`、
   `include/prelude/`；`deps/utils/` 不动。
 - 搜索根只有 `include/` + `deps/`；引号 include 写**以 include/ 为根的规范路径**
-  （`"fusion/ui/core/host.hpp"`、`"platform/dwm.hpp"`、`"prelude/legacy_prelude.hpp"`），**禁止 `../` 爬升**。
+  （`"fusion/ui/core/host.hpp"`、`"platform/dwm.hpp"`、`"prelude/win32_prelude.hpp"`），**禁止 `../` 爬升**。
 - 每份头必须 include guard（路径派生 `FUSION_<路径>_HPP`），禁 `#pragma once`；禁 `.ixx`、禁 `modules/`。
 - **一个概念一个文件**：布局只有 `ui/api/layout.hpp`（ContentRoot/LayoutBase/栈布局/Container）；
   事件+拖拽只有 `ui/core/events.hpp`；弹层只有 `ui/detail/popup.hpp`（placement+shadow）；
@@ -749,10 +760,10 @@
 ## R57 — 真·3 模块分区（`fusion:base` / `fusion:core` / `fusion:testing`）
 
 - `export/fusion.cppm`：`export module fusion;` + `export import :base;` + `export import :core;`；分区在 `fusion.base.cppm`（utils）与 `fusion.core.cppm`（其余），`fusion.testing` 独立模块（仅 `ui/detail/test_mode.hpp`，产品程序禁止 import）。
-- **std/Win32 头只进 GMF**（`prelude/{win32,std}_prelude.hpp` 两支）；`<coroutine>` 只由 `:base` 在 purview 导出；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端只需 `import fusion;`，prelude 由 `cmake/fusion_window.cmake` 以 `/FI` 注入。
+- **std 只走 `import std;`（+ `import std.compat;` 取 C 全局名），Win32 头只进 GMF**（`prelude/win32_prelude.hpp` 一支，`std_prelude.hpp` 已删除）；**禁止任何 std 文本包含**（见 R0）；`deps/utils` 的 aver/console/fatal_trap/property 四支都是独立模块单元（`.hpp` 文件名 + `export module`，CMake 里以 `LANGUAGE CXX` 登记进 `FILE_SET CXX_MODULES`）；源文件仍 `.hpp` + include guard，禁 `#pragma once`；消费端只需 `import fusion;`，Win32 预置由 `cmake/fusion_window.cmake` 以 `/FI` 注入。
 - 验收 `three_parts.txt`：`parts=3 base=1 core=1 testing=1 guards=N/N build_s=.. tu40=ok gallery=pass over=0`。
 
-## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 39 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
+## R58 — 外部项目接入：改 `cmake/fusion_window.cmake` / `docs/INTEGRATION.md` 必须父/平/子 × A/B 六组合实测通过并留 `artifacts/selftest/integration.txt`；顶层仍 43 exe；A 用法必须按文档额外 `include` helper（`FUSION_EXTERNAL_MODULE=ON`）。
 
 ## R60 — 一个窗口 = 1 块 swapchain（离屏渲染）+ 1 个 `IDCompositionVirtualSurface`（上屏）
 

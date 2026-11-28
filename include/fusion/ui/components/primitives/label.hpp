@@ -15,9 +15,6 @@
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/theme/theme.hpp"
 
-#include <algorithm>
-#include <string>
-#include <string_view>
 
 namespace fusion::ui {
 	namespace detail {

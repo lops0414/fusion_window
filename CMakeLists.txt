@@ -1,4 +1,4 @@
-# CMake最低版本要求（适配C++20）
+# CMake最低版本要求（C++23 + `import std;`，见 docs/RULES_ARCHIVE.md R0 / R57）
 cmake_minimum_required(VERSION 4.5)
 
 # ==================== VS工程美化配置 ====================
@@ -6,12 +6,25 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER "CMakeTargets")
 
 # ==================== 编译器标准配置 ====================
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ==================== 项目定义 ====================
 project(fusion_window)
+
+# ==================== 生成器约束（`import std;` 只有 Ninja 支持） ====================
+# CMake 4.5 手册 cmake-cxxmodules(7)「import std Support」写明：
+#   "Only the Ninja Generators currently support import std because Visual Studio
+#    Generators do not support building BMIs for IMPORTED targets."
+# 本仓库的 std 底座就是 `import std;`（R0/R57），所以 VS 生成器必然在建 std 模块时失败；
+# 这里提前停下并给出可直接照抄的命令，而不是让 41 个 exe 各报一遍 C1116。
+if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_GENERATOR MATCHES "Ninja")
+    message(FATAL_ERROR
+        "本仓库要求 `import std;`，CMake 4.5 只允许 Ninja 生成器（VS 生成器不能为 IMPORTED 目标建 BMI）。\n"
+        "请用：cmake -S . -B build -G \"Ninja Multi-Config\"\n"
+        "并在已 `call vcvars64.bat` 的 shell 里构建，见 docs/HANDOFF.md §3。")
+endif()
 
 # 作为子工程被 add_subdirectory 时默认只建库，不建 39 个 exe；顶层保持原行为。
 if(PROJECT_IS_TOP_LEVEL)
@@ -65,7 +78,7 @@ set(FUSION_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/tests")
 # 39 个 exe × 860 个头会让 MSBuild 工程求值/tlog 记账凭空多出一大截（BUILD_PERF 阶段 1）。
 add_library(fusion_ui INTERFACE)
 target_include_directories(fusion_ui INTERFACE ${FUSION_INCLUDE_DIR} ${FUSION_DEPS_DIR})
-target_compile_features(fusion_ui INTERFACE cxx_std_20)
+target_compile_features(fusion_ui INTERFACE cxx_std_23)
 target_compile_options(fusion_ui INTERFACE "/utf-8")
 # 动画 API 增大后 Debug 对象文件可能超过节数上限：统一加 /bigobj
 target_compile_options(fusion_ui INTERFACE "/bigobj")
@@ -95,17 +108,18 @@ endif()
 # 只在顶层工程写：被 add_subdirectory 时 CMAKE_BINARY_DIR 是宿主工程的构建目录，
 # 往别人的树里塞构建开关不合适（宿主自己决定并行度）。
 # 仓库根仍然只有 .gitignore / AGENTS.md / CMakeLists.txt 三个文件。
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND CMAKE_GENERATOR MATCHES "Visual Studio")
     file(WRITE "${CMAKE_BINARY_DIR}/Directory.Build.rsp" "/m\n")
 endif()
 
-# ==================== 整库 C++20 模块（唯一构建路径） ====================
-# include/ui + include/platform + include/gallery + include/demo + deps 全部编进一个模块
-# `fusion.ui`；39 个 exe 的 .cpp 只 `import fusion.ui;`，不再文本包含项目头/std 头。
-# CMake 4.5 + Ninja Multi-Config + MSVC 19.52 原生支持 FILE_SET CXX_MODULES（模块扫描 / /reference 全自动），
-# 在 VS Developer PowerShell（或先 `call vcvars64.bat` 的 shell）里，`cmake --build build --config Release`
-# 一条命令即可，不需要任何脚本或 preset。Ninja+MSVC 与 VS 生成器的唯一区别：编译工具链来自
-# VS 开发环境（cl/rc/mt 与 INCLUDE/LIB），所以 shell 必须先有该环境。
+# ==================== 整库 C++23 模块（唯一构建路径） ====================
+# include/ui + include/platform + include/gallery + include/demo + deps 全部编进模块
+# `fusion`（分区 :base / :core）+ 两支 utils 模块（utils.property / utils.console）；
+# 41 个 exe 的 .cpp 只 `import fusion;`，不文本包含项目头，也不 `#include` 任何 std 头。
+# CMake 4.5 + **Ninja Multi-Config** + MSVC 19.52 原生支持 FILE_SET CXX_MODULES 与 `import std;`
+# （模块扫描、std 模块 BMI、/reference 全自动），构建前 shell 里必须先 `call vcvars64.bat`，
+# 于是 `cmake --build build --config Release` 一条命令即可，不需要脚本或 preset。
+# 换回 VS 生成器会在建 std 模块时失败（CMake 4.5 限制，见文件顶部生成器约束）。
 #
 # 注意：PCH 路线已整体退役（PCH 强制前置 std 头，与模块的 std 导出会 C2572 冲突）。
 if(NOT FUSION_EXTERNAL_MODULE)
@@ -118,12 +132,27 @@ target_include_directories(fusion_ui_module PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 target_compile_definitions(fusion_ui_module PUBLIC UNICODE _UNICODE)
 # 真·3 模块（R57）：fusion 主接口 + 两个分区（:base / :core），fusion.testing 独立模块。
 # 每个 .cppm 只有一条模块声明（MSVC 一个 TU 只能有一条，C2237）。
+# 模块单元可以是任意扩展名，但 CMake 默认把 .hpp 当"头文件"排掉
+# （Generate 阶段报 "not scheduled for compilation"），这里显式声明语言。
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/aver.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/console.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/fatal_trap.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/property.hpp"
+    PROPERTIES LANGUAGE CXX)
 target_sources(fusion_ui_module PUBLIC FILE_SET CXX_MODULES
     FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.base.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.core.cppm"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm")
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/export/fusion.testing.cppm"
+        # deps/utils 的两支也是真模块单元（R0/R57：C++23 + `import std;`）。
+        # 它们是 fusion:base 的前置：CMake 的模块扫描会按 import 关系自动排编译顺序，
+        # 不写死顺序、不引入任何生成步骤（R56）。
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/aver.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/console.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/fatal_trap.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/utils/property.hpp")
 endif() # FUSION_EXTERNAL_MODULE
 
 if(FUSION_BUILD_APPS)

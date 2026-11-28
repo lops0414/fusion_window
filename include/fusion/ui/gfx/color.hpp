@@ -17,8 +17,6 @@
 // 迁移说明：app.hpp 历史上自带一份 rgb(uint32)，api/1b 会改成 include 本文件，
 // 之后 ui::rgb 只有这一份实现（本文件不包含 app.hpp，避免循环依赖）。
 
-#include <algorithm>
-#include <cstdint>
 
 #include <d2d1.h>
 #include <d2d1helper.h>

@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // ui_spin_button_test —— R17.3 SpinButton 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–8）：
@@ -347,7 +346,7 @@ namespace {
 		g_state.precisionText = static_cast<std::wstring>(g_state.precision->displayText);
 		// %.1f 断言：控件显示文本必须正好是 "0.3"（不是 0.30000000000000004）。
 		wchar_t formatted[32]{};
-		(void)swprintf_s(formatted, L"%.1f", g_state.precisionValue);
+		(void)std::swprintf(formatted, std::size(formatted), L"%.1f", g_state.precisionValue);
 		g_state.precisionPass = g_state.precisionText == L"0.3"
 			&& std::wstring(formatted) == L"0.3"
 			&& std::fabs(g_state.precisionValue - 0.3) < 1.0e-9;

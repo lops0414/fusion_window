@@ -34,15 +34,6 @@
 
 #pragma comment(lib, "user32.lib")   // GetSysColor（HighContrast 用）
 
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

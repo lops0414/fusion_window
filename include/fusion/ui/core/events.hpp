@@ -47,18 +47,6 @@
 //   · Signal 析构后，外部残留的 Connection::Connected() 仍可能读到 token active=true
 //     （token 不是 Signal 的弱引用）；Signal 析构前请先 DisconnectAll()/析构全部 Connection。
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <functional>
-#include <memory>
-#include <thread>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

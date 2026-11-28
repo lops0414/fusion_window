@@ -18,16 +18,6 @@
 #include "fusion/ui/detail/popup.hpp"
 #include "fusion/ui/detail/popup.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <optional>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui::detail {
 

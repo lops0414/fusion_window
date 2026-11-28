@@ -30,21 +30,6 @@
 #include <d2d1_1.h>
 #include <dwrite.h>
 
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <cwctype>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

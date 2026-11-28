@@ -1,8 +1,6 @@
-#include "prelude/legacy_prelude.hpp"
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
-#include <semaphore>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
@@ -1467,8 +1465,6 @@ int main() {
 #define USE_CONSOLE
 #ifdef USE_CONSOLE
 	struct Console_Res {
-		FILE* stream;
-
 		Console_Res() {
 			AllocConsole();
 			// 控制台只收日志，不该让人看见任何动作。
@@ -1490,8 +1486,8 @@ int main() {
 					}
 				}
 			}
-			freopen_s(&stream, "CONOUT$", "w+t", stdout);
-			freopen_s(&stream, "CONIN$", "r+t", stdin);
+			// R0/R57：stdout/stdin 是 CRT 宏（模块不导出），改走 iostream 缓冲区重定向。
+			(void)utils::attach_console_streams();
 		}
 
 		~Console_Res() {
@@ -1501,9 +1497,10 @@ int main() {
 		}
 	} console_res;
 #endif
-	utils::set_log_color_cout("");
-	utils::set_log_color_cerr("");
-	utils::set_log_source_location(true);
+	// console.hpp 改成属性化配置（R0/R57）：配置项一律走 utils::log() 的 Property。
+	utils::log().cout_color = "";
+	utils::log().cerr_color = "";
+	utils::log().source_location = true;
 
 
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

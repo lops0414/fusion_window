@@ -8,9 +8,6 @@
 
 #include "fusion/ui/components/overlays/dropdown_menu.hpp"
 
-#include <functional>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui::detail::overlay {
 

@@ -1,14 +1,13 @@
 #include <windows.h>
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // R21 阶段 2 验收：ListBox / Table / VirtualScrollView 虚拟化（真实窗口）。
 //
 // 结论是 FUSION_VLIST_TRACE 的数值行（R6，截图只作辅证）：

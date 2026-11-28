@@ -18,13 +18,6 @@
 #include "fusion/ui/gfx/canvas.hpp"
 #include "platform/ui_window.hpp"
 
-#include <atomic>
-#include <cstdlib>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace ui::detail {
 

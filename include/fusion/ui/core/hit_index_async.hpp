@@ -17,13 +17,6 @@
 
 #include "fusion/ui/core/scene_graph.hpp"
 
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <semaphore>
-#include <thread>
-#include <vector>
 
 namespace fusion::ui {
 

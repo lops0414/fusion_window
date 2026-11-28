@@ -10,10 +10,6 @@
 
 #include "fusion/ui/components/overlays/popover.hpp"
 
-#include <functional>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui::detail::overlay {
 

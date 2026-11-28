@@ -28,10 +28,6 @@
 #include "fusion/ui/components/overlays/command.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <functional>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

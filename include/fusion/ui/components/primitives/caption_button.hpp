@@ -35,14 +35,6 @@
 
 #include <dwrite.h>
 
-#include <algorithm>
-#include <cstdint>
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <functional>
-#include <string>
-#include <utility>
 
 namespace fusion::ui::detail {
 

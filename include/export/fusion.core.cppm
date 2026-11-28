@@ -1,9 +1,10 @@
 // fusion:core —— 框架主体分区（gfx/theme/platform/core/widgets/overlays/app/gallery/demo）
 //
-// GMF 只放系统头（detail/legacy_prelude.hpp），项目头一律进 export 块；
-// 于是 std 声明不会漏进导出区，与 :base 的 BMI 也不会重定义（见 legacy_prelude.hpp 头注释）。
+// GMF 只放 Win32 系统头（prelude/win32_prelude.hpp）；项目头一律进 export 块。
+// std 由 :base 的 `export import std;` 经 `import :base` 带入本单元，
+// 所以这里（以及全部项目头）**不得**出现任何 `#include <std 头>`（R0/R57，否则 C1116）。
 module;
-#include "prelude/legacy_prelude.hpp"
+#include "prelude/win32_prelude.hpp"
 export module fusion:core;
 import :base;
 export {
@@ -127,58 +128,6 @@ export {
 #include "gallery/winui_icons.hpp"
 #include "demo/demo_scene.hpp"
 #include "hitindex_legacy.hpp"
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <bit>
-#include <cerrno>
-#include <chrono>
-#include <cmath>
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <cwchar>
-#include <cwctype>
-#include <deque>
-#include <exception>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <functional>
-#include <initializer_list>
-#include <iostream>
-#include <iterator>
-#include <latch>
-#include <limits>
-#include <map>
-#include <memory>
-#include <memory_resource>
-#include <mutex>
-#include <new>
-#include <numeric>
-#include <optional>
-#include <ostream>
-#include <random>
-#include <ranges>
-#include <semaphore>
-#include <shared_mutex>
-#include <source_location>
-#include <span>
-#include <sstream>
-#include <stop_token>
-#include <string>
-#include <string_view>
-#include <syncstream>
-#include <thread>
-#include <type_traits>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-#include <variant>
-#include <vector>
 
 }
 

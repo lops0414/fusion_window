@@ -64,11 +64,12 @@ int main() {
 不是 `fusion::ui`；只有平台配置是 `fusion::platform`。
 这是外部工程出现 `C2039: "App": 不是 "fusion::ui" 的成员` 的常见原因。
 
-helper 会用 `/FI` 自动注入 `prelude/legacy_prelude.hpp`，消费端只写 `import fusion;` 即可；
-只有**不用 helper、手写 target** 时才需要自己 `#include "prelude/legacy_prelude.hpp"`。
+helper 会用 `/FI` 自动注入 `prelude/win32_prelude.hpp`，消费端只写 `import fusion;` 即可；
+只有**不用 helper、手写 target** 时才需要自己 `#include "prelude/win32_prelude.hpp"`。
+std 一律由 `import std;` 提供（R0），**禁止** `#include <标准库头>`。
 
-构建：`cmake -S . -B build -G "Visual Studio 18 2026" -A x64`
-然后 `cmake --build build --config Release --parallel`。
+构建：先 `call vcvars64.bat`，再 `cmake -S . -B build -G "Ninja Multi-Config"`，
+然后 `cmake --build build --config Release`（`import std;` 只有 Ninja 生成器支持）。
 
 ## ASan 构建
 

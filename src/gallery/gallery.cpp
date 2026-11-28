@@ -1,7 +1,6 @@
-#include "prelude/legacy_prelude.hpp"
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
@@ -73,12 +72,10 @@ namespace {
 				}
 			}
 		}
-		FILE* out = nullptr;
-		if (freopen_s(&out, "CONOUT$", "w", stdout) != 0) {
+		// R0/R57：stdout/stderr 是 CRT 宏（模块不导出），改走 iostream 缓冲区重定向。
+		if (!utils::attach_console_streams()) {
 			return;
 		}
-		FILE* err = nullptr;
-		(void)freopen_s(&err, "CONOUT$", "w", stderr);
 	}
 
 	// 故意做成进程级对象且不析构：异步打印线程可能在 main 返回之后才写出最后一批。
@@ -1775,7 +1772,7 @@ namespace {
 
 int main() {
 	AttachOrCreateConsole();
-	utils::set_log_color_cout("");
+	utils::log().cout_color = "";   // console.hpp 属性化配置（R0/R57）
 
 	const LogSink log{ MirrorLog() };
 

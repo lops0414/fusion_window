@@ -14,18 +14,6 @@
 // 宿主虚函数（WarmupPending 等）不再被重写，预热改由
 // platform::UiWindowHooks 的 warmup* 钩子驱动（接线见 src/gallery.cpp）。
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 #include "gallery/catalog.hpp"
 #include "fusion/ui/components/inputs/input_field.hpp"

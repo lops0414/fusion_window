@@ -22,8 +22,6 @@
 // 因此不存在“求解期动态展开”和“解绑后残留边”。拓扑排序与环检测在布局求解器里
 // （Kahn，O(V+E)），本文件只存数据。
 
-#include <array>
-#include <cstdint>
 
 namespace ui {
 	class WidgetFacade;

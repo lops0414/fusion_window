@@ -7,18 +7,19 @@
 
 | 项 | 值 |
 |---|---|
-| 生成器 | `Visual Studio 18 2026`（MSBuild） |
-| 编译器 | MSVC 19.52 / toolset 14.52 |
-| Release | `cmake --build build --config Release --parallel` |
-| Debug | `cmake --build build --config Debug --parallel` |
-| 输出 | `build\Release\*.exe` / `build\Debug\*.exe`（各 41 个） |
-| Debug 全量预算 | **≤600 s**（clean-first；本机 22 逻辑核实测 93–120 s，见第 16 条） |
+| 生成器 | **`Ninja Multi-Config`**（2026-11-28 起；`import std;` 只有 Ninja 支持，见第 18 条） |
+| 编译器 | MSVC 19.52 / toolset 14.52（shell 里必须先 `call vcvars64.bat`） |
+| Release | `cmake --build build --config Release`（Ninja 自己并行，不需要 `--parallel`） |
+| Debug | `cmake --build build --config Debug` |
+| 输出 | `build\Release\*.exe` / `build\Debug\*.exe`（各 **43** 个） |
+| Debug 全量预算 | **≤600 s**（全量实测 92.7 s；Release 全量 179.9 s） |
 
 - `CMakePresets.json` / `build.ps1` 已删除；根目录只留 `.gitignore`、`AGENTS.md`、`CMakeLists.txt`。
-  根目录不再放 `Directory.Build.rsp`，改由 CMake configure 时写进 **`build/Directory.Build.rsp`**（`/m`），
-  所以漏写 `--parallel` 也不会退化成串行（第 16 条）。
-- 曾试过 Ninja Multi-Config，因 Ninja+MSVC 需要 VS 开发环境而未采用，已回退 VS 生成器；
-  结论记录在 `docs/BUILD_PERF.md`。
+  `build/Directory.Build.rsp` 只在 VS 生成器下写；Ninja 下并行度由 Ninja 决定。
+- **2026-11-28 生成器从 VS 18 2026 换成 Ninja Multi-Config**：R0 把 std 底座改成 `import std;`，
+  而 CMake 4.5 手册 cmake-cxxmodules(7) 明确 `import std` 只支持 Ninja 生成器（VS 生成器不能为
+  IMPORTED 目标建 BMI）。旧结论"因需要 VS 开发环境而回退 VS 生成器"作废——现在 shell 先 call
+  vcvars64.bat 即可，`docs/BUILD_PERF.md` §0 已改写。
 
 ## 1. 本轮已完成（2026-11-16）
 
@@ -393,11 +394,12 @@
 
 ```powershell
 python tools/check_encoding.py                 # files with mojibake: 0
-python tools/build_time.py                     # Debug 全量 ≤600 s（写 artifacts/selftest/build_perf.txt）
-cmake --build build --config Release --parallel
+python tools/strip_std_includes.py --check     # std 文本包含残留：removed=0（R0）
+cmake --build build --config Release           # Ninja Multi-Config，不需要 --parallel
 build\Release\ui_layout_v7_test.exe --auto            # 布局 v7（契约 §4，写 artifacts/selftest/layout_v7.txt）
 build\Release\ui_layout_grow_test.exe --auto          # grow 向后兼容（7 条）
 build\Release\ui_gallery.exe --auto --exit-after-tests
 build\Release\ui_animation_test.exe --auto --exit-after-tests
 build\Release\ui_scrollbar_controls_test.exe --auto --exit-after-tests
+build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（19 条）
 ```

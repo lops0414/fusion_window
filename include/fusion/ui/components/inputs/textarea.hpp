@@ -14,13 +14,6 @@
 #include "fusion/ui/components/inputs/input_field.hpp"
 #include "fusion/ui/components/data/scroll_bar.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace fusion::ui::detail {
 

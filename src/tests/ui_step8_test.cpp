@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // v2 第 8 步验收窗口：8a 拖拽 / 8b SizeHint / 8c 富文本 run 命中 / 8d Overlay z-order。
 //
 // 真实 HWND + 真实窗口消息（tools/probes/step8_probe.ps1 注入 WM_*），所有结论

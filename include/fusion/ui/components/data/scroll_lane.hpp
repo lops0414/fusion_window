@@ -50,11 +50,6 @@
 #include "fusion/ui/core/canvas_layer.hpp"
 #include "fusion/ui/components/data/scroll_bar.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <memory>
-#include <utility>
 
 namespace fusion::ui {
 

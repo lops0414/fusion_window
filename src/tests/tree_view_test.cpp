@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // R17.2（阶段 1）+ R21 验收：VirtualList 虚拟滚动 + TreeView（虚拟化/键盘/展开动画/命中）。
 //
 // 真实窗口 + 真实 D2D/DWrite；结论全部是 FUSION_TREE_TRACE 的数值行（R6，截图只作辅证）：
@@ -714,7 +713,7 @@ namespace {
 	// 1M 行验收用的稳定 id（7 字符：wstring SSO，不在 1M 次插入里额外分配）。
 	std::wstring MakeRowId(size_t index) {
 		wchar_t buffer[16]{};
-		swprintf_s(buffer, L"m%06u", static_cast<unsigned>(index % 1000000u));
+		std::swprintf(buffer, std::size(buffer), L"m%06u", static_cast<unsigned>(index % 1000000u));
 		return std::wstring(buffer);
 	}
 

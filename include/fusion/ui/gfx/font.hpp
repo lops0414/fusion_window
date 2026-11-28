@@ -5,12 +5,6 @@
 // 不许再传裸 family 字符串；format 对象由 FontRegistry 统一缓存（见
 // ui/detail/font_registry.hpp），渲染路径禁止自己 CreateTextFormat。
 
-#include <algorithm>
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
 
 #include <windows.h>
 #include <d2d1.h>

@@ -26,13 +26,6 @@
 #include "fusion/ui/api/chrome_window.hpp"
 #include "fusion/ui/api/title_bar.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

@@ -18,16 +18,6 @@
 #include <msctf.h>
 #include <imm.h>
 #include <wrl/client.h>
-#include <atomic>
-#include <deque>
-#include <memory>
-#include <format>
-#include <functional>
-#include <fstream>
-	#include <ostream>
-#include <string>
-#include <utility>
-#include <vector>
 
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/components/inputs/text_input.hpp"

@@ -1757,6 +1757,45 @@ namespace utils {
 			}
 		}
 	}
+
+	// -----------------------------------------------------------------------
+	//  控制台流重定向（R0/R57：stdout/stdin/stderr 在 CRT 里是宏，模块不导出宏）
+	//
+	//  AllocConsole/AttachConsole 之后，CRT 的 stdout 仍指着启动时那个无效句柄，
+	//  于是 std::cout 什么也打不出来。原本的写法是 freopen_s(&s, "CONOUT$", "w", stdout)，
+	//  但 stdout 是宏、freopen_s 是 CRT 全局名，模块世界里都拿不到；
+	//  这里改走 iostream 自己的缓冲区重定向——utils::console 的输出去向就是
+	//  std::cout / std::cerr，重定向后照常可见。
+	//  析构时先还原 rdbuf 再析构缓冲区，退出期 std::cout 不会持有悬垂指针。
+	// -----------------------------------------------------------------------
+	export inline bool attach_console_streams() {
+		struct Redirect {
+			std::filebuf out;
+			std::filebuf err;
+			std::streambuf* prev_out = nullptr;
+			std::streambuf* prev_err = nullptr;
+
+			Redirect() {
+				if (out.open("CONOUT$", std::ios::out) != nullptr) {
+					prev_out = std::cout.rdbuf(&out);
+				}
+				if (err.open("CONOUT$", std::ios::out) != nullptr) {
+					prev_err = std::cerr.rdbuf(&err);
+				}
+			}
+			~Redirect() {
+				if (prev_out != nullptr) {
+					std::cout.rdbuf(prev_out);
+				}
+				if (prev_err != nullptr) {
+					std::cerr.rdbuf(prev_err);
+				}
+			}
+		};
+		// 函数内静态：构造晚于 std::cout、析构早于 std::cout（CRT 静态）。
+		static Redirect redirect;
+		return redirect.prev_out != nullptr || redirect.prev_err != nullptr;
+	}
 }
 
 namespace std {

@@ -13,7 +13,6 @@
 #include "fusion/ui/components/primitives/label.hpp"
 #include "fusion/ui/detail/popup.hpp"
 
-#include <chrono>
 
 namespace fusion::ui {
 	namespace detail {

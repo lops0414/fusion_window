@@ -26,10 +26,6 @@
 #include "fusion/ui/components/inputs/date_picker.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <functional>
-#include <memory>
-#include <string>
-#include <utility>
 
 namespace ui {
 

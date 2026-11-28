@@ -11,9 +11,6 @@
 
 #include "fusion/ui/components/overlays/dialog.hpp"
 
-#include <functional>
-#include <string>
-#include <utility>
 
 namespace fusion::ui::detail::overlay {
 

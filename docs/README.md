@@ -38,3 +38,5 @@
 
 项目铁律（含每帧绘制 ≤3ms、禁止同步输出流）唯一来源是 [RULES_ARCHIVE.md](RULES_ARCHIVE.md) 的「现行规则 R0–R61」；根目录 [AGENTS.md](../AGENTS.md) 只有两行入口。接手先看 [HANDOFF.md](HANDOFF.md)。
 提交前照那份自查。
+
+构建/模块底座：生成器与 `import std;` 的口径见 [BUILD_PERF.md](BUILD_PERF.md) §0，2026-11-28 的 std 底座改造（C++23 + `import std;`，为什么会换 Ninja、CRT 宏怎么处理）见 [MODULE_STD.md](MODULE_STD.md)。

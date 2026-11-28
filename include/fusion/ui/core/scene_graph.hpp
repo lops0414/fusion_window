@@ -5,20 +5,6 @@
 
 #include "fusion/ui/components/primitives/knob.hpp"
 
-#include <array>
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <memory>
-#include <memory_resource>
-#include <new>
-#include <optional>
-#include <semaphore>
-#include <thread>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui {
 
@@ -1373,7 +1359,9 @@ namespace fusion::ui {
 		mutable std::counting_semaphore<kArenaCount> freeArenas_{ kArenaCount };
 		mutable std::atomic<int> permitMirror_{ kArenaCount };
 		// 同步/异步两个写者的发布临界区（只在换根+退休这一段，构建在锁外）。
-		mutable std::atomic_flag publishGate_ = ATOMIC_FLAG_INIT;
+		// C++20 起 std::atomic_flag 的默认构造即"清零"；ATOMIC_FLAG_INIT 是宏，
+		// 模块不导出宏（import std 拿不到），所以用 {} 初始化（R0/R57）。
+		mutable std::atomic_flag publishGate_{};
 		std::atomic<const HitSnapshot*> published_{ nullptr };
 		int publishedSlot_ = -1;   // 写者私有
 		std::atomic<std::uint64_t> gen_{ 0 };

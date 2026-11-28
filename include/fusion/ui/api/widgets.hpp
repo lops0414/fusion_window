@@ -49,17 +49,6 @@
 #include <dwrite.h>
 #include <wrl.h>
 
-#include <cstdlib>
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

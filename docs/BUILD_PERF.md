@@ -1,21 +1,33 @@
 # 构建性能（fusion_window，2026-11-15，整库模块化版）
 
-## 0. 当前构建入口：Visual Studio 18 2026 + `--parallel`（2026-11-15 定稿）
+## 0. 当前构建入口：Ninja Multi-Config + `import std;`（2026-11-28 改定）
 
-- 生成器 = **`Visual Studio 18 2026`**（多配置，一个 `build/` 同时支持 Release/Debug）。
-- 根目录**只有** `.gitignore`、`AGENTS.md`、`CMakeLists.txt` 三个文件：
-  `CMakePresets.json`、`build.ps1`、`Directory.Build.rsp` 全部删除。
-- 并行靠命令行开关（VS 生成器下 `--parallel` 映射为 MSBuild `/m`），不再靠 `.rsp` 文件：
+- 生成器 = **`Ninja Multi-Config`**（多配置，一个 `build/` 同时支持 Release/Debug）。
+- **必须先在 shell 里 `call vcvars64.bat`**：Ninja 不做工具链装配，`cl/rc/mt` 与 `INCLUDE/LIB`
+  全来自 VS 开发环境。这一点就是 2026-11-15 当初回退 Ninja 的原因，现在由"入口必须进开发环境"取代。
+- 为什么必须换：R0 把 std 底座改成 `import std;`，而 CMake 4.5 手册 `cmake-cxxmodules(7)`
+  写明 *"Only the Ninja Generators currently support `import std` because Visual Studio
+  Generators do not support building BMIs for `IMPORTED` targets."*
+  VS 生成器会在建 std 模块时直接失败；`CMakeLists.txt` 顶部有 FATAL_ERROR 守门。
+- 命令（Git Bash 里用 `cmd //c xxx.bat` 调同样的内容）：
 
-  ```powershell
-  cmake -S . -B build -G "Visual Studio 18 2026" -A x64   # 一次性
-  cmake --build build --config Release --parallel          # 之后每次
+  ```bat
+  call "D:\Apps\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+  cmake -S . -B build -G "Ninja Multi-Config"
+  cmake --build build --config Release
+  cmake --build build --config Debug
   ```
 
-- **为什么不用 Ninja**（试过并回退）：Ninja Multi-Config 也能默认并行（干净全量 129.1 s），
-  但 Ninja+MSVC 的 `cl/rc/mt` 与 `INCLUDE/LIB` 来自 VS 开发环境——普通 PowerShell 里
-  真实编译会 `C1083: 打不开 windows.h`（no-op 构建还能过，最坑）。VS 生成器由 MSBuild
-  自己装配工具链，任何 shell 都能编。
+- 实测（本机 22 逻辑核，2026-11-28，干净 `build/`）：
+  - 配置 **11.4 s**；Release 全量 **179.9 s / 0 error / 43 exe**；Debug 全量 **92.7 s / 0 error / 43 exe**。
+  - 产物仍是 `build\Release\*.exe` / `build\Debug\*.exe`（Ninja Multi-Config 的默认输出目录），
+    R10「测试 exe 只从 `build\Release` / `build\Debug` 启动」不变。
+- 旧入口（`Visual Studio 18 2026` + `--parallel` + `build/Directory.Build.rsp`）**作废**；
+  `Directory.Build.rsp` 现在只在 VS 生成器下才写，留着只是给外部宿主工程用。
+
+> **2026-11-15 历史（作废但保留对照）**：生成器曾是 `Visual Studio 18 2026`，`--parallel` 映射
+> MSBuild `/m`，并在构建目录写 `Directory.Build.rsp`（`/m`）兜底；当时"为什么不用 Ninja"的结论是
+> "Ninja+MSVC 需要 VS 开发环境"，干净全量 129.1 s。以下是那一段的原始记录。
 - 实测（本机 22 逻辑核）：
   - `cmake --build build --config Release --parallel --clean-first`：**155.6 s / 0 error / 39 exe**
   - 单 TU 增量（改 `hello_app.cpp` → `--target ui_hello`）：**11.8 s / exit=0**

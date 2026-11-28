@@ -38,20 +38,6 @@
 #include "fusion/ui/core/animation.hpp"
 #include "fusion/ui/core/property.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <semaphore>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <optional>
-#include <thread>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 #include <d2d1.h>
 

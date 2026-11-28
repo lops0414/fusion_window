@@ -1,0 +1,259 @@
+gallery: nav persist loaded=true expanded=3 selected=button auto=false
+gallery: window ready selftest=true client=2296x1390 dpi=192 focus=true
+gallery: scene ready pages=54 startPage=-1
+gallery: nav restore page=0 id=button expanded=3 categories=9 leaves=54
+gallery: ime ready=false err=0x00000000
+gallery: selftest FAIL reason=ime-not-ready
+gallery: warmup done page=0 id=button
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=0 label=Button widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=1 label=ToggleButton widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=2 label=ImageButton widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=3 label=CaptionButton widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=4 label=Badge widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=5 label=Avatar widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=6 label=ProgressBar widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=7 label=Spinner widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=8 label=Label widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=9 label=Kbd widgets=8 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=10 label=Skeleton widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=11 label=Alert widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=12 label=Toast widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=13 label=Tooltip widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=14 label=Empty widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=15 label=Checkbox widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=16 label=RadioButton widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=17 label=SwitchToggle widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=18 label=Slider widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=19 label=Knob widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=20 label=ColorPicker widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=21 label=Input widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=22 label=Textarea widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=23 label=Select widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=24 label=Combobox widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=25 label=Field widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=26 label=TextBlock widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: probe area=(372,134 728x60) target=(1534,435) origin=(62,107)
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: caret blink frames=34 toggles=3 framesOk=true togglesOk=true (2s idle)
+gallery: caret blink schedule focused=1 afterBlur=0 ok=true
+gallery: wheel keeps caret before=1730 after=1730 paintedAfterScroll=false ok=true
+gallery: typed overflow scrollbar chars=60 visible=true maxOffset=425.8 ok=true
+gallery: host edit queue queuedOnly=true appliedOk=true requests=3 ok=true
+gallery: frame-tick scan components=326 nsPerCall=495.3 ops=20000
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=27 label=TextInput widgets=5 focusFails=0 clickOk=false imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: tsf sink=true bound=true
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=28 label=Card widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=29 label=ExpandableNote widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=30 label=ScrollArea widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=31 label=ScrollBar widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=32 label=SplitView widgets=8 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=33 label=Separator widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=34 label=ListBox widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=35 label=Table widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=36 label=TreeView widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=37 label=VirtualListView widgets=8 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=38 label=ChipStrip widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=39 label=DatePicker widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=40 label=SpinButton widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=41 label=Calendar widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=42 label=Tabs widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=43 label=MenuBar widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=44 label=Pagination widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=45 label=Breadcrumb widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=46 label=ImageFrame widgets=5 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=47 label=Canvas widgets=7 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=48 label=Popover widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: note: caret-rect not published (click may not have landed)
+gallery: tsf sink=true bound=false
+gallery: note: tsf store unbound (click may not have landed)
+gallery: keys tab=true caretChecked=false caretOk=true
+gallery: page=49 label=Dialog widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=false lineH=20 bound=false fg=true keys=true ok=true
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=50 label=AlertDialog widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=51 label=DropdownMenu widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=52 label=ContextMenu widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: tsf sink=true bound=true
+gallery: keys tab=false caretChecked=false caretOk=true
+gallery: selftest FAIL reason=keys-not-dispatched tab=false caret=true
+gallery: page=53 label=Command widgets=6 focusFails=0 clickOk=true imeFocus=true caretValid=true lineH=36 bound=true fg=true keys=false ok=false
+gallery: page-switch scroll reset before=0.0 after=0.0
+gallery: scroll sweep steps=8 offset=0.0->0.0 max=0.0
+gallery: selftest FAIL reason=scroll-not-swept
+gallery: draw firstMs=0.60 peakMs=2.18 wallPeakMs=11.80 budgetMs=3.00 over=0
+gallery: phases anim=0.00 layout=0.00 engine=0.24 diag=0.01 endDraw=0.36
+gallery: selftest summary pages=54 navItems=54 failures=62
+gallery: selftest FAIL

@@ -9,7 +9,6 @@
 
 #include "fusion/ui/components/primitives/label.hpp"
 
-#include <chrono>
 
 namespace fusion::ui {
 	namespace detail {

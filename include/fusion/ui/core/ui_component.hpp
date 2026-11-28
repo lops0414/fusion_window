@@ -4,36 +4,8 @@
 // 组件基类：Property / 动画槽 / UIComponent 虚接口约定。
 // 任何新控件都应继承 UIComponent 并只依赖这个文件 + components/common.hpp。
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cmath>
 // <coroutine> 由 :base 分区导出（import :base 提供），此处不再文本包含：
 // 重复包含会与 :base 的 BMI 撞成 std::coroutine_handle 重定义（C2953）。
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <semaphore>
-#include <cstring>
-#include <cwctype>
-#include <exception>
-#include <functional>
-#include <fstream>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <ranges>
-#include <shared_mutex>
-#include <span>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <unordered_map>
-#include <utility>
-#include <variant>
-#include <vector>
 
 #include <windows.h>
 #include <d2d1_1.h>

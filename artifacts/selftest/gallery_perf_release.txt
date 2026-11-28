@@ -1,0 +1,20 @@
+gallery: nav persist loaded=false expanded=0 selected= auto=true
+gallery: window ready selftest=false client=2296x1390 dpi=192 focus=false
+gallery: scene ready pages=54 startPage=-1
+gallery: nav restore page=0 id=button expanded=1 categories=9 leaves=54
+gallery: warmup done page=0 id=button
+gallery: auto init categories=9 leaves=54 defaultExpanded=true selected=button page=button chevron=9 rowH=40 badgeKinds=2 geometry=nav.bounds=48,168,292,650 rows=12 card=24..671 viewport=26..669
+gallery: auto leaf clicks done ok=54/54 categoriesExpanded=72
+gallery: auto keyboard=true
+gallery: auto final page=tree-view selectedFullRow=true scrollbar=true width=8.0 maxScroll=160.0 geometry=nav.bounds=48,168,292,650 rows=12 card=24..671 viewport=26..669
+gallery: auto persist stored=true selected=tree-view expanded=2 match=true
+gallery: auto categories clicked=9 noSwitch=true
+gallery: auto search tree hits=1 category=4 expanded=true text=tree
+gallery: auto search empty visible=true matches=0
+gallery: auto split rightBorder=0 rightFlat=true dividerPx=1 color=true top=16 bottom=16 gapL=16 gapR=16 line=(331.0,40.0,332.0,655.0)
+gallery: auto v2 themePicks=4 lastCommand=3 anchor=1 ghost=1 menu=4 check=1 clipped=0 navBorder=0 navBorderFocus=0
+gallery: auto anim expandSamples=72 collapseSamples=72 valuesExpand=0.084,0.197,0.335,0.473,0.610,0.738,0.858,0.944,0.992,0.082,0.189,0.315,0.451,0.586,0.713,0.840,0.936,0.988,0.082,0.186,0.327,0.455,0.594,0.727,0.855,0.941,0.989,0.082,0.183,0.316,0.448,0.583,0.714,0.849,0.939,0.990,0.085,0.187,0.313,0.444,0.587,0.718,0.849,0.942,0.991,0.089,0.198,0.325,0.462,0.599,0.734,0.861,0.952,0.994,0.083,0.181,0.318,0.450,0.577,0.714,0.847,0.939,0.990,0.086,0.192,0.328,0.471,0.610,0.744,0.865,0.951,0.994 valuesCollapse=0.818,0.679,0.552,0.410,0.283,0.152,0.061,0.009,0.811,0.673,0.546,0.420,0.282,0.153,0.061,0.010,0.823,0.697,0.559,0.427,0.297,0.172,0.077,0.015,0.818,0.690,0.555,0.423,0.291,0.160,0.067,0.013,0.819,0.694,0.567,0.434,0.306,0.178,0.078,0.018,0.821,0.689,0.555,0.425,0.294,0.168,0.071,0.016,0.811,0.678,0.549,0.418,0.290,0.162,0.070,0.014,0.810,0.684,0.546,0.405,0.275,0.151,0.061,0.012,0.813,0.673,0.535,0.408,0.275,0.146,0.056,0.009
+gallery: auto leafSwitch=54/54 categoryNoSwitch=true persist=true scrollbar=true keyboard=true reason=finished
+gallery: auto v2 searchBox=true filter=54/54 hits=1 expanded=true empty=true escClear=true tabStay=true noLeafIcon=true themeSelect=true themePicks=4 navBorder=0 navFlat=true searchV2=true themeV2=true
+gallery: mode=auto categories=9 leaves=54 chevron=9 rowH=40 badge=2 selectedFullRow=1 categoryNoSwitch=1 leafSwitch=54/54 expandAnim=1 persist=1 scrollbar=1 searchBox=1 filter=54/54 noLeafIcon=1 themeSelect=1 navBorder=0 pass=1
+gallery: loop exit code=0

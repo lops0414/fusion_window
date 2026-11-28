@@ -13,13 +13,7 @@
 #include <windows.h>
 #include <timeapi.h>
 
-#include <atomic>
-#include <chrono>
-#include <cstddef>
 #include <intrin.h>
-#include <memory_resource>
-#include <new>
-#include <utility>
 
 // WaitOnAddress / WakeByAddressSingle 在 Synchronization.lib（Win8+）。
 #pragma comment(lib, "synchronization.lib")

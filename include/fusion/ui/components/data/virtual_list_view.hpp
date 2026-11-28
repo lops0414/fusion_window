@@ -21,18 +21,6 @@
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui {
 

@@ -15,10 +15,6 @@
 // 默认静态（画一帧即停，R48 静止零重绘）；Play 按钮由 CanvasDemoDriver 每帧
 // 重画旋转角，Pause 后立即停止要帧、保留最后一帧。
 
-#include <algorithm>
-#include <cmath>
-#include <memory>
-#include <string>
 
 #include "fusion/ui/gfx/canvas.hpp"
 #include "fusion/ui/core/ui_component.hpp"

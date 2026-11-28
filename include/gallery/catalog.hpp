@@ -13,19 +13,6 @@
 // 首行的"页内短 id"（tabs/combo/r1…）由工厂写进 CatalogDeps::firstRowId：它是
 // FUSION_ANIM_PROBE 的寻址键，必须与 v1 逐字一致（页内 id 不允许因为搬家而变）。
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <cwctype>
-#include <format>
-#include <functional>
-#include <iterator>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 #include "fusion/ui/api/native_ui.hpp"
 #include "fusion/ui/api/widgets.hpp"

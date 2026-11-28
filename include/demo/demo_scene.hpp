@@ -13,8 +13,6 @@
 #include "fusion/ui/api/app.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <functional>
-#include <string>
 
 namespace demo {
 

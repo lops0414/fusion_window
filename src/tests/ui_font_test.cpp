@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // v2(16/10) 验收：FontRegistry 多字体（FontSpec / 回退链 / 自定义字体 / run 级字体 / 缓存）。
 //
 // 真实窗口 + 真实 DirectWrite；结论落 FUSION_FONT_TRACE 的数值行（R6：截图只作辅证）：

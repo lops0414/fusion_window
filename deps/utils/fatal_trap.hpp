@@ -10,27 +10,28 @@
 //   2. 在死亡现场用 DbgHelp 把调用栈就地符号化成 `函数名 (文件:行)`。
 //      本机没有 cdb/windbg，这是唯一能定位"越界发生在哪一行"的途径。
 //
-// 用法：在测试 TU 里 `#include "utils/fatal_trap.hpp"`。头文件里的匿名命名空间对象
-// 会在静态初始化阶段自动安装，不需要手动调用（也可显式调 `utils::fatal::Install()`）。
+// 用法：在测试 TU 里 `import utils.fatal_trap;`，`utils::fatal::Install()` 会安装钩子；
+// 头文件内还提供静态初始化期的自动安装对象，导入即生效。
 //
 // 退出码约定：3 = 断言/CRT 致命错误，4 = 未处理 SEH 异常（访问冲突等）。
-#ifndef UTILS_FATAL_TRAP_HPP
-#define UTILS_FATAL_TRAP_HPP
+//
+// 模块说明：本文件是模块接口单元（文件名保持 .hpp）。
+// 系统头依赖宏与 CRT 声明，因此放在 `module;` 全局模块片段（旧头文件原料区）中，
+// 只有诊断设施本身进入模块净区并被导出。
+
+module;                 // ---- 旧头文件原料区：只允许 #include / #pragma ----
 
 #include <windows.h>
 #include <dbghelp.h>
 #include <crtdbg.h>
-#include <cstdarg>
-#include <cstddef>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <cwchar>
-#include <exception>
 
 #pragma comment(lib, "dbghelp.lib")
 
-namespace utils::fatal {
+export module utils.fatal_trap;   // ---- 模块净区 ----
+
+export import std;
+
+export namespace utils::fatal {
 
 inline constexpr int kExitAssert = 3;      // CRT 断言 / 无效参数 / purecall / terminate
 inline constexpr int kExitException = 4;   // 未处理 SEH 异常（0xC0000005 等）
@@ -259,7 +260,7 @@ inline int __cdecl CrtReportHookA(int reportType, char* message, int* returnValu
 }
 
 inline void __cdecl InvalidParameterHandler(const wchar_t* expression, const wchar_t* function,
-                                            const wchar_t* file, unsigned int line, uintptr_t) {
+                                            const wchar_t* file, unsigned int line, std::uintptr_t) {
     Begin("CRT invalid parameter");
     Append("expression: ");
     AppendW(expression);
@@ -351,12 +352,12 @@ inline void Install() {
 
 }  // namespace utils::fatal
 
+// 模块私有区：导入本模块即自动安装钩子（Install 自身幂等）。
+module :private;
+
 namespace {
 struct FatalTrapAutoInstall {
     FatalTrapAutoInstall() { ::utils::fatal::Install(); }
 };
-// 每个包含本头的 TU 各有一份（内部链接），Install 自身幂等。
 [[maybe_unused]] const FatalTrapAutoInstall g_fatalTrapAutoInstall{};
 }  // namespace
-
-#endif  // UTILS_FATAL_TRAP_HPP

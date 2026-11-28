@@ -11,11 +11,6 @@
 // `--interactive` 可显式覆盖环境变量（用于机器上误设 FUSION_TEST_AUTO 时）。
 // 纯 ASCII 参数；Windows GUI 子系统也走 mainCRTStartup，不依赖控制台。
 
-#include <array>
-#include <cstddef>
-#include <cstdlib>
-#include <cstring>
-#include <string_view>
 
 namespace fusion::ui::detail {
 

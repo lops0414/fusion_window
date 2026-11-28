@@ -23,7 +23,7 @@ include/
 ├─ gallery/                控件画廊场景与分类目录
 ├─ demo/                   演示场景（demo_scene.hpp 含实现）
 ├─ export/                 4 个模块单元：fusion / :base / :core / fusion.testing
-└─ prelude/                win32_prelude / std_prelude / legacy_prelude（GMF 用）
+└─ prelude/                win32_prelude（唯一一支；std 走 import std，R0）
 deps/utils/                 aver.hpp / console.hpp（第三方风格工具层）
 ```
 
@@ -36,10 +36,11 @@ deps/utils/                 aver.hpp / console.hpp（第三方风格工具层）
    - `#include "fusion/ui/core/host.hpp"`
    - `#include "platform/dwm.hpp"`
    - `#include "gallery/catalog.hpp"` / `#include "demo/demo_scene.hpp"`
-   - `#include "prelude/legacy_prelude.hpp"`
+   - `#include "prelude/win32_prelude.hpp"`
    - `#include "utils/console.hpp"`（走 `deps/`）
 3. **禁止 `../` 相对爬升**（重组时已全部改写，`tools/check_includes.py` 可查）。
-4. 消费端 TU 顺序固定：`#include "prelude/legacy_prelude.hpp"` → `import fusion;`。
+4. 消费端 TU 顺序固定：`#include "prelude/win32_prelude.hpp"` → `import fusion;`。
+5. **禁止任何 std 文本包含**（R0）：std 一律 `import std;`（:base 已 `export import std;`）。
 
 ## 3. 一个概念一个文件（本次合并登记）
 

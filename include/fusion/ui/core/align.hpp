@@ -10,7 +10,6 @@
 // 两者都不依赖库内其它类型，所以既能被 facade（`ui/api/*.hpp`）包含，也能被组件层
 // （`fusion/ui/components/**` 的 Options 里也有 `width`/`height`）包含。
 
-#include <cstdint>
 
 namespace fusion::ui {
 

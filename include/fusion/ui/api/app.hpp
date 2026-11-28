@@ -57,26 +57,6 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <limits>
-#include <span>
-#include <semaphore>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <type_traits>
-#include <unordered_map>
-#include <utility>
-#include <vector>
-#include <stdexcept>
-#include <optional>
 
 namespace ui {
 

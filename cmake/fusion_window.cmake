@@ -19,7 +19,7 @@ if(NOT TARGET fusion_ui)
     add_library(fusion_ui INTERFACE)
     target_include_directories(fusion_ui INTERFACE
         "${FUSION_ROOT}/include" "${FUSION_ROOT}/deps")
-    target_compile_features(fusion_ui INTERFACE cxx_std_20)
+    target_compile_features(fusion_ui INTERFACE cxx_std_23)
     target_compile_options(fusion_ui INTERFACE "/utf-8" "/bigobj")
     target_compile_definitions(fusion_ui INTERFACE UNICODE _UNICODE)
     target_link_libraries(fusion_ui INTERFACE
@@ -27,9 +27,10 @@ if(NOT TARGET fusion_ui)
         d3d11 dxgi synchronization winmm)
 endif()
 
-# 消费端只写 `import fusion;` 即可：prelude 由构建系统强制包含。
+# 消费端只写 `import fusion;` 即可：Win32 预置由构建系统 /FI 注入，
+# std 一律由 `import std;` 提供（R0/R57：禁止任何 std 文本包含文件）。
 target_compile_options(fusion_ui INTERFACE
-    "SHELL:/FI\"${FUSION_ROOT}/include/prelude/legacy_prelude.hpp\"")
+    "SHELL:/FI\"${FUSION_ROOT}/include/prelude/win32_prelude.hpp\"")
 
 if(NOT TARGET fusion_ui_module)
     add_library(fusion_ui_module STATIC "${FUSION_ROOT}/tests/hitindex_legacy.hpp")
@@ -42,7 +43,9 @@ if(NOT TARGET fusion_ui_module)
             "${FUSION_ROOT}/include/export/fusion.cppm"
             "${FUSION_ROOT}/include/export/fusion.base.cppm"
             "${FUSION_ROOT}/include/export/fusion.core.cppm"
-            "${FUSION_ROOT}/include/export/fusion.testing.cppm")
+            "${FUSION_ROOT}/include/export/fusion.testing.cppm"
+            "${FUSION_ROOT}/deps/utils/property.hpp"
+            "${FUSION_ROOT}/deps/utils/console.hpp")
 endif()
 
 if(NOT TARGET FusionWindow::fusion_ui)

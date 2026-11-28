@@ -1,14 +1,13 @@
 #include <windows.h>
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // 命中索引验收 6 条（控制台，hit/4 架构：同步动画发布 + 异步 worker 大改动发布）。
 //
 // 输出：artifacts/selftest/hitindex_accept.txt，每行

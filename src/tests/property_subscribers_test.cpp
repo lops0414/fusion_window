@@ -1,13 +1,7 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗，退出码 3/4）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
-#include <stdio.h>
-#include <atomic>
-#include <fstream>
-#include <string>
-#include <thread>
-#include <vector>
 import fusion;
+import utils.fatal_trap;
 
 // ui_property_subscribers_test —— R4「Property 订阅槽必须无限」headless 验收（无窗口）。
 //
@@ -31,7 +25,7 @@ namespace {
 		if (!condition) {
 			++g_failures;
 		}
-		std::fprintf(stderr, "subs: %s %s\n", condition ? "PASS" : "FAIL", name);
+		std::cerr << std::format("subs: {} {}\n", condition ? "PASS" : "FAIL", name);
 	}
 
 	struct Hits {
@@ -200,6 +194,6 @@ int main() {
 
 	const bool pass = g_failures == 0;
 	WriteEvidence(pass, 8, 992, 500);
-	std::fprintf(stderr, "subs: overall failures=%d pass=%d\n", g_failures, pass ? 1 : 0);
+	std::cerr << std::format("subs: overall failures={} pass={}\n", g_failures, pass ? 1 : 0);
 	return pass ? 0 : 1;
 }

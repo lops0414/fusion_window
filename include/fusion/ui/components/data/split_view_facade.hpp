@@ -37,15 +37,6 @@
 #include "fusion/ui/components/data/split_view.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <format>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

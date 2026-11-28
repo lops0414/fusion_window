@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // 第 5c 步布局复现：Row + ScrollView + Spacer 摆出「顶条 + 左列表 + 右内容」。
 // 判据（docs/ARCHITECTURE_V2.md §13.1）：嵌套容器归 facade 树，host 只认根容器。
 //   · 顶条 = Row{...}：标题 stretch=1 吃掉剩余宽度，两个按钮固定 96，中间 Spacer 占位；

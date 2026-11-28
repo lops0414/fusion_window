@@ -79,20 +79,29 @@
 
 ## 3. 新会话第一次跑（`build/` 不存在）
 
-```powershell
-Set-Location D:\contribute\fusion_window
-git fetch origin; git status --short; git log --oneline -5
+> **2026-11-28 起生成器换成 Ninja Multi-Config**：std 底座改成 `import std;`（R0），
+> 而 CMake 4.5 手册 cmake-cxxmodules(7) 写明 `import std` **只有 Ninja 生成器支持**
+> （VS 生成器不能为 IMPORTED 目标建 BMI）。`CMakeLists.txt` 顶部对 VS 生成器有 FATAL_ERROR 守门。
 
-# 1) 配置（VS 生成器；机器上只有 VS 18 2026）
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+```bat
+:: 必须在已 call vcvars64.bat 的 shell 里跑（Ninja 从开发环境拿 cl/rc/mt 与 INCLUDE/LIB）
+call "D:\Apps\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 
-# 2) 构建（必须带 --parallel；配置时会写 build/Directory.Build.rsp 兜底 /m）
-cmake --build build --config Release --parallel      # 增量秒级，clean 约 1–3 分钟
-cmake --build build --config Debug  --parallel       # 全量预算 ≤600 s
+cd /d D:\contribute\fusion_window
+git fetch origin & git status --short & git log --oneline -5
+
+:: 1) 配置（Ninja Multi-Config；目录里的旧 VS 缓存要先删）
+rmdir /s /q build
+cmake -S . -B build -G "Ninja Multi-Config"
+
+:: 2) 构建（Ninja 自己并行，不需要 --parallel；产物落在 build\Release / build\Debug）
+cmake --build build --config Release      :: 全量实测 2m59s
+cmake --build build --config Debug        :: 全量实测 1m33s，预算 ≤600 s
 ```
 
 说明：`CMakePresets.json` / `build.ps1` / `Directory.Build.rsp` 都**故意不在根目录**（根目录只 3 个文件），
-别再把它们加回来；`--parallel` 漏写在增量构建里还能忍，clean 构建会明显变慢。
+别再把它们加回来。`build/Directory.Build.rsp` 只在 VS 生成器下才写；Ninja 下并行度由 Ninja 自己决定。
+Windows 侧最省事的入口是一个 `.bat`（内容 = 上面两段），Git Bash 里用 `cmd //c xxx.bat` 调。
 
 ---
 

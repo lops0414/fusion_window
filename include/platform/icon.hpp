@@ -22,9 +22,6 @@
 #include <windows.h>
 #include <wrl.h>
 
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
 
 namespace fusion::platform::icon {
 

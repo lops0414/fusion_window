@@ -29,8 +29,6 @@
 
 #include "fusion/ui/theme/theme.hpp"
 
-#include <cstddef>
-#include <cstdint>
 
 namespace ui::detail {
 

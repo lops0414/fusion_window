@@ -12,20 +12,6 @@
 #include "fusion/ui/detail/popup.hpp"
 #include "fusion/ui/theme/theme_color_map.hpp"
 
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <format>
-#include <fstream>
-#include <map>
-#include <semaphore>
-#include <optional>
-#include <ostream>
-#include <unordered_map>
-#include <typeinfo>
-#include <string>
 
 namespace fusion::ui {
 

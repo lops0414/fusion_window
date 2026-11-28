@@ -11,11 +11,6 @@
 //   左栏宽 232，标题栏高 36，内容区 x 从 262 开始
 //   hero 卡片 y 62..245，6 张入口卡 y 268..390，样本网格从 y 455 起
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <string>
-#include <vector>
 
 #include "fusion/ui/api/native_ui.hpp"
 

@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // 第 4 步 WidgetCell 的验收基准（不是产品入口）。
 // 输出要求（docs/API_DESIGN.md §7）：
 //   1) cell 写 p50/p99：单线程 / 4 线程争抢（wstring 走 seqlock，uint32 走 atomic）；

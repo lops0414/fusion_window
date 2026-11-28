@@ -13,8 +13,6 @@
 #include <windows.h>
 #include <d2d1.h>
 
-#include <array>
-#include <algorithm>
 
 #include "fusion/ui/theme/theme_color_map.hpp"
 

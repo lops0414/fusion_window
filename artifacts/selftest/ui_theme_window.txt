@@ -1,13 +1,61 @@
 theme-win: start
+clip: theme name=light hit=0 over=0 card=0.0,0.0,1.0,200.0 viewport=2.0,2.0,-1.0,198.0 maxScroll=0.0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=11.058
 theme-win: hit-index frame=2 from=0 to=1 pendingTheme=0
-theme-win: ready hwnd=3015754 dpiScale=2.000 client=1920x1440 button=18.0,86.2,100.0,146.2 sample=136.0,86.2,192.0,146.2 sidebar=18.0,158.2,298.0,482.2 hitIndexRebuilds=1
+theme-win: ready hwnd=34079222 dpiScale=2.000 client=1920x1440 button=18.0,86.2,100.0,130.2 sample=136.0,86.2,192.0,130.2 sidebar=18.0,158.2,298.0,482.2 hitIndexRebuilds=1
 theme-win: hit-index frame=3 from=1 to=2 pendingTheme=0
-theme-win: apply phase=0 name=dark latency_ms=0.075 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.878 segmentRebuilds=0 cacheRebuilds=0
-theme-win: apply phase=1 name=light-custom latency_ms=0.051 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.891 segmentRebuilds=0 cacheRebuilds=0
-theme-win: apply phase=2 name=light latency_ms=0.058 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.940 segmentRebuilds=0 cacheRebuilds=0
-theme-win: apply phase=0 name=dark latency_ms=0.059 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.736 segmentRebuilds=0 cacheRebuilds=0
-theme-win: apply phase=1 name=light-custom latency_ms=0.065 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.924 segmentRebuilds=0 cacheRebuilds=0
-theme-win: apply phase=2 name=light latency_ms=0.047 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.830 segmentRebuilds=0 cacheRebuilds=0
+clip: theme name=dark hit=2 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=0 name=dark latency_ms=0.151 hitBeforeSwitch=2 hitIndexRebuilds=2 over=0 cpuMs=0.833 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.547
+theme-win: hit-index frame=192 from=2 to=3 pendingTheme=0
+clip: theme name=light-custom hit=3 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=1 name=light-custom latency_ms=0.299 hitBeforeSwitch=3 hitIndexRebuilds=3 over=0 cpuMs=0.824 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.294
+theme-win: hit-index frame=296 from=3 to=4 pendingTheme=0
+clip: theme name=light hit=4 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=2 name=light latency_ms=0.132 hitBeforeSwitch=4 hitIndexRebuilds=4 over=0 cpuMs=1.213 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.272
+theme-win: hit-index frame=410 from=4 to=5 pendingTheme=0
+clip: theme name=dark hit=5 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=0 name=dark latency_ms=0.137 hitBeforeSwitch=5 hitIndexRebuilds=5 over=0 cpuMs=0.859 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.332
+clip: theme name=light-custom hit=5 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=1 name=light-custom latency_ms=0.132 hitBeforeSwitch=5 hitIndexRebuilds=5 over=0 cpuMs=0.887 segmentRebuilds=2 cacheRebuilds=1
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.215
+theme-win: hit-index frame=664 from=5 to=6 pendingTheme=0
+clip: theme name=light hit=6 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=2 name=light latency_ms=0.168 hitBeforeSwitch=6 hitIndexRebuilds=6 over=0 cpuMs=0.908 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.668
+theme-win: hit-index frame=673 from=6 to=7 pendingTheme=0
+clip: theme name=dark hit=7 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=0 name=dark latency_ms=0.260 hitBeforeSwitch=7 hitIndexRebuilds=7 over=0 cpuMs=0.859 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.184
+clip: theme name=light-custom hit=7 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=1 name=light-custom latency_ms=0.130 hitBeforeSwitch=7 hitIndexRebuilds=7 over=0 cpuMs=0.846 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.706
+theme-win: hit-index frame=721 from=7 to=8 pendingTheme=0
+clip: theme name=light hit=8 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=2 name=light latency_ms=0.156 hitBeforeSwitch=8 hitIndexRebuilds=8 over=0 cpuMs=0.866 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.653
+theme-win: hit-index frame=742 from=8 to=9 pendingTheme=0
+clip: theme name=dark hit=9 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=0 name=dark latency_ms=0.142 hitBeforeSwitch=9 hitIndexRebuilds=9 over=0 cpuMs=1.043 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.315
+clip: theme name=light-custom hit=9 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=1 name=light-custom latency_ms=0.248 hitBeforeSwitch=9 hitIndexRebuilds=9 over=0 cpuMs=0.869 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.633
+theme-win: hit-index frame=790 from=9 to=10 pendingTheme=0
+clip: theme name=light hit=10 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=2 name=light latency_ms=0.133 hitBeforeSwitch=10 hitIndexRebuilds=10 over=0 cpuMs=0.838 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.283
+theme-win: hit-index frame=814 from=10 to=11 pendingTheme=0
+clip: theme name=dark hit=11 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=0 name=dark latency_ms=0.121 hitBeforeSwitch=11 hitIndexRebuilds=11 over=0 cpuMs=0.803 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.201
+clip: theme name=light-custom hit=11 over=0 card=18.0,494.2,942.0,554.2 viewport=20.0,496.2,932.0,552.2 maxScroll=127.9
+theme-win: apply phase=1 name=light-custom latency_ms=0.133 hitBeforeSwitch=11 hitIndexRebuilds=11 over=0 cpuMs=0.823 segmentRebuilds=2 cacheRebuilds=0
+clip: switch-frame overDelta=0 overTotal=0 cpuMs=1.265
+theme-win: hit-index frame=862 from=11 to=12 pendingTheme=0
 theme-win: exit code=0
 theme-win: contrast light body/bg=19.90 buttonText/button=16.97 bg=#FFFFFF fg=#09090B
 theme-win: contrast dark body/bg=19.06 buttonText/button=16.97 bg=#09090B fg=#FAFAFA

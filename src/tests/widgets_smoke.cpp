@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // 第 5c 步：24 个 facade 放进一个 ScrollView，滚轮滚到底应能看到全部 24 个。
 // 布局：根 Column（固定状态行 + 撑满剩余高度的 ScrollView）；ScrollView 内部
 // 是内容 Column，子项高度由各自 PreferredHeight 决定，超出视口由 ScrollArea 裁剪。

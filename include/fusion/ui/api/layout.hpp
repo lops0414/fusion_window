@@ -31,20 +31,6 @@
 
 #include <d2d1.h>
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <concepts>
-#include <cstdint>
-#include <cstdlib>
-#include <fstream>
-#include <functional>
-#include <memory>
-#include <ostream>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
 
 // ==== 以下来自原 ui/core/layout.hpp（R58：布局只保留这一个文件） ====
 

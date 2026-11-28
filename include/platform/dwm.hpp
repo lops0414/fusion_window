@@ -22,19 +22,10 @@
 
 #include <d2d1.h>
 
-#include <string>
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <windows.h>
 
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <cstring>
-#include <format>
-#include <fstream>
-#include <memory>
-#include <vector>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")

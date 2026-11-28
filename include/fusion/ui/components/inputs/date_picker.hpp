@@ -39,17 +39,6 @@
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/theme/theme.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstddef>
-#include <format>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <unordered_map>
-#include <utility>
 
 namespace fusion::ui {
 	namespace detail {

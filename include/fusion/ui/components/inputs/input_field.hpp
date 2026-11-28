@@ -20,14 +20,6 @@
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/theme/theme.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 #include <d2d1_1.h>
 #include <dwrite.h>

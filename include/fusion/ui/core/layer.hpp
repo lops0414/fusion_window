@@ -20,10 +20,6 @@
 
 #include "fusion/ui/api/widgets.hpp"
 
-#include <functional>
-#include <memory>
-#include <string>
-#include <utility>
 
 namespace ui {
 

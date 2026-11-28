@@ -44,12 +44,6 @@
 
 #include <windows.h>
 
-#include <atomic>
-#include <cstdint>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace ui {
 

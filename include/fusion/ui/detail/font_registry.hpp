@@ -16,15 +16,6 @@
 #include "fusion/ui/gfx/font.hpp"
 #include "fusion/ui/core/ui_component.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <semaphore>
-#include <span>
-#include <string>
-#include <string_view>
-#include <unordered_map>
-#include <vector>
 
 #include <dwrite_2.h>
 #include <dwrite_3.h>

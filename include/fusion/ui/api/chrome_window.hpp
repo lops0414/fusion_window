@@ -31,13 +31,6 @@
 #include "fusion/ui/api/menu_bar.hpp"
 #include "fusion/ui/api/widgets.hpp"
 
-#include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

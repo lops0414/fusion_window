@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // v2(api/2) 验收窗口：无限循环 iterations + 动态 Remove/Clear（真实窗口、真实帧边界）。
 //
 // 自检全部在渲染线程的 onFrame 里推进（与用户回调同一线程、同一 API 路径），结论写数值 trace：

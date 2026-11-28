@@ -1,14 +1,13 @@
-#include "prelude/legacy_prelude.hpp"
-#include "utils/fatal_trap.hpp"   // 断言/越界 → 写证据 + 非 0 退出（不弹窗）
+#include "prelude/win32_prelude.hpp"
 #include <windows.h>
 #include <windowsx.h>
-#include <stdio.h>
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wrl.h>
 import fusion;
+import utils.fatal_trap;
 // ui_color_picker_test —— R17.5 ColorPicker 真实窗口验收（独立 exe）。
 //
 // 覆盖（逐条对应任务 1–9）：
@@ -661,7 +660,7 @@ namespace {
 					++state.overFrames;
 					state.overPhaseMask |= (1u << (std::min)(state.phase, 31));
 					// R1：超预算帧必须能说清时间花在哪个阶段（动画/布局/引擎/诊断/EndDraw）
-					std::fprintf(stderr, "[phases] cpu=%.3f product=%.3f diag=%.3f phase=%d anim=%.3f layout=%.3f engine=%.3f end=%.3f\n",
+					std::cerr << std::format("[phases] cpu={:.3f} product={:.3f} diag={:.3f} phase={} anim={:.3f} layout={:.3f} engine={:.3f} end={:.3f}\n",
 						rawCpu, productCpu, ph.diagnostics, state.phase, ph.animate, ph.layout,
 						ph.engine, ph.endDraw);
 				}

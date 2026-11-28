@@ -18,12 +18,6 @@
 
 #include "fusion/ui/components/data/text_layout_cache.hpp"
 
-#include <algorithm>
-#include <cwctype>
-#include <functional>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace fusion::ui {
 	namespace detail {

@@ -18,17 +18,6 @@
 #include "fusion/ui/detail/animation_backend.hpp"
 #include "fusion/ui/core/property.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <concepts>
-#include <cstdint>
-#include <functional>
-#include <initializer_list>
-#include <memory>
-#include <optional>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 namespace ui {
 

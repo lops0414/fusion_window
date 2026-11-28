@@ -135,22 +135,74 @@ namespace fusion::ui {
 		// ------------------------------------------------------------------
 		class Label final : public UIComponent {
 		public:
-			Label(std::wstring text,
-				std::wstring htmlFor,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& disabledColor)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
-				  htmlFor_(std::move(htmlFor), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  textColor_(MakeColorProperty(textColor, [this]() { MarkContentChanged(); })),
-				  disabledColor_(MakeColorProperty(disabledColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
-				  htmlFor(htmlFor_),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<std::wstring> htmlFor{};
+				Property<bool> disabled{ false };
+				float fontSize = 14.0f;   // 构造期常量
+				// a == 0 → 跟随主题（foreground / mutedForeground）
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> disabledColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> activate; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Label(Options& options, Slots&, Events& events, const Context& context)
+				: storage_(std::nullopt),
+				  options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  htmlFor_(options.htmlFor),
+				  textColor_(options.textColor),
+				  disabledColor_(options.disabledColor),
+				  text(options.text),
+				  htmlFor(options.htmlFor),
 				  textStyle(textStyle_) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Label(std::wstring text, std::wstring htmlFor, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& disabledColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  text_(options_.text),
+				  htmlFor_(options_.htmlFor),
+				  textColor_(options_.textColor),
+				  disabledColor_(options_.disabledColor),
+				  text(options_.text),
+				  htmlFor(options_.htmlFor),
+				  textStyle(textStyle_) {
+				options_.text = std::move(text);
+				options_.htmlFor = std::move(htmlFor);
+				InitializeLook(std::move(format), textColor, disabledColor);
+				WireProperties();
+			}
+
+			// 框架引导：format 与主题色由 facade 解析后注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& disabledColor) {
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				if (options_.textColor.Get().a <= 0.0f) {
+					options_.textColor.StoreSilently(textColor);
+				}
+				if (options_.disabledColor.Get().a <= 0.0f) {
+					options_.disabledColor.StoreSilently(disabledColor);
+				}
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -193,12 +245,29 @@ namespace fusion::ui {
 			TextStyleProperty& textStyle;
 
 		private:
-			Property<std::wstring> text_;
-			Property<std::wstring> htmlFor_;
+			void WireProperties() {
+				text_.AddOnDirty([this] { MarkContentChanged(); });
+				htmlFor_.AddOnDirty([this] { MarkContentChanged(); });
+				options_.disabled.AddOnDirty([this] {
+					enabled = !options_.disabled.Get();
+					MarkContentChanged();
+				});
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty textColor_;
-			ColorProperty disabledColor_;
+			Property<std::wstring>& text_;                 // = options_.text
+			Property<std::wstring>& htmlFor_;              // = options_.htmlFor
+			Property<D2D1_COLOR_F>& textColor_;            // = options_.textColor
+			Property<D2D1_COLOR_F>& disabledColor_;        // = options_.disabledColor
 			TextStyleProperty textStyle_;
 			std::function<void()> onActivate_;
 		};

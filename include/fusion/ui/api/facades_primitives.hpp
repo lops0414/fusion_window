@@ -35,60 +35,41 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Label
 	// ------------------------------------------------------------------
-	class Label final : public LeafFacade {
+	class Label final
+		: public fusion::ui::FacadeBase<Label, fusion::ui::detail::Label, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Label, fusion::ui::detail::Label, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			std::wstring htmlFor;
-			bool disabled = false;
-			float fontSize = 14.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Label::Options;
+		using Slots = fusion::ui::detail::Label::Slots;
+		using Events = fusion::ui::detail::Label::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Label(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Label>(
-				  options_.text,
-				  options_.htmlFor,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, options_.fontSize, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.foreground,
-				  context.tokens.mutedForeground)) {
-			component_ = widget_.get();
-			widget_->enabled = !options_.disabled;
-			widget_->SetActivateSink([this]() { onClick_.Emit(); });
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, this->Options::fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.foreground, context.tokens.mutedForeground);
+			GetImpl().enabled = !this->Options::disabled.Get();
+			GetImpl().SetActivateSink([this] { EventsRef().activate.Emit(); });
 			InitPreferredHeight(context, 20.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		// 文本度量：baseline 锚线用（相对 bounds.top）。
-		[[nodiscard]] float BaselineOffset() const override { return options_.fontSize * 0.8f; }
+		[[nodiscard]] float BaselineOffset() const override {
+			return this->Options::fontSize * 0.8f;
+		}
 
 		Connection OnClick(std::function<void()> callback) {
-			return onClick_.Connect(std::move(callback));
+			return EventsRef().activate.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
-		Property<std::wstring&> htmlFor = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->htmlFor.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->htmlFor = value; } });
-		Property<bool&> disabled = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? !widget->Enabled() : options_.disabled; },
-			[this](bool value) { if (auto* widget = Raw()) { widget->enabled = !value; } });
-
-	private:
-		fusion::ui::detail::Label* Raw() const {
-			return static_cast<fusion::ui::detail::Label*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Label> widget_;
-		Signal<> onClick_;
 	};
 
 	// ------------------------------------------------------------------

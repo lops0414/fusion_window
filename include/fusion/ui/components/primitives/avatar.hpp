@@ -10,20 +10,64 @@ namespace fusion::ui {
 
 		class Avatar final : public UIComponent {
 		public:
-			Avatar(std::wstring initials,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& textColor)
-				: initials_(std::move(initials), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  initials(initials_),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> initials{};
+				float fontSize = 0.0f;   // 0 = 主题默认（构造期常量）
+				bool bold = false;
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Avatar(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  initials_(options.initials),
+				  accentColor_(options.accentColor),
+				  surfaceColor_(options.surfaceColor),
+				  initials(options.initials),
 				  textStyle(textStyle_) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Avatar(std::wstring initials, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& textColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  initials_(options_.initials),
+				  accentColor_(options_.accentColor),
+				  surfaceColor_(options_.surfaceColor),
+				  initials(options_.initials),
+				  textStyle(textStyle_) {
+				options_.initials = std::move(initials);
+				InitializeLook(std::move(format), accentColor, surfaceColor, textColor);
+				WireProperties();
+			}
+
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				if (options_.accentColor.Get().a <= 0.0f) {
+					options_.accentColor.StoreSilently(accentColor);
+				}
+				if (options_.surfaceColor.Get().a <= 0.0f) {
+					options_.surfaceColor.StoreSilently(surfaceColor);
+				}
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -39,16 +83,31 @@ namespace fusion::ui {
 					initials_.Get(), D2D1::RectF(bounds_.left, bounds_.top, bounds_.left + size, bounds_.top + size), &style);
 			}
 
-			Property<std::wstring>& initials;
-			TextStyleProperty& textStyle;
-
 		private:
-			Property<std::wstring> initials_;
+			void WireProperties() {
+				initials_.AddOnDirty([this] { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				surfaceColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& initials_;   // = options_.initials
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty accentColor_;
-			ColorProperty surfaceColor_;
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
 			TextStyleProperty textStyle_;
+
+		public:
+			// 对外名字：必须声明在 options_/textStyle_ **之后**（引用只能绑到已构造对象）。
+			Property<std::wstring>& initials;   // = options_.initials
+			TextStyleProperty& textStyle;       // = textStyle_
 		};
 
 	} // namespace detail

@@ -39,6 +39,16 @@ namespace fusion::ui {
 				  dwriteFactory_(context.dwriteFactory),
 				  trigger_(options.trigger),
 				  tip_(options.text),
+				  showDriver_([this]() { return showValue_; },
+					  [this](float value) {
+						  showValue_ = (std::clamp)(value, 0.0f, 1.0f);
+						  MarkCacheDirty();
+					  }),
+				  hoverDriver_([this]() { return hoverValue_; },
+					  [this](float value) {
+						  hoverValue_ = (std::clamp)(value, 0.0f, 1.0f);
+						  MarkCacheDirty();
+					  }),
 				  trigger(trigger_),
 				  tip(tip_) {
 				WireProperties();
@@ -59,6 +69,16 @@ namespace fusion::ui {
 				  options_(storage_->options),
 				  trigger_(options_.trigger),
 				  tip_(options_.text),
+				  showDriver_([this]() { return showValue_; },
+					  [this](float value) {
+						  showValue_ = (std::clamp)(value, 0.0f, 1.0f);
+						  MarkCacheDirty();
+					  }),
+				  hoverDriver_([this]() { return hoverValue_; },
+					  [this](float value) {
+						  hoverValue_ = (std::clamp)(value, 0.0f, 1.0f);
+						  MarkCacheDirty();
+					  }),
 				  trigger(trigger_),
 				  tip(tip_) {
 				options_.trigger = std::move(trigger);

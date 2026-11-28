@@ -614,3 +614,31 @@ TextBlock / MenuBar），全部是 `return static_cast<X*>(&Impl());` 一行。
 1. 先把 API 层的辅助命名空间 `ui::detail` 改名 `ui::facade`（659 处机械替换 + 编译验证）；
 2. 再把 `namespace ui {` 整体改为 `namespace fusion::ui {`，并在末尾加
    `namespace ui = fusion::ui;`（用户代码 `ui::Button` 不变）。
+
+### 删旧结构 · 第 3 步实测：命名空间收口**比评估更麻烦**（本轮尝试后回退）
+
+本轮实际动手做了"先拆 `ui::detail`"的第一步，失败并回退，原因是**`ui::detail`
+不只在 api 层**——它在 **18 个文件**里被定义/使用：
+
+```
+api/{app,chrome_window,facades_overlay,frameless_window,layout,widgets}.hpp
+export/fusion.core.cppm
+core/{animation,events,layer,transition,widget_cell}.hpp
+detail/animation_backend.hpp
+gfx/canvas.hpp
+theme/theme.hpp
+components/data/{virtual_list_view,...}.hpp
+```
+
+我先只改 api + export 两层并加 `namespace detail = facade;` 过渡别名，编译报
+**C2386「detail 已存在」**——因为 `theme.hpp`/`core/*.hpp` 里已经在 `namespace ui`
+下开了 `detail`，别名与它们冲突。
+
+**结论**：这不再是"机械改名"，而是**跨 18 个文件、三个层（core/api/组件）的命名空间
+重组**。它需要：
+1. 一次性把 18 个文件的 `ui::detail` 全部改成 `ui::facade`（含 659 处限定引用）；
+2. 才能加别名、再改 `namespace ui` → `fusion::ui`。
+
+**风险**：ADL / 重载决议会随之变化，必须全量构建 + 全部测试 + 画廊截图复核。
+**建议**：作为独立任务单开一轮（甚至单独分支），不要在收尾阶段夹带。
+本轮改动已全部回退，树保持绿。

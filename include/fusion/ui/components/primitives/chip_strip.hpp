@@ -15,21 +15,81 @@ namespace fusion::ui {
 
 		class ChipStrip final : public UIComponent, public ScrollableContent {
 		public:
-			ChipStrip(std::wstring label,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				ComPtr<IDWriteTextFormat> captionFormat,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
+			// ---- 三件套（R62 / 阶段 3）----
+			//  芯片内容与配色是**构造期**定下的（改造前也没有运行期属性），
+			//  所以 Options 只为"声明 + Add"服务，组件按值取用。
+			struct Options {
+				std::wstring label;
+				std::vector<std::wstring> items;
+				D2D1_COLOR_F surfaceColor{};
+				D2D1_COLOR_F accentColor{};
+				D2D1_COLOR_F outlineColor{};
+				D2D1_COLOR_F textColor{};
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ChipStrip(std::wstring label, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteTextFormat> captionFormat,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
 				std::vector<std::wstring> items)
-				: label_(std::move(label)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), captionFormat_(std::move(captionFormat)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), labelStyle_(MakeTextStyleProperty(CaptureTextStyle(captionFormat_.Get(), textColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })), itemStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { itemStyleOverride_ = true; MarkContentChanged(); })), items_(std::move(items)) {
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  dwriteFactory_(std::move(dwriteFactory)) {
+				options_.label = std::move(label);
+				options_.items = std::move(items);
+				label_ = options_.label;
+				items_ = options_.items;
+				InitializeLook(std::move(format), std::move(captionFormat),
+					surfaceColor, accentColor, outlineColor, textColor);
+			}
+
+			template <class Context>
+			ChipStrip(Options& options, Slots&, Events&, const Context& context)
+				: options_(options), dwriteFactory_(context.dwriteFactory) {
+				label_ = options.label;
+				items_ = options.items;
+			}
+
+		public:
+			// 框架引导：两个 format 与主题色由 facade 注入（a == 0 → 用主题色）。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, ComPtr<IDWriteTextFormat> captionFormat,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				captionFormat_ = std::move(captionFormat);
+				const D2D1_COLOR_F surface = Pick(options_.surfaceColor, surfaceColor);
+				const D2D1_COLOR_F accent = Pick(options_.accentColor, accentColor);
+				const D2D1_COLOR_F outline = Pick(options_.outlineColor, outlineColor);
+				const D2D1_COLOR_F text = Pick(options_.textColor, textColor);
+				surfaceColor_ = surface;
+				accentColor_ = accent;
+				outlineColor_ = outline;
+				textColor_ = text;
+				labelStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(captionFormat_.Get(), text);
+				});
+				itemStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), text);
+				});
+				surface_ = SurfaceStyle::Uniform(1.0f, outline, 12.0f,
 					EdgeInsets{ 8.0f, 8.0f, 8.0f, 8.0f });
 				scrollbar_.Bind(this);
 			}
 
+		private:
+			static D2D1_COLOR_F Pick(const D2D1_COLOR_F& override_, const D2D1_COLOR_F& fallback) {
+				return override_.a > 0.0f ? override_ : fallback;
+			}
+
+		public:
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
@@ -253,6 +313,13 @@ namespace fusion::ui {
 				return std::nullopt;
 			}
 
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
 			std::wstring label_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

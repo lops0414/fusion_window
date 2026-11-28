@@ -102,42 +102,34 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ChipStrip
 	// ------------------------------------------------------------------
-	class ChipStrip final : public LeafFacade {
+	class ChipStrip final
+		: public fusion::ui::FacadeBase<ChipStrip, fusion::ui::detail::ChipStrip, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<ChipStrip, fusion::ui::detail::ChipStrip, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring label;
-			std::vector<std::wstring> items;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ChipStrip::Options;
+		using Slots = fusion::ui::detail::ChipStrip::Slots;
+		using Events = fusion::ui::detail::ChipStrip::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ChipStrip(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ChipStrip>(
-				  options_.label,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.muted, context.tokens.primary,
-				  context.tokens.border, context.tokens.foreground, options_.items)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.muted, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 68.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		// 只读：芯片内容在构造时定下（改 items 需要重建控件，5b 再做）。
-		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
-			[this] { return options_.items; });
-
-
-	private:
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ChipStrip> widget_;
 	};
 
 	// ------------------------------------------------------------------

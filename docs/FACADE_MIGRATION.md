@@ -220,6 +220,24 @@ Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
 **对照**：`Combobox`/`Select` 用"事后 `SetFormats`"是可以的——它们的布局不依赖文本度量。
 判据：**DesiredHeight/ContentSize 是否用到该 format**。
 
+
+### 坑 12：`Property<D2D1_COLOR_F>` 的脏判定**恒为真**（实测发现）
+
+在 `DefaultEqual` 的 `else` 分支加 `static_assert` 试图强制"T 必须可比较"时，
+编译器直接点名：**`Property<D2D1_COLOR_F>` 实例化失败**——`D2D1_COLOR_F` 没有
+`operator==`，于是���底分支 `return false` 生效，**每次写都判为"变了"**。
+
+影响：颜色属性每次赋值都会触发脏回调（重绘/重捕样式）。因为颜色写入很稀疏
+（主题切换才写），当前没有可观测问题，但它是**语义上的隐患**：`p = p` 也会标脏。
+
+**修法（下一轮）**：
+1. 在 `include/fusion/ui/gfx/color.hpp` 加自由函数
+   `inline bool operator==(const D2D1_COLOR_F& a, const D2D1_COLOR_F& b)`；
+2. 然后回填 `property.hpp` 的 `static_assert`（`always_false_v<T>` + 明确提示），
+   让它变成**编译期检查**而不是静默降级。
+3. 同批检查 `D2D1_RECT_F` / `D2D1_SIZE_F` / `FontSpec` / `TextStyle`（手册说已补，
+   实测 `D2D1_COLOR_F` 没补，需逐个 `static_assert` 验证）。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，

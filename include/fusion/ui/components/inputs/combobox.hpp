@@ -511,23 +511,91 @@ namespace fusion::ui {
 		// R24：下拉候选也走统一 ScrollBar（弹层内的 ScrollableContent 由本控件实现）。
 		class ComboBox final : public UIComponent, public ScrollableContent {
 		public:
-			ComboBox(std::vector<std::wstring> items,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				std::function<void(std::wstring_view)> onChanged)
-				: items_(std::move(items)), dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)), surfaceColor_(surfaceColor), accentColor_(accentColor), outlineColor_(outlineColor), textColor_(textColor), onChanged_(std::move(onChanged)), textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
-				// 闭合框的表面：旧硬编码是 RoundedRect(bounds_, 12, 12) + 1px 描边，
-				// 文字左内缩 14、右内缩 30（让出箭头），现在统一成一份 SurfaceStyle。
-				// 内边距表达的是"内容视区"：左右留白进 padding，上下为 0（文字纵向居中
-				// 仍按 bounds_ 高度算，与旧几何一致）。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, kCornerRadius,
-					EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
+			// ---- 三件套（R62 / 阶段 4）----
+			//  外壳只暴露只读的 `items`；颜色/尺寸都是构造期常量，所以全是按值字段。
+			struct Options {
+				std::vector<std::wstring> items;
+				D2D1_COLOR_F surfaceColor{};
+				D2D1_COLOR_F accentColor{};
+				D2D1_COLOR_F outlineColor{};
+				D2D1_COLOR_F textColor{};
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<std::wstring_view> input; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			ComboBox(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  items_(options.items),
+				  dwriteFactory_(context.dwriteFactory),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  textColor_(options.textColor) {
+				onChanged_ = [this](std::wstring_view value) { events_.input.Emit(value); };
+				SyncSurface();
 				popupBar_.Bind(this);
 			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ComboBox(std::vector<std::wstring> items, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, std::function<void(std::wstring_view)> onChanged)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  items_(std::move(items)),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  surfaceColor_(surfaceColor),
+				  accentColor_(accentColor),
+				  outlineColor_(outlineColor),
+				  textColor_(textColor),
+				  onChanged_(std::move(onChanged)),
+				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { textStyleOverride_ = true; MarkContentChanged(); })) {
+				options_.items = items_;
+				SyncSurface();
+				popupBar_.Bind(this);
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				surfaceColor_ = surfaceColor;
+				accentColor_ = accentColor;
+				outlineColor_ = outlineColor;
+				textColor_ = textColor;
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor_);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor_, kCornerRadius,
+					EdgeInsets{ 0.0f, 30.0f, 0.0f, 14.0f });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }

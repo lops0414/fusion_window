@@ -135,43 +135,39 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ComboBox
 	// ------------------------------------------------------------------
-	class ComboBox final : public ComponentFacade {
+	class ComboBox final
+		: public fusion::ui::FacadeBase<ComboBox, fusion::ui::detail::ComboBox, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ComboBox, fusion::ui::detail::ComboBox, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ComboBox::Options;
+		using Slots = fusion::ui::detail::ComboBox::Slots;
+		using Events = fusion::ui::detail::ComboBox::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ComboBox(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ComboBox>(
-				  options_.items,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background, context.tokens.primary,
-				  context.tokens.border, context.tokens.foreground,
-				  [this](std::wstring_view value) { onInput_.Emit(value); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 44.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnInput(std::function<void(std::wstring_view)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
 
+		// 只读：条目在构造时定下（改 items 需要重建控件）。
 		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
-			[this] { return options_.items; });
-
-
-	private:
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ComboBox> widget_;
-		Signal<std::wstring_view> onInput_;
+			[this]() -> std::vector<std::wstring>& { return this->Options::items; });
 	};
 
 	// ------------------------------------------------------------------

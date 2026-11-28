@@ -878,6 +878,8 @@ namespace ui {
 		}
 
 		template <typename T>
+		// 注意：这是 `Impl()` 的**薄封装**，不是阶段 3 之前那种"绕过属性系统的旁路"。
+		// 手写视图与 WidgetCell 已全部清除，这里只剩探针/动作方法里的类型还原。
 		[[nodiscard]] T* Raw() const {
 			return static_cast<T*>(component_);
 		}

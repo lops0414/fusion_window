@@ -295,71 +295,45 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ImageFrame
 	// ------------------------------------------------------------------
-	class ImageFrame final : public LeafFacade {
+	class ImageFrame final
+		: public fusion::ui::FacadeBase<ImageFrame, fusion::ui::detail::ImageFrame, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<ImageFrame, fusion::ui::detail::ImageFrame, LeafFacade>;
+
 	public:
-		struct Options {
-			// 0 = 未指定比例（不参与 SizeHint，沿用默认高度）；>0 时按比例算高度。
-			float contentWidth = 0.0f;
-			float contentHeight = 0.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ImageFrame::Options;
+		using Slots = fusion::ui::detail::ImageFrame::Slots;
+		using Events = fusion::ui::detail::ImageFrame::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ImageFrame(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ImageFrame>(
-				  context.tokens.border, context.tokens.primary, context.tokens.muted)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens.border, context.tokens.primary, context.tokens.muted);
 			InitPreferredHeight(context, 200.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		// 8b：按图片比例算高度（宽度已知时）。旧 API 显式 preferredHeight 仍优先。
 		[[nodiscard]] float ContentHeight(float availableWidth) const override {
-			if (options_.contentWidth <= 0.0f || options_.contentHeight <= 0.0f) {
+			if (this->Options::contentWidth <= 0.0f || this->Options::contentHeight <= 0.0f) {
 				return 0.0f;
 			}
-			float width = availableWidth;
-			// 显式 preferredWidth 时按它算比例（Column 给的可用宽度可能更宽）。
+			float widthValue = availableWidth;
 			if (PreferredWidth() > 0.0f) {
-				width = PreferredWidth();
+				widthValue = PreferredWidth();
 			}
-			if (width <= 0.0f && widget_) {
-				const D2D1_RECT_F bounds = widget_->Bounds();
-				width = bounds.right - bounds.left;
+			if (widthValue <= 0.0f) {
+				const D2D1_RECT_F bounds = GetImpl().Bounds();
+				widthValue = bounds.right - bounds.left;
 			}
-			if (width <= 1.0f) {
+			if (widthValue <= 1.0f) {
 				return 0.0f;
 			}
-			return width * options_.contentHeight / options_.contentWidth;
+			return widthValue * (this->Options::contentHeight / this->Options::contentWidth);
 		}
-
-		Property<float&> scrollX = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->scrollX.Get() : 0.0f; },
-			[this](float value) { scrollXCell_.Store(value); });
-		Property<float&> scrollY = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->scrollY.Get() : 0.0f; },
-			[this](float value) { scrollYCell_.Store(value); });
-
-		void CommitFrame() override {
-			scrollXCell_.Commit();
-			scrollYCell_.Commit();
-		}
-
-
-	private:
-		fusion::ui::detail::ImageFrame* Raw() const {
-			return static_cast<fusion::ui::detail::ImageFrame*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ImageFrame> widget_;
-		WidgetCell<float> scrollXCell_{ [this](const float& value) {
-			if (auto* widget = Raw()) { widget->scrollX = value; }
-		} };
-		WidgetCell<float> scrollYCell_{ [this](const float& value) {
-			if (auto* widget = Raw()) { widget->scrollY = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

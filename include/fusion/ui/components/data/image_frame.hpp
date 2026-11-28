@@ -15,16 +15,58 @@ namespace fusion::ui {
 
 		class ImageFrame final : public UIComponent {
 		public:
-			ImageFrame(const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& mutedColor)
-				: outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  mutedColor_(MakeColorProperty(mutedColor, [this]() { MarkContentChanged(); })),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				// 图片原始尺寸（0 = 未指定比例，不参与 SizeHint）
+				float contentWidth = 0.0f;
+				float contentHeight = 0.0f;
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> mutedColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ImageFrame(const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& mutedColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  outlineColor_(options_.outlineColor),
+				  accentColor_(options_.accentColor),
+				  mutedColor_(options_.mutedColor),
 				  scrollX_(0.0f, [this]() { MarkCacheDirty(); }),
 				  scrollY_(0.0f, [this]() { MarkCacheDirty(); }),
 				  scrollX(scrollX_),
 				  scrollY(scrollY_) {
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 14.0f,
-					EdgeInsets{ 12.0f, 12.0f, 12.0f, 12.0f });
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.mutedColor, mutedColor);
+				WireProperties();
+				SyncSurface();
+				horizontal_.owner = this;
+				vertical_.owner = this;
+				hScrollBar_.Bind(&horizontal_);
+				vScrollBar_.Bind(&vertical_);
+			}
+
+			template <class Context>
+			ImageFrame(Options& options, Slots&, Events&, const Context&)
+				: options_(options),
+				  outlineColor_(options.outlineColor),
+				  accentColor_(options.accentColor),
+				  mutedColor_(options.mutedColor),
+				  scrollX_(0.0f, [this]() { MarkCacheDirty(); }),
+				  scrollY_(0.0f, [this]() { MarkCacheDirty(); }),
+				  scrollX(scrollX_),
+				  scrollY(scrollY_) {
+				WireProperties();
+				SyncSurface();
 				horizontal_.owner = this;
 				vertical_.owner = this;
 				hScrollBar_.Bind(&horizontal_);
@@ -259,9 +301,45 @@ namespace fusion::ui {
 				void OnScrollbarReveal() override { owner->vScrollBar_.ContentScrolled(); }
 			};
 
-			ColorProperty outlineColor_;
-			ColorProperty accentColor_;
-			ColorProperty mutedColor_;
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+
+			void WireProperties() {
+				outlineColor_.AddOnDirty([this] { SyncSurface(); MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				mutedColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 14.0f,
+					EdgeInsets{ 12.0f, 12.0f, 12.0f, 12.0f });
+			}
+
+		public:
+			// 框架引导：主题色由 facade 注入（a == 0 时生效）。
+			void InitializeLook(const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& mutedColor) {
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.mutedColor, mutedColor);
+				SyncSurface();
+			}
+
+		private:
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			Options& options_;
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& mutedColor_;     // = options_.mutedColor
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 14.0f,
 				EdgeInsets{ 12.0f, 12.0f, 12.0f, 12.0f });
 			Property<float> scrollX_;

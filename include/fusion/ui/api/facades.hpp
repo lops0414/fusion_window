@@ -566,40 +566,35 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Table
 	// ------------------------------------------------------------------
-	class Table final : public ComponentFacade {
+	class Table final
+		: public fusion::ui::FacadeBase<Table, fusion::ui::detail::Table, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Table, fusion::ui::detail::Table, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> headers;
-			std::vector<std::vector<std::wstring>> rows;
-			// 6a-6b: font size. Default 11.5 = v1 gallery baseline (caption).
-			float fontSize = 11.5f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Table::Options;
+		using Slots = fusion::ui::detail::Table::Slots;
+		using Events = fusion::ui::detail::Table::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Table(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Table>(
-				  options_.headers, options_.rows,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, options_.fontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background, context.tokens.border,
-				  context.tokens.foreground, context.tokens.mutedForeground)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, this->Options::fontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.border, context.tokens.foreground,
+				context.tokens.mutedForeground);
 			InitPreferredHeight(context, 200.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::vector<std::wstring>&> headers = Property<std::vector<std::wstring>&>(
-			[this] { return options_.headers; });
-
-
-	private:
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Table> widget_;
+		// 只读：表头/数据在构造时定下（改内容需要重建控件）。
+		Property<const std::vector<std::wstring>&> headers = Property<const std::vector<std::wstring>&>(
+			[this]() -> const std::vector<std::wstring>& { return this->Options::headers; });
 	};
 
 	// ------------------------------------------------------------------

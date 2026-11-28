@@ -22,27 +22,113 @@ namespace fusion::ui {
 			static constexpr size_t kRowSlotLimit = 64;
 			static constexpr float kScrollbarThickness = 10.0f;
 
-			Table(std::vector<std::wstring> headers,
-				std::vector<std::vector<std::wstring>> rows,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& mutedTextColor)
-				: headers_(std::move(headers)),
-				  rows_(std::move(rows)),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })) {
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 6.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				std::vector<std::wstring> headers;              // 构造期（外壳只读）
+				std::vector<std::vector<std::wstring>> rows;    // 构造期
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				D2D1_COLOR_F textColor{};
+				D2D1_COLOR_F mutedTextColor{};
+				float fontSize = 11.5f;
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			Table(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  headers_(options.headers),
+				  rows_(options.rows),
+				  dwriteFactory_(context.dwriteFactory),
+				  surfaceColor_(options.surfaceColor),
+				  outlineColor_(options.outlineColor) {
+				WireProperties();
+				SyncSurface();
 				SetFixedRowHeight(kRowHeight);
 				SetRowCount(rows_.size());
 				scrollbar_.Bind(this);
 			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Table(std::vector<std::wstring> headers, std::vector<std::vector<std::wstring>> rows,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedTextColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  headers_(options_.headers),
+				  rows_(options_.rows),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  surfaceColor_(options_.surfaceColor),
+				  outlineColor_(options_.outlineColor),
+				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
+				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })) {
+				options_.headers = std::move(headers);
+				options_.rows = std::move(rows);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				WireProperties();
+				SyncSurface();
+				SetFixedRowHeight(kRowHeight);
+				SetRowCount(rows_.size());
+				scrollbar_.Bind(this);
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedTextColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				mutedStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), mutedTextColor);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 6.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			}
+
+			void WireProperties() {
+				surfaceColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this]() { SyncSurface(); MarkContentChanged(); });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			std::vector<std::wstring>& headers_;           // = options_.headers
+			std::vector<std::vector<std::wstring>>& rows_; // = options_.rows
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || scrollbar_.WantsHostFrameTick(); }
@@ -374,13 +460,9 @@ namespace fusion::ui {
 				MarkCacheDirty();
 			}
 
-			std::vector<std::wstring> headers_;
-			std::vector<std::vector<std::wstring>> rows_;
+
 			mutable std::unordered_map<size_t, ComPtr<IDWriteTextLayout>> layoutCache_;
-			ComPtr<IDWriteFactory> dwriteFactory_;
-			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty outlineColor_;
+
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;
 			int hoverRow_ = -1;

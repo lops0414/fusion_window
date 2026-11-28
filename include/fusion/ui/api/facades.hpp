@@ -426,56 +426,36 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ProgressBar
 	// ------------------------------------------------------------------
-	class ProgressBar final : public LeafFacade {
+	class ProgressBar final
+		: public fusion::ui::FacadeBase<ProgressBar, fusion::ui::detail::ProgressBar, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<ProgressBar, fusion::ui::detail::ProgressBar, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring label;
-			// 6a-6b: external animation clock (host's UIAnimation). null = internal value animation.
-			fusion::ui::UIAnimation* animation = nullptr;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ProgressBar::Options;
+		using Slots = fusion::ui::detail::ProgressBar::Slots;
+		using Events = fusion::ui::detail::ProgressBar::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
+		// 目标值（视图：getter 读目标、setter 走 Options::value → 组件补间）。
+		// 保留视图形态是为了 `ui::animate(pb.value, ...)` 这类"外部动画驱动"仍可用。
+		Property<float&> value = Property<float&>(
+			[this] { return GetImpl().Value(); },
+			[this](const float& v) { GetImpl().SetValue(v); });
 
 		ProgressBar(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ProgressBar>(
-				  options_.label, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.muted, context.tokens.primary,
-				  context.tokens.foreground, options_.animation)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.muted, context.tokens.primary, context.tokens.foreground);
 			InitPreferredHeight(context, 44.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::wstring&> label = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { labelCell_.Store(value); });
-		Property<float&> value = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->Value() : 0.0f; },
-			[this](float newValue) { valueCell_.Store(newValue); });
-
-		void CommitFrame() override {
-			labelCell_.Commit();
-			valueCell_.Commit();
-		}
-
-
-	private:
-		fusion::ui::detail::ProgressBar* Raw() const {
-			return static_cast<fusion::ui::detail::ProgressBar*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ProgressBar> widget_;
-		WidgetCell<std::wstring> labelCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->label = value; }
-		} };
-		WidgetCell<float> valueCell_{ [this](const float& newValue) {
-			if (auto* widget = Raw()) { widget->SetValue(newValue); }
-		} };
 	};
 
 	// ------------------------------------------------------------------

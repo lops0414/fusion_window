@@ -11,26 +11,80 @@ namespace fusion::ui {
 
 		class ProgressBar final : public UIComponent {
 		public:
-			ProgressBar(std::wstring label,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& textColor,
+			// ---- 三件套（R62 / 阶段 3）----
+			//  值语义：Options.value 存**目标值**（外部可写、可读回），实际绘制走补间；
+			//  写 value → 下一帧动画到新目标（与改造前的 WidgetCell 通路一致）。
+			struct Options {
+				Property<std::wstring> label{};
+				Property<float> value{ 0.0f };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				UIAnimation* animation = nullptr;   // 外部动画时钟（构造期）
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			ProgressBar(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  label_(options.label),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  animation_(options.animation),
+				  label(options.label),
+				  textStyle(textStyle_) {
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ProgressBar(std::wstring label, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor,
 				UIAnimation* animation)
-				: label_(std::move(label), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
+				  label_(options_.label),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
 				  animation_(animation),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  label(label_),
+				  label(options_.label),
 				  textStyle(textStyle_) {
-				// 轨道原来是硬编码的 `RoundedRect(track, 8, 8)` 纯填充、没有描边；
-				// 现在统一成一份 SurfaceStyle：默认 0 宽描边 + 8 圆角 + 无内边距，
-				// 外观与旧硬编码一致，逐边/逐角定制走 SetSurfaceStyle。
-				surface_ = SurfaceStyle::Uniform(0.0f, surfaceColor, 8.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+				options_.label = std::move(label);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 框架引导：format 与主题色由 facade 注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			// 只有"动画在跑"或"还没把最终值画出来"时才需要每帧重绘。
@@ -42,13 +96,13 @@ namespace fusion::ui {
 						|| !NearlyEqual(lastDrawnProgress_, Clamp01(animation_->Value()), 0.0001f);
 				}
 				return valueAnimation_.IsAnimating()
-					|| !NearlyEqual(lastDrawnProgress_, staticValue_, 0.0001f);
+					|| !NearlyEqual(lastDrawnProgress_, Value(), 0.0001f);
 			}
 			bool SupportsCachedRendering() const override { return false; }
 
 			void OnAttachAnimations() override {
 				if (animator_) {
-					animator_->Attach(valueAnimation_, staticValue_);
+					animator_->Attach(valueAnimation_, Value());
 				}
 			}
 
@@ -58,18 +112,18 @@ namespace fusion::ui {
 			// 动画才真的每一帧都算数，诊断分子也才会把它记成 #5 直绘。
 			bool WantsFrameTick() const override { return IsDynamic(); }
 
-			// 没有动画槽时的静态进度（0..1）。
+			// 目标值落在 Options.value；绘制走补间（valueAnimation_ 或外部时钟）。
 			void SetValue(float value) {
 				const float clamped = Clamp01(value);
-				if (NearlyEqual(staticValue_, clamped, 0.0001f)) {
+				if (NearlyEqual(options_.value.Get(), clamped, 0.0001f)) {
 					return;
 				}
-				staticValue_ = clamped;
+				options_.value.StoreSilently(clamped);
 				// 有宿主时钟时做 0.16s 补间；没有动画系统时 Animate 自动退化为直接赋值。
 				Animate(valueAnimation_, clamped, 0.16, 0.3, 0.3);
 			}
 
-			float Value() const { return animation_ ? Clamp01(animation_->Value()) : staticValue_; }
+			float Value() const { return Clamp01(options_.value.Get()); }
 
 			void Render(ID2D1DeviceContext* context) override {
 				float progress = Clamp01(animation_ ? animation_->Value() : valueAnimation_.Value());
@@ -97,14 +151,31 @@ namespace fusion::ui {
 			TextStyleProperty& textStyle;
 
 		private:
-			Property<std::wstring> label_;
+			void WireProperties() {
+				label_.AddOnDirty([this] { MarkContentChanged(); });
+				surfaceColor_.AddOnDirty([this] { SyncSurface(); MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(0.0f, options_.surfaceColor.Get(), 8.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& label_;          // = options_.label
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
 			UIAnimation* animation_ = nullptr;
 			UIAnimation valueAnimation_{};
-			float staticValue_ = 0.0f;
 			// 上一帧画出去的进度；-1 表示还没画过。
 			mutable float lastDrawnProgress_ = -1.0f;
 			TextStyleProperty textStyle_;

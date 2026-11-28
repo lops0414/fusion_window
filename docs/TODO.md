@@ -489,3 +489,12 @@ Property<bool>::PeekCopy ← Property<bool>::operator bool ← UIComponent::Visi
 **修法（下一轮优先做）**：给 `tracks_` 加一把读多写少的锁（或改成"发布不可变快照"），
 `HasActive` 只读快照；`DetachOwner` 与 `push_back` 走写锁。改完用 lifecycle 连跑 20 次
 作为判据（目标 20/20）。
+
+### 阶段 4 剩余两个的工作笔记（本轮尝试后回退）
+
+**DropdownMenu / ContextMenu**：菜单 facade 里有 **11 个探针视图**（`itemRects` /
+`shortcutRects` / `hoveredItem` / `submenuRect` / `submenuChildRect` …），全部依赖
+`Raw()` + `widget->`。本轮我试图整块替换 facade，结果把这些视图连带删掉，
+overlay 测试立刻报 `itemRects 不是成员`。
+**下一轮做法**：只改"类声明 + 构造函数 + 尾部成员"三处，**视图区一个字都不动**，
+把 `Raw()` 改成返回 `Impl()` 的地址即可（其余照旧）。

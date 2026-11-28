@@ -28,36 +28,12 @@ namespace fusion::ui {
 	};
 
 	// ------------------------------------------------------------------
-	//  ComponentLike：能进骨架的组件（有 Options/Slots/Events 三件套）
-	// ------------------------------------------------------------------
-	template <class T>
-	concept ComponentLike =
-		std::derived_from<T, UIComponent> &&
-		requires {
-			typename T::Options;
-			typename T::Slots;
-			typename T::Events;
-		};
-
-	// ------------------------------------------------------------------
-	//  ComponentContext：组件构造期的依赖注入（取代组件 ctor 里 79 处 ComPtr 参数）
+	//  ComponentContext：组件构造期的依赖注入
 	//
-	//  与现有 detail::WidgetContext 同形，额外给出宿主（PropertyHost）与组件表。
-	//  阶段 1 先并存：WidgetContext 继续服务未迁移的 facade，迁移一个就少一个。
+	//  阶段 2 起它就是 WidgetContext 本体（同一份结构，不做第二套 DI）：
+	//  老 facade 用其中的 requestRedraw/requestLayout，新组件用 propertyHost。
 	// ------------------------------------------------------------------
-	class ComponentStore;
-
-	struct ComponentContext {
-		Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
-		Microsoft::WRL::ComPtr<ID2D1Factory1> d2dFactory;
-		FontRegistry* fonts = nullptr;
-		::ui::ThemeTokens tokens{};
-		::ui::Theme theme{};
-		ComponentStore* components = nullptr;
-		PropertyHost* host = nullptr;
-		// 层相关（Canvas/分层控件）阶段 3 再补：LayerHost 在 ui::detail、Layer 在 ui，
-		// 现阶段引进来只会把骨架绑死在旧命名空间上。
-	};
+	using ComponentContext = ::ui::detail::WidgetContext;
 
 	// ------------------------------------------------------------------
 	//  FacadeBase：继承顺序与三件套访问器（骨架定死）
@@ -110,53 +86,39 @@ namespace fusion::ui {
 			return impl_;
 		}
 
+		// 容器型组件才有 Add（约束在成员存在性上：Leaf 上根本没有这个重载）。
+		// 定义在 app.hpp（要用 Container/App 的完整定义）。
+		template <class U>
+			requires (T::kAcceptsChildren && ComponentLike<U>)
+		FacadeComponent<U>& Add(typename U::Options options = {});
+
 	private:
 		explicit FacadeComponent(typename T::Options opts, const ComponentContext& context)
 			: Base(std::move(opts))
 			, impl_(this->OptionsRef(), this->SlotsRef(), this->EventsRef(), context) {
+			// 外壳 ↔ 组件的唯一接线：框架后面所有地方（拖拽/动画/删除）都从这里拿组件。
+			this->component_ = &static_cast<fusion::ui::UIComponent&>(impl_);
 			// 宿主一次性扇出到 Options/Slots/Events 里的全部 Property。
-			AttachHostTo(this->OptionsRef(), context.host);
-			AttachHostTo(this->SlotsRef(), context.host);
-			AttachHostTo(this->EventsRef(), context.host);
+			// 约定名字 AttachHost(PropertyHost*)：三个 struct 各写一个（阶段 2 落地）。
+			AttachHostTo(this->OptionsRef(), context.propertyHost);
+			AttachHostTo(this->SlotsRef(), context.propertyHost);
+			AttachHostTo(this->EventsRef(), context.propertyHost);
 		}
 
-		// 递归找"有 AttachHost(PropertyHost*) 的成员"，把宿主注进去。
-		// 不做反射：只认约定好的 AttachHost 名字（Property 有，其它类型没有就跳过）。
 		template <class Holder>
 		static void AttachHostTo(Holder& holder, PropertyHost* host) {
-			AttachHostMembers(holder, host, std::make_index_sequence<kMemberCount<Holder>()>{});
-		}
-
-		template <class Holder>
-		static constexpr std::size_t kMemberCount() {
-			return 0;
-		}
-
-		template <class Holder, std::size_t... Index>
-		static void AttachHostMembers(Holder&, PropertyHost*, std::index_sequence<Index...>) {
-			// 阶段 1 只做骨架可编译性验证；真正的成员遍历在阶段 2 随 Options 落地
-			// （Options 字段类型固定是 Property<T>，届时逐个 AttachHost）。
-			(void)sizeof...(Index);
+			if constexpr (requires { holder.AttachHost(host); }) {
+				holder.AttachHost(host);
+			}
+			else {
+				(void)holder;
+				(void)host;
+			}
 		}
 
 		friend class Container;
+		friend class App;
 		T impl_;
-	};
-
-	// ------------------------------------------------------------------
-	//  双壳（D5）：Leaf 没有 Add；Component 有内嵌容器 + Add
-	//  约束由"Add 只存在于 ComponentShell"承担（类型层面），不用 static_assert。
-	// ------------------------------------------------------------------
-	template <ComponentLike T>
-	class LeafShell final : public FacadeComponent<T> {
-	public:
-		using FacadeComponent<T>::FacadeComponent;
-	};
-
-	template <ComponentLike T>
-	class ComponentShell final : public FacadeComponent<T> {
-	public:
-		using FacadeComponent<T>::FacadeComponent;
 	};
 
 	// ------------------------------------------------------------------

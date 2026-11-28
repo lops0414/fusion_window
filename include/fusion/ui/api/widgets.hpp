@@ -49,6 +49,8 @@
 #include <wrl.h>
 
 
+namespace fusion::ui { class ComponentStore; }
+
 namespace ui {
 
 	class App;
@@ -99,6 +101,10 @@ namespace ui {
 			// 申请自己的 swapchain 层；普通控件用 layer 属性迁移。
 			LayerHost* layerHost = nullptr;
 			Layer* hostLayer = nullptr;
+			// R62 / 阶段 2：属性宿主（Property 的 dirty 0→1 时叫醒渲染线程）与组件表。
+			// 老 facade 继续用上面的 requestRedraw，新组件从 host 走——两条路并存到阶段 4。
+			common::PropertyHost* propertyHost = nullptr;
+			fusion::ui::ComponentStore* components = nullptr;
 			std::function<Layer*(CanvasComponent*, float, float, CanvasMode)> createCanvasLayer;
 		};
 

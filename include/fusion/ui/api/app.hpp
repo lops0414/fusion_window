@@ -450,6 +450,14 @@ namespace ui {
 		template <typename T>
 		T& AddWidget(typename T::Options options, Container& parent);
 
+		// 阶段 2：新组件（ComponentLike）走 FacadeComponent 骨架。
+		template <class T>
+		fusion::ui::FacadeComponent<T>& AddComponent(typename T::Options options, Container& parent);
+
+		// 两条 Add 的公共收尾：父子关系、场景项、结构队列或直接接管。
+		WidgetFacade& AdoptWidget(WidgetFacade& handle,
+			std::unique_ptr<WidgetFacade> owned, Container& parent);
+
 		// ---- 结构变更队列（R4：任意线程投递，帧边界 FIFO 合并执行）----
 		// 无锁 MPSC 栈（Treiber push + 渲染线程一次 exchange 取走整条链）。
 		//   · 只有**渲染线程**会改 children_/scene_/facades_；调用线程只写本节点。
@@ -3923,8 +3931,6 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		auto facade = std::make_unique<T>(widgetContext_, std::move(options));
 		T& handle = *facade;
-		// 父子关系唯一入口：`Add` 同时写父指针（`ui::anchors::parent` 的解析目标）。
-		handle.SetParentNodes(parent.OwnerFacade(), &parent);
 		// 显式按基类写：Canvas/Skeleton 自己有同名 Property<float> width/height
 		// （画布像素尺寸/骨架块尺寸），不能挡住一等尺寸这条通路。
 		WidgetFacade& sized = handle;
@@ -3934,11 +3940,35 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		if (heightSpec.IsSet()) {
 			sized.height = heightSpec;
 		}
+		std::unique_ptr<WidgetFacade> owned(facade.release());
+		AdoptWidget(static_cast<WidgetFacade&>(handle), std::move(owned), parent);
+		return handle;
+	}
+
+	// 阶段 2：新组件的 Add —— 构造 FacadeComponent<T> 外壳，交给同一条收尾。
+	template <class T>
+	fusion::ui::FacadeComponent<T>& App::AddComponent(typename T::Options options, Container& parent) {
+		VerifyStructureAllowed();
+		aver::verify(parent.Owner() == this,
+			"Container::Add 失败：容器不属于当前 App（跨 App 挂控件会让两个场景互相踩）");
+		auto shell = std::make_unique<fusion::ui::FacadeComponent<T>>(
+			std::move(options), widgetContext_);
+		fusion::ui::FacadeComponent<T>& handle = *shell;
+		std::unique_ptr<WidgetFacade> owned(shell.release());
+		AdoptWidget(static_cast<WidgetFacade&>(handle), std::move(owned), parent);
+		return handle;
+	}
+
+	// 旧 facade 与新组件共用的收尾：父子关系 / 场景项 / 结构队列（或直接接管）。
+	inline WidgetFacade& App::AdoptWidget(WidgetFacade& handle,
+		std::unique_ptr<WidgetFacade> owned, Container& parent) {
+		// 父子关系唯一入口：`Add` 同时写父指针（`ui::anchors::parent` 的解析目标）。
+		handle.SetParentNodes(parent.OwnerFacade(), &parent);
 		fusion::ui::UIComponent* component = handle.Component();
 
 		detail::SceneEntry entry;
 		entry.id = "ui.app.widget." + std::to_string(sceneCounter_.fetch_add(1, std::memory_order_relaxed));
-		entry.facade = facade.get();
+		entry.facade = &handle;
 		// 场景项高度优先用显式固定高（R62），否则走 preferred/内容/默认。
 		const float fixedHeight = handle.FixedHeightOrZero();
 		entry.height = fixedHeight > 0.0f ? fixedHeight : handle.PreferredHeight();
@@ -3949,8 +3979,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			auto op = std::make_unique<StructureOp>();
 			op->kind = StructureOp::Kind::AddWidget;
 			op->parent = &parent;
-			op->facade = facade.get();
-			op->ownedFacade = std::move(facade);
+			op->facade = &handle;
+			op->ownedFacade = std::move(owned);
 			op->entry = std::move(entry);
 			PushStructureOp(std::move(op));
 			return handle;
@@ -3965,7 +3995,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			ui::AnimationRuntime::Instance().ReviveOwner(component);
 		}
 		parent.AddFacade(&handle);
-		facades_.push_back(std::move(facade));
+		facades_.push_back(std::move(owned));
 		scene_.push_back(std::move(entry));
 		return handle;
 	}
@@ -3975,6 +4005,15 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		aver::verify(owner_ != nullptr,
 			"Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
 		return owner_->AddWidget<T>(std::move(options), *this);
+	}
+
+	template <typename T>
+		requires (std::derived_from<T, fusion::ui::UIComponent>
+			&& requires { typename T::Options; typename T::Slots; typename T::Events; })
+	fusion::ui::FacadeComponent<T>& Container::Add(typename T::Options options) {
+		aver::verify(owner_ != nullptr,
+			"Container 没有绑定 App：只能通过 ui::App::Root() 获取根容器");
+		return owner_->AddComponent<T>(std::move(options), *this);
 	}
 
 	// ------------------------------------------------------------------

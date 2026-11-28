@@ -39,6 +39,21 @@ namespace ui::detail {
 
 namespace fusion::ui {
 
+	class UIComponent;
+
+	// 能进 FacadeComponent 骨架的组件：派生自 UIComponent 且有 Options/Slots/Events 三件套。
+	// 放在这里是为给 FacadeComponent 的前置声明用（约束必须与定义一致）。
+	template <class T>
+	concept ComponentLike =
+		std::derived_from<T, UIComponent>
+		&& requires {
+			typename T::Options;
+			typename T::Slots;
+			typename T::Events;
+		};
+
+	template <ComponentLike T> class FacadeComponent;
+
 	// 帧首布局入口（终稿 §四 4.2）：UiHost 只认识"一棵内容根"这个机制，
 	// 不认识具体布局。场景把 ui::Container 树（或任意实现）交给宿主：
 	//   · ArrangeViewport(viewport) —— 排整棵树，返回内容高度；
@@ -622,9 +637,17 @@ namespace ui {
 		Container& operator=(const Container&) = delete;
 
 		// ---- 添加子项 ----
-		// 控件：T 必须是 WidgetFacade 的派生类。
+		// 控件：T 必须是 WidgetFacade 的派生类（阶段 4 前仍有一批走这条路）。
 		template <typename T>
 		T& Add(typename T::Options options = {});
+
+		// R62 / 阶段 2：**新组件**（有 Options/Slots/Events 三件套）走 FacadeComponent 骨架。
+		// 返回外壳引用：外壳继承 Options/Slots/Events，所以 `tb.text` 就是 Options::text。
+		// 与上面那条是重载关系（这条约束更紧，组件优先命中）。
+		template <typename T>
+			requires (std::derived_from<T, fusion::ui::UIComponent>
+				&& requires { typename T::Options; typename T::Slots; typename T::Events; })
+		fusion::ui::FacadeComponent<T>& Add(typename T::Options options = {});
 
 		// 子容器（返回它自己的 Container，继续 Add）：
 		//   auto& row = page.Add<ui::Row>({ .gap = 0, .padding = 0 });

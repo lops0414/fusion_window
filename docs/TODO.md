@@ -575,3 +575,17 @@ overlay 测试立刻报 `itemRects 不是成员`。
    组件构造期就有——缺点是 Options 里出现 COM 指针。
 
 `Input` 大概率是同一问题（它也走 `DesiredHeight`/宽度度量），一并按上面的结论处理。
+
+### 删旧结构 · 第 1 步结论：`WidgetCell` **不能删**
+
+普查结果（`grep -rn "WidgetCell<"`）：
+
+| 位置 | 用途 | 处置 |
+|---|---|---|
+| `theme/theme_service.hpp:245` `WidgetCell<Theme> pendingTheme_` | 跨线程主题发布（seqlock 双槽正合适） | **保留**——它不是"facade 提交队列"，是独立的跨线程值传递 |
+| `src/tests/widget_cell_bench.cpp` | 专门的写延迟基准 | 保留（删了就没基准了） |
+| 若干注释 | 已过时（说"text/accentColor 走 WidgetCell"） | ✅ 本轮全部改写为现状 |
+
+**结论**：`widget_cell.hpp` 继续存在，但**语义收窄**为"跨线程值传递原语"，
+不再是 facade 的提交队列。清理动作改为：**把过时注释改对**（本轮已做），
+而不是删文件。

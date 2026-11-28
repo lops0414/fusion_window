@@ -14,7 +14,8 @@
 //     accentColor / expanded / pressed / scrollOffset…，不许 SetXxx()/Xxx()。
 //   · PreferredHeight() 返回 **facade 成员** preferredHeight（SizeHint 落点）。
 //   · 事件本轮只接 OnClick / OnInput（OnFocus/OnBlur 留 5b 事件矩阵）。
-//   · text / accentColor / value(float) 等仍走 WidgetCell，帧首统一 commit。
+//   · 阶段 4 之后：这些 facade 全部是 FacadeBase 子类，属性**直连**组件 Options，
+//     不再有 WidgetCell inbox / CommitFrame（WidgetCell 仅剩 ThemeService 在用）。
 
 #include "fusion/ui/api/widgets.hpp"
 #include "fusion/ui/components/data/expandable_note.hpp"

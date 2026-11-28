@@ -18,14 +18,15 @@
 //       text  -> 任意线程直接写底层 Property（TextInput 走 TsfSetState 的 textMutex_），
 //                写后只标脏，下一帧渲染线程生效；
 //       checked -> 任意线程写底层 Property<bool>，下一帧生效。
-//     本步底层 Property 还是裸值，跨线程并发写的数据竞争是**已知技术债**，
-//     第 4 步用 WidgetCell + 帧首 commit 修掉；接口不变。
+//     （阶段 4 之后：属性已经是 Property（seqlock 槽），跨线程写由属性自身保证；
+//      不再需要 WidgetCell + 帧首 commit。）
 //   · 事件订阅/回调：触发线程执行（Click 在输入线程、TextChanged 在 TSF 线程），
 //     回调前**不持任何 GUI 锁**（5d 起 TextInput 的变更回调在 textMutex_ 之外派发）。
 //   · Add<T> 是结构变更：只能在 App::Run() 之前调用。
-	//   · text/accentColor 走 WidgetCell（第 4 步）：写只进 inbox，场景线程帧首
-	//     CommitFrame() 一次提交进底层 Property；渲染线程仍读普通引用（零原子读）。
-	//     TextInput 的 text 例外：R23 规定文档文本只有一份，直写 TsfSetState。
+	//   · 阶段 4 之后：属性**直连**组件 Options，没有 inbox/CommitFrame；
+	//     跨线程读写由 Property 的 seqlock 槽保证。
+	//     TextInput/Combobox 的 text 例外：R23 规定文档文本只有一份，
+	//     组件内部仍是 textMutex_ 保护的权威副本，Options 里的 text 是镜像。
 //
 // 高度表（Column 布局用）：
 //   Button 44 / TextBlock 26 / TextInput 60（多行 132）/ ListBox 132 /
@@ -726,8 +727,9 @@ namespace ui {
 			component_ = nullptr;
 		}
 
-		// 场景线程帧首：把 WidgetCell inbox 提交进控件 Property（第 4 步）。
-		// 默认 no-op；有 cell 的 facade 覆盖它。
+		// 场景线程帧首钩子（第 4 步的历史遗留）。阶段 4 之后 facades 直连属性，
+		// 已没有 WidgetCell inbox 需要提交；保留虚函数是因为少数 facade 还用它做
+		// "每帧一次"的宿主侧动作（例如 MenuBar 的常显激活）。新代码不要再往里塞提交逻辑。
 		virtual void CommitFrame() {
 		}
 

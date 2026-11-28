@@ -1023,6 +1023,19 @@ namespace ui {
 				detail::CreateWidgetTextFormat(context, spec, this->verticalAlign,
 					DWRITE_TEXT_ALIGNMENT_LEADING, this->wrap, this->lineSpacing),
 				this->accentColor.Get(), context.tokens.foreground);
+			// 文本变化 → 布局/重绘的决策在**外壳**（与改造前的 textCell_ 完全一致）：
+			// 定宽 + NO_WRAP 的单行内容变化不改布局，只重绘；其余必须重排，
+			// 否则高度停在旧行数上、或者（分栏这类）下一帧才见到新位置。
+			this->text.AddOnDirty([this] {
+				const bool fixedSingleLine =
+					PreferredWidth() > 0.0f && this->wrap == DWRITE_WORD_WRAPPING_NO_WRAP;
+				if (fixedSingleLine) {
+					RequestRedrawOnly();
+				}
+				else {
+					RequestLayoutAfterPropertyChange();
+				}
+			});
 			// 链接点击：组件命中 → Events 信号（外壳只做转发，不持有状态）。
 			GetImpl().SetLinkClickedSink([this](const std::wstring& link, std::size_t charOffset) {
 				EventsRef().linkClicked.Emit(link, charOffset);

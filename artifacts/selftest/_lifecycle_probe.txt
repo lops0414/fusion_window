@@ -1,9 +1,9 @@
 platform close enter
 platform destroy enter
+platform destroy before join
 render quit before wait
 render shutdown enter
 render shutdown after hook
-platform destroy before join
 render shutdown deferred_destroy=1 inFlight
 render shutdown deferred_destroy_pending=1
 render shutdown after host reset

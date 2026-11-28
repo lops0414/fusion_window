@@ -1,11 +1,12 @@
-motion=submenu property=opacity from=0 to=1 samples=10 intermediates=8 span=142.1ms final=1.000 pass=1
-trace ms=21.3 alpha=0.000
-trace ms=35.1 alpha=0.043
-trace ms=63.1 alpha=0.115
-trace ms=85.2 alpha=0.350
-trace ms=101.5 alpha=0.547
-trace ms=119.1 alpha=0.693
-trace ms=137.1 alpha=0.845
-trace ms=153.3 alpha=0.952
-trace ms=169.9 alpha=0.996
-trace ms=177.2 alpha=1.000
+motion=submenu property=opacity from=0 to=1 samples=11 intermediates=9 span=144.2ms final=1.000 pass=1
+trace ms=16.3 alpha=0.000
+trace ms=30.6 alpha=0.025
+trace ms=47.2 alpha=0.088
+trace ms=64.2 alpha=0.208
+trace ms=73.9 alpha=0.360
+trace ms=90.7 alpha=0.446
+trace ms=108.0 alpha=0.596
+trace ms=124.9 alpha=0.751
+trace ms=141.9 alpha=0.886
+trace ms=158.9 alpha=0.970
+trace ms=174.9 alpha=1.000

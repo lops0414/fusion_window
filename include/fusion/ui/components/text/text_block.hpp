@@ -117,17 +117,10 @@ namespace fusion::ui {
 				});
 			}
 
-			// 定宽 + NO_WRAP 的单行（时钟数字、标签）内容变化不改布局 → 只重绘；
-			// 其余情况必须重排（高度由行数决定，只重绘会裁掉多行）。
+			// 组件侧只负责"内容变了要重新排版/重画缓存"；**要不要重排整个场景**由
+			// 外壳决定（它才有 requestLayout，见 TextBlock facade 的 text.AddOnDirty）。
 			void OnTextPropertyChanged() {
-				const bool fixedSingleLine = (bounds_.right - bounds_.left) > 0.0f
-					&& options_.wrap == DWRITE_WORD_WRAPPING_NO_WRAP;
-				if (fixedSingleLine) {
-					MarkDirty();
-				}
-				else {
-					MarkContentChanged();
-				}
+				MarkContentChanged();
 			}
 
 			bool IsDynamic() const override {

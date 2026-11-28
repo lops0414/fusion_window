@@ -667,7 +667,7 @@ components/data/{virtual_list_view,...}.hpp
 | `ui_property_subscribers_test` | 0 | `pass=1` |
 | `ui_api_surface_test` | 0 | — |
 | `ui_date_picker_test` / `ui_color_picker_test` / `ui_layout_grow_test` | 0 | — |
-| `ui_scrollbar_controls_test` | 0（首跑 rc=1，复跑 0；无 `--auto` 支持，按交互式看待） | — |
+| `ui_scrollbar_controls_test` | **0（`start /wait` 连测 3 次 EXITCODE=0）** | 五个控件的 `pass=1`（见 `artifacts/selftest/scrollbar_*.txt`） |
 
 **交互式（不支持 `--auto`，rc=124 是超时不是失败）**：
 `ui_menu_test` / `ui_font_test` / `ui_canvas_test` / `ui_step8_test` / `ui_theme_window_test`。
@@ -682,3 +682,18 @@ components/data/{virtual_list_view,...}.hpp
 ### 唯一未完成项
 **命名空间收口**（`ui::` ↔ `fusion::ui::`）：实测需改 18 个文件、659 处引用，
 且会改变 ADL/重载决议，必须独立一轮并做全量+截图复核。其余收尾项均已完成或有明确结论。
+
+### 补记：`ui_scrollbar_controls_test` 的 rc=1 是 **MSYS 误报**
+
+首轮终验时 bash 报 `rc=1`，我没有直接采信、也没有当成绿，而是用
+`cmd /c "start /wait … & echo EXITCODE=%ERRORLEVEL%"` 连测 **3 次，全部 EXITCODE=0**，
+并核对了产物：
+
+```
+scrollbar=ComboBox … reserve=8 overlayPass=1 over=0 pass=1
+scrollbar=ListBox  … pass=1
+scrollbar=Table    … pass=1
+```
+
+结论：**GUI 子系统 exe 在 MSYS 下的退出码不可信**（手册里早写过这条，我这次又实践了一次）。
+今后凡是 `rc != 0` 的 GUI 测试，一律用 `start /wait` 复核后再下结论。

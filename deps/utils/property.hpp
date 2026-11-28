@@ -996,6 +996,32 @@ export namespace common {
 			NotifyDirty();
 		}
 
+		// ------------------------------------------------------------------
+		//  静默写（原 `ValueRef() =` 的语义）：就地改值，**不标脏、不派发**。
+		//
+		//  为什么要它：组件内部有些写不是"用户改了这个属性"，而是**归一化/回声**
+		//  （例如 SpinButton 的 onDirty 里把值 clamp 回合法区间）。这类写如果走
+		//  会派发的 operator=/Mutate，就会自己通知自己，导致同一次修改回调两次。
+		//  调用方必须自己负责后续通知（组件通常是紧接着调 CommitValueChange）。
+		//
+		//  线程契约：**宿主线程专用**（与 Get() 同级）；跨线程写请用 operator=。
+		// ------------------------------------------------------------------
+		template <typename Value>
+		void StoreSilently(Value&& value) {
+			aver::verify(host_ == nullptr || host_->IsHostThread(),
+				"Property::StoreSilently() 只能在宿主/渲染线程调用");
+			committed_ = std::forward<Value>(value);
+			slot_.Store(committed_);
+		}
+
+		template <typename Mutator>
+		void MutateSilently(Mutator&& mutator) {
+			aver::verify(host_ == nullptr || host_->IsHostThread(),
+				"Property::MutateSilently() 只能在宿主/渲染线程调用");
+			mutator(committed_);
+			slot_.Store(committed_);
+		}
+
 		// ---- 订阅（接口与原值模式一致）----
 		template <typename Callback>
 			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>

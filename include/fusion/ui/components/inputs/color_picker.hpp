@@ -476,9 +476,9 @@ namespace fusion::ui {
 			  smallFormat_(std::move(smallFormat)),
 			  tokens_(tokens) {
 			if (!options_.alpha) {
-				color.Mutate([&](auto& v){ v.a = 1.0f; });
+				color.MutateSilently([&](auto& v){ v.a = 1.0f; });
 			}
-			mode.Mutate([&](auto& v){ v = options_.mode; });
+			mode.StoreSilently(options_.mode);
 			hsv_ = RgbToHsv(color.Get());
 			alpha_ = color.Get().a;
 			SyncHexBuffer();
@@ -755,7 +755,7 @@ namespace fusion::ui {
 			if (!options_.alpha) {
 				next.a = 1.0f;
 				if (!ColorEqualValue(next, color.Get())) {
-					color.Mutate([&](auto& v){ v = next; });
+					color.StoreSilently(next);
 				}
 			}
 			hsv_ = RgbToHsv(next);
@@ -782,7 +782,7 @@ namespace fusion::ui {
 			const ColorF old = color.Get();
 			const bool changed = !ColorEqualValue(old, next);
 			if (changed) {
-				color.Mutate([&](auto& v){ v = next; });
+				color.StoreSilently(next);
 			}
 			hsv_ = RgbToHsv(next);
 			alpha_ = next.a;
@@ -809,7 +809,7 @@ namespace fusion::ui {
 			const ColorF old = color.Get();
 			const bool changed = !ColorEqualValue(old, next);
 			if (changed) {
-				color.Mutate([&](auto& v){ v = next; });
+				color.StoreSilently(next);
 			}
 			if (!editing_) {
 				SyncHexBuffer();

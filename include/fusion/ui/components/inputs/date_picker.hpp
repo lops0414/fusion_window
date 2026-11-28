@@ -382,7 +382,7 @@ namespace fusion::ui {
 			if (value == old) {
 				return;
 			}
-			date.Mutate([&](auto& v){ v = value; });
+			date.StoreSilently(value);
 			if (value.HasValue()) {
 				calendar_.selectDate(value);
 			}
@@ -506,7 +506,7 @@ namespace fusion::ui {
 
 		inline void DatePicker::clearValue() {
 			const bool hadValue = date.Get().HasValue();
-			date.Mutate([&](auto& v){ v = Date{}; });
+			date.StoreSilently(Date{});
 			calendar_.clear();
 			editing_ = false;
 			SyncBuffer();

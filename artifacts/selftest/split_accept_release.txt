@@ -1,17 +1,17 @@
-mode=auto split test config=release hold=0 exit=0 closeMs=32.9 over=0 pass=1
+mode=auto split test config=release hold=0 exit=0 closeMs=24.9 over=0 pass=1
 split: drag from=0.500 to=0.300 actual=0.2999 leftWidth=321.50 expected=321.60 delta=0.10 pass=1
 split: min left=120.00 right=952.00 ratio=0.1119 minSize=120 pass=1
-motion=SplitView property=ratio from=0.112 to=0.500 samples=137 span=172ms intermediate=9 final=0.5000 reduced=0 pass=1
+motion=SplitView property=ratio from=0.112 to=0.500 samples=213 span=173ms intermediate=9 final=0.5000 reduced=0 pass=1
 split: keyboard base=536.00 plus8=544.00 (d=8.00) plus32=576.00 (d=32.00) reset=536.00 (d=0.00) pass=1
 split: nested outer=0.500->0.545 inner=0.500->0.500 inner2=0.500->0.462 independent=1 pass=1
 split: hit center=1 outside2=1 outside6=0 content=0 pass=1
-split_cursor axis=h divider=(550,151) hit=1 cursor=SizeWE outside=Arrow dragHold=1 hoverSpan=89ms pass=1
+split_cursor axis=h divider=(550,151) hit=1 cursor=SizeWE outside=Arrow dragHold=1 hoverSpan=88ms pass=1
 split_cursor axis=v divider=(302,412) hit=1 cursor=SizeNS outside=Arrow dragHold=1 pass=1
-split: perf drag=5000ms p50=17.30 p99=18.20 drop=0.0000 over=0 peakCpu=0.914 peakWall=4.218 layoutMax=0.212 layoutLimit=0.80 layoutRawMax=0.212 pass=1
+split: perf drag=5000ms p50=17.30 p99=18.10 drop=0.0000 over=0 peakCpu=0.864 peakWall=0.868 layoutMax=0.234 layoutLimit=0.80 layoutRawMax=0.234 pass=1
 split: content sizeHint=200.0 natural=418.5 min=200.0 left=200.00 right=872.00 dragBlocked=1 pass=1
 split: theme lightBorder=#E4E4E7 lightHover=#A1A1AA darkBorder=#27272A darkHover=#D4D4D8 tokens(lightBorder=#E4E4E7 lightRing=#A1A1AA darkBorder=#27272A darkRing=#D4D4D8) pass=1
 split_drag samples=20 maxErr=0.00 minClamp=120.0 reverse=1 noSnap=1 flick=1 pass=1
 split_drag detail reverseErr=0.00 noSnapErr=0.00 flickErr=0.00 foreground=1 realMouse=1 screenshot=1
-split: window config=release exit=0 closeMs=32.9 firstFrameCpuMs=4.913 peakCpuMs=0.914 over=0 cleanFrames=2282 crtOpBlocks=-1 pass=1
-split drag from=0.50 to=0.30 actual=0.2999 min=120 double=0.500 keyboard=+8/+32 nested=3 p99=18.20 drop=0.0000 over=0 pass=1
+split: window config=release exit=0 closeMs=24.9 firstFrameCpuMs=6.978 peakCpuMs=0.864 over=0 cleanFrames=3370 crtOpBlocks=-1 pass=1
+split drag from=0.50 to=0.30 actual=0.2999 min=120 double=0.500 keyboard=+8/+32 nested=3 p99=18.10 drop=0.0000 over=0 pass=1
 split: overall pass=1

@@ -1,0 +1,24 @@
+# 回归：SpinButton 长按每次步进回调两次（ValueRef 静默写被机械替换成 Mutate）
+
+root_cause: ValueRef() 是"静默就地写"（不标脏/不派发）；阶段 1 把它机械替换成
+            Mutate(...)（会派发）→ OnExternalValueWrite 归一化时自己通知自己，
+            一次步进产生 2 次 CommitValueChange / 2 次 OnValueChanged。
+
+--- 修前（cdb 计数，全流程） ---
+bp ui_spin_button_test+0x2844f0  -> StepBy
+bp ui_spin_button_test+0x2843b0  -> SetValue
+bp ui_spin_button_test+0x284480  -> CommitValueChange
+COUNTS stepBy=461 commit=931 setValue=464
+=> commit/stepBy ≈ 2.02
+
+--- 修后（cdb 计数，同参数） ---
+COUNTS stepBy=461 commit=462 setValue=464
+=> commit/stepBy ≈ 1.00
+
+--- 长按验收（artifacts/selftest/spin_button_accept.txt） ---
+before: longpress steps=100 baseHz=23.08 accelHz=58823.53 ratio=2548.91 pass=0
+after : longpress steps=50  baseHz=9.60  accelHz=29.90   ratio=3.12    pass=1
+历史基线: steps=50  baseHz=9.76  accelHz=29.28   ratio=3.00    pass=1
+
+fix: Property<T> 增加宿主线程专用的 StoreSilently()/MutateSilently()（原 ValueRef 语义），
+     19 处被替换的静默写全部还原；会派发的 Mutate 只用于真正的"用户可见修改"。

@@ -414,11 +414,14 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
 - [x] 阶段 3a：`ui::Separator` 迁移（最简样板）
 - [x] 阶段 3b：Separator / Skeleton / Badge / Kbd / Label / Empty / Alert / Toast / Tooltip
       / Avatar / Spinner / Pagination / ProgressBar / Slider / Breadcrumb / RadioButton
-      / Knob / Checkbox / Switch / ImageFrame / ChipStrip（21 个，TextBlock 另算第 1 个）
-- [ ] 阶段 3c：其余 7 个 —— ExpandableNote / Icon / Tag / MenuBar / OverlayTrigger
-      / Command / TokenList
-      其中 Icon、Tag 是"包装另一个组件"（Options 与底层组件不同名），MenuBar /
-      OverlayTrigger / Command / TokenList 是交互/浮层型，建议并入阶段 4 一起做。
+      / Knob / Checkbox / Switch / ImageFrame / ChipStrip / ExpandableNote / Tag
+      （23 个，TextBlock 另算第 1 个）
+- [ ] 阶段 3c：其余 4 个 —— Icon / MenuBar / OverlayTrigger / Command
+      · Icon：包装 TextBlock 但字段名不同（glyph/size/color vs text/fontSize/accentColor），
+        不能直接套 FacadeBase（会让 `Add<Icon>({ .glyph = ... })` 失效），
+        需要先给 TextBlock 组件加"图标模式"或单独设计映射；
+      · MenuBar / OverlayTrigger / Command：交互/浮层型，本质是 Component，
+        并入阶段 4 的 Component 批次一起做更合理。
       （每个约 6 次工具调用，按 docs/FACADE_MIGRATION.md 逐个走）
 - 备注：`Icon`/`Tag` 是"包装另一个组件"（Icon→TextBlock、Tag→Badge）且 Options 不同，
   要单独设计映射，不能直接套 FacadeBase。

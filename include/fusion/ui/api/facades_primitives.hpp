@@ -183,73 +183,50 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Alert
 	// ------------------------------------------------------------------
-	class Alert final : public LeafFacade {
+	class Alert final
+		: public fusion::ui::FacadeBase<Alert, fusion::ui::detail::Alert, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Alert, fusion::ui::detail::Alert, LeafFacade>;
+
 	public:
 		using Variant = fusion::ui::detail::AlertVariant;
+		using Options = fusion::ui::detail::Alert::Options;
+		using Slots = fusion::ui::detail::Alert::Slots;
+		using Events = fusion::ui::detail::Alert::Events;
 
-		struct Options {
-			std::wstring title;
-			std::wstring description;
-			Variant variant = Variant::Info;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Alert(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Alert>(
-				  options_.title,
-				  options_.description,
-				  options_.variant,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  [this]() { onClose_.Emit(); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 64.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnClose(std::function<void()> callback) {
-			return onClose_.Connect(std::move(callback));
+			return EventsRef().close.Connect(std::move(callback));
 		}
 
 		void close() {
-			if (auto* widget = Raw()) {
-				widget->close();
-			}
+			GetImpl().close();
 		}
 
-		Property<std::wstring&> title = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring&> description = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<Variant&> variant = Property<Variant&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->variant.Get() : Variant::Info; },
-			[this](const Variant& value) { if (auto* widget = Raw()) { widget->variant = value; } });
-		[[nodiscard]] D2D1_RECT_F CloseRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->CloseRect() : D2D1::RectF();
-		}
+		// 探针（测试/动画 trace 用）：出现动画进度与关闭按钮矩形。
 		[[nodiscard]] float AppearProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->AnimationSlotValue(L"appear", 1.0f) : 1.0f;
+			return GetImpl().AnimationSlotValue(L"appear", 1.0f);
 		}
 
-	private:
-		fusion::ui::detail::Alert* Raw() const {
-			return static_cast<fusion::ui::detail::Alert*>(component_);
+		[[nodiscard]] D2D1_RECT_F CloseRect() const {
+			return GetImpl().CloseRect();
 		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Alert> widget_;
-		Signal<> onClose_;
 	};
 
 	// ------------------------------------------------------------------

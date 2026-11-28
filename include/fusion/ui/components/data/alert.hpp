@@ -78,27 +78,80 @@ namespace fusion::ui {
 
 		class Alert final : public UIComponent {
 		public:
-			Alert(std::wstring title,
-				std::wstring description,
-				AlertVariant variant,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> titleFormat,
-				ComPtr<IDWriteTextFormat> format,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> title{};
+				Property<std::wstring> description{};
+				Property<AlertVariant> variant{ AlertVariant::Info };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> close; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Alert(Options& options, Slots&, Events& events, const Context& context)
+				: storage_(std::nullopt),
+				  options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  title_(options.title),
+				  description_(options.description),
+				  variant_(options.variant),
+				  title(options.title),
+				  description(options.description),
+				  variant(options.variant) {
+				// 关闭按钮 → Events 信号（旧构造是由 facade 传 std::function 进来）。
+				onClose_ = [this]() { events_.close.Emit(); };
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Alert(std::wstring title, std::wstring description, AlertVariant variant,
+				const ::ui::ThemeTokens& tokens, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> format,
 				std::function<void()> onClose)
-				: title_(std::move(title), [this]() { MarkContentChanged(); }),
-				  description_(std::move(description), [this]() { MarkContentChanged(); }),
-				  variant_(variant, [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  tokens_(tokens),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  titleFormat_(std::move(titleFormat)),
 				  format_(std::move(format)),
-				  onClose_(std::move(onClose)),
-				  titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), tokens.foreground), [this]() { MarkContentChanged(); })),
-				  descriptionStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  title(title_),
-				  description(description_),
-				  variant(variant_) {
+				  title_(options_.title),
+				  description_(options_.description),
+				  variant_(options_.variant),
+				  title(options_.title),
+				  description(options_.description),
+				  variant(options_.variant),
+				  onClose_(std::move(onClose)) {
+				options_.title = std::move(title);
+				options_.description = std::move(description);
+				options_.variant.StoreSilently(variant);
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), tokens.foreground);
+				});
+				descriptionStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens.mutedForeground);
+				});
+				WireProperties();
+			}
+
+			// 框架引导：tokens 与两个 format 由 facade 注入，派生两个 TextStyle。
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> titleFormat,
+				ComPtr<IDWriteTextFormat> format) {
+				tokens_ = tokens;
+				titleFormat_ = std::move(titleFormat);
+				format_ = std::move(format);
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), tokens_.foreground);
+				});
+				descriptionStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
 			}
 
 			void OnAttachAnimations() override {
@@ -269,9 +322,23 @@ namespace fusion::ui {
 				}
 			}
 
-			Property<std::wstring> title_;
-			Property<std::wstring> description_;
-			Property<AlertVariant> variant_;
+			void WireProperties() {
+				title_.AddOnDirty([this] { MarkContentChanged(); });
+				description_.AddOnDirty([this] { MarkContentChanged(); });
+				variant_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& title_;          // = options_.title
+			Property<std::wstring>& description_;    // = options_.description
+			Property<AlertVariant>& variant_;        // = options_.variant
 			::ui::ThemeTokens tokens_{};
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> titleFormat_;

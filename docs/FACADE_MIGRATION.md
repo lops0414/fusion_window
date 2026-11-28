@@ -164,6 +164,13 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 看清后面还有哪些「外部要用的方法」（`ApplyScrollOffset` / `VerticalBar` / `SelectionKey` /
 `PaintBounds` / `CheckAmount` …）——它们大多是被 app.hpp / gallery 直接调用的。
 
+
+### 坑 7：成员初值只在“旧构造”里给过（Button 踩到）
+
+`detail::Button` 用 `primary_` 选填充槽；旧构造由 facade 显式传 `true`，
+我写在 Options 路径的新构造却没给初值 → 次要按钮会换到另一个颜色槽。
+**对策**：迁移时把旧构造的**每一个**成员初值逐行对照一遍，不只看“字段是否搬全”。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，

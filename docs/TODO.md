@@ -742,3 +742,25 @@ facades_overlay.hpp 15…），而且它们**语义混杂**——有的指 api �
 3. 最后才是别名 + 全量验证。
 
 本轮改名已整体回退，树保持绿（模块编译 0 error）。
+
+### 收口第 2 步第二次实测：仍失败，但失败点已收敛到 3 个明确问题
+
+本轮在前置（裸 `detail::` 显式化）完成后重试合并（39 个文件），报错从"满地开花"
+收敛到三类：
+
+1. **`fusion.core.cppm(66)`**：`namespace detail { using namespace ::ui::detail; }`
+   这个"转发块"在合并后与组件命名空间 `fusion::ui::detail` 撞名；
+   **改法**：删掉该转发块（`PropertyAccess` 等已可直接用 `common::detail::`）。
+2. **`ui::detail::X` 的限定引用**（23 个文件）：它们指的是 api 的 detail，
+   在合并前必须先改成 `ui::facade::X`。本轮我批量改时把
+   `fusion::ui::detail::X`（组件）也误伤成了 `facade::`（正则的负向断言不可靠，
+   因为字符串里同时出现 `fusion::ui::detail::` 与 `ui::detail::`）。
+   **改法**：换成"按命名空间栈判定"的脚本（第 48 轮那套），而不是正则前后瞻。
+3. **`platform/ui_window.hpp`** 里 `pendingBind` 用了 `ui::detail::TextInput`，
+   实为 facade 类型 `ui::TextInput`（合并后是 `fusion::ui::TextInput`）。
+   **改法**：逐个核对这处到底是组件还是 facade。
+
+三次尝试的共同教训：**正则不足以表达命名空间归属**，必须用命名空间栈。
+本轮改动已全部回退，树保持绿（模块编译 0 error）。
+
+**建议**：这一步单独开一轮，按上述 1→2→3 顺序处理，每步单独编译验证。

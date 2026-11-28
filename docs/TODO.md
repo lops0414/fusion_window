@@ -523,11 +523,11 @@ overlay 测试立刻报 `itemRects 不是成员`。
 | 控件 | 当前位置 | 底层组件 | 迁移要点 |
 |---|---|---|---|
 | `Command` | facades_overlay.hpp | `overlay::CommandPalette` | ✅ 已迁（`d79ede0`，浮层模板） |
-| `ScrollBar` | facades.hpp:417 | `detail::ScrollBar`（**已有自己的 Options**：vertical/overlay/alwaysVisible） | 外壳 Options 的 `value`/`pageSize` 被**Adatper**（`ScrollableContent` 适配器）消费，不在组件里。要迁就把 Adapter 搬进组件、Options 合并成 `{orientation, value, pageSize, width, height}` |
+| `ScrollBar` | facades.hpp:417 | `detail::ScrollBar` | ✅ 已迁（`b6142a0`）—— Options 合并为 `orientation/value/pageSize/width/height` + 内部 `vertical/overlay/alwaysVisible`，Adapter 仍在 facade 但改读 Options |
 | `Input` | facades_input.hpp:57 | `detail::InputField` | Options 字段多（text/placeholder/prefix/suffix/icon/clearable/disabled/error/fontSize…），按 §7 双向状态配方处理 text |
 | `Textarea` | facades_input.hpp:178 | `detail::Textarea` | 同 Input，多行 |
 | `OverlayTrigger` | facades_overlay.hpp:76 | `overlay::OverlayTrigger` | ✅ 已迁（`c50adf9`） |
 | `Icon` | facades_primitives.hpp | `detail::TextBlock` | 预置包装例外（§5），不改 |
 | `Spacer` | facades.hpp:678 | 无 | 无 Options 可托管，不改 |
 
-**下一轮建议顺序**：`ScrollBar`（Adapter 搬家）→ `Input` → `Textarea`（后两个按 §7 双向配方）。
+**下一轮建议顺序**：`Input` → `Textarea`（按 §7 双向配方，注意坑 10 的字段顺序）。

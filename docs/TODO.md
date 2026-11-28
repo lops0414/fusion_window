@@ -412,9 +412,9 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
 - [x] 阶段 2：Add 双路径（`AdoptWidget` / `AddComponent`）+ `ComponentContext` 复用 `WidgetContext`
 - [x] 阶段 2b：`ui::TextBlock` 迁移（样板）
 - [x] 阶段 3a：`ui::Separator` 迁移（最简样板）
-- [x] 阶段 3b：Separator / Skeleton / Badge / Kbd / Label / Empty / Alert / Toast（8 个）
-- [ ] 阶段 3c：其余 19 个有组件的 Leaf —— Avatar / ChipStrip / ExpandableNote / ImageFrame /
-      Knob / ProgressBar / RadioButton / Slider / Spinner / Tooltip / Pagination / Breadcrumb /
+- [x] 阶段 3b：Separator / Skeleton / Badge / Kbd / Label / Empty / Alert / Toast / Tooltip（9 个）
+- [ ] 阶段 3c：其余 18 个有组件的 Leaf —— Avatar / ChipStrip / ExpandableNote / ImageFrame /
+      Knob / ProgressBar / RadioButton / Slider / Spinner / Pagination / Breadcrumb /
       Icon / Tag / Checkbox / Switch / MenuBar / OverlayTrigger / Command
       （每个约 6 次工具调用，按 docs/FACADE_MIGRATION.md 逐个走）
 - 备注：`Icon`/`Tag` 是"包装另一个组件"（Icon→TextBlock、Tag→Badge）且 Options 不同，

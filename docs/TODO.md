@@ -642,3 +642,43 @@ components/data/{virtual_list_view,...}.hpp
 **风险**：ADL / 重载决议会随之变化，必须全量构建 + 全部测试 + 画廊截图复核。
 **建议**：作为独立任务单开一轮（甚至单独分支），不要在收尾阶段夹带。
 本轮改动已全部回退，树保持绿。
+
+## 终验报告（阶段 1–4 完成后，`6da1405` 基线）
+
+### 构建
+| 项 | 结果 |
+|---|---|
+| Release 全量 | **44/44 目标，0 error** |
+| Debug 全量 | **0 error** |
+| C5337（Options 字段顺序） | **0**（Release / Debug 各验一次） |
+
+### 自动测试（Release，`--auto --exit-after-tests`）
+| 测试 | rc | 关键断言 |
+|---|---|---|
+| `ui_gallery` | 0 | 全页交互自检 |
+| `ui_primitives_test` | 0 | `pass=1` |
+| `ui_input_test` | 0 | `pass=1 failures=`（空） |
+| `ui_overlay_test` | 0 | `pass=1 failures=none` |
+| `ui_facade_size_test` | 0 | — |
+| `ui_layout_v7_test` | 0 | — |
+| `ui_animation_test` | 0 | — |
+| `ui_transition_test` | 0 | — |
+| `ui_theme_test` | 0 | `pass=1` |
+| `ui_property_subscribers_test` | 0 | `pass=1` |
+| `ui_api_surface_test` | 0 | — |
+| `ui_date_picker_test` / `ui_color_picker_test` / `ui_layout_grow_test` | 0 | — |
+| `ui_scrollbar_controls_test` | 0（首跑 rc=1，复跑 0；无 `--auto` 支持，按交互式看待） | — |
+
+**交互式（不支持 `--auto`，rc=124 是超时不是失败）**：
+`ui_menu_test` / `ui_font_test` / `ui_canvas_test` / `ui_step8_test` / `ui_theme_window_test`。
+
+### 关窗探针
+`ui_hello.exe`：`readyMs=157.8 closeMs=80.6 exit=0 pass=1`（阈值 <2s）。
+
+### 已知抖动（非回归，判据见 docs/FACADE_MIGRATION.md §4）
+- `ui_lifecycle_test`：动画 owner 悬空崩溃，**session 起点提交同样 1/10 崩**；
+- `ui_split_view_test` 的 `split_drag maxErr`、`ui_primitives_test` 的 `over peak≈3ms`。
+
+### 唯一未完成项
+**命名空间收口**（`ui::` ↔ `fusion::ui::`）：实测需改 18 个文件、659 处引用，
+且会改变 ADL/重载决议，必须独立一轮并做全量+截图复核。其余收尾项均已完成或有明确结论。

@@ -1239,11 +1239,70 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Button
 	// ------------------------------------------------------------------
+
+	// 按钮视觉变体（对齐 shadcn 的 variant）：决定填充 / 描边 / 前景各取哪一组 token。
+	//   Primary     深色主按钮（原 `.primary = true`）
+	//   Secondary   浅灰底 + 描边（默认；次操作）
+	//   Outline     白底 + 描边（"取消"这类，和次要按钮区分开）
+	//   Ghost       无底无描边，hover/按下才出现 accent 底（工具栏、行内操作）
+	//   Link        无底无描边，文字用 primary 色，hover 出现淡 accent 底
+	//   Destructive 红底（删除/破坏性操作）
+	// 变体在构造期决定，属于"外观"，不进布局；运行期要换变体就重建控件。
+	enum class ButtonVariant {
+		Primary,
+		Secondary,
+		Outline,
+		Ghost,
+		Link,
+		Destructive,
+	};
+
+	namespace detail {
+		// 变体 → 填充 / 描边 / 前景 / 悬停覆盖底 + 描边宽度。所有颜色都来自主题 tokens，
+		// 控件源码不出现 #RRGGBB（R18）。
+		//   hoverFill 的 alpha == 0：不叠加覆盖底，交互反馈仍走"原填充透明度调制"；
+		//   borderWidth == 0：不画描边（Ghost/Link），焦点改用独立 ring 表示。
+		struct ButtonPalette {
+			D2D1_COLOR_F fill{};
+			D2D1_COLOR_F border{};
+			D2D1_COLOR_F text{};
+			D2D1_COLOR_F hoverFill{};
+			float borderWidth = 1.0f;
+			// 文本下划线（Link 变体常驻下划线——hover 才出现的下划线要重建文字排版，
+			// 代价和收益不成比例，所以按 shadcn 的静态形态处理）。
+			bool underline = false;
+		};
+
+		[[nodiscard]] inline ButtonPalette ResolveButtonPalette(const ThemeTokens& tokens, ButtonVariant variant) {
+			const D2D1_COLOR_F none = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+			switch (variant) {
+			case ButtonVariant::Primary:
+				return { tokens.primary, tokens.border, tokens.primaryForeground, none, 1.0f, false };
+			case ButtonVariant::Outline:
+				// 白底 + 描边；hover 铺一层 accent（shadcn outline 的 hover 行为）。
+				return { tokens.background, tokens.border, tokens.foreground, tokens.accent, 1.0f, false };
+			case ButtonVariant::Ghost:
+				return { none, tokens.border, tokens.foreground, tokens.accent, 0.0f, false };
+			case ButtonVariant::Link:
+				return { none, tokens.border, tokens.primary, tokens.accent, 0.0f, true };
+			case ButtonVariant::Destructive:
+				return { tokens.destructive, tokens.border, tokens.destructiveForeground, none, 1.0f, false };
+			case ButtonVariant::Secondary:
+			default:
+				return { tokens.secondary, tokens.border, tokens.foreground, none, 1.0f, false };
+			}
+		}
+	} // namespace detail
+
 	class Button final : public ComponentFacade {
 	public:
 		struct Options {
 			std::wstring text;
+			// 兼容旧写法：`.primary = true` 等价于 `.variant = ButtonVariant::Primary`，
+			// 且优先级高于 variant（老代码不用改）。
 			bool primary = false;
+			// 显式变体；不写 = Secondary（浅灰底的次按钮）。
+			ButtonVariant variant = ButtonVariant::Secondary;
 			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
 			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
 			Size height{};
@@ -1251,6 +1310,8 @@ namespace ui {
 
 		Button(const detail::WidgetContext& context, Options options)
 			: options_(std::move(options)),
+			  variant_(options_.primary ? ButtonVariant::Primary : options_.variant),
+			  palette_(detail::ResolveButtonPalette(context.tokens, variant_)),
 			  widget_(std::make_unique<fusion::ui::detail::Button>(
 				  options_.text,
 				  context.dwriteFactory,
@@ -1258,12 +1319,16 @@ namespace ui {
 					  detail::ResolveFontSize(context, options_.fontSize),
 					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  options_.primary ? context.tokens.primary : context.tokens.secondary,
-				  context.tokens.background,
-				  context.tokens.border,
-				  options_.primary ? context.tokens.primaryForeground : context.tokens.foreground,
+				  // detail::Button 的两个填充槽是「primary 用 / secondary 用」，按最后一个
+				  // 参数二选一。变体已经把"该用哪个 token"解析成 palette_，这里两个槽传同
+				  // 一个颜色、统一走 primary 槽，避免"次要按钮画成 background（纯白）"那类
+				  // 接线错误再次出现。
+				  palette_.fill,
+				  palette_.fill,
+				  palette_.border,
+				  palette_.text,
 				  [this]() { onClick_.Emit(); },
-				  options_.primary)),
+				  true)),
 			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
 					  textCell_.Store(value);
@@ -1277,6 +1342,16 @@ namespace ui {
 				  }
 			  }) {
 			component_ = widget_.get();
+			// 变体差异里不属于"颜色初值"的两项：描边宽度（Ghost/Link 为 0）与 hover 覆盖底。
+			if (palette_.borderWidth != 1.0f) {
+				widget_->SetSurfaceStyle(widget_->GetSurfaceStyle().WithEdgeWidth(palette_.borderWidth));
+			}
+			if (palette_.hoverFill.a > 0.0f) {
+				widget_->SetHoverFillColor(palette_.hoverFill);
+			}
+			if (palette_.underline) {
+				widget_->SetTextUnderline(true);
+			}
 			InitPreferredHeight(context, 44.0f);
 		}
 
@@ -1300,12 +1375,17 @@ namespace ui {
 
 		Property<std::wstring> text;
 
+		// 构造期解析出来的变体（读回/调试用；运行期换变体需重建控件）。
+		[[nodiscard]] ButtonVariant Variant() const { return variant_; }
+
 	private:
 		fusion::ui::detail::Button* Raw() const {
 			return static_cast<fusion::ui::detail::Button*>(component_);
 		}
 
 		Options options_;
+		ButtonVariant variant_ = ButtonVariant::Secondary;
+		detail::ButtonPalette palette_{};
 		std::unique_ptr<fusion::ui::detail::Button> widget_;
 		Signal<> onClick_;
 		WidgetCell<std::wstring> textCell_;

@@ -1377,6 +1377,11 @@ namespace ui {
 		const ::ui::ThemeTokens previousTokens = theme_.tokens;
 		theme_ = themeService_.Current();
 		// 新建控件从 tokens 取色；已存在控件由绘制期角色映射换色。
+		// 但"已存在"控件手里拿的是**构造期** tokens 的颜色值（widgetContext_.tokens），
+		// 必须先把这套调色板登记成"源颜色 → 角色"，绘制期 ResolveThemeColor 才查得到
+		// 角色；否则控件颜色不在源表里，切主题后仍保持旧色（典型现象：`app.theme`
+		// 改了 secondary，已创建的次要按钮还是原来的底色）。
+		::ui::detail::PublishThemeTokens(widgetContext_.tokens);
 		widgetContext_.theme = theme_;
 		widgetContext_.tokens = theme_.tokens;
 		// 渲染线程发布本窗口当前 tokens（线程局部；多窗口互不串）。

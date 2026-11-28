@@ -26,6 +26,7 @@ namespace fusion::ui {
 				  primaryFillColor_(MakeColorProperty(primaryFillColor, [this]() { MarkContentChanged(); })),
 				  secondaryFillColor_(MakeColorProperty(secondaryFillColor, [this]() { MarkContentChanged(); })),
 				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
+				  hoverFillColor_(MakeColorProperty(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f), [this]() { MarkContentChanged(); })),
 				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
 				  horizontalAlign_(HorizontalAlign::Center, [this]() { MarkContentChanged(); }),
 				  verticalAlign_(VerticalAlign::Center, [this]() { MarkContentChanged(); }),
@@ -49,9 +50,10 @@ namespace fusion::ui {
 			bool IsFocusable() const override { return true; }
 			CursorKind Cursor() const override { return CursorKind::Hand; }
 
-			// 8b：按钮内容实际尺寸 = 文本排版尺寸 + 内边距 + 1px 边框（不读 preferred）。
+			// 8b：按钮内容实际尺寸 = 文本排版尺寸 + 内边距 + 边框占位（不读 preferred）。
 			// 布局默认高度仍由 facade 的 InitPreferredHeight 决定，保持 v1 视觉基线；
-			// 需要自适应时读 facade.ContentSize()。
+			// 需要自适应时读 facade.ContentSize()。边框项用占位宽度而不是真实宽度：
+			// 无描边变体（Ghost/Link）也要按有描边时算，自动宽度才逐像素一致。
 			[[nodiscard]] D2D1_SIZE_F ContentSize(float availableWidth) const override {
 				(void)availableWidth;
 				if (!format_ || text_.Get().empty()) {
@@ -59,8 +61,9 @@ namespace fusion::ui {
 				}
 				const DWRITE_TEXT_METRICS metrics = MeasureTextMetrics(dwriteFactory_.Get(), format_.Get(),
 					text_.Get(), &textStyle_.Get(), DWRITE_WORD_WRAPPING_NO_WRAP);
-				return D2D1::SizeF(metrics.width + textPaddingX_ * 2.0f + 2.0f,
-					metrics.height + textPaddingY_ * 2.0f + 2.0f);
+				const float border = 2.0f * kBorderPlaceholderWidth;
+				return D2D1::SizeF(metrics.width + textPaddingX_ * 2.0f + border,
+					metrics.height + textPaddingY_ * 2.0f + border);
 			}
 
 			void OnAttachAnimations() override {
@@ -73,12 +76,60 @@ namespace fusion::ui {
 				SurfaceStyle frame = surface_;
 				frame.padding = EdgeInsets{ textPaddingY_, textPaddingX_, textPaddingY_, textPaddingX_ };
 				SyncSurfaceColor(frame, outlineColor_);
+				// 无描边变体（Ghost/Link）的边框并不画，但**位置要留着**：SurfaceViewport
+				// 把「边框宽度 + 内边距」算成内容内缩，边框宽度一旦变 0，内容区就比有描边的
+				// 变体大 1px、文字整体偏左上 1px。这里把边框槽位补成标准宽度、颜色全透明
+				// ——画出来看不见，占位与有描边时逐像素一致。
+				const bool borderless = !frame.edges[kBorderTop].Draws();
+				if (borderless) {
+					for (auto& edge : frame.edges) {
+						edge.visible = true;
+						edge.width = kBorderPlaceholderWidth;
+						edge.color = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+					}
+				}
 				const float hover = HoverProgress();
 				const float press = PressProgress();
+				const float focus = FocusProgress();
 				auto* fill = PrepareSharedBrush(context, SharedBrushSlot::Primary, primary_ ? primaryFillColor_ : secondaryFillColor_, 1.0f - 0.18f * hover - 0.12f * press);
 				FillSurface(context, bounds_, frame, fill);
+				// 悬停/按下覆盖底：Ghost/Link 这类常态填充透明的变体靠它给出交互反馈；
+				// 有底色的变体不设（alpha 0），仍走上面那行的透明度调制，视觉不变。
+				const D2D1_COLOR_F hoverFill = hoverFillColor_;
+				if (hoverFill.a > 0.0f) {
+					const float strength = (std::min)(1.0f, hover + 0.35f * press);
+					if (strength > 0.001f) {
+						auto* hoverBrush = PrepareSharedBrush(context, SharedBrushSlot::Primary, hoverFill, strength);
+						FillSurface(context, bounds_, frame, hoverBrush);
+					}
+				}
 				auto* outlineBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, outlineColor_, 1.0f);
 				DrawSurfaceBorder(context, bounds_, frame.Scaled(1.0f + FocusProgress(), 0.55f + 0.45f * FocusProgress()), outlineBrush);
+				// 无描边变体（Ghost/Link）没有边框可用作焦点指示，改画一圈独立的 ring。
+				// 两个坑都踩过了：
+				//   1) 环必须画在 bounds **内侧**——控件绘制被裁剪到自身 bounds，画到外面全被切掉；
+				//   2) DrawSurfaceBorder 会用 style 里每边的颜色覆盖传入的 brush 颜色，
+				//      所以环色要写进 ringStyle.edges[...].color，光给 brush 不生效。
+				// 用 borderless（补占位之前的判定）：上面已经把边框补成透明可见。
+				if (borderless && focus > 0.001f) {
+					const D2D1_COLOR_F ring = ::ui::detail::ActiveThemeTokens().ring;
+					SurfaceStyle ringStyle = frame;
+					for (auto& edge : ringStyle.edges) {
+						edge.visible = true;
+						edge.width = kFocusRingWidth;
+						edge.color = ring;
+						edge.color.a *= focus;   // 焦点渐入：与边框变粗同步
+					}
+					ringStyle.radius = CornerRadius{
+						(frame.radius.topLeft > kFocusRingInset) ? frame.radius.topLeft - kFocusRingInset : 0.0f,
+						(frame.radius.topRight > kFocusRingInset) ? frame.radius.topRight - kFocusRingInset : 0.0f,
+						(frame.radius.bottomRight > kFocusRingInset) ? frame.radius.bottomRight - kFocusRingInset : 0.0f,
+						(frame.radius.bottomLeft > kFocusRingInset) ? frame.radius.bottomLeft - kFocusRingInset : 0.0f };
+					const D2D1_RECT_F ringRect = D2D1::RectF(bounds_.left + kFocusRingInset, bounds_.top + kFocusRingInset,
+						bounds_.right - kFocusRingInset, bounds_.bottom - kFocusRingInset);
+					auto* ringBrush = PrepareSharedBrush(context, SharedBrushSlot::Secondary, ring, 1.0f);
+					DrawSurfaceBorder(context, ringRect, ringStyle, ringBrush);
+				}
 				const D2D1_RECT_F textRect = SurfaceViewport(bounds_, frame);
 				TextStyle effectiveStyle = textStyle_;
 				effectiveStyle.horizontalAlign = horizontalAlign_;
@@ -88,6 +139,23 @@ namespace fusion::ui {
 				auto* styledBrush = PrepareSharedBrush(context, SharedBrushSlot::Tertiary, effectiveStyle.color);
 				if (layout) {
 					context->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), layout, styledBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+					// 下划线（Link 变体）：DWrite 的 run underline 在本机的 CJK 字体上实测
+					// 落到布局盒之外、被 DRAW_TEXT_OPTIONS_CLIP 裁掉了（同一份 style 里的
+					// 删除线是能出来的），所以自己按首行 baseline 画一条线：横向范围取
+					// 排版后的文本盒（m.left / m.width 已经含对齐偏移），纵向取 baseline。
+					if (underline_) {
+						DWRITE_TEXT_METRICS metrics{};
+						DWRITE_LINE_METRICS line{};
+						UINT32 lineCount = 0;
+						if (SUCCEEDED(layout->GetMetrics(&metrics))
+							&& SUCCEEDED(layout->GetLineMetrics(&line, 1, &lineCount)) && lineCount > 0) {
+							const float boxWidth = textRect.right - textRect.left;
+							const float lineWidth = (std::min)(metrics.width, boxWidth);
+							const float x = textRect.left + metrics.left;
+							const float y = textRect.top + metrics.top + line.baseline + kUnderlineOffset;
+							context->FillRectangle(D2D1::RectF(x, y, x + lineWidth, y + kUnderlineThickness), styledBrush);
+						}
+					}
 				}
 			}
 
@@ -119,12 +187,28 @@ namespace fusion::ui {
 			}
 
 		private:
+			// 无描边变体的焦点环：环画在外框**内侧**（外侧会被控件裁剪掉），
+			// kFocusRingInset 是环到外框的距离，kFocusRingWidth 是环的粗细。
+			static constexpr float kFocusRingInset = 1.0f;
+			static constexpr float kFocusRingWidth = 1.5f;
+			// 无描边变体保留的边框占位宽度（DIP）：与有描边变体的标准描边同宽，
+			// 保证文字/内容区在所有变体里逐像素对齐。
+			static constexpr float kBorderPlaceholderWidth = 1.0f;
+			// 自绘下划线的位置/粗细（DIP）：baseline 下方 2.5，留出一点空气感；
+			// 粗细 1.0 与 DWrite 的下划线观感一致。
+			static constexpr float kUnderlineOffset = 2.5f;
+			static constexpr float kUnderlineThickness = 1.0f;
+
 			Property<std::wstring> text_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
 			ColorProperty primaryFillColor_;
 			ColorProperty secondaryFillColor_;
 			ColorProperty outlineColor_;
+			// 悬停/按下的覆盖底色；alpha == 0 = 不叠加（默认，走原来的透明度调制）。
+			ColorProperty hoverFillColor_;
+			// 文本下划线（Link 变体）。DWrite 的 run underline 在本机不可见，见 Render。
+			bool underline_ = false;
 			TextStyleProperty textStyle_;
 			std::function<void()> onClick_;
 			bool primary_ = false;
@@ -141,6 +225,21 @@ namespace fusion::ui {
 			// 逐边/逐角定制入口：控件不再硬编码边框。
 			void SetSurfaceStyle(const SurfaceStyle& style) { surface_ = style; MarkContentChanged(); }
 			[[nodiscard]] const SurfaceStyle& GetSurfaceStyle() const { return surface_; }
+
+			// 悬停/按下的覆盖底色：Ghost/Link 这类常态填充透明的变体用它做交互反馈；
+			// 传 alpha == 0 的色 = 关掉（恢复"只调制原填充透明度"的老行为）。
+			void SetHoverFillColor(const D2D1_COLOR_F& color) { hoverFillColor_ = color; }
+			[[nodiscard]] D2D1_COLOR_F HoverFillColor() const { return hoverFillColor_; }
+
+			// 文本下划线（Link 变体常驻）：关掉 = 普通按钮行为。
+			void SetTextUnderline(bool on) {
+				if (underline_ == on) {
+					return;
+				}
+				underline_ = on;
+				MarkContentChanged();
+			}
+			[[nodiscard]] bool TextUnderline() const { return underline_; }
 		};
 
 

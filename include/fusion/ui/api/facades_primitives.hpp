@@ -139,70 +139,45 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Empty
 	// ------------------------------------------------------------------
-	class Empty final : public LeafFacade {
+	class Empty final
+		: public fusion::ui::FacadeBase<Empty, fusion::ui::detail::EmptyState, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Empty, fusion::ui::detail::EmptyState, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring title = L"暂无内容";
-			std::wstring description;
-			std::wstring actionText;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::EmptyState::Options;
+		using Slots = fusion::ui::detail::EmptyState::Slots;
+		using Events = fusion::ui::detail::EmptyState::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Empty(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::EmptyState>(
-				  options_.title,
-				  options_.description,
-				  options_.actionText,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.foreground,
-				  context.tokens.mutedForeground,
-				  context.tokens.muted,
-				  context.tokens.border,
-				  context.tokens.primary,
-				  context.tokens.primaryForeground)) {
-			component_ = widget_.get();
-			widget_->SetActionSink([this]() { onAction_.Emit(); });
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
+			GetImpl().SetActionSink([this] { EventsRef().action.Emit(); });
 			InitPreferredHeight(context, 200.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnAction(std::function<void()> callback) {
-			return onAction_.Connect(std::move(callback));
+			return EventsRef().action.Connect(std::move(callback));
 		}
 
-		Property<std::wstring&> title = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring&> description = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<std::wstring&> actionText = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->actionText.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->actionText = value; } });
 		[[nodiscard]] D2D1_RECT_F ActionRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->ActionRect() : D2D1::RectF();
+			return GetImpl().ActionRect();
 		}
+
 		[[nodiscard]] float ActionHoverProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->AnimationSlotValue(L"actionHover", 0.0f) : 0.0f;
+			return GetImpl().AnimationSlotValue(L"actionHover", 0.0f);
 		}
-
-	private:
-		fusion::ui::detail::EmptyState* Raw() const {
-			return static_cast<fusion::ui::detail::EmptyState*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::EmptyState> widget_;
-		Signal<> onAction_;
 	};
 
 	// ------------------------------------------------------------------

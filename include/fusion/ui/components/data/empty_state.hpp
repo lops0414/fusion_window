@@ -13,36 +13,94 @@ namespace fusion::ui {
 
 		class EmptyState final : public UIComponent {
 		public:
-			EmptyState(std::wstring title,
-				std::wstring description,
-				std::wstring actionText,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> titleFormat,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& foreground,
-				const D2D1_COLOR_F& mutedForeground,
-				const D2D1_COLOR_F& muted,
-				const D2D1_COLOR_F& border,
-				const D2D1_COLOR_F& primary,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> title{ std::wstring(L"暂无内容") };
+				Property<std::wstring> description{};
+				Property<std::wstring> actionText{};
+				// 6 个主题色：a == 0 时由 facade 注入当前 tokens
+				Property<D2D1_COLOR_F> foreground{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> mutedForeground{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> muted{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> border{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> primary{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> primaryForeground{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> action; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			EmptyState(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  title_(options.title),
+				  description_(options.description),
+				  actionText_(options.actionText),
+				  foreground_(options.foreground),
+				  mutedForeground_(options.mutedForeground),
+				  muted_(options.muted),
+				  border_(options.border),
+				  primary_(options.primary),
+				  primaryForeground_(options.primaryForeground),
+				  title(options.title),
+				  description(options.description),
+				  actionText(options.actionText) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			EmptyState(std::wstring title, std::wstring description, std::wstring actionText,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> titleFormat,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& foreground,
+				const D2D1_COLOR_F& mutedForeground, const D2D1_COLOR_F& muted,
+				const D2D1_COLOR_F& border, const D2D1_COLOR_F& primary,
 				const D2D1_COLOR_F& primaryForeground)
-				: title_(std::move(title), [this]() { MarkContentChanged(); }),
-				  description_(std::move(description), [this]() { MarkContentChanged(); }),
-				  actionText_(std::move(actionText), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
+				: storage_(std::in_place),
 				  titleFormat_(std::move(titleFormat)),
 				  format_(std::move(format)),
-				  foreground_(MakeColorProperty(foreground, [this]() { MarkContentChanged(); })),
-				  mutedForeground_(MakeColorProperty(mutedForeground, [this]() { MarkContentChanged(); })),
-				  muted_(MakeColorProperty(muted, [this]() { MarkContentChanged(); })),
-				  border_(MakeColorProperty(border, [this]() { MarkContentChanged(); })),
-				  primary_(MakeColorProperty(primary, [this]() { MarkContentChanged(); })),
-				  primaryForeground_(MakeColorProperty(primaryForeground, [this]() { MarkContentChanged(); })),
-				  titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), foreground), [this]() { MarkContentChanged(); })),
-				  descriptionStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedForeground), [this]() { MarkContentChanged(); })),
-				  actionStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), primaryForeground), [this]() { MarkContentChanged(); })),
-				  title(title_),
-				  description(description_),
-				  actionText(actionText_) {
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  title_(options_.title),
+				  description_(options_.description),
+				  actionText_(options_.actionText),
+				  foreground_(options_.foreground),
+				  mutedForeground_(options_.mutedForeground),
+				  muted_(options_.muted),
+				  border_(options_.border),
+				  primary_(options_.primary),
+				  primaryForeground_(options_.primaryForeground),
+				  title(options_.title),
+				  description(options_.description),
+				  actionText(options_.actionText) {
+				options_.title = std::move(title);
+				options_.description = std::move(description);
+				options_.actionText = std::move(actionText);
+				StoreIfUnset(options_.foreground, foreground);
+				StoreIfUnset(options_.mutedForeground, mutedForeground);
+				StoreIfUnset(options_.muted, muted);
+				StoreIfUnset(options_.border, border);
+				StoreIfUnset(options_.primary, primary);
+				StoreIfUnset(options_.primaryForeground, primaryForeground);
+				WireProperties();
+			}
+
+			// 框架引导：两个 format 由 facade 解析后注入（首个构造参数已含主题色）。
+			void InitializeLook(ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> format) {
+				titleFormat_ = std::move(titleFormat);
+				format_ = std::move(format);
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			[[nodiscard]] bool IsFocusable() const override {
@@ -167,6 +225,18 @@ namespace fusion::ui {
 			Property<std::wstring>& actionText;
 
 		private:
+			void WireProperties() {
+				title_.AddOnDirty([this] { MarkContentChanged(); });
+				description_.AddOnDirty([this] { MarkContentChanged(); });
+				actionText_.AddOnDirty([this] { MarkContentChanged(); });
+				foreground_.AddOnDirty([this] { MarkContentChanged(); });
+				mutedForeground_.AddOnDirty([this] { MarkContentChanged(); });
+				muted_.AddOnDirty([this] { MarkContentChanged(); });
+				border_.AddOnDirty([this] { MarkContentChanged(); });
+				primary_.AddOnDirty([this] { MarkContentChanged(); });
+				primaryForeground_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
 			struct Layout {
 				float y = 0.0f;
 				float iconSize = 40.0f;
@@ -221,18 +291,26 @@ namespace fusion::ui {
 				return layout;
 			}
 
-			Property<std::wstring> title_;
-			Property<std::wstring> description_;
-			Property<std::wstring> actionText_;
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& title_;          // = options_.title
+			Property<std::wstring>& description_;    // = options_.description
+			Property<std::wstring>& actionText_;     // = options_.actionText
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> titleFormat_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty foreground_;
-			ColorProperty mutedForeground_;
-			ColorProperty muted_;
-			ColorProperty border_;
-			ColorProperty primary_;
-			ColorProperty primaryForeground_;
+			Property<D2D1_COLOR_F>& foreground_;          // = options_.foreground
+			Property<D2D1_COLOR_F>& mutedForeground_;     // = options_.mutedForeground
+			Property<D2D1_COLOR_F>& muted_;               // = options_.muted
+			Property<D2D1_COLOR_F>& border_;              // = options_.border
+			Property<D2D1_COLOR_F>& primary_;             // = options_.primary
+			Property<D2D1_COLOR_F>& primaryForeground_;   // = options_.primaryForeground
 			TextStyleProperty titleStyle_;
 			TextStyleProperty descriptionStyle_;
 			TextStyleProperty actionStyle_;

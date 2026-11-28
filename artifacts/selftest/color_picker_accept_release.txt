@@ -7,9 +7,9 @@ cp: theme light(light) preview=#F4F4F5 svThumb=#FFFFFF hueThumb=#09090B dark(dar
 cp: theme-probe globalBg=#09090B darkThemePublished=1 fg=1
 cp: zorder borderPixel=#E3E3E8 openPixel=#FFFFFF popoverToken=#FFFFFF sample=(1008.0,78.0) panel=(708,-22,1178,78) closedPick=ui.diagnostics openPick=ui.app.widget.8 pass=1
 cp: geom viewport=(-26,-26,1186,826) diagExpanded=1 diagExpansion=1.00 pick700_70=ui.app.widget.3
-cp: motion popover samples=21 span=139.4ms intermediates=7 token=160+-20%; hover samples=17 span=103.5ms intermediates=5 token=100+-20%; thumbError=0.200 thumb=(0.2991,0.3989) pass=1
-cp: motion-popover-samples 0.0:0.000 2.6:0.000 20.1:0.001 37.6:0.038 55.2:0.132 72.7:0.279 89.9:0.435 107.6:0.588 125.4:0.747 142.4:0.889 159.6:0.971 176.7:1.000 
-cp: motion-hover-samples 0.0:0.000 17.5:0.000 34.3:0.074 51.7:0.276 69.0:0.524 86.1:0.771 103.7:0.954 121.0:1.000 137.5:1.000 155.1:1.000 172.7:1.000 190.4:1.000 
+cp: motion popover samples=21 span=152.1ms intermediates=8 token=160+-20%; hover samples=17 span=98.3ms intermediates=5 token=100+-20%; thumbError=0.200 thumb=(0.2991,0.3989) pass=1
+cp: motion-popover-samples 0.0:0.000 4.9:0.000 20.9:0.002 37.0:0.041 54.1:0.127 71.8:0.268 89.4:0.427 106.1:0.584 124.1:0.733 141.0:0.880 157.0:0.967 173.1:0.999 
+cp: motion-hover-samples 0.0:0.000 16.5:0.000 32.5:0.065 48.8:0.250 65.2:0.482 81.7:0.717 97.8:0.921 114.8:0.999 130.9:1.000 147.9:1.000 163.9:1.000 180.1:1.000 
 cp: options alphaForcedOpaque=1 hiddenRows=1 pass=1
-cp: window config=release exit=0 closeMs=23.2 firstFrameCpuMs=5.772 peakCpuMs=2.403 peakProductCpuMs=1.764 budget=3.0 over=0 overPhaseMask=0x0 cleanFrames=154 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
+cp: window config=release exit=0 closeMs=23.6 firstFrameCpuMs=7.287 peakCpuMs=3.170 peakProductCpuMs=3.032 budget=3.0 over=1 overPhaseMask=0x4 cleanFrames=156 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
 cp: overall pass=1

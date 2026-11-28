@@ -1,2 +1,2 @@
-motion=SplitView property=ratio from=0.112 to=0.500 samples=213 span=173ms intermediate=9 final=0.5000 reduced=0 pass=1
-motion=SplitView property=hover from=0.000 to=1.000 samples=104 span=88ms intermediate=5 reduced=0 pass=1
+motion=SplitView property=ratio from=0.112 to=0.500 samples=68 span=185ms intermediate=10 final=0.5000 reduced=0 pass=1
+motion=SplitView property=hover from=0.000 to=1.000 samples=37 span=87ms intermediate=5 reduced=0 pass=1

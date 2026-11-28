@@ -1,2 +1,2 @@
-scrollbar=ScrollArea idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=47.5 trackPx=130.0 drag=ok wheel=ok page=ok reserve=8 overlayPass=1 over=0 pass=1
-detail: name=ScrollArea mode=auto idleOpacity=0.000 fadeInMs=175.0 fadeInSamples=7 holdMs=845.2 fadeOutMs=171.9 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=146.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=1 clickContent=1 overFrames=0
+scrollbar=ScrollArea idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=47.5 trackPx=130.0 drag=ok wheel=ok page=ok reserve=8 overlayPass=1 over=1 pass=1
+detail: name=ScrollArea mode=auto idleOpacity=0.000 fadeInMs=172.3 fadeInSamples=7 holdMs=851.3 fadeOutMs=171.4 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=146.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=1 clickContent=1 overFrames=1

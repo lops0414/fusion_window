@@ -837,7 +837,7 @@ export namespace common {
 
 		Property() = default;
 
-		explicit Property(T initialValue)
+		Property(T initialValue)   // NOLINT(google-explicit-constructor)：Options{ .text = ... } 要能复制列表初始化
 			: committed_(std::move(initialValue)) {
 			slot_.Store(committed_);
 		}
@@ -856,6 +856,14 @@ export namespace common {
 			: committed_(std::move(initialValue)), compare_(compare) {
 			slot_.Store(committed_);
 			AddOnDirty(std::forward<Callback>(onDirty));
+		}
+
+		// 花括号初始化（`Options{ .styledRanges = { {...}, {...} } }`）：
+		// 模板推导不出 initializer_list，必须单独给一个。
+		template <class U>
+			requires std::constructible_from<T, std::initializer_list<U>>
+		Property(std::initializer_list<U> list)   // NOLINT(google-explicit-constructor)
+			: Property(T(list)) {
 		}
 
 		// 转换构造：让 `{.text = L"Hi"}` 这类指定初始化能隐式建成 Property。
@@ -994,6 +1002,12 @@ export namespace common {
 
 		void Touch() {
 			NotifyDirty();
+		}
+
+		// 同步变更通知（视图 ChangedInvolve 的值形态对应物）：**写入线程、写完值之后**
+		// 立刻回调，不排队、不跨帧合并。壳层的"数字跳一下动画"就靠它立刻起。
+		void ChangedInvolve(ChangedCallback callback) {
+			changedSync_ = std::move(callback);
 		}
 
 		// ------------------------------------------------------------------
@@ -1206,6 +1220,9 @@ export namespace common {
 				if (!compare_(committed_, typed)) {
 					NotifyDirty();
 				}
+				if (changedSync_) {
+					changedSync_(typed);
+				}
 				if (changed_.load(std::memory_order_relaxed) != nullptr) {
 					PublishChangedSlow();
 				}
@@ -1215,6 +1232,9 @@ export namespace common {
 				slot_.Store(typed);
 				committed_ = std::move(typed);
 				NotifyDirty();
+				if (changedSync_) {
+					changedSync_(committed_);
+				}
 				if (changed_.load(std::memory_order_relaxed) != nullptr) {
 					PublishChangedSlow();
 				}
@@ -1441,6 +1461,7 @@ export namespace common {
 		std::atomic<bool> dirty_{ false };
 		std::atomic<bool> attached_{ false };
 		std::atomic<bool> foreignWriter_{ false };
+		ChangedCallback changedSync_;   // ChangedInvolve（同步，写线程）
 		PropertyCallback primaryCallback_{};
 		std::uint32_t primaryCallbackId_ = 0;
 		std::uint32_t nextCallbackId_ = 1;

@@ -39,19 +39,6 @@ namespace ui::detail {
 
 namespace fusion::ui {
 
-	class UIComponent;
-
-	// 能进 FacadeComponent 骨架的组件：派生自 UIComponent 且有 Options/Slots/Events 三件套。
-	// 放在这里是为给 FacadeComponent 的前置声明用（约束必须与定义一致）。
-	template <class T>
-	concept ComponentLike =
-		std::derived_from<T, UIComponent>
-		&& requires {
-			typename T::Options;
-			typename T::Slots;
-			typename T::Events;
-		};
-
 	template <ComponentLike T> class FacadeComponent;
 
 	// 帧首布局入口（终稿 §四 4.2）：UiHost 只认识"一棵内容根"这个机制，

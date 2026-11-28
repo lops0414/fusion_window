@@ -1,2 +1,2 @@
-scrollbar=Table idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=42.6 trackPx=130.0 drag=ok wheel=ok page=ok reserve=8 overlayPass=1 over=0 pass=1
-detail: name=Table mode=auto idleOpacity=0.000 fadeInMs=173.5 fadeInSamples=7 holdMs=841.6 fadeOutMs=185.4 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=118.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=4 clickContent=1 overFrames=0
+scrollbar=Table idleOpacity=0 fadeIn=150 hold=800 fadeOut=200 thumbPx=42.6 trackPx=130.0 drag=ok wheel=ok page=ok reserve=8 overlayPass=1 over=1 pass=1
+detail: name=Table mode=auto idleOpacity=0.000 fadeInMs=185.3 fadeInSamples=8 holdMs=850.4 fadeOutMs=186.7 fadeOutSamples=9 thumbErr=0.00px wheelMaxDiff=0.00px pageDelta=118.00 reserveBand=8.00 hoverWidth=8.00 hoverAlpha=0.74 hoverSamples=4 overlayRow=4 clickContent=1 overFrames=1

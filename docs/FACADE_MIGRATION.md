@@ -185,6 +185,26 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 **也必须是 Property**。写成裸 `D2D1_COLOR_F` 会直接报「无法从 D2D1_COLOR_F 转换为
 Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
 
+
+### 坑 10：Options 字段顺序必须匹配**已有调用点的指定初始化顺序**（现有 9 处 C5337）
+
+`Property` 化之后我调整过 Options 的字段顺序，但没有逐处核对调用点的
+`{.a = ..., .b = ...}` 是否仍按新顺序书写。MSVC 给出 **C5337**（非标准扩展：
+指示符出现在声明顺序之外，初始化程序按声明顺序运行）。
+
+当前受影响（`build/Release` 全量构建时 9 条）：
+
+| 组件 | 调用点 | 越序字段 |
+|---|---|---|
+| `TextInput::Options` | `gallery/catalog.hpp:454,457`、`demo/demo_scene.hpp:284,295` | `.text` 写在 `.label`/`.placeholder` 之后 |
+| `Tabs::Options` | `gallery/catalog.hpp:764` | `.selected` 写在 `.items` 之前 |
+
+**危险点**：一旦某个 designator 的表达式引用了另一个成员（`.x = y.z`），按声明顺序
+执行就会读到**未初始化**的值——这类问题编译只给警告，跑起来是错值。
+
+**修法**：把这两个 Options 的字段顺序调成"用户惯用顺序"（`text` 在前 / `items` 在前），
+或者把调用点改成声明顺序。改完 `grep -c C5337` 必须为 0。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，

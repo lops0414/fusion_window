@@ -697,3 +697,29 @@ scrollbar=Table    … pass=1
 
 结论：**GUI 子系统 exe 在 MSYS 下的退出码不可信**（手册里早写过这条，我这次又实践了一次）。
 今后凡是 `rc != 0` 的 GUI 测试，一律用 `start /wait` 复核后再下结论。
+
+### 命名空间收口第 2 步：可行性已验证，待执行（下一轮）
+
+**已证事实**
+1. **重复命名空间别名合法**（实测 `cl /std:c++23`）：同一作用域内多次
+   `namespace ui = fusion::ui;` 不报错 → 每个头可以各自声明一次，不需要统一的"别名头"；
+2. 定义侧：`include/` 下 **36 个文件**有 `namespace ui {`；
+3. 引用侧：`ui::X` 限定引用遍布 api/core/gfx/theme 与 21 个 src 文件。
+
+**执行步骤（一次性，失败整轮回退）**
+1. `include/` 全部 `namespace ui {` → `namespace fusion::ui {`，
+   `namespace ui::` → `namespace fusion::ui::`，`} // namespace ui` 同步改注释；
+2. 在每个被改文件的开头（`#include` 之后）加：
+   ```cpp
+   namespace fusion::ui {}      // 前置声明
+   namespace ui = fusion::ui;   // 兼容别名（用户代码 ui::Button 不变）
+   ```
+   因为别名重复合法，各头互相包含也不会冲突；
+3. 全量 Release + Debug 构建；`grep -c C5337` 必须为 0；
+4. 跑终验那 13 项 + 关窗探针；
+5. 任何一项红 → `git checkout -- include src` 整体回退，并把失败点记进本条。
+
+**已知风险**
+- `fusion::ui` 里已有 `detail`（组件）与 `facade`（原 ui::detail）两个子命名空间，
+  合并后名字不冲突；但 `using namespace` 带来的重载集合会变大，可能出现**歧义调用**；
+- 用户的 `ui::detail::X`（若有外部代码）会经由别名继续可用。

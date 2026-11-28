@@ -410,51 +410,26 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ScrollArea
 	// ------------------------------------------------------------------
-	class ScrollArea final : public ComponentFacade {
+	class ScrollArea final
+		: public fusion::ui::FacadeBase<ScrollArea, fusion::ui::detail::ScrollSurface, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ScrollArea, fusion::ui::detail::ScrollSurface, ComponentFacade>;
+
 	public:
-		struct Options {
-			float contentHeight = 0.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ScrollSurface::Options;
+		using Slots = fusion::ui::detail::ScrollSurface::Slots;
+		using Events = fusion::ui::detail::ScrollSurface::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ScrollArea(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ScrollSurface>(
-				  context.tokens.background, context.tokens.border,
-				  context.tokens.primary, context.tokens.background)) {
-			component_ = widget_.get();
-			widget_->contentHeight = options_.contentHeight;
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens.background, context.tokens.border);
 			InitPreferredHeight(context, 200.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<float&> contentHeight = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->contentHeight.Get() : 0.0f; },
-			[this](float value) { contentHeightCell_.Store(value); });
-		Property<float&> scrollOffset = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->scrollOffset.Get() : 0.0f; },
-			[this](float value) { scrollOffsetCell_.Store(value); });
-
-		void CommitFrame() override {
-			contentHeightCell_.Commit();
-			scrollOffsetCell_.Commit();
-		}
-
-
-	private:
-		fusion::ui::detail::ScrollSurface* Raw() const {
-			return static_cast<fusion::ui::detail::ScrollSurface*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::ScrollSurface> widget_;
-		WidgetCell<float> contentHeightCell_{ [this](const float& value) {
-			if (auto* widget = Raw()) { widget->contentHeight = value; }
-		} };
-		WidgetCell<float> scrollOffsetCell_{ [this](const float& value) {
-			if (auto* widget = Raw()) { widget->scrollOffset = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

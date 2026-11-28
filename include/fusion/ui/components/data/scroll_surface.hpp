@@ -18,23 +18,88 @@ namespace fusion::ui {
 
 		class ScrollSurface final : public UIComponent, public ScrollableContent {
 		public:
-			ScrollSurface(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& mutedAccentColor)
-				: fillColor_(MakeColorProperty(fillColor, [this]() { MarkContentChangedFrom("ScrollSurface.fillColor"); })),
-				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChangedFrom("ScrollSurface.outlineColor"); })),
-				contentHeight_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollSurface.contentHeight"); }),
-				scrollOffset_(0.0f, [this]() { MarkCacheDirtyFrom("ScrollSurface.scrollOffset"); }),
-				contentHeight(contentHeight_),
-				scrollOffset(scrollOffset_) {
-				(void)accentColor;
-				(void)mutedAccentColor;
-				// 表面：旧硬编码是 `RoundedRect(bounds_, 14, 14)` 填充 + 1px 描边。
-				// 内容裁剪矩形仍是 2px 的布局/命中契约（见 BaseContentClipBounds）。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, kCardRadius,
-					EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f });
-				// R24：滚动条只驱动 ScrollableContent（本类）。
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				Property<float> contentHeight{ 0.0f };
+				Property<float> scrollOffset{ 0.0f };
+				Property<D2D1_COLOR_F> fillColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			ScrollSurface(Options& options, Slots&, Events&, const Context&)
+				: options_(options),
+				  fillColor_(options.fillColor),
+				  outlineColor_(options.outlineColor),
+				  contentHeight_(options.contentHeight),
+				  scrollOffset_(options.scrollOffset),
+				  contentHeight(options.contentHeight),
+				  scrollOffset(options.scrollOffset) {
+				WireProperties();
+				SyncSurface();
 				scrollbar_.Bind(this);
 			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ScrollSurface(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& mutedAccentColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  fillColor_(options_.fillColor),
+				  outlineColor_(options_.outlineColor),
+				  contentHeight_(options_.contentHeight),
+				  scrollOffset_(options_.scrollOffset),
+				  contentHeight(options_.contentHeight),
+				  scrollOffset(options_.scrollOffset) {
+				(void)accentColor;
+				(void)mutedAccentColor;
+				options_.fillColor.StoreSilently(fillColor);
+				options_.outlineColor.StoreSilently(outlineColor);
+				WireProperties();
+				SyncSurface();
+				scrollbar_.Bind(this);
+			}
+
+		public:
+			void InitializeLook(const D2D1_COLOR_F& fillDefault, const D2D1_COLOR_F& outlineDefault) {
+				if (options_.fillColor.Get().a <= 0.0f) {
+					options_.fillColor.StoreSilently(fillDefault);
+				}
+				if (options_.outlineColor.Get().a <= 0.0f) {
+					options_.outlineColor.StoreSilently(outlineDefault);
+				}
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), kCardRadius,
+					EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f });
+			}
+
+			void WireProperties() {
+				fillColor_.AddOnDirty([this]() { MarkContentChangedFrom("ScrollSurface.fillColor"); });
+				outlineColor_.AddOnDirty([this]() { MarkContentChangedFrom("ScrollSurface.outlineColor"); });
+				contentHeight_.AddOnDirty([this]() { MarkCacheDirtyFrom("ScrollSurface.contentHeight"); });
+				scrollOffset_.AddOnDirty([this]() { MarkCacheDirtyFrom("ScrollSurface.scrollOffset"); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 
@@ -263,8 +328,9 @@ namespace fusion::ui {
 				return !NearlyEqual(previousOffset, scrollOffset_, 0.05f);
 			}
 
-			Property<float>& contentHeight;
-			Property<float>& scrollOffset;
+		public:
+			Property<float>& contentHeight;   // = options_.contentHeight
+			Property<float>& scrollOffset;    // = options_.scrollOffset
 
 			// ---- R24 ScrollableContent ----
 			[[nodiscard]] float ContentHeight() const override { return contentHeight_; }
@@ -317,13 +383,13 @@ namespace fusion::ui {
 					bounds_.right - contentClipInset_, bounds_.bottom - contentClipInset_);
 			}
 
-			ColorProperty fillColor_;
-			ColorProperty outlineColor_;
+			Property<D2D1_COLOR_F>& fillColor_;    // = options_.fillColor
+			Property<D2D1_COLOR_F>& outlineColor_; // = options_.outlineColor
 			// 表面样式（外框/圆角/内边距）。内容裁剪是固定 2px 布局契约，见 BaseContentClipBounds。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), kCardRadius,
 				EdgeInsets{ 2.0f, 2.0f, 2.0f, 2.0f });
-			Property<float> contentHeight_;
-			Property<float> scrollOffset_;
+			Property<float>& contentHeight_;   // = options_.contentHeight
+			Property<float>& scrollOffset_;    // = options_.scrollOffset
 			bool overlay_ = false;   // R35：默认预留条宽
 			UnifiedScrollBar scrollbar_{};
 			// 横条：同一个 ScrollBar 实现的第二实例（vertical=false），绑定横向适配器。

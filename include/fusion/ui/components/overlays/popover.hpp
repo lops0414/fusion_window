@@ -156,6 +156,13 @@ namespace fusion::ui::detail::overlay {
 			zIndex = 2000;
 		}
 
+		// 阶段 4：外壳构造时还没有 OverlayStyle（由 InitializeLook 注入），这里后补。
+		void SetStyle(OverlayStyle style) {
+			style_ = std::move(style);
+			MarkCacheDirty();
+			MarkDirty();
+		}
+
 		~OverlayBase() override = default;
 
 		// ---- 宿主契约 ----
@@ -554,15 +561,72 @@ namespace fusion::ui::detail::overlay {
 	// ------------------------------------------------------------------
 	class Popover final : public OverlayBase {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		struct Options {
+			Property<std::wstring> title{};
+			Property<std::wstring> description{};
+			Size width{ 280.0f };              // R62 一等尺寸（面板宽度）
+			D2D1_RECT_F anchor{};
+			Placement placement = Placement::Bottom;
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+		};
+
+		struct Slots {};
+		struct Events {};
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		Popover(Options& options, Slots&, Events&, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  options_(options),
+			  title_(options.title),
+			  description_(options.description),
+			  width_(options.width.value > 80.0f ? options.width.value : 280.0f),
+			  anchor_(options.anchor),
+			  placement_(options.placement) {
+			WireProperties();
+		}
+
+		// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
 		Popover(OverlayStyle style, std::wstring title, std::wstring description, float width,
 			D2D1_RECT_F anchor, Placement placement)
 			: OverlayBase(std::move(style)),
-			  title_(std::move(title)),
-			  description_(std::move(description)),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  title_(options_.title),
+			  description_(options_.description),
 			  width_(width > 80.0f ? width : 280.0f),
 			  anchor_(anchor),
 			  placement_(placement) {
+			options_.title = std::move(title);
+			options_.description = std::move(description);
+			options_.width = Size{ width > 80.0f ? width : 280.0f };
+			options_.anchor = anchor;
+			options_.placement = placement;
+			WireProperties();
 		}
+
+	public:
+		void InitializeLook(OverlayStyle style) { SetStyle(std::move(style)); }
+
+	private:
+		void WireProperties() {
+			title_.AddOnDirty([this]() { MarkCacheDirty(); MarkDirty(); });
+			description_.AddOnDirty([this]() { MarkCacheDirty(); MarkDirty(); });
+		}
+
+		struct OwnedStorage {
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Property<std::wstring>& title_;          // = options_.title
+		Property<std::wstring>& description_;    // = options_.description
+
+	public:
 
 		void SetAnchor(const D2D1_RECT_F& anchor) {
 			anchor_ = anchor;
@@ -645,12 +709,12 @@ namespace fusion::ui::detail::overlay {
 			ContentLayout layout;
 			const float padding = kPopoverPadding;
 			const float contentWidth = (std::max)(1.0f, width_ - padding * 2.0f);
-			const float titleHeight = title_.empty() ? 0.0f : titleHeight_;
+			const float titleHeight = title_.Get().empty() ? 0.0f : titleHeight_;
 			layout.title = D2D1::RectF(surface.left + padding, surface.top + padding,
 				surface.left + padding + contentWidth, surface.top + padding + titleHeight);
-			if (!description_.empty()) {
+			if (!description_.Get().empty()) {
 				layout.hasDescription = true;
-				const float top = layout.title.bottom + (title_.empty() ? 0.0f : kPopoverTitleGap);
+				const float top = layout.title.bottom + (title_.Get().empty() ? 0.0f : kPopoverTitleGap);
 				layout.description = D2D1::RectF(surface.left + padding, top,
 					surface.left + padding + contentWidth, top + descriptionHeight_);
 			}
@@ -660,9 +724,9 @@ namespace fusion::ui::detail::overlay {
 		[[nodiscard]] float DesiredHeight() const {
 			EnsureContentMetrics();
 			const float padding = kPopoverPadding;
-			float height = padding * 2.0f + (title_.empty() ? 0.0f : titleHeight_);
-			if (!description_.empty()) {
-				height += (title_.empty() ? 0.0f : kPopoverTitleGap) + descriptionHeight_;
+			float height = padding * 2.0f + (title_.Get().empty() ? 0.0f : titleHeight_);
+			if (!description_.Get().empty()) {
+				height += (title_.Get().empty() ? 0.0f : kPopoverTitleGap) + descriptionHeight_;
 			}
 			return (std::max)(height, padding * 2.0f);
 		}
@@ -692,7 +756,7 @@ namespace fusion::ui::detail::overlay {
 	protected:
 		void DrawContent(ID2D1DeviceContext* context, const D2D1_RECT_F& surface, float alpha) override {
 			const ContentLayout layout = ComputeContentLayout(surface);
-			if (!title_.empty()) {
+			if (!title_.Get().empty()) {
 				DrawTextLine(context, style_.title.Get(), title_, layout.title,
 					style_.tokens.foreground, alpha);
 			}
@@ -714,14 +778,14 @@ namespace fusion::ui::detail::overlay {
 			titleHeight_ = 0.0f;
 			descriptionHeight_ = 0.0f;
 			descriptionLastLineBottom_ = 0.0f;
-			if (!title_.empty()) {
+			if (!title_.Get().empty()) {
 				float lastLineBottom = 0.0f;
 				if (!MeasureTextBlock(style_.dwrite.Get(), style_.title.Get(), title_, contentWidth,
 						titleHeight_, lastLineBottom)) {
 					titleHeight_ = EstimateTextBlockHeight(title_, contentWidth, 16.0f);
 				}
 			}
-			if (!description_.empty()) {
+			if (!description_.Get().empty()) {
 				float lastLineBottom = 0.0f;
 				if (!MeasureTextBlock(style_.dwrite.Get(), style_.bodyWrap.Get(), description_,
 						contentWidth, descriptionHeight_, lastLineBottom)) {
@@ -733,12 +797,10 @@ namespace fusion::ui::detail::overlay {
 				}
 			}
 			// 内容高度至少覆盖一行，避免空文本产生零高面板。
-			titleHeight_ = (std::max)(titleHeight_, title_.empty() ? 0.0f : 1.0f);
-			descriptionHeight_ = (std::max)(descriptionHeight_, description_.empty() ? 0.0f : 1.0f);
+			titleHeight_ = (std::max)(titleHeight_, title_.Get().empty() ? 0.0f : 1.0f);
+			descriptionHeight_ = (std::max)(descriptionHeight_, description_.Get().empty() ? 0.0f : 1.0f);
 		}
 
-		std::wstring title_;
-		std::wstring description_;
 		float width_ = 280.0f;
 		D2D1_RECT_F anchor_{};
 		Placement placement_ = Placement::Bottom;

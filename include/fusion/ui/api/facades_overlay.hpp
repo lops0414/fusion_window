@@ -113,77 +113,47 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Popover
 	// ------------------------------------------------------------------
-	class Popover final : public ComponentFacade {
-	public:
-		struct Options {
-			std::wstring title = L"Popover";
-			std::wstring description;
-			Size width = 280.0f;
-			D2D1_RECT_F anchor{};
-			PopoverPlacement placement = PopoverPlacement::Bottom;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+	class Popover final
+		: public fusion::ui::FacadeBase<Popover, fusion::ui::detail::overlay::Popover, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Popover, fusion::ui::detail::overlay::Popover, ComponentFacade>;
 
+	public:
+		using Options = fusion::ui::detail::overlay::Popover::Options;
+		using Slots = fusion::ui::detail::overlay::Popover::Slots;
+		using Events = fusion::ui::detail::overlay::Popover::Events;
+
+		// 弹层外壳**不**钉 width/height：它的 bounds 是整个视口（见下），
+		// 面板宽度在 Options::width 里，由组件按 R62 语义消费。
 		Popover(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::Popover>(
-				  detail::MakeOverlayStyle(context), options_.title, options_.description,
-				  options_.width.value, options_.anchor, options_.placement)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+		void Open() { GetImpl().Open(); }
+		void Close() { GetImpl().Close(); }
+		void follow(WidgetFacade& anchor) { GetImpl().Follow(anchor.Component()); }
 
-		void Open() {
-			if (auto* widget = Raw()) {
-				widget->Open();
-			}
-		}
-		void Close() {
-			if (auto* widget = Raw()) {
-				widget->Close();
-			}
-		}
-		void follow(WidgetFacade& anchor) {
-			if (auto* widget = Raw()) {
-				widget->Follow(anchor.Component());
-			}
-		}
-
-		Property<bool&> isOpen = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
+		Property<bool&> isOpen = Property<bool&>([this] { return GetImpl().IsOpen(); });
 
 		Property<D2D1_RECT_F&> anchor = Property<D2D1_RECT_F&>(
-			[this] { return options_.anchor; },
+			[this]() -> D2D1_RECT_F& { return this->Options::anchor; },
 			[this](const D2D1_RECT_F& value) {
-				options_.anchor = value;
-				if (auto* widget = Raw()) {
-					widget->SetAnchor(value);
-				}
+				this->Options::anchor = value;
+				GetImpl().SetAnchor(value);
 			});
 
 		Property<PopoverPlacement&> placement = Property<PopoverPlacement&>(
-			[this] { return options_.placement; },
+			[this]() -> PopoverPlacement& { return this->Options::placement; },
 			[this](const PopoverPlacement& value) {
-				options_.placement = value;
-				if (auto* widget = Raw()) {
-					widget->SetPlacement(value);
-				}
+				this->Options::placement = value;
+				GetImpl().SetPlacement(value);
 			});
 
 		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-
-	private:
-		fusion::ui::detail::overlay::Popover* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::Popover*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::Popover> widget_;
+			[this] { return GetImpl().SurfaceRect(); });
 	};
 
 	// ------------------------------------------------------------------

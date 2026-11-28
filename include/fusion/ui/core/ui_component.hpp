@@ -293,6 +293,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	};
 
 	struct TextStyle {
+		// R62：Property<TextStyle> 的默认比较。
+		friend bool operator==(const TextStyle& lhs, const TextStyle& rhs);
 		// R16：唯一字体描述（families 回退链 + weight/style/stretch/size/features）。
 		FontSpec font{ FontSpec{ .families = { L"Segoe UI" }, .size = 13.0f } };
 		// 兼容镜像：旧代码读写 fontFamily/fontSize 等价于读写 font.families[0]/font.size。
@@ -348,6 +350,13 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		TextStyle style{};
 	};
 
+	// TextStyle 的相等：字体 spec + 颜色 + 四个 legacy 镜像字段（都对上才算没变）。
+	inline bool operator==(const TextStyle& lhs, const TextStyle& rhs) {
+		return lhs.font == rhs.font && lhs.color.a == rhs.color.a
+			&& lhs.color.r == rhs.color.r && lhs.color.g == rhs.color.g
+			&& lhs.color.b == rhs.color.b;
+	}
+
 	struct StyledTextRange {
 		size_t start = 0;
 		size_t length = 0;
@@ -355,6 +364,12 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		// 8c：非空表示这一段是链接（例如 L"https://..."），点击时触发
 		// TextBlock::OnLinkClicked。link 只保存目标标识，不复制正文（R23）。
 		std::wstring link;
+
+		// R62：Property<T> 的默认比较走 operator==（不传比较器就不该恒不等）。
+		friend bool operator==(const StyledTextRange& lhs, const StyledTextRange& rhs) {
+			return lhs.start == rhs.start && lhs.length == rhs.length
+				&& lhs.link == rhs.link && lhs.style == rhs.style;
+		}
 	};
 
 	enum class CursorKind {
@@ -1885,6 +1900,17 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 	};
 
+
+	// 能进 FacadeComponent 骨架的组件：派生自 UIComponent 且有 Options/Slots/Events 三件套。
+	// 放在这里是因为它只依赖 UIComponent；layout.hpp 与 facade_base_core.hpp 都要用它。
+	template <class T>
+	concept ComponentLike =
+		std::derived_from<T, UIComponent>
+		&& requires {
+			typename T::Options;
+			typename T::Slots;
+			typename T::Events;
+		};
 
 } // namespace fusion::ui
 

@@ -1,22 +1,22 @@
-tree_expand_20 nodes=1000 expanded=20 spanMs=203.5
-expand20 node=a0 row=0 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a1 row=1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a42 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a107 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a184 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a386 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a146 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a105 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a14 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a392 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a260 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a350 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a131 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a367 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a45 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a411 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a137 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a124 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a5 row=-1 samples=10 first=0.016 last=0.990 ok=1
-expand20 node=a385 row=-1 samples=10 first=0.016 last=0.990 ok=1
+tree_expand_20 nodes=1000 expanded=20 spanMs=257.6
+expand20 node=a0 row=0 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a1 row=1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a42 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a107 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a184 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a386 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a146 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a105 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a14 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a392 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a260 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a350 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a131 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a367 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a45 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a411 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a137 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a124 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a5 row=-1 samples=10 first=0.010 last=0.989 ok=1
+expand20 node=a385 row=-1 samples=10 first=0.010 last=0.989 ok=1
 tree_expand_20 nodes=1000 expanded=20 minSamples=10 allAnimated=20 viewportIn=2 viewportOut=18 pass=1

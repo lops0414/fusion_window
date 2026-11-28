@@ -1,6 +1,9 @@
 #ifndef FUSION_UI_API_WIDGETS_HPP
 #define FUSION_UI_API_WIDGETS_HPP
 
+#include "fusion/ui/api/facade_base_core.hpp"
+
+
 // 六个控件门面：TextBlock / Button / TextInput / ListBox / Checkbox / Switch。
 //
 // 这一层只做**组合**：每个 facade 内部持有一个现有 detail::Xxx，转交构造参数、
@@ -75,8 +78,6 @@ namespace ui {
 		class CanvasComponent;
 		class LayerHost;
 
-		// App 在构造时创建 DirectWrite 工厂，之后每个 facade 用它建文本格式。
-		// WidgetContext 只在 App::Run() 之前的构建阶段被读；Host 建好后不再修改。
 		struct WidgetContext {
 			// 拥有本控件的 App（ComponentFacade::Add / 内嵌容器分配用）。
 			// 只在 App 构造期写入一次；facade 只读。
@@ -994,240 +995,94 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// TextBlock
 	// ------------------------------------------------------------------
-	class TextBlock final : public LeafFacade {
+	// ------------------------------------------------------------------
+	// TextBlock（阶段 2 样板：FacadeBase 之后只剩"专属方法转发"这一层）
+	//
+	// 与改造前的差别：
+	//  · 没有 `std::wstring text;` 之类的手写 Options 拷贝 —— Options 是**基类**，
+	//    `tb.text` 就是 `detail::TextBlock::Options::text` 本身（同一对象）；
+	//  · 没有 4 个手写视图（text/accentColor/font/fontSize）+ 3 个 WidgetCell +
+	//    CommitFrame —— 属性直连组件，写下去下一帧生效；
+	//  · 组件专属方法（SetRuns/HitTestText/RunRect/OnLinkClicked）在这里一行转发。
+	// ------------------------------------------------------------------
+	class TextBlock final
+		: public fusion::ui::FacadeBase<TextBlock, fusion::ui::detail::TextBlock, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<TextBlock, fusion::ui::detail::TextBlock, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
-			bool bold = false;
-			// 5f-2d（R35）：标题要用 caption 字体，不能硬编码字体名。
-			std::wstring fontFamily;
-			// R16：完整字体 spec（families/weight/style/stretch/size）。非空 families 时
-			// 整体优先于 DefaultFont；fontFamily/fontSize/bold 仍可再覆盖。
-			FontSpec font{};
-			bool italic = false;
-			// 垂直对齐（Top/Center/Bottom）与行距（0 = DWrite 默认）。
-			DWRITE_PARAGRAPH_ALIGNMENT verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
-			float lineSpacing = 0.0f;
-			// 局部样式（与 detail::TextBlock::styledRanges 同形）：M1 视觉基线里
-			// 副标题的 "Radix / shadcn inspired" 加粗、"tokens" 斜体+下划线靠它。
-			std::vector<fusion::ui::StyledTextRange> styledRanges;
-			// 6a-6b: wrap mode. Default WRAP (unchanged for demo/hello); gallery needs NO_WRAP.
-			DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_WRAP;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::TextBlock::Options;
+		using Slots = fusion::ui::detail::TextBlock::Slots;
+		using Events = fusion::ui::detail::TextBlock::Events;
 
 		TextBlock(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  textFormat_([&context, this] {
-				  const FontSpec spec = detail::MakeWidgetFontSpec(context, options_.font,
-					  options_.fontSize, options_.bold, options_.italic, options_.fontFamily);
-				  return detail::CreateWidgetTextFormat(context, spec, options_.verticalAlign,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, options_.wrap, options_.lineSpacing);
-			  }()),
-			  widget_(std::make_unique<fusion::ui::detail::TextBlock>(
-				  options_.text,
-				  context.dwriteFactory,
-				  textFormat_,
-				  context.tokens.foreground,
-				  false,
-				  context.fonts)),
-			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  textCell_.Store(value);
-					  if (requestRedraw) {
-						  requestRedraw();
-					  }
-				  }),
-			  accentColor(
-				  [this]() {
-					  const auto* widget = Raw();
-					  return widget ? widget->textStyle->color : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
-				  },
-				  [this, requestRedraw = context.requestRedraw](const D2D1_COLOR_F& value) {
-					  accentCell_.Store(value);
-					  if (requestRedraw) {
-						  requestRedraw();
-					  }
-				  }),
-			  // R16.5：textBlock.font = ui::FontSpec{ .families={"Microsoft YaHei"}, .size=16 }；
-			  // 写到帧首 commit，和 text/颜色同一语义。
-			  font([this]() {
-					   const auto* widget = Raw();
-					   return widget ? widget->font.Get() : FontSpec{};
-				   },
-				   [this, requestRedraw = context.requestRedraw](const FontSpec& value) {
-					   fontCell_.Store(value);
-					   if (requestRedraw) {
-						   requestRedraw();
-					   }
-				   }),
-			  // 现有 fontSize 保留：写 font.size（不改 families/weight）。
-			  fontSize([this]() {
-						   const auto* widget = Raw();
-						   return widget ? widget->font.Get().size : 13.0f;
-					   },
-					   [this, requestRedraw = context.requestRedraw](float value) {
-						   FontSpec spec = Raw() ? Raw()->font.Get() : FontSpec{};
-						   spec.size = value;
-						   fontCell_.Store(spec);
-						   if (requestRedraw) {
-							   requestRedraw();
-						   }
-					   }),
-			  textCell_([this](const std::wstring& value) {
-				  if (auto* widget = Raw()) {
-					  widget->text = value;
-					  // 定宽 + NO_WRAP 的单行 TextBlock（如时钟数字、标签）内容变化
-					  // 不会改变布局；此时只重绘，避免整行重新排版导致其它控件跟着
-					  // 微移（录屏里的“连带”）。多行/自适应宽度仍必须重排。
-					  const bool fixedSingleLine =
-						  PreferredWidth() > 0.0f && options_.wrap == DWRITE_WORD_WRAPPING_NO_WRAP;
-					  if (fixedSingleLine) {
-						  RequestRedrawOnly();
-					  }
-					  else {
-						  // 8b：TextBlock 的高度由排版行数决定，内容换了必须重排，
-						  // 只重绘会让 bounds 停在旧行数上（多行内容被裁掉）。
-						  RequestLayoutAfterPropertyChange();
-					  }
-				  }
-			  }),
-			  accentCell_([this](const D2D1_COLOR_F& value) {
-				  if (auto* widget = Raw()) {
-					  widget->textStyle.Mutate([&value](fusion::ui::TextStyle& style) { style.color = value; });
-				  }
-			  }),
-			  fontCell_([this](const FontSpec& value) {
-				  if (auto* widget = Raw()) {
-					  widget->font = value;
-				  }
-			  }) {
-			component_ = widget_.get();
-			InitPreferredHeight(context, 26.0f);
-			// 把构造期解析出的完整 spec（含 features）落到控件属性上。
-			widget_->font = detail::MakeWidgetFontSpec(context, options_.font,
-				options_.fontSize, options_.bold, options_.italic, options_.fontFamily);
-			if (!options_.styledRanges.empty()) {
-				widget_->styledRanges = options_.styledRanges;
-			}
-			// 5f-2d：布局是用 TextStyle 重建的，format 的 paragraph 对齐会被
-			// TextStyle.verticalAlign 覆盖；这里把 Options 的 verticalAlign 同步进去。
-			const fusion::ui::VerticalAlign vertical = options_.verticalAlign == DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-				? fusion::ui::VerticalAlign::Center
-				: (options_.verticalAlign == DWRITE_PARAGRAPH_ALIGNMENT_FAR ? fusion::ui::VerticalAlign::Bottom : fusion::ui::VerticalAlign::Top);
-			widget_->textStyle.Mutate([vertical](fusion::ui::TextStyle& style) { style.verticalAlign = vertical; });
-			// 8c：链接点击回调由组件在命中带 link 的 run 时触发。
-			widget_->SetLinkClickedSink([this](const std::wstring& link, std::size_t charOffset) {
-				onLinkClicked_.Emit(link, charOffset);
+			: Base(std::move(options), context) {
+			// format 由 FontRegistry 按 FontSpec 缓存解析（R16），再交给组件。
+			const FontSpec spec = detail::MakeWidgetFontSpec(context, this->font.Get(),
+				this->fontSize, this->bold, this->italic, this->fontFamily);
+			GetImpl().InitializeFormat(spec,
+				detail::CreateWidgetTextFormat(context, spec, this->verticalAlign,
+					DWRITE_TEXT_ALIGNMENT_LEADING, this->wrap, this->lineSpacing),
+				this->accentColor.Get(), context.tokens.foreground);
+			// 链接点击：组件命中 → Events 信号（外壳只做转发，不持有状态）。
+			GetImpl().SetLinkClickedSink([this](const std::wstring& link, std::size_t charOffset) {
+				EventsRef().linkClicked.Emit(link, charOffset);
 			});
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
-		// 文本度量：baseline 锚线用（相对 bounds.top）。TextBlock 是文本节点，
-		// 所以 `label.anchors.baseline = x.anchors.baseline` 有确定语义。
+		// 文本度量：baseline 锚线用（相对 bounds.top）。
 		[[nodiscard]] float BaselineOffset() const override {
-			const float size = options_.fontSize > 0.0f ? options_.fontSize : 13.0f;
+			const float size = this->fontSize > 0.0f ? this->fontSize : 13.0f;
 			return size * 0.8f;
 		}
 
-		void CommitFrame() override {
-			textCell_.Commit();
-			accentCell_.Commit();
-			fontCell_.Commit();
-		}
-
-		// R16.4：run 级字体入口（动作，允许括号）。传入后 text 变成 run 文本拼接；
-		// 每个 run 的 family/weight/size/color 都落到 layout 区间上。
-		void SetRuns(std::vector<fusion::ui::TextRun> runs) {
-			if (auto* widget = Raw()) {
-				widget->SetRuns(std::move(runs));
-				RequestLayoutAfterPropertyChange();
-			}
-		}
-
-		// ---- 8b：内容驱动高度（没有显式 preferredHeight 时按排版行数）----
+		// 8b：内容驱动高度（没有显式 preferredHeight 时按排版行数）。
 		[[nodiscard]] float ContentHeight(float availableWidth) const override {
-			const auto* widget = Raw();
-			if (widget == nullptr) {
-				return 0.0f;
-			}
 			float width = availableWidth;
-			// 显式 preferredWidth 时它就是排版宽度（列里也可能只占一部分）。
 			if (PreferredWidth() > 0.0f) {
 				width = PreferredWidth();
 			}
 			if (width <= 0.0f) {
-				const D2D1_RECT_F bounds = widget->Bounds();
+				const D2D1_RECT_F bounds = GetImpl().Bounds();
 				width = bounds.right - bounds.left;
 			}
-			return widget->MeasureContentHeight(width);
+			return GetImpl().MeasureContentHeight(width);
 		}
 
-		// 8b：内容实际宽度（WRAP 时取排版宽度；NO_WRAP 时取文本宽度，受可用宽度夹取）。
 		[[nodiscard]] float ContentWidth(float availableWidth) const override {
-			const auto* widget = Raw();
-			if (widget == nullptr) {
-				return 0.0f;
-			}
 			float width = availableWidth;
 			if (PreferredWidth() > 0.0f) {
 				width = PreferredWidth();
 			}
-			return widget->ContentSize(width).width;
+			return GetImpl().ContentSize(width).width;
 		}
 
-		// ---- 8c：富文本 run 命中（链接点击/选择用）----
-		// 坐标是客户端 DIP；runIndex 是 styledRanges 下标（-1 = 不在任何 run 内）。
+		// R16.4：run 级字体入口（动作，允许括号）。传入后 text 变成 run 文本拼接。
+		void SetRuns(std::vector<fusion::ui::TextRun> runs) {
+			GetImpl().SetRuns(std::move(runs));
+			RequestLayoutAfterPropertyChange();
+		}
+
+		// 8c：富文本 run 命中（客户端 DIP；runIndex 是 styledRanges 下标，-1 = 不在 run 内）。
 		[[nodiscard]] TextHitResult HitTestText(D2D1_POINT_2F point) const {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->HitTestText(point) : TextHitResult{};
+			return GetImpl().HitTestText(point);
 		}
 
-		// 第 runIndex 个 styledRange 的客户端矩形（多行取并集）。
 		[[nodiscard]] D2D1_RECT_F RunRect(std::size_t runIndex) const {
-			const auto* widget = Raw();
-			if (widget == nullptr) {
-				return D2D1::RectF();
-			}
-			const auto& ranges = widget->styledRanges.Get();
+			const auto& ranges = GetImpl().styledRanges.Get();
 			if (runIndex >= ranges.size()) {
 				return D2D1::RectF();
 			}
-			return widget->RunRect(ranges[runIndex].start, ranges[runIndex].length);
+			return GetImpl().RunRect(ranges[runIndex].start, ranges[runIndex].length);
 		}
 
 		[[nodiscard]] D2D1_RECT_F RunRect(std::size_t start, std::size_t length) const {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->RunRect(start, length) : D2D1::RectF();
+			return GetImpl().RunRect(start, length);
 		}
 
-		// 链接点击：仅在 styledRanges 里带 link 的区间上按下+抬起才触发。
+		// 链接点击订阅（Events 里的信号；返回 Connection，断开即不再回调）。
 		Connection OnLinkClicked(std::function<void(const std::wstring& link, std::size_t charOffset)> callback) {
-			return onLinkClicked_.Connect(std::move(callback));
+			return EventsRef().linkClicked.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> text;
-		Property<D2D1_COLOR_F&> accentColor;
-		Property<FontSpec&> font;
-		Property<float&> fontSize;
-
-	private:
-		fusion::ui::detail::TextBlock* Raw() const {
-			return static_cast<fusion::ui::detail::TextBlock*>(component_);
-		}
-
-		Options options_;
-		Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat_;
-		std::unique_ptr<fusion::ui::detail::TextBlock> widget_;
-		WidgetCell<std::wstring> textCell_;
-		WidgetCell<D2D1_COLOR_F> accentCell_;
-		WidgetCell<FontSpec> fontCell_;
-		Signal<std::wstring, std::size_t> onLinkClicked_;
 	};
 
 	// ------------------------------------------------------------------

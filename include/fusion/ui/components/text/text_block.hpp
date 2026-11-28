@@ -11,19 +11,123 @@ namespace fusion::ui {
 
 		class TextBlock final : public UIComponent {
 		public:
-			TextBlock(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& color, bool dynamicText = false, FontRegistry* fonts = nullptr)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
-				dwriteFactory_(std::move(dwriteFactory)),
-				format_(std::move(format)),
-				fonts_(fonts),
-				textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), color), [this]() { MarkContentChanged(); })),
-				styledRanges_(MakeStyledRangesProperty({}, [this]() { MarkContentChanged(); })),
-				font_(MakeFontProperty(CaptureFontSpec(format_.Get()), [this]() { ApplyResolvedFont(font_.Get()); })),
-				dynamicText_(dynamicText),
-				text(text_),
-				textStyle(textStyle_),
-				styledRanges(styledRanges_),
-				font(font_) {
+			// ------------------------------------------------------------------
+			//  Options：**唯一存储**。值形态用 Property<T>（可写 + 下一帧可见），
+			//  构造期常量用裸值（R62 / 决策 D3.1）。字段顺序即 Add({...}) 的书写顺序参考。
+			// ------------------------------------------------------------------
+			struct Options {
+				// 顺序与改造前**保持一致**：指定初始化必须按声明顺序写，改顺序会让
+				// 全仓已有的 Add<TextBlock>({...}) 全部报错（C5337/C2664）。
+				Property<std::wstring> text{};
+				float fontSize = 0.0f;   // 0 = 主题 bodyFontSize（构造期常量）
+				bool bold = false;
+				std::wstring fontFamily;   // R35：标题用 caption 字体，不硬编码字体名
+				Property<FontSpec> font{};   // R16：完整字体 spec（非空 families 时整体优先）
+				bool italic = false;
+				DWRITE_PARAGRAPH_ALIGNMENT verticalAlign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
+				float lineSpacing = 0.0f;   // 0 = DWrite 默认
+				Property<std::vector<StyledTextRange>> styledRanges{};
+				DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_WRAP;
+				// R62 一等尺寸（D3.2：必须是 Options 直接成员，指定初始化只认直接成员）。
+				Property<Size> width{};
+				Property<Size> height{};
+				// 强调色（run 级/整段文字颜色）：写它 = 下一帧换色，所以是 Property。
+				// a == 0 表示跟随主题前景色（深浅色主题都正确）；写死颜色才用具体值。
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				bool dynamicText = false;
+			};
+
+			struct Slots {};
+
+			struct Events {
+				// 8c：run 上带 link 的区间被点击（链接点击的唯一出口）。
+				::ui::Signal<std::wstring, std::size_t> linkClicked;
+			};
+
+			// 叶节点：外壳上不会有 Add（类型层面）。
+			static constexpr bool kAcceptsChildren = false;
+
+			// 迁移期兼容构造（Icon 等直接 new 组件的旧路径；阶段 4 全部改走 Options 后删掉）。
+			TextBlock(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& color,
+				bool dynamicText = false, FontRegistry* fonts = nullptr)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  text_(options_.text),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(),
+				  fonts_(fonts),
+				  textStyle_(),
+				  styledRanges_(options_.styledRanges),
+				  font_(options_.font),
+				  text(options_.text),
+				  textStyle(textStyle_),
+				  styledRanges(options_.styledRanges),
+				  font(options_.font),
+				  dynamicText_(dynamicText) {
+				options_.text = std::move(text);
+				InitializeFormat(FontSpec{}, std::move(format), color, color);
+				WireProperties();
+			}
+
+			// 上下文按模板推导：组件在本单元里先于 widgets.hpp 被包含，不能命名
+			// WidgetContext；鸭子类型只要求 ctx 有 dwriteFactory / fonts 两个成员
+			// （= 定稿里的 ComponentContext，阶段 4 合并命名空间后再收成具体类型）。
+			template <class Context>
+			TextBlock(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  fonts_(context.fonts),
+				  text_(options.text),
+				  styledRanges_(options.styledRanges),
+				  font_(options.font),
+				  text(options.text),
+				  textStyle(textStyle_),
+				  styledRanges(options.styledRanges),
+				  font(options.font),
+				  dynamicText_(options.dynamicText) {
+				WireProperties();
+			}
+
+			// 框架引导（facade 构造后立刻调一次）：format 依赖 WidgetContext 的
+			// FontRegistry 与主题 tokens，而组件要保持在 widgets.hpp 之前可编译，
+			// 所以这里只接收成品，不自己拼 WidgetContext。
+			void InitializeFormat(const FontSpec& spec, ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& baseColor, const D2D1_COLOR_F& themeForeground) {
+				format_ = std::move(format);
+				// a == 0 → 跟随主题前景色（R19：颜色只从 tokens 取）。
+				const D2D1_COLOR_F color = baseColor.a > 0.0f ? baseColor : themeForeground;
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), color);
+					style.font = spec;
+				});
+			}
+
+			// 属性 → 组件的接线（阶段 2 起只有这一处；R62：不订阅不付成本）。
+			void WireProperties() {
+				text_.AddOnDirty([this] { OnTextPropertyChanged(); });
+				styledRanges_.AddOnDirty([this] { MarkContentChanged(); });
+				font_.AddOnDirty([this] { ApplyResolvedFont(font_.Get()); });
+				options_.accentColor.AddOnDirty([this] {
+					const D2D1_COLOR_F value = options_.accentColor.Get();
+					textStyle_.Mutate([&value](TextStyle& style) { style.color = value; });
+					MarkDirty();
+				});
+			}
+
+			// 定宽 + NO_WRAP 的单行（时钟数字、标签）内容变化不改布局 → 只重绘；
+			// 其余情况必须重排（高度由行数决定，只重绘会裁掉多行）。
+			void OnTextPropertyChanged() {
+				const bool fixedSingleLine = (bounds_.right - bounds_.left) > 0.0f
+					&& options_.wrap == DWRITE_WORD_WRAPPING_NO_WRAP;
+				if (fixedSingleLine) {
+					MarkDirty();
+				}
+				else {
+					MarkContentChanged();
+				}
 			}
 
 			bool IsDynamic() const override {
@@ -247,11 +351,6 @@ namespace fusion::ui {
 			return runs_;
 		}
 
-		Property<std::wstring>& text;
-		TextStyleProperty& textStyle;
-		StyledRangesProperty& styledRanges;
-		FontProperty& font;
-
 		private:
 			// R16：font 属性变了 → 用 Registry 重新解析 format（缓存命中不新建），
 			// 再把**实际解析出的 family**写进 TextStyle。回退链由 format 上的
@@ -300,19 +399,37 @@ namespace fusion::ui {
 					&& !ranges[static_cast<std::size_t>(hit.runIndex)].link.empty();
 			}
 
-			Property<std::wstring> text_;
+			// ---- 依赖与存储（声明顺序 = 构造顺序：引用只能绑到已构造的对象）----
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
 			FontRegistry* fonts_ = nullptr;
-			TextStyleProperty textStyle_;
-			StyledRangesProperty styledRanges_;
-			FontProperty font_;
+			TextStyleProperty textStyle_;        // 派生：format + accentColor 合成
+			Property<std::wstring>& text_;       // = options_.text（同一对象）
+			StyledRangesProperty& styledRanges_; // = options_.styledRanges
+			FontProperty& font_;                 // = options_.font
 			std::vector<TextRun> runs_;
 			bool dynamicText_ = false;
 			mutable TextLayoutCache layoutCache_;
 			mutable TextLayoutCache measureCache_;
 			std::function<void(const std::wstring& link, std::size_t charOffset)> linkClicked_;
 			D2D1_POINT_2F linkPressPoint_{};
+
+		public:
+			// 对外名字（与改造前同形：`tb.text` / `tb.font` / `tb.styledRanges`）。
+			Property<std::wstring>& text;       // = options_.text
+			TextStyleProperty& textStyle;       // = textStyle_
+			StyledRangesProperty& styledRanges; // = options_.styledRanges
+			FontProperty& font;                 // = options_.font
+
+		private:
 			bool linkPressed_ = false;
 		};
 

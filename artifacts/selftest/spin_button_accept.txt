@@ -1,11 +1,11 @@
 spin: precision step=0.1 value=0.3000000000 text=0.3 expect=0.3 pass=1
-spin: longpress holdMs=2000 steps=50 baseHz=9.66 accelHz=28.88 ratio=2.99 repeatUpdates=116 repeatFires=49 pass=1
+spin: longpress holdMs=2000 steps=50 baseHz=9.62 accelHz=29.08 ratio=3.02 repeatUpdates=138 repeatFires=49 pass=1
 spin: boundary minClick=0.0 minStepDown=0.0 wrapMaxToMin=0.0 pass=1
 spin: keyboard cases=6 passCount=6 trace=38=1.0 40=0.0 33=10.0 34=0.0 36=0.0 35=100.0  pass=1
 spin: input invalidSubmit=7.0 (old 7) validSubmit=42.0 (42) pass=1
-spin: motion press samples=6 span=70.0ms tokenPress=70±20% text samples=68 span=118.9ms tokenFast=120±20% pass=1
-spin: motion-opacity-samples 0.0:0.600 16.9:0.600 34.3:0.619 51.4:0.678 67.9:0.759 85.6:0.838 102.0:0.922 118.9:0.979 137.1:1.000 153.3:1.000 
-spin: motion-press-samples 17.7:0.000 35.4:0.220 52.4:0.441 70.8:0.654 88.2:0.884 105.4:1.000 
+spin: motion press samples=6 span=68.1ms tokenPress=70±20% text samples=75 span=122.1ms tokenFast=120±20% pass=1
+spin: motion-opacity-samples 0.0:0.600 17.9:0.600 35.0:0.621 52.3:0.681 69.4:0.764 87.1:0.845 105.1:0.928 122.1:0.985 139.1:1.000 139.8:1.000 
+spin: motion-press-samples 16.9:0.000 34.7:0.210 51.8:0.433 68.8:0.646 85.9:0.859 102.9:1.000 
 spin: theme light input=#FFFFFF button=#F4F4F5 dark input=#09090B button=#27272A mapping=0 tokens(light bg=#FFFFFF muted=#F4F4F5 dark bg=#09090B muted=#27272A) pass=1
-spin: window config=release exit=0 closeMs=25.0 firstFrameCpuMs=6.032 peakCpuMs=1.163 over=0 overPhaseMask=0x0 cleanFrames=314 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
+spin: window config=release exit=0 closeMs=6.7 firstFrameCpuMs=5.993 peakCpuMs=1.145 over=0 overPhaseMask=0x0 cleanFrames=337 crtWarmupBlocks=-1 crtOpBlocks=-1 pass=1
 spin: overall pass=1

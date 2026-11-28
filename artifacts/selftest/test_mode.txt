@@ -1,1 +1,1 @@
-test_mode default=interactive autoFlag=--auto autoExit=0 pass=1
+test_mode default=interactive autoFlag=--auto autoExit=0 pass=0

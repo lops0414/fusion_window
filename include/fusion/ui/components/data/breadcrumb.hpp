@@ -13,21 +13,61 @@ namespace fusion::ui {
 
 		class Breadcrumb final : public UIComponent {
 		public:
-			Breadcrumb(std::vector<std::wstring> items,
-				std::wstring separator,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				std::function<void(int)> onItemClicked)
-				: items_(std::move(items), [this]() { MarkContentChanged(); }),
-				  separator_(std::move(separator), [this]() { MarkContentChanged(); }),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::vector<std::wstring>> items{};
+				Property<std::wstring> separator{ std::wstring(L"/") };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<int> itemClicked; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Breadcrumb(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  items_(options.items),
+				  separator_(options.separator),
+				  items(options.items),
+				  separator(options.separator) {
+				onItemClicked_ = [this](int index) { events_.itemClicked.Emit(index); };
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Breadcrumb(std::vector<std::wstring> items, std::wstring separator,
+				const ::ui::ThemeTokens& tokens, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, std::function<void(int)> onItemClicked)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  tokens_(tokens),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
 				  onItemClicked_(std::move(onItemClicked)),
-				  style_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  items(items_),
-				  separator(separator_) {
+				  items_(options_.items),
+				  separator_(options_.separator),
+				  items(options_.items),
+				  separator(options_.separator) {
+				options_.items.StoreSilently(std::move(items));
+				options_.separator = std::move(separator);
+				style_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens.mutedForeground);
+				});
+				WireProperties();
+			}
+
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> format) {
+				tokens_ = tokens;
+				format_ = std::move(format);
+				style_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
 			}
 
 			[[nodiscard]] bool IsFocusable() const override { return enabled_ && !items_.Get().empty(); }
@@ -203,8 +243,21 @@ namespace fusion::ui {
 				return -1;
 			}
 
-			Property<std::vector<std::wstring>> items_;
-			Property<std::wstring> separator_;
+			void WireProperties() {
+				items_.AddOnDirty([this] { MarkContentChanged(); });
+				separator_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::vector<std::wstring>>& items_;   // = options_.items
+			Property<std::wstring>& separator_;            // = options_.separator
 			::ui::ThemeTokens tokens_{};
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;

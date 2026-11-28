@@ -421,66 +421,39 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Breadcrumb
 	// ------------------------------------------------------------------
-	class Breadcrumb final : public LeafFacade {
+	class Breadcrumb final
+		: public fusion::ui::FacadeBase<Breadcrumb, fusion::ui::detail::Breadcrumb, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Breadcrumb, fusion::ui::detail::Breadcrumb, LeafFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			std::wstring separator = L"/";
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Breadcrumb::Options;
+		using Slots = fusion::ui::detail::Breadcrumb::Slots;
+		using Events = fusion::ui::detail::Breadcrumb::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Breadcrumb(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Breadcrumb>(
-				  options_.items,
-				  options_.separator,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  [this](int index) { onItemClicked_.Emit(index); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 24.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnItemClicked(std::function<void(int)> callback) {
-			return onItemClicked_.Connect(std::move(callback));
+			return EventsRef().itemClicked.Connect(std::move(callback));
 		}
 
-		// 动作（R29）：激活第 index 项（末项 = 当前页，不触发）。
-		void activate(int index) {
-			if (auto* widget = Raw()) {
-				widget->Activate(index);
-			}
-		}
+		void activate(int index) { GetImpl().Activate(index); }
 
-		[[nodiscard]] D2D1_RECT_F ItemRect(int index) const {
-			const auto* widget = Raw();
-			return widget ? widget->ItemRect(index) : D2D1::RectF();
-		}
-		[[nodiscard]] int ItemCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->ItemCount() : 0;
-		}
-
-		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->items.Get() : options_.items; },
-			[this](const std::vector<std::wstring>& value) { if (auto* widget = Raw()) { widget->items = value; } });
-		Property<std::wstring&> separator = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->separator.Get() : options_.separator; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->separator = value; } });
-
-	private:
-		fusion::ui::detail::Breadcrumb* Raw() const {
-			return static_cast<fusion::ui::detail::Breadcrumb*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Breadcrumb> widget_;
-		Signal<int> onItemClicked_;
+		// 探针（测试用）。
+		[[nodiscard]] D2D1_RECT_F ItemRect(int index) const { return GetImpl().ItemRect(index); }
+		[[nodiscard]] int ItemCount() const { return GetImpl().ItemCount(); }
 	};
 
 	// ------------------------------------------------------------------

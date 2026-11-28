@@ -732,6 +732,12 @@ export namespace common {
 	//  没有 operator== 的值类型（D2D1_COLOR_F / D2D1_RECT_F / FontSpec / TextStyle…）
 	//  **必须在构造/别名处显式传比较函数**（R62），否则每帧标脏。
 	// ---------------------------------------------------------------------
+	// Property<T> 的"花括号逐元素构造"只对 std::vector 开放。
+	template <class X>
+	inline constexpr bool IsStdVector = false;
+	template <class E, class A>
+	inline constexpr bool IsStdVector<std::vector<E, A>> = true;
+
 	template <class T, bool = std::is_lvalue_reference_v<T>>
 	class Property;
 
@@ -864,6 +870,16 @@ export namespace common {
 			requires std::constructible_from<T, std::initializer_list<U>>
 		Property(std::initializer_list<U> list)   // NOLINT(google-explicit-constructor)
 			: Property(T(list)) {
+		}
+
+		// 元素类型不同、但可逐元素转换的花括号（`{.items = { L"首页", L"控件" }}`
+		// 对应 `std::vector<std::wstring>`）：走 range 构造。**只对 vector 生效**，
+		// 否则 `wstring{it, it}` 这类会被误选进来。
+		template <class U>
+			requires (IsStdVector<T> && !std::constructible_from<T, std::initializer_list<U>>
+				&& std::constructible_from<typename T::value_type, const U&>)
+		Property(std::initializer_list<U> list)   // NOLINT(google-explicit-constructor)
+			: Property(T(list.begin(), list.end())) {
 		}
 
 		// 转换构造：让 `{.text = L"Hi"}` 这类指定初始化能隐式建成 Property。

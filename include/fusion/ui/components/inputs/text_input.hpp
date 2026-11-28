@@ -739,27 +739,91 @@ namespace fusion::ui {
 				NotifyChanged(0, previousLength, text_.size(), {});
 			}
 
-			TextInput(std::wstring label,
-				std::wstring placeholder,
-				std::wstring initialText,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& mutedColor,
-				const D2D1_COLOR_F& selectionColor,
-				bool multiline,
+			// ---- 三件套（R62 / 阶段 4）----
+			//  只有 text 与 font 是**运行期**可写的（facade 暴露它们）；label/placeholder/
+			//  颜色/multiline 仍是构造期常量，facade 也不暴露写入口。
+			struct Options {
+				Property<std::wstring> text{};
+				Property<FontSpec> font{};
+				std::wstring label;
+				std::wstring placeholder;
+				D2D1_COLOR_F surfaceColor{};
+				D2D1_COLOR_F outlineColor{};
+				D2D1_COLOR_F textColor{};
+				D2D1_COLOR_F mutedColor{};
+				D2D1_COLOR_F selectionColor{};
+				bool multiline = false;
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<::fusion::ui::TextChange> textChanged; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			TextInput(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  label_(options.label),
+				  placeholder_(options.placeholder),
+				  text_(options.text.Get()),
+				  dwriteFactory_(context.dwriteFactory),
+				  surfaceColor_(options.surfaceColor),
+				  outlineColor_(options.outlineColor),
+				  textColor_(options.textColor),
+				  mutedColor_(options.mutedColor),
+				  selectionColor_(options.selectionColor),
+				  multiline_(options.multiline),
+				  // format 由 InitializeLook 注入，这里先放空样式（颜色/字体随后填）。
+				  textStyle_(MakeTextStyleProperty(TextStyle{ .color = options.textColor }, [this]() { styleOverride_ = true; InvalidateTextLayoutState(); MarkContentChanged(); })),
+				  labelStyle_(MakeTextStyleProperty(TextStyle{ .color = options.mutedColor }, [this]() { labelStyleOverride_ = true; MarkContentChanged(); })),
+				  font(font_),
+				  font_(MakeFontProperty(options.font.Get(), [this]() {
+					options_.font.StoreSilently(font_.Get());
+					textStyle_.Mutate([spec = font_.Get()](TextStyle& style) {
+						style.font = spec;
+						style.SyncFontToLegacyMirror();
+					});
+					styleOverride_ = true;
+					InvalidateTextLayoutState();
+					MarkContentChanged();
+				  })) {
+				caret_ = text_.size();
+				selectionAnchor_ = caret_;
+				onChanged_ = [this](const TextChange& change) {
+					events_.textChanged.Emit(change);
+					PublishText();
+				};
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			TextInput(std::wstring label, std::wstring placeholder, std::wstring initialText,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedColor,
+				const D2D1_COLOR_F& selectionColor, bool multiline,
 				std::function<void(const TextChange&)> onChanged)
-				: label_(std::move(label)), placeholder_(std::move(placeholder)), text_(std::move(initialText)),
-				dwriteFactory_(std::move(dwriteFactory)), format_(std::move(format)),
-				surfaceColor_(surfaceColor), outlineColor_(outlineColor), textColor_(textColor),
-				mutedColor_(mutedColor), selectionColor_(selectionColor), multiline_(multiline),
-				onChanged_(std::move(onChanged)),
-				textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { styleOverride_ = true; InvalidateTextLayoutState(); MarkContentChanged(); })),
-				labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })),
-				font(font_),
-				font_(MakeFontProperty(CaptureFontSpec(format_.Get()), [this]() {
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  label_(std::move(label)),
+				  placeholder_(std::move(placeholder)),
+				  text_(std::move(initialText)),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  surfaceColor_(surfaceColor),
+				  outlineColor_(outlineColor),
+				  textColor_(textColor),
+				  mutedColor_(mutedColor),
+				  selectionColor_(selectionColor),
+				  multiline_(multiline),
+				  onChanged_(std::move(onChanged)),
+				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor_), [this]() { styleOverride_ = true; InvalidateTextLayoutState(); MarkContentChanged(); })),
+				  labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedColor_), [this]() { labelStyleOverride_ = true; MarkContentChanged(); })),
+				  font(font_),
+				  font_(MakeFontProperty(CaptureFontSpec(format_.Get()), [this]() {
 					textStyle_.Mutate([spec = font_.Get()](TextStyle& style) {
 						style.font = spec;
 						style.SyncFontToLegacyMirror();
@@ -768,9 +832,79 @@ namespace fusion::ui {
 					InvalidateTextLayoutState();
 					MarkContentChanged();
 				})) {
+				options_.text.StoreSilently(text_);
+				options_.font.StoreSilently(font_.Get());
 				caret_ = text_.size();
 				selectionAnchor_ = caret_;
+				WireProperties();
 			}
+
+		public:
+			// 框架引导：format 与主题色由 facade 注入（颜色是构造期常量）。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedColor, const D2D1_COLOR_F& selectionColor) {
+				format_ = std::move(format);
+				surfaceColor_ = surfaceColor;
+				outlineColor_ = outlineColor;
+				textColor_ = textColor;
+				mutedColor_ = mutedColor;
+				selectionColor_ = selectionColor;
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor_);
+				});
+				labelStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), mutedColor_);
+				});
+			}
+
+			// 整段替换（外部写 `input.text = ...` 走这里）：光标落末尾、下一帧滚到光标。
+			void SetText(std::wstring_view value) {
+				if (value == currentText_) {
+					return;
+				}
+				EditScope textLk(*this);
+				ReplaceRange(0, text_.size(), value);
+				ensureCaretVisible_ = true;
+				PublishText();
+			}
+
+		private:
+			// 把**权威副本**（text_，受 textMutex_ 保护）同步到 Options 的镜像属性。
+			void PublishText() {
+				std::shared_lock lk(textMutex_);
+				currentText_ = text_;
+				options_.text.StoreSilently(std::wstring(text_));
+			}
+
+			void WireProperties() {
+				options_.text.AddOnDirty([this]() {
+					SetText(options_.text.Get());
+				});
+				options_.font.AddOnDirty([this]() {
+					const FontSpec spec = options_.font.Get();
+					font_.StoreSilently(spec);
+					textStyle_.Mutate([spec](TextStyle& style) {
+						style.font = spec;
+						style.SyncFontToLegacyMirror();
+					});
+					styleOverride_ = true;
+					InvalidateTextLayoutState();
+					MarkContentChanged();
+				});
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			std::wstring currentText_;              // 外部文本快照（避免重复整段替换）
+
+		public:
 
 			// 兼容旧回调（5e 删除 demo/gallery 的旧调度后删掉这个重载）：
 			// 旧调用点只关心"文本变了"这个事件；这里给的是**有界**的本次插入回显

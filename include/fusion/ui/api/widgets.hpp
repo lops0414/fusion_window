@@ -1216,145 +1216,64 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// TextInput
 	// ------------------------------------------------------------------
-	class TextInput final : public ComponentFacade {
+	class TextInput final
+		: public fusion::ui::FacadeBase<TextInput, fusion::ui::detail::TextInput, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<TextInput, fusion::ui::detail::TextInput, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::wstring label;
-			std::wstring placeholder;
-			std::wstring text;
-			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
-			// R16：完整字体 spec（families/weight/style/stretch/size）。
-			FontSpec font{};
-			bool multiline = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::TextInput::Options;
+		using Slots = fusion::ui::detail::TextInput::Slots;
+		using Events = fusion::ui::detail::TextInput::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		TextInput(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::TextInput>(
-				  options_.label,
-				  options_.placeholder,
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  detail::MakeWidgetFontSpec(context, options_.font, options_.fontSize, false, false, std::wstring{}),
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background,
-				  context.tokens.border,
-				  context.tokens.foreground,
-				  context.tokens.mutedForeground,
-				  context.tokens.primary,
-				  options_.multiline,
-				  [this](const fusion::ui::TextChange& change) { onTextChanged_.Emit(change); })),
-			  text([this]() {
-					   const auto* widget = Raw();
-					   if (!widget) {
-						   return std::wstring{};
-					   }
-					   auto read = widget->LockRead();
-					   return std::wstring(read.Text());
-				   },
-				   [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					   auto* widget = Raw();
-					   if (!widget) {
-						   return;
-					   }
-					   // R23: 文本只有一份，TsfSetState 内部持 textMutex_。
-					   widget->TsfSetState(value, value.size(), value.size());
-					   if (requestRedraw) {
-						   requestRedraw();
-					   }
-					   // 8b：多行输入的高度由内容决定，文本变了要重排。
-					   if (options_.multiline) {
-						   RequestLayoutAfterPropertyChange();
-					   }
-				   }),
-			  multiline([this] { return options_.multiline; }),
-			  font([this]() {
-					   const auto* widget = Raw();
-					   return widget ? widget->font.Get() : FontSpec{};
-				   },
-				   [this, requestRedraw = context.requestRedraw](const FontSpec& value) {
-					   fontCell_.Store(value);
-					   if (requestRedraw) {
-						   requestRedraw();
-					   }
-				   }),
-			  fontSize([this]() {
-						   const auto* widget = Raw();
-						   return widget ? widget->font.Get().size : 13.0f;
-					   },
-					   [this, requestRedraw = context.requestRedraw](float value) {
-						   FontSpec spec = Raw() ? Raw()->font.Get() : FontSpec{};
-						   spec.size = value;
-						   fontCell_.Store(spec);
-						   if (requestRedraw) {
-							   requestRedraw();
-						   }
-					   }),
-			  fontCell_([this](const FontSpec& value) {
-				  if (auto* widget = Raw()) {
-					  widget->font = value;
-				  }
-			  }) {
-			component_ = widget_.get();
-			InitPreferredHeight(context, options_.multiline ? 132.0f : 60.0f);
-			widget_->font = detail::MakeWidgetFontSpec(context, options_.font, options_.fontSize, false, false, std::wstring{});
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context,
+					detail::MakeWidgetFontSpec(context, this->Options::font.Get(),
+						this->Options::font.Get().size > 0.0f ? this->Options::font.Get().size : 0.0f,
+						false, false, std::wstring{}),
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				this->Options::surfaceColor, this->Options::outlineColor,
+				this->Options::textColor, this->Options::mutedColor,
+				this->Options::selectionColor);
+			InitPreferredHeight(context, this->Options::multiline ? 132.0f : 60.0f);
 			// 8b：多行输入在任意线程编辑后请求重排（宿主侧原子置位，不阻塞）。
-			widget_->SetLayoutChangedSink([this, requestLayout = context.requestLayout] {
-				if (options_.multiline && requestLayout) {
+			GetImpl().SetLayoutChangedSink([this, requestLayout = context.requestLayout, multiline = this->Options::multiline] {
+				if (multiline && requestLayout) {
 					requestLayout();
 				}
 			});
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
-		void CommitFrame() override {
-			fontCell_.Commit();
-		}
-
-		// 8b：多行输入按内容算高度（单行走默认 60，不随内容跳变）。
-		[[nodiscard]] float ContentHeight(float availableWidth) const override {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->ContentPreferredHeight(availableWidth) : 0.0f;
-		}
-
-		// 订阅文本变化（触发线程：TSF 线程；回调在 textMutex_ 之外执行）。
-		// 回调参数是**有界**的 TextChange（start/removedLength/insertedLength，插入 ≤64
-		// 字符才带回显）；需要全文请自己读 `input.text`（LockRead，一次性读取）。
 		Connection OnTextChanged(std::function<void(const TextChange&)> callback) {
-			return onTextChanged_.Connect(std::move(callback));
+			return EventsRef().textChanged.Connect(std::move(callback));
 		}
 
 		// 测试用（FUSION_TSF_SELFTEST_LOG）：跑一遍 TSF 合成状态机自检。
-		// 这是动作不是状态，保留括号（R29 的边界）。
-		void SelftestTsfCompositionState() {
-			if (auto* widget = Raw()) {
-				widget->SelftestTsfCompositionState();
-			}
-		}
+		void SelftestTsfCompositionState() { GetImpl().SelftestTsfCompositionState(); }
 
-		Property<std::wstring&> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
-		Property<bool&> multiline;
-		// R16.5：input.font = FontSpec{...} / input.fontSize = 16。
-		Property<FontSpec&> font;
-		Property<float&> fontSize;
+		Property<bool&> multiline = Property<bool&>([this] { return this->Options::multiline; });
+		// fontSize：font.size 的便捷视图（写它等价于改 font）。
+		Property<float&> fontSize = Property<float&>(
+			[this] { return this->Options::font.Get().size; },
+			[this](const float& value) {
+				FontSpec spec = this->Options::font.Get();
+				spec.size = value;
+				this->Options::font = spec;
+			});
 
-	private:
-		fusion::ui::detail::TextInput* Raw() const {
-			return static_cast<fusion::ui::detail::TextInput*>(component_);
+		// 8b：多行输入按内容算高度（单行走默认 60，不随内容跳变）。
+		[[nodiscard]] float ContentHeight(float availableWidth) const override {
+			return GetImpl().ContentPreferredHeight(availableWidth);
 		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::TextInput> widget_;
-		Signal<fusion::ui::TextChange> onTextChanged_;
-		WidgetCell<FontSpec> fontCell_;
 	};
 
 	// ------------------------------------------------------------------

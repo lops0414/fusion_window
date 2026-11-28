@@ -1502,85 +1502,38 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Switch
 	// ------------------------------------------------------------------
-	class Switch final : public LeafFacade {
+	class Switch final
+		: public fusion::ui::FacadeBase<Switch, fusion::ui::detail::Switch, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Switch, fusion::ui::detail::Switch, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			bool checked = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Switch::Options;
+		using Slots = fusion::ui::detail::Switch::Slots;
+		using Events = fusion::ui::detail::Switch::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Switch(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  checked_(options_.checked),
-			  widget_(std::make_unique<fusion::ui::detail::Switch>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  context.theme.bodyFontSize, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-					  DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background,
-				  context.tokens.primary,
-				  context.tokens.foreground,
-				  context.tokens.border,
-				  options_.checked,
-				  [this](bool value) {
-					  checked_ = value;
-					  onChanged_.Emit(value);
-				  })),
-			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  textCell_.Store(value);
-					  if (requestRedraw) {
-						  requestRedraw();
-					  }
-				  }),
-			  checked([this] { return checked_; },
-				  [this, requestRedraw = context.requestRedraw](bool value) {
-					  checked_ = value;
-					  if (auto* widget = Raw()) {
-						  widget->checked = value;
-					  }
-					  if (requestRedraw) {
-						  requestRedraw();
-					  }
-				  }),
-			  textCell_([this](const std::wstring& value) {
-				  if (auto* widget = Raw()) {
-					  widget->text = value;
-				  }
-			  }) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.foreground,
+				context.tokens.border);
 			InitPreferredHeight(context, 32.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
 		Connection OnChanged(std::function<void(bool)> callback) {
-			return onChanged_.Connect(std::move(callback));
+			return EventsRef().changed.Connect(std::move(callback));
 		}
 
-		void CommitFrame() override {
-			textCell_.Commit();
-		}
-
-		Property<std::wstring&> text;
-		Property<bool&> checked;
-
-	private:
-		fusion::ui::detail::Switch* Raw() const {
-			return static_cast<fusion::ui::detail::Switch*>(component_);
-		}
-
-		Options options_;
-		bool checked_ = false;
-		std::unique_ptr<fusion::ui::detail::Switch> widget_;
-		Signal<bool> onChanged_;
-		WidgetCell<std::wstring> textCell_;
+		// 探针（截图校验）：thumb 当前补间值（0..1）。
+		[[nodiscard]] float ThumbAmount() const { return GetImpl().ThumbAmount(); }
 	};
 
 	// anchors::AnchorNodeRef 的 facade 形态（core/anchors.hpp 只声明，避免循环依赖）。

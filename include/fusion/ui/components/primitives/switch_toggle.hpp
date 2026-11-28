@@ -13,30 +13,98 @@ namespace fusion::ui {
 
 		class Switch final : public UIComponent {
 		public:
-			Switch(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& outlineColor,
-				bool initialValue,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<bool> checked{ false };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<bool> changed; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Switch(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  checked_(options.checked),
+				  text(options.text),
+				  checked(options.checked),
+				  textStyle(textStyle_) {
+				onChanged_ = [this](bool v) { events_.changed.Emit(v); };
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Switch(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& outlineColor, bool initialValue,
 				std::function<void(bool)> onChanged)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  checked_(initialValue, [this]() { MarkCacheDirty(); }),
+				  text_(options_.text),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
+				  checked_(options_.checked),
 				  onChanged_(std::move(onChanged)),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
-				  checked(checked_),
+				  text(options_.text),
+				  checked(options_.checked),
 				  textStyle(textStyle_) {
-				// 轨道（44x24、圆角 12、1px 描边）是开关的表面；thumb 是指示器，保持原样。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+				options_.text = std::move(text);
+				options_.checked.StoreSilently(initialValue);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& outlineColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+			float ThumbAmount() const { return thumbAnimation_.Value(); }
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 12.0f,
 					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -96,19 +164,36 @@ namespace fusion::ui {
 				}
 			}
 
-			Property<std::wstring>& text;
-			Property<bool>& checked;
+		public:
+			// 对外名字（必须声明在 options_/textStyle_ 之后）。
+			Property<std::wstring>& text;    // = options_.text
+			Property<bool>& checked;         // = options_.checked
 			TextStyleProperty& textStyle;
 
 		private:
-			Property<std::wstring> text_;
+			void WireProperties() {
+				text_.AddOnDirty([this] { MarkContentChanged(); });
+				surfaceColor_.AddOnDirty([this] { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this] { SyncSurface(); MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& text_;          // = options_.text
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
 			TextStyleProperty textStyle_;
-			Property<bool> checked_;
+			Property<bool>& checked_;   // = options_.checked
 			UIAnimation thumbAnimation_{};
 			std::function<void(bool)> onChanged_;
 			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。

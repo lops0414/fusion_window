@@ -168,7 +168,7 @@ namespace ui {
 			ShadowHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks,
 				std::vector<SceneEntry> entries, ui::Container* root,
 				std::vector<WidgetFacade*> facades, std::atomic<bool>* layoutRequested, Theme theme,
-				bool showDiagnostics, ui::detail::LayerHost* layerHost)
+				bool showDiagnostics, ui::facade::LayerHost* layerHost)
 				: fusion::ui::UiHost(std::move(graphics), std::move(callbacks)),
 				  theme_(std::move(theme)),
 				  root_(root),
@@ -314,7 +314,7 @@ namespace ui {
 			std::atomic<bool>* layoutRequested_ = nullptr;
 			fusion::ui::UIComponent* lastFocused_ = nullptr;
 			bool showDiagnostics_ = false;
-			ui::detail::LayerHost* layerHost_ = nullptr;
+			ui::facade::LayerHost* layerHost_ = nullptr;
 		};
 
 	} // namespace facade
@@ -553,9 +553,9 @@ namespace ui {
 		void AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) override;
 
 		// 声明在最前：析构顺序保证它比场景/宿主（以及其中的 Property 订阅）活得久。
-		std::unique_ptr<ui::detail::PropertyChangeQueue> propertyQueue_;
+		std::unique_ptr<fusion::ui::detail::PropertyChangeQueue> propertyQueue_;
 		// App 安装为全局默认前保存的旧值（析构时恢复，多 App 不互相污染）。
-		ui::detail::PropertyChangeQueue* previousDefaultPropertyQueue_ = nullptr;
+		fusion::ui::detail::PropertyChangeQueue* previousDefaultPropertyQueue_ = nullptr;
 
 		AppOptions options_{};
 		// false = 外部 hooks 接管宿主（App(config, hooks)）：没有内置场景。
@@ -656,9 +656,9 @@ namespace ui {
 		// api/1b：本窗口专属的 Property 帧尾派发队列。先装成全局默认（无宿主上下文
 		// 的订阅/写走它，单窗口即正确）；多窗口时各 App 有自己的队列，宿主帧内
 		// 用 PropertyDispatchScope 路由，互不串。
-		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
-		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
-		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
+		propertyQueue_ = std::make_unique<fusion::ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = fusion::ui::detail::DefaultPropertyDispatchQueue();
+		fusion::ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
 		Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
 		const HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
 			__uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
@@ -797,9 +797,9 @@ namespace ui {
 		// ComponentFacade::Add 需要 App 才能建内嵌容器与登记场景项（同 AppOptions 构造）。
 		widgetContext_.app = this;
 		// api/1b：本窗口专属的 Property 帧尾派发队列（同 AppOptions 构造）。
-		propertyQueue_ = std::make_unique<ui::detail::PropertyChangeQueue>();
-		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
-		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
+		propertyQueue_ = std::make_unique<fusion::ui::detail::PropertyChangeQueue>();
+		previousDefaultPropertyQueue_ = fusion::ui::detail::DefaultPropertyDispatchQueue();
+		fusion::ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
 		config_ = config;
 		frame_ = facade::ToFrameStyle(config.frame);
 		showDiagnostics_ = config.showDiagnostics;
@@ -959,8 +959,8 @@ namespace ui {
 		// 放在任何窗口/场景收尾之前，避免节点里的 facade 去碰已经销毁的宿主。
 		DiscardPendingStructureOps();
 		// api/1b：恢复全局默认队列（多 App 不互相污染），必须在场景/窗口收尾之前做。
-		if (ui::detail::DefaultPropertyDispatchQueue() == propertyQueue_.get()) {
-			ui::detail::SetDefaultPropertyDispatchQueue(previousDefaultPropertyQueue_);
+		if (fusion::ui::detail::DefaultPropertyDispatchQueue() == propertyQueue_.get()) {
+			fusion::ui::detail::SetDefaultPropertyDispatchQueue(previousDefaultPropertyQueue_);
 		}
 		// Run() 已经把消息循环跑完并 join 过渲染线程：这里没有收尾动作。
 		if (ran_.load(std::memory_order_acquire)) {
@@ -1329,7 +1329,7 @@ namespace ui {
 	}
 
 	inline void App::InstallPropertyDispatch() {
-		ui::detail::PropertyChangeQueue* queue = propertyQueue_.get();
+		fusion::ui::detail::PropertyChangeQueue* queue = propertyQueue_.get();
 		aver::verify(queue != nullptr,
 			"App::InstallPropertyDispatch 失败：Property 帧尾派发队列没有创建");
 		// 在用户 hooks 之外再包一层：多窗口时各窗口只动自己的队列。
@@ -1337,7 +1337,7 @@ namespace ui {
 		std::function<void()> userAfterPresent = std::move(hooks_.onAfterPresent);
 		hooks_.onFrame = [this, queue, userOnFrame = std::move(userOnFrame)](fusion::ui::UiHost& host) {
 			// 帧首：用户 onFrame / CommitFrame 期间创建的订阅与属性写都进本窗口队列。
-			ui::detail::PropertyDispatchScope scope(queue);
+			fusion::ui::detail::PropertyDispatchScope scope(queue);
 			// R19：主题先在帧首一次生效（早于用户 onFrame / CommitFrame / Arrange / 绘制）。
 			ApplyThemeFrameBegin(host);
 			if (userOnFrame) {
@@ -1346,7 +1346,7 @@ namespace ui {
 		};
 		hooks_.onAfterPresent = [this, queue, userAfterPresent = std::move(userAfterPresent)] {
 			// 帧尾：EndDraw/Present 之后统一派发（不持锁）；回调里再写落到下一帧。
-			ui::detail::PropertyDispatchScope scope(queue);
+			fusion::ui::detail::PropertyDispatchScope scope(queue);
 			queue->Drain();
 			// R19.7：OnThemeChanged 帧尾派发（同一帧多次切换只派发一次末值）。
 			themeService_.DispatchThemeChanged();
@@ -1368,11 +1368,11 @@ namespace ui {
 		// 必须先把这套调色板登记成"源颜色 → 角色"，绘制期 ResolveThemeColor 才查得到
 		// 角色；否则控件颜色不在源表里，切主题后仍保持旧色（典型现象：`app.theme`
 		// 改了 secondary，已创建的次要按钮还是原来的底色）。
-		::ui::detail::PublishThemeTokens(widgetContext_.tokens);
+		::fusion::ui::detail::PublishThemeTokens(widgetContext_.tokens);
 		widgetContext_.theme = theme_;
 		widgetContext_.tokens = theme_.tokens;
 		// 渲染线程发布本窗口当前 tokens（线程局部；多窗口互不串）。
-		::ui::detail::PublishThemeTokens(theme_.tokens);
+		::fusion::ui::detail::PublishThemeTokens(theme_.tokens);
 		themePublished_ = true;
 		if (changed) {
 			// 只作废"颜色已烘焙"的渲染缓存/静态段；布局与命中索引不动（纯颜色切换不重排）。
@@ -2050,7 +2050,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		return bars;
 	}
 
-	inline void Container::SetScrollBarLaneHost(::ui::detail::LayerHost* host) {
+	inline void Container::SetScrollBarLaneHost(::ui::facade::LayerHost* host) {
 		laneHost_ = host;
 		for (const Child& child : children_) {
 			if (child.container != nullptr) {

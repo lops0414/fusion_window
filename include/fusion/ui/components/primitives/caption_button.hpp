@@ -5,7 +5,7 @@
 //
 // 两层：
 //   · fusion::ui::detail::CaptionButton / CaptionIcon —— 真正画图的控件；
-//   · ui::detail::CaptionButtonWidget / CaptionIconWidget —— Container::Add<T>
+//   · fusion::ui::detail::CaptionButtonWidget / CaptionIconWidget —— Container::Add<T>
 //     需要的 facade（只做组合，不改控件内部）。
 //
 // 控件行为：

@@ -43,7 +43,7 @@ namespace fusion::ui {
 		virtual float ArrangeViewport(const D2D1_RECT_F& viewport) = 0;
 		virtual bool SyncScrollState() = 0;
 		// 可选：把 ScrollBar Lane 的合成分层下发给内容根（默认不支持 = 空实现）。
-		virtual void SetScrollBarLaneHost(::ui::detail::LayerHost*) {}
+		virtual void SetScrollBarLaneHost(::ui::facade::LayerHost*) {}
 	};
 
 
@@ -701,10 +701,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	// ------------------------------------------------------------------
 	// api/1b：Property<T>::OnChanged 的派发视图
 	// ------------------------------------------------------------------
-	// PropertyBase = ui::detail::PropertyDispatchItem 的别名：{context, dispatch, alive}。
+	// PropertyBase = fusion::ui::detail::PropertyDispatchItem 的别名：{context, dispatch, alive}。
 	// 它是 Property<T> 在派发链路上的**类型擦除视图**（栈上临时对象，不是基类：
 	// 不给成百上千个 Property 成员加 vtable）。真正的排期/合并/路由在
-	// ui::detail::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
+	// fusion::ui::detail::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
 	using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
 
 	namespace detail {
@@ -714,20 +714,20 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		using common::DefaultEqual;
 	}
 
-	using PropertyBase = ::ui::detail::PropertyDispatchItem;
+	using PropertyBase = ::fusion::ui::detail::PropertyDispatchItem;
 
 	// 对外兼容入口：安装"全局默认 sink"（进程级默认队列 + 该 sink），
 	// 宿主自己的队列优先（多窗口互不串，见 App 的接线）。
 	// 传 nullptr 恢复默认：只有全局默认队列时才帧尾派发，否则立即派发。
-	inline void SetPropertyChangeSink(::ui::detail::PropertyChangeQueue::Sink sink, void* context) {
-		::ui::detail::PropertyChangeQueue& queue = ::ui::detail::GlobalDefaultPropertyQueue();
+	inline void SetPropertyChangeSink(::fusion::ui::detail::PropertyChangeQueue::Sink sink, void* context) {
+		::fusion::ui::detail::PropertyChangeQueue& queue = ::fusion::ui::detail::GlobalDefaultPropertyQueue();
 		queue.SetSink(sink, context);
-		::ui::detail::SetDefaultPropertyDispatchQueue(&queue);
+		::fusion::ui::detail::SetDefaultPropertyDispatchQueue(&queue);
 	}
 
 	// 测试/无宿主工具：驱动全局默认队列的帧尾。
 	inline std::size_t DrainDefaultPropertyDispatchQueue() {
-		return ::ui::detail::DrainDefaultPropertyDispatchQueue();
+		return ::fusion::ui::detail::DrainDefaultPropertyDispatchQueue();
 	}
 
 	// R62：只有一个 Property<T>；比较策略是运行期函数指针，在**声明点**显式传入。

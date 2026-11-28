@@ -7,7 +7,7 @@
 namespace fusion::ui {
 
 	// 组件构造期的依赖注入：就是 WidgetContext 本体（不做第二套 DI）。
-	using ComponentContext = ::ui::detail::WidgetContext;
+	using ComponentContext = ::ui::facade::WidgetContext;
 
 	// ------------------------------------------------------------------
 	//  FacadeComponent：没有具名 facade 的组件直接用它（构造 private，Container 是 friend）

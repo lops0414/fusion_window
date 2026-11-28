@@ -74,7 +74,7 @@ namespace ui {
 				TextBlock::Options{ .text = errorValue_, .fontSize = 12.0f });
 			// error 行常驻高度：错误出现/消失只改 opacity/translateX，不推动布局。
 			errorBlock_->preferredHeight = 18.0f;
-			const auto& tokens = ::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
 			errorBlock_->accentColor = tokens.destructive;
 			errorBlock_->opacity = errorValue_.empty() ? 0.0f : 1.0f;
 			errorBlock_->translateX = 0.0f;

@@ -326,7 +326,7 @@ namespace fusion::ui::detail {
 			SplitViewTarget* owner = nullptr;
 		};
 
-		SplitViewHandleFacade(const ::ui::detail::WidgetContext& context, Options options)
+		SplitViewHandleFacade(const ::ui::facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<SplitViewHandle>(options_.orientation, options_.index,
 				  options_.owner, context.tokens)) {
@@ -360,7 +360,7 @@ namespace fusion::ui::detail {
 			float height = 0.0f;
 		};
 
-		SplitBoundsProbeFacade(const ::ui::detail::WidgetContext& context, Options options)
+		SplitBoundsProbeFacade(const ::ui::facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<SplitBoundsProbe>()) {
 			component_ = widget_.get();

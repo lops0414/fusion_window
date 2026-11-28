@@ -64,7 +64,7 @@ namespace fusion::ui {
 		};
 
 		// host 必须是 App 的 LayerHost（`app.LayerHostForLane()`，同窗口共用 GPU 设备）。
-		explicit ScrollBarLane(::ui::detail::LayerHost* host, Options options = {})
+		explicit ScrollBarLane(::ui::facade::LayerHost* host, Options options = {})
 			: host_(host), options_(options) {
 			aver::verify(host_ != nullptr,
 				"ScrollBarLane 构造失败：需要 App 的 LayerHost（用 app.LayerHostForLane()）");
@@ -96,7 +96,7 @@ namespace fusion::ui {
 			}
 			if (!bar.Overflow()) {
 				// R36 §1：内容不溢出、没有任何滚动条时不创建空 Lane。
-				::ui::detail::LayerTrace("scrollbar lane skip reason=no-overflow\n");
+				::fusion::ui::detail::LayerTrace("scrollbar lane skip reason=no-overflow\n");
 				return false;
 			}
 			if (slot.layerId <= 0) {
@@ -108,7 +108,7 @@ namespace fusion::ui {
 				host_->AttachComponent(slot.layerId, slot.view.get(), D2D1::RectF(0.0f, 0.0f,
 					laneRect.right - laneRect.left, laneRect.bottom - laneRect.top));
 				host_->SetVisible(slot.layerId, hostVisible_);
-				::ui::detail::LayerTrace(
+				::fusion::ui::detail::LayerTrace(
 					"scrollbar lane attach layer={} z=content+1({}) vertical={} reserve={:.1f} lane=({:.1f},{:.1f})-({:.1f},{:.1f})\n",
 					slot.layerId, options_.z, AxisOf(bar) == 0 ? 1 : 0, kScrollbarReserveExtent,
 					laneRect.left, laneRect.top, laneRect.right, laneRect.bottom);
@@ -135,7 +135,7 @@ namespace fusion::ui {
 				slot.bar = nullptr;
 			}
 			if (slot.layerId > 0) {
-				::ui::detail::LayerTrace("scrollbar lane detach layer={} z={}\n", slot.layerId, options_.z);
+				::fusion::ui::detail::LayerTrace("scrollbar lane detach layer={} z={}\n", slot.layerId, options_.z);
 				fusion::platform::detail::Trace("scrollbar lane detach layer={}\n", slot.layerId);
 				host_->Release(slot.layerId);
 				slot.layerId = 0;
@@ -422,7 +422,7 @@ namespace fusion::ui {
 				&& std::fabs(lhs.bottom - rhs.bottom) <= 0.01f;
 		}
 
-		::ui::detail::LayerHost* host_ = nullptr;
+		::ui::facade::LayerHost* host_ = nullptr;
 		Options options_{};
 		detail::ScrollBar* bar_ = nullptr;   // 旧单条读数的兼容别名（= 首个挂载的条）
 		D2D1_RECT_F hostBounds_{};

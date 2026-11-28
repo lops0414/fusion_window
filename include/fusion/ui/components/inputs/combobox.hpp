@@ -440,7 +440,7 @@ namespace fusion::ui::detail {
 			MarkContentChanged();
 		}
 		void DrawDecorations(ID2D1DeviceContext* context) override {
-			const auto& tokens = ::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
 			const float cy = (bounds_.top + bounds_.bottom) * 0.5f;
 			const std::wstring glyph = open_ ? L"\uE70E" : L"\uE70D";
 			if (!chevronLayout_ || cachedChevron_ != glyph) {

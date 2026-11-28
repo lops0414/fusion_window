@@ -320,7 +320,7 @@ namespace fusion::ui::detail {
 			return D2D1::Point2F(point.x, point.y + scrollY_);
 		}
 		void DrawResizeHandle(ID2D1DeviceContext* context) {
-			const auto& tokens = ::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
 			const D2D1_RECT_F handle = ResizeHandleRect();
 			auto* brush = PrepareSharedBrush(context, SharedBrushSlot::Secondary,
 				InputWithAlpha(tokens.mutedForeground, 0.55f));

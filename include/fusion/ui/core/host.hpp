@@ -729,7 +729,7 @@ template <typename THost>
 			const bool rebuilt = [&] {
 				// R19：按控件自己的子树作用域切换"当前主题"，绘制期颜色解析据此取 tokens。
 				const ::ui::ThemeTokens* scope = entry.component->ThemeScopeTokens();
-				::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
+				::fusion::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::detail::GlobalThemeTokens());
 				return entry.component->RenderCached(context);
 			}();
 			for (std::size_t index = 0; index < pushed; ++index) {
@@ -1335,7 +1335,7 @@ template <typename THost>
 		[[nodiscard]] bool Shutdown() {
 			// 先摘掉进程级 TransitionPump 对本宿主 runtime 的引用（serial 校验），
 			// 否则宿主的 animationRuntime_ 析构后 pump 仍可能持有裸指针。
-			::ui::detail::TransitionPump::Instance().DetachRuntime(&animationRuntime_, animationRuntimeSerial_);
+			::ui::facade::TransitionPump::Instance().DetachRuntime(&animationRuntime_, animationRuntimeSerial_);
 			if (animationEngine_ == nullptr) {
 				return !animationRuntime_.FrameRequestInFlight()
 					&& !::ui::AnimationRuntime::Instance().FrameRequestInFlight();
@@ -1356,9 +1356,9 @@ template <typename THost>
 			}
 			// 隐式过渡由 TransitionPump 的 pulse 推进；把本宿主 runtime 登记给 pump，
 			// 后台线程写属性启动的过渡也会绑到本宿主，而不是进程 fallback runtime。
-			::ui::detail::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_, animationRuntimeSerial_);
+			::ui::facade::TransitionPump::Instance().SetDefaultRuntime(&animationRuntime_, animationRuntimeSerial_);
 			// driver_ 归渲染线程：消费后台线程的起帧钟请求。
-			::ui::detail::TransitionPump::Instance().StartPending();
+			::ui::facade::TransitionPump::Instance().StartPending();
 		}
 
 		[[nodiscard]] ::ui::AnimationRuntime& AnimationRuntimeRef() { return animationRuntime_; }
@@ -1510,7 +1510,7 @@ template <typename THost>
 			dynamicDirty_ = true;
 		}
 		// R36：ScrollBar Lane 的合成分层。宿主只做"值传递"，不认识任何具体容器。
-		void SetScrollBarLayerHost(::ui::detail::LayerHost* host) {
+		void SetScrollBarLayerHost(::ui::facade::LayerHost* host) {
 			scrollBarLayerHost_ = host;
 			if (root_ != nullptr) {
 				root_->SetScrollBarLaneHost(host);
@@ -1991,7 +1991,7 @@ template <typename THost>
 				});
 			for (UIComponent* component : popupDrawOrder) {
 				const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
-				::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::ui::detail::GlobalThemeTokens());
+				::fusion::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::detail::GlobalThemeTokens());
 				component->Render(targetContext);
 				// R48：Popup lane 直接 Render 绕过渲染引擎的脏账本，必须在这里清；
 				// 否则非缓存弹层（Popover/Dropdown/ThemeMenu…）cacheDirty_ 恒真，
@@ -2979,7 +2979,7 @@ template <typename THost>
 		// 帧首布局入口（终稿 §四 4.2）：场景把自己的内容根交给宿主。
 		fusion::ui::ContentRoot* root_ = nullptr;
 		float rootInset_ = 0.0f;
-		::ui::detail::LayerHost* scrollBarLayerHost_ = nullptr;
+		::ui::facade::LayerHost* scrollBarLayerHost_ = nullptr;
 		std::unordered_map<UIComponent*, D2D1_RECT_F> lastLayoutBounds_;
 		std::vector<UIComponent*>& pendingHitIndexUpdates_ = dirtyManager_.PendingHitIndexUpdatesRef();
 		QuadtreeHitIndex hitIndex_{};

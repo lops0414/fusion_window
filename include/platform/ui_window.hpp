@@ -301,7 +301,7 @@ namespace fusion::platform {
 			std::vector<std::unique_ptr<ui::UiHost>> pendingHosts;
 			std::atomic<ui::UiHost*> publicHost{ nullptr };
 			// 焦点落到哪个输入框：渲染线程写、UI 线程读（给 TSF 存储用）。
-			std::atomic<ui::detail::TextInput*> pendingBind{ nullptr };
+			std::atomic<fusion::ui::detail::TextInput*> pendingBind{ nullptr };
 			float dpiScale = 1.0f;
 
 			// 跨线程邮箱
@@ -1391,7 +1391,7 @@ namespace fusion::platform {
 				if (state.host && state.config.manageTextService) {
 					// 焦点切换时把输入框交给 TSF 存储。TSF 的接口全部是窗口线程专属（
 					// 所以这里只把指针塞进原子量、发一条消息回 UI 线程去做真正的绑定。
-					state.host->SetTextInputFocusChangedCallback([](ui::detail::TextInput* textInput) {
+					state.host->SetTextInputFocusChangedCallback([](fusion::ui::detail::TextInput* textInput) {
 						WindowState& windowState = State();
 						windowState.pendingBind.store(textInput, std::memory_order_release);
 						PostMessageW(windowState.hwnd, kTextInputFocusMessage, 0, 0);

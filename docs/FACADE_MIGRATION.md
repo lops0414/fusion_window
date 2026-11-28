@@ -167,3 +167,20 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 | `Icon` | 是 `TextBlock` 的**预置**：`glyph → text`、`size → fontSize`、`color → accentColor`，并固定 Segoe Fluent Icons 字体。若改用它自己的 FacadeBase，`Add<Icon>({.glyph=…})` 必须改成 `.text=…`。 | 保留包装；等"Icon 独立组件"进阶段 4 再收编 |
 | `Spacer` | 没有组件（纯布局占位），无 Options 可托管 | 无需迁移 |
 | `MenuBar` / `OverlayTrigger` / `Command` | 是 Component（宿主子控件/浮层），生命周期与 Leaf 不同 | 并入阶段 4 的 Component 批次 |
+
+## 6. Component（可容纳子控件的）迁移配方
+
+与 Leaf **完全同一套**，只有三处差异：
+
+1. 基类第三参用 `ComponentFacade`（不是 `LeafFacade`）；
+2. 组件的 `Options` 里写 `static constexpr bool kAcceptsChildren = true;`；
+3. 主题令牌/多份 format 通常一起注入，`InitializeLook(tokens, f1, f2, f3, ...)` 里
+   调一次 `SyncStyles()` 重新捕获所有 TextStyle。
+
+**不要**自己做内嵌容器：`Add` / `AcceptsChildren` / `ArrangeInner` / `ContentHeight`
+都由 `ComponentFacade` 提供，FacadeBase 继承它即可，行为与改造前完全一致。
+
+样板：`Card`（阶段 4a，`c66f327`）。
+
+**已验证的子控件路径**：`deps.Add<ui::Card>({...})` 的返回值仍是 `ComponentFacade&`，
+后续 `card.Add<ui::Button>(...)` 照旧可用（继承而非替换）。

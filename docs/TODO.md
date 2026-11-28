@@ -525,12 +525,12 @@ overlay 测试立刻报 `itemRects 不是成员`。
 | `Command` | facades_overlay.hpp | `overlay::CommandPalette` | ✅ 已迁（`d79ede0`，浮层模板） |
 | `ScrollBar` | facades.hpp:417 | `detail::ScrollBar` | ✅ 已迁（`b6142a0`）—— Options 合并为 `orientation/value/pageSize/width/height` + 内部 `vertical/overlay/alwaysVisible`，Adapter 仍在 facade 但改读 Options |
 | `Input` | facades_input.hpp:57 | `detail::InputField` | Options 字段多（text/placeholder/prefix/suffix/icon/clearable/disabled/error/fontSize…），按 §7 双向状态配方处理 text |
-| `Textarea` | facades_input.hpp:178 | `detail::Textarea` | 同 Input，多行 |
+| `Textarea` | facades_input.hpp:178 | `detail::Textarea` | ✅ 已迁（`bee7e38`）—— format 经 Options 构造前注入 |
 | `OverlayTrigger` | facades_overlay.hpp:76 | `overlay::OverlayTrigger` | ✅ 已迁（`c50adf9`） |
 | `Icon` | facades_primitives.hpp | `detail::TextBlock` | 预置包装例外（§5），不改 |
 | `Spacer` | facades.hpp:678 | 无 | 无 Options 可托管，不改 |
 
-**下一轮建议顺序**：`Input` → `Textarea`（按 §7 双向配方，注意坑 10 的字段顺序）。
+**下一轮**：`Input`（唯一剩下的；它与 Textarea 同源，直接照 `bee7e38` 的做法：format 进 Options）。
 
 ### Textarea 迁移失败记录（本轮回退，下一轮重做）
 

@@ -206,6 +206,20 @@ Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
 `Skeleton`（width/height 提前）三处调完，Release 与 Debug 的 `grep -c C5337` **均为 0**。
 今后任何 Options 变动，判据就是这条：**全量构建 0 条 C5337**。
 
+
+### 坑 11：高度依赖文本布局的控件，format 必须**构造前**就在
+
+`Textarea`/`Input` 这类控件的 `DesiredHeight()` 走 `inner.ContentSize()`，而内部文本布局
+是在**构造期**用 `bodyFormat_` 建的。走"先构造、后 `SetFormats` 注入"会量到 0 高度
+（`textarea.overflow` / `textarea.scroll` 失败）。
+
+**做法**：让 Options 末尾带 `factory/bodyFormat/iconFormat` 三个 `ComPtr`，facade 在
+`Base(FillFormats(std::move(options), context), context)` 里构造前填好。
+追加在字段末尾可保持既有 designated-init 顺序（C5337 = 0）。
+
+**对照**：`Combobox`/`Select` 用"事后 `SetFormats`"是可以的——它们的布局不依赖文本度量。
+判据：**DesiredHeight/ContentSize 是否用到该 format**。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，

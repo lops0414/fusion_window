@@ -175,56 +175,48 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Textarea（多行 + ScrollBar）
 	// ------------------------------------------------------------------
-	class Textarea final : public WidgetFacade {
+	class Textarea final
+		: public fusion::ui::FacadeBase<Textarea, fusion::ui::detail::Textarea, WidgetFacade> {
+		using Base = fusion::ui::FacadeBase<Textarea, fusion::ui::detail::Textarea, WidgetFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			std::wstring placeholder;
-			int minRows = 3;
-			int maxRows = 8;
-			bool resizable = true;
-			bool disabled = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Textarea::Options;
+		using Slots = fusion::ui::detail::Textarea::Slots;
+		using Events = fusion::ui::detail::Textarea::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Textarea(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Textarea>(
-				  MakeComponentOptions(options_),
-				  context.dwriteFactory,
-				  input_facade::BodyFormat(context, 0.0f, false, DWRITE_PARAGRAPH_ALIGNMENT_NEAR),
-				  input_facade::IconFormat(context),
-				  [this] { onChanged_.Emit(ReadText()); })) {
-			component_ = widget_.get();
+			: Base(FillFormats(std::move(options), context), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
 			requestRedraw_ = context.requestRedraw;
 			requestLayout_ = context.requestLayout;
-			widget_->enabled = !options_.disabled;
-			widget_->SetPreferredHeightSink([this](float height) { preferredHeight = height; });
+			GetImpl().enabled = !this->Options::disabled;
+			GetImpl().SetPreferredHeightSink([this](float height) { preferredHeight = height; });
 			if (context.requestLayout) {
-				widget_->SetLayoutRequestSink(context.requestLayout);
+				GetImpl().SetLayoutRequestSink(context.requestLayout);
 			}
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
+		Connection OnChanged(std::function<void(const std::wstring&)> callback) {
+			return EventsRef().changed.Connect([this, callback = std::move(callback)] {
+				if (callback) {
+					callback(GetImpl().Text());
+				}
+			});
 		}
 
 		[[nodiscard]] float ContentHeight(float availableWidth) const override {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->DesiredHeight(availableWidth) : 0.0f;
-		}
-
-		Connection OnChanged(std::function<void(const std::wstring&)> callback) {
-			return onChanged_.Connect(std::move(callback));
+			return GetImpl().DesiredHeight(availableWidth);
 		}
 
 		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { return ReadText(); },
+			[this] { return GetImpl().Text(); },
 			[this](const std::wstring& value) {
-				if (auto* widget = Raw()) {
-					widget->SetText(value);
-				}
+				GetImpl().SetText(value);
 				if (requestLayout_) {
 					requestLayout_();
 				}
@@ -234,48 +226,29 @@ namespace ui {
 			});
 
 		Property<bool&> disabled = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget != nullptr && !widget->Enabled(); },
-			[this](bool value) {
-				if (auto* widget = Raw()) {
-					widget->enabled = !value;
-					widget->SetEditable(!value);
-				}
+			[this] { return !GetImpl().Enabled(); },
+			[this](const bool& value) {
+				GetImpl().enabled = !value;
+				GetImpl().SetEditable(!value);
 				if (requestRedraw_) {
 					requestRedraw_();
 				}
 			});
 
 	private:
-		static fusion::ui::detail::TextareaOptions MakeComponentOptions(const Options& options) {
-			fusion::ui::detail::TextareaOptions textarea;
-			textarea.text = options.text;
-			textarea.placeholder = options.placeholder;
-			textarea.minRows = options.minRows;
-			textarea.maxRows = options.maxRows;
-			textarea.resizable = options.resizable;
-			textarea.editable = !options.disabled;
-			return textarea;
+		// 高度依赖文本布局 ⇒ format 必须在**构造前**就进 Options（见 TODO 的根因记录）。
+		static Options FillFormats(Options options, const detail::WidgetContext& context) {
+			options.factory = context.dwriteFactory;
+			options.bodyFormat = input_facade::BodyFormat(context, 0.0f, false,
+				DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+			options.iconFormat = input_facade::IconFormat(context);
+			return options;
 		}
 
-		[[nodiscard]] std::wstring ReadText() const {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->Text() : std::wstring{};
-		}
-
-		fusion::ui::detail::Textarea* Raw() const {
-			return static_cast<fusion::ui::detail::Textarea*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Textarea> widget_;
-		Signal<std::wstring> onChanged_;
 		std::function<void()> requestRedraw_;
 		std::function<void()> requestLayout_;
 	};
 
-	// ------------------------------------------------------------------
-	// Select
-	// ------------------------------------------------------------------
 	class Select final
 		: public fusion::ui::FacadeBase<Select, fusion::ui::detail::Select, ComponentFacade> {
 		using Base = fusion::ui::FacadeBase<Select, fusion::ui::detail::Select, ComponentFacade>;

@@ -28,6 +28,51 @@ namespace fusion::ui::detail {
 
 	class Textarea final : public TextInputSurface, public ScrollableContent {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  最后三个 ComPtr 是**构造期依赖**：高度依赖文本布局（`DesiredHeight` 用
+		//  `input_.ContentSize`），所以 format 必须在构造时就有，不能事后 SetFormats。
+		//  由 facade 在 `Base(...)` 之前填好（见 Textarea facade 的 FillFormats）。
+		struct Options {
+			std::wstring text;
+			std::wstring placeholder;
+			int minRows = 3;
+			int maxRows = 8;
+			bool resizable = true;
+			bool disabled = false;
+			Size width{};
+			Size height{};
+			Microsoft::WRL::ComPtr<IDWriteFactory> factory;
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat;
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat;
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<> changed; };
+
+		static constexpr bool kAcceptsChildren = false;
+
+		template <class Context>
+		Textarea(Options& options, Slots&, Events& events, const Context&)
+			: TextInputSurface(MakeInputOptions(ToLegacy(options)), options.factory,
+				  options.bodyFormat, options.iconFormat,
+				  [&events]() { events.changed.Emit(); }),
+			  textareaOptions_(ToLegacy(options)) {
+			RegisterAnimationSlot(L"textareaReveal", 0.0f);
+			scrollBar_.Bind(this);
+			scrollBar_.SetAlwaysVisible(false);
+		}
+
+		static TextareaOptions ToLegacy(const Options& options) {
+			TextareaOptions legacy;
+			legacy.text = options.text;
+			legacy.placeholder = options.placeholder;
+			legacy.minRows = options.minRows;
+			legacy.maxRows = options.maxRows;
+			legacy.resizable = options.resizable;
+			legacy.editable = !options.disabled;
+			return legacy;
+		}
+
 		Textarea(TextareaOptions options, Microsoft::WRL::ComPtr<IDWriteFactory> factory,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat,

@@ -64,15 +64,40 @@ namespace fusion::ui {
 
 		class ScrollBar final : public UIComponent {
 		public:
+			// 前三个字段的顺序**不能动**：其它组件用 `Options{ .vertical=…, .overlay=… }`
+			// 指定初始化，越序会触发 C5337。新增字段一律往后追加（坑 10）。
 			struct Options {
+				// 外壳字段（gallery 用法：`.orientation → .value → .pageSize`）
+				ScrollOrientation orientation = ScrollOrientation::Vertical;
+				Property<float> value{ 0.0f };
+				float pageSize = 0.25f;
+				Size width{};
+				Size height{};
+				// 内部字段（其它组件用 `{ .vertical = …, .overlay = … }` 构造，
+				// 二者按此顺序出现，不会触发 C5337）。
 				bool vertical = true;
 				bool overlay = true;
 				// R38：默认自动隐藏；只有显式 true 才常驻可见。
 				bool alwaysVisible = false;
 			};
 
-			explicit ScrollBar(Options options = {})
+			struct Slots {};
+			struct Events { ::ui::Signal<float> input; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			ScrollBar(Options& options, Slots&, Events&, const Context&)
 				: options_(options) {
+				alwaysVisible_ = options_.alwaysVisible;
+				RegisterAnimationSlot(L"scrollbarReveal", 0.0f);
+				RegisterAnimationSlot(L"scrollbarHover", 0.0f);
+			}
+
+			// 迁移期兼容构造（其它组件用 `UnifiedScrollBar x{ Options{...} }` 构造）。
+			explicit ScrollBar(Options options = {})
+				: storage_(std::in_place, std::move(options)),
+				  options_(storage_->options) {
 				alwaysVisible_ = options_.alwaysVisible;
 				RegisterAnimationSlot(L"scrollbarReveal", 0.0f);
 				RegisterAnimationSlot(L"scrollbarHover", 0.0f);
@@ -505,7 +530,15 @@ namespace fusion::ui {
 				AnimateSlot(L"scrollbarHover", target, 0.09);
 			}
 
-			Options options_;
+			struct OwnedStorage {
+				OwnedStorage() = default;
+				explicit OwnedStorage(Options initial) : options(std::move(initial)) {}
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
 			ScrollableContent* content_ = nullptr;
 			// R36：所属 ScrollBar Lane（非拥有；Lane 先于条销毁）。
 			ScrollBarLane* lane_ = nullptr;

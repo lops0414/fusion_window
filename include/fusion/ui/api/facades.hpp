@@ -414,71 +414,57 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// ScrollBar
 	// ------------------------------------------------------------------
-	class ScrollBar final : public WidgetFacade {
+	class ScrollBar final
+		: public fusion::ui::FacadeBase<ScrollBar, fusion::ui::detail::ScrollBar, WidgetFacade> {
+		using Base = fusion::ui::FacadeBase<ScrollBar, fusion::ui::detail::ScrollBar, WidgetFacade>;
+
 	public:
-		struct Options {
-			fusion::ui::detail::ScrollOrientation orientation = fusion::ui::detail::ScrollOrientation::Vertical;
-			float value = 0.0f;
-			float pageSize = 0.25f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::ScrollBar::Options;
+		using Slots = fusion::ui::detail::ScrollBar::Slots;
+		using Events = fusion::ui::detail::ScrollBar::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		ScrollBar(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::ScrollBar>(
-				  fusion::ui::detail::ScrollBar::Options{
-					  .vertical = options_.orientation == fusion::ui::detail::ScrollOrientation::Vertical,
-				  })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			// 外壳用 orientation；组件内部仍读 vertical（二者保持同步）。
+			this->Options::vertical =
+				this->Options::orientation == fusion::ui::detail::ScrollOrientation::Vertical;
 			adapter_.owner = this;
-			widget_->Bind(&adapter_);
+			GetImpl().Bind(&adapter_);
 			// 独立滚动条（gallery 演示页）没有"内容宿主"，显式常驻（R38 的 alwaysVisible 例外）。
-			widget_->SetAlwaysVisible(true);
-			InitPreferredHeight(context, options_.orientation == fusion::ui::detail::ScrollOrientation::Horizontal ? 16.0f : 200.0f);
+			GetImpl().SetAlwaysVisible(true);
+			InitPreferredHeight(context, this->Options::vertical ? 200.0f : 16.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
 		Connection OnInput(std::function<void(float)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
 
-		Property<float&> value = Property<float&>(
-			[this] { return value_; },
-			[this](float newValue) { valueCell_.Store(newValue); });
-
-		void CommitFrame() override { valueCell_.Commit(); }
-
+		// 滚动值 0..1（写它 → 下一帧生效；读回当前值）。
+		Property<float>& value = this->Options::value;
 
 	private:
-		fusion::ui::detail::ScrollBar* Raw() const {
-			return static_cast<fusion::ui::detail::ScrollBar*>(component_);
-		}
-
 		// R24/R38：独立 ScrollBar 只是一个内容契约适配器；值 0..1，pageSize = 可视比例。
 		struct Adapter final : fusion::ui::ScrollableContent {
 			ScrollBar* owner = nullptr;
 			[[nodiscard]] float ContentHeight() const override { return 1.0f; }
-			[[nodiscard]] float ViewportHeight() const override { return (std::max)(0.05f, owner->options_.pageSize); }
-			[[nodiscard]] float ScrollY() const override { return owner->value_; }
+			[[nodiscard]] float ViewportHeight() const override {
+				return (std::max)(0.05f, owner->Options::pageSize);
+			}
+			[[nodiscard]] float ScrollY() const override { return owner->Options::value.Get(); }
 			void SetScrollY(float value) override {
-				owner->value_ = (std::clamp)(value, 0.0f, 1.0f);
-				owner->onInput_.Emit(owner->value_);
+				const float clamped = (std::clamp)(value, 0.0f, 1.0f);
+				owner->Options::value.StoreSilently(clamped);
+				owner->EventsRef().input.Emit(clamped);
 			}
 		};
 
-		Options options_;
 		Adapter adapter_{};
-		std::unique_ptr<fusion::ui::detail::ScrollBar> widget_;
-		Signal<float> onInput_;
-		float value_ = 0.0f;
-		WidgetCell<float> valueCell_{ [this](const float& newValue) {
-			value_ = (std::clamp)(newValue, 0.0f, 1.0f);
-			if (auto* widget = Raw()) {
-				widget->ScrollTo(value_);
-			}
-		} };
 	};
 
 	// ------------------------------------------------------------------

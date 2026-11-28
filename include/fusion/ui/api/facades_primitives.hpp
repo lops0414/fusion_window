@@ -319,63 +319,32 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Card
 	// ------------------------------------------------------------------
-	class Card final : public ComponentFacade {
+	class Card final
+		: public fusion::ui::FacadeBase<Card, fusion::ui::detail::Card, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Card, fusion::ui::detail::Card, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::wstring header;
-			std::wstring title;
-			std::wstring description;
-			std::wstring content;
-			std::wstring footer;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Card::Options;
+		using Slots = fusion::ui::detail::Card::Slots;
+		using Events = fusion::ui::detail::Card::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Card(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Card>(
-				  options_.header,
-				  options_.title,
-				  options_.description,
-				  options_.content,
-				  options_.footer,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP))) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 240.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::wstring&> header = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->header.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->header = value; } });
-		Property<std::wstring&> title = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring&> description = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<std::wstring&> content = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->content.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->content = value; } });
-		Property<std::wstring&> footer = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->footer.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->footer = value; } });
-
-	private:
-		fusion::ui::detail::Card* Raw() const {
-			return static_cast<fusion::ui::detail::Card*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Card> widget_;
 	};
 
 	// ------------------------------------------------------------------

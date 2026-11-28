@@ -13,36 +13,98 @@ namespace fusion::ui {
 
 		class Card final : public UIComponent {
 		public:
-			Card(std::wstring header,
-				std::wstring title,
-				std::wstring description,
-				std::wstring content,
-				std::wstring footer,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> headerFormat,
-				ComPtr<IDWriteTextFormat> titleFormat,
-				ComPtr<IDWriteTextFormat> format)
-				: header_(std::move(header), [this]() { MarkContentChanged(); }),
-				  title_(std::move(title), [this]() { MarkContentChanged(); }),
-				  description_(std::move(description), [this]() { MarkContentChanged(); }),
-				  content_(std::move(content), [this]() { MarkContentChanged(); }),
-				  footer_(std::move(footer), [this]() { MarkContentChanged(); }),
+			// ---- 三件套（R62 / 阶段 4：Component 的第一个样板）----
+			struct Options {
+				Property<std::wstring> header{};
+				Property<std::wstring> title{};
+				Property<std::wstring> description{};
+				Property<std::wstring> content{};
+				Property<std::wstring> footer{};
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			Card(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  header_(options.header),
+				  title_(options.title),
+				  description_(options.description),
+				  content_(options.content),
+				  footer_(options.footer),
+				  header(options.header),
+				  title(options.title),
+				  description(options.description),
+				  content(options.content),
+				  footer(options.footer) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Card(std::wstring header, std::wstring title, std::wstring description,
+				std::wstring content, std::wstring footer, const ::ui::ThemeTokens& tokens,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> headerFormat,
+				ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> format)
+				: storage_(std::in_place),
+				  options_(storage_->options),
 				  tokens_(tokens),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  headerFormat_(std::move(headerFormat)),
 				  titleFormat_(std::move(titleFormat)),
 				  format_(std::move(format)),
-				  headerStyle_(MakeTextStyleProperty(CaptureTextStyle(headerFormat_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), tokens.foreground), [this]() { MarkContentChanged(); })),
-				  descriptionStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  contentStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.foreground), [this]() { MarkContentChanged(); })),
-				  footerStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  header(header_),
-				  title(title_),
-				  description(description_),
-				  content(content_),
-				  footer(footer_) {
+				  header_(options_.header),
+				  title_(options_.title),
+				  description_(options_.description),
+				  content_(options_.content),
+				  footer_(options_.footer),
+				  header(options_.header),
+				  title(options_.title),
+				  description(options_.description),
+				  content(options_.content),
+				  footer(options_.footer) {
+				options_.header = std::move(header);
+				options_.title = std::move(title);
+				options_.description = std::move(description);
+				options_.content = std::move(content);
+				options_.footer = std::move(footer);
+				SyncStyles();
+				WireProperties();
+			}
+
+		public:
+			// 框架引导：主题令牌与三个 format 由 facade 注入。
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> headerFormat,
+				ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> format) {
+				tokens_ = tokens;
+				headerFormat_ = std::move(headerFormat);
+				titleFormat_ = std::move(titleFormat);
+				format_ = std::move(format);
+				SyncStyles();
+			}
+
+		private:
+			void SyncStyles() {
+				headerStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(headerFormat_.Get(), tokens_.mutedForeground);
+				});
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), tokens_.foreground);
+				});
+				descriptionStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
+				contentStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.foreground);
+				});
+				footerStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -91,18 +153,35 @@ namespace fusion::ui {
 				return CursorKind::Arrow;
 			}
 
-			Property<std::wstring>& header;
+		public:
+			// 对外名字（必须声明在 options_/样式之后）。
+			Property<std::wstring>& header;   // = options_.header
 			Property<std::wstring>& title;
 			Property<std::wstring>& description;
 			Property<std::wstring>& content;
 			Property<std::wstring>& footer;
 
 		private:
-			Property<std::wstring> header_;
-			Property<std::wstring> title_;
-			Property<std::wstring> description_;
-			Property<std::wstring> content_;
-			Property<std::wstring> footer_;
+			void WireProperties() {
+				header_.AddOnDirty([this] { MarkContentChanged(); });
+				title_.AddOnDirty([this] { MarkContentChanged(); });
+				description_.AddOnDirty([this] { MarkContentChanged(); });
+				content_.AddOnDirty([this] { MarkContentChanged(); });
+				footer_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& header_;   // = options_.header
+			Property<std::wstring>& title_;   // = options_.title
+			Property<std::wstring>& description_;   // = options_.description
+			Property<std::wstring>& content_;   // = options_.content
+			Property<std::wstring>& footer_;   // = options_.footer
 			::ui::ThemeTokens tokens_{};
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> headerFormat_;

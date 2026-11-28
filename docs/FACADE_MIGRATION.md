@@ -121,6 +121,15 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 
 ## 5. 已知坑
 
+- **别把相邻的成员初始化合并**：`Tooltip` 的 `showDriver_(a, b), hoverDriver_(a, b, {过渡})`
+  是两个成员；我一度把 `hoverDriver_` 的 `{ .duration, .easing }` 并进了 `showDriver_`，
+  编译报"Property<float&> 不接受 3 个参数"——不是缺能力，是我拼错了。改组件构造时
+  先按行确认每个 `成员名(` 的边界。
+- **迁移时容易漏掉 facade 上的测试探针**（`AppearProgress`/`CloseRect`/`ExitProgress` 等）：
+  `ui_primitives_test` 会立刻抓到（`failure=Alert close count=0`）。迁移前先
+  `grep -rn "<控件>->" src/tests` 把用到的成员列全。
+
+
 - `Property<T>` 的默认比较是 `std::equal_to`；`D2D1_COLOR_F` / `StyledTextRange` / `TextStyle`
   已补 `operator==`。新类型要么补 `operator==`，要么在声明点传比较器。
 - 指定初始化必须按声明顺序；改 Options 字段顺序会让全仓调用点报 C5337/C2664。

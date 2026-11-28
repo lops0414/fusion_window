@@ -531,3 +531,19 @@ overlay 测试立刻报 `itemRects 不是成员`。
 | `Spacer` | facades.hpp:678 | 无 | 无 Options 可托管，不改 |
 
 **下一轮建议顺序**：`Input` → `Textarea`（按 §7 双向配方，注意坑 10 的字段顺序）。
+
+### Textarea 迁移失败记录（本轮回退，下一轮重做）
+
+尝试把 `Textarea` 迁到 FacadeBase 后，`ui_input_test` 报
+**`textarea.overflow` / `textarea.scroll` 两条失败**（其余全过）。
+现象是"高度/滚动"链路，怀疑点（按可能性排序）：
+
+1. `Options` 里我把 `text` 放到 `placeholder` 前面，而调用点写的是
+   `.placeholder → .text`——C5337 是 0，但**初始化顺序**仍是声明顺序，
+   如果某处依赖"先 text 后 editable"就可能错位；
+2. 基类 `TextInputSurface` 的 `onTextChanged` 回调语义被我改成了
+   `[&events]{ events.changed.Emit(); }`，可能与旧的 `Runtime::SetEditable` 时序不同；
+3. `SetPreferredHeightSink` / `SetLayoutRequestSink` 的注册顺序。
+
+**重做时的做法**：先只动组件（保留旧 facade），确认 `input` 全绿；再动 facade。
+不要一次改两边——这一轮两条链路同时改了，失败点无法二分。

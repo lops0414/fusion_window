@@ -435,59 +435,28 @@ namespace ui {
 	//
 	// 子节点由内嵌容器（ContainerKind::Free）摆放：有 anchors 的按锚点解，
 	// 没有 anchors 也没有显式 bounds 的会在 Debug 下 warning（不静默）。
-	class Panel final : public ComponentFacade {
+	class Panel final
+		: public fusion::ui::FacadeBase<Panel, fusion::ui::detail::PanelSurface, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Panel, fusion::ui::detail::PanelSurface, ComponentFacade>;
+
 	public:
-		struct Options {
-			D2D1_COLOR_F background{};   // a == 0 → tokens.card
-			D2D1_COLOR_F border{};       // a == 0 → tokens.border
-			float radius = -1.0f;        // < 0 → tokens.radiusLg
-			float borderWidth = 1.0f;
-			float padding = 0.0f;        // 内嵌容器 padding（子节点定位原点）
-			float gap = 0.0f;            // 内嵌容器 gap（自由流式子节点之间）
-			Size width{};                // R62 一等尺寸
-			Size height{};
-		};
+		using Options = fusion::ui::detail::PanelSurface::Options;
+		using Slots = fusion::ui::detail::PanelSurface::Slots;
+		using Events = fusion::ui::detail::PanelSurface::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Panel(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::PanelSurface>(
-				  options_.background.a > 0.0f ? options_.background : context.tokens.card,
-				  options_.border.a > 0.0f ? options_.border : context.tokens.border,
-				  options_.radius >= 0.0f ? options_.radius : context.tokens.radiusLg,
-				  options_.borderWidth)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens.card, context.tokens.border, context.tokens.radiusLg);
 			InitPreferredHeight(context, 0.0f);
-			SetInnerSpacing(options_.padding, options_.gap);
+			// 内嵌容器的 padding/gap：Options 里给了就用（第一次 Add 时生效）。
+			SetInnerSpacing(this->Options::padding, this->Options::gap);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
-		Property<D2D1_COLOR_F&> background = Property<D2D1_COLOR_F&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->background : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
-			[this](const D2D1_COLOR_F& value) {
-				if (auto* widget = Raw()) {
-					widget->background = value;
-					widget->MarkContentChanged();
-				}
-			});
-		Property<D2D1_COLOR_F&> borderColor = Property<D2D1_COLOR_F&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->borderColor : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
-			[this](const D2D1_COLOR_F& value) {
-				if (auto* widget = Raw()) {
-					widget->borderColor = value;
-					widget->MarkContentChanged();
-				}
-			});
-
-	private:
-		fusion::ui::detail::PanelSurface* Raw() const {
-			return static_cast<fusion::ui::detail::PanelSurface*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::PanelSurface> widget_;
 	};
 
 	// ------------------------------------------------------------------

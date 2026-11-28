@@ -32,6 +32,9 @@ namespace fusion::ui {
 			wchar_t accelerator = 0;
 			int command = 0;
 			std::vector<MenuEntry> children;
+
+			// Property<Entry> 的脏判定需要可比较（阶段 4）。
+			bool operator==(const MenuEntry&) const = default;
 		};
 
 		class MenuBar final : public UIComponent, public MenuBarHost {
@@ -41,6 +44,60 @@ namespace fusion::ui {
 			using ClosedCallback = std::function<void(int)>;
 			using TriggeredCallback = std::function<void(int, std::wstring_view)>;
 
+			// ---- 三件套（R62 / 阶段 4）----
+			//  items 与 bandActive 运行期可写（外壳两个视图都可写）；persistent / 尺寸是构造期。
+			//  顺序 = 调用点惯用顺序（.items → .persistent → .width → .height）。
+			struct Options {
+				Property<std::vector<Entry>> items{};
+				bool persistent = false;
+				Size width{};
+				Size height{};
+				Property<bool> bandActive{ true };
+			};
+
+			struct Slots {};
+			struct Events {
+				::ui::Signal<int> opened;
+				::ui::Signal<int> closed;
+				::ui::Signal<int> triggered;
+			};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			MenuBar(Options& options, Slots&, Events& events, const Context& context)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(events),
+				  items_(options.items.Get()),
+				  dwriteFactory_(context.dwriteFactory),
+				  onOpened_([this](int index, std::wstring_view) { events_.opened.Emit(index); }),
+				  onClosed_([this](int index) { events_.closed.Emit(index); }),
+				  onTriggered_([this](int command, std::wstring_view) { events_.triggered.Emit(command); }) {
+				// Options 含 Property，**不能整体赋值**：只搬按值字段 + 同步两个属性。
+				options_.persistent = options.persistent;
+				options_.width = options.width;
+				options_.height = options.height;
+				if (!options.bandActive.Get()) {
+					options_.bandActive.StoreSilently(false);
+				}
+				WireProperties();
+			}
+
+			// 框架引导：两个 format 与四个主题色由 facade 注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> topFormat,
+				ComPtr<IDWriteTextFormat> shortcutFormat, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedTextColor) {
+				topFormat_ = std::move(topFormat);
+				shortcutFormat_ = std::move(shortcutFormat);
+				surfaceColor_ = surfaceColor;
+				outlineColor_ = outlineColor;
+				textColor_ = textColor;
+				mutedTextColor_ = mutedTextColor;
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
 			MenuBar(std::vector<Entry> items,
 				ComPtr<IDWriteFactory> dwriteFactory,
 				ComPtr<IDWriteTextFormat> topFormat,
@@ -52,7 +109,10 @@ namespace fusion::ui {
 				OpenedCallback onOpened,
 				ClosedCallback onClosed,
 				TriggeredCallback onTriggered)
-				: items_(std::move(items)),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  items_(std::move(items)),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  topFormat_(std::move(topFormat)),
 				  shortcutFormat_(std::move(shortcutFormat)),
@@ -63,6 +123,7 @@ namespace fusion::ui {
 				  onOpened_(std::move(onOpened)),
 				  onClosed_(std::move(onClosed)),
 				  onTriggered_(std::move(onTriggered)) {
+				options_.items.StoreSilently(items_);
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -1028,6 +1089,23 @@ namespace fusion::ui {
 				if (command != 0 && onTriggered_) {
 					onTriggered_(command, text);
 				}
+			}
+
+			struct OwnedStorage {
+				OwnedStorage() = default;
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+
+			// items / bandActive 与 Options 双向同步（外壳两个视图都可写）。
+			void WireProperties() {
+				options_.items.AddOnDirty([this]() { SetItems(options_.items.Get()); });
+				options_.bandActive.AddOnDirty([this]() { bandActive = options_.bandActive.Get(); });
+				bandActive.AddOnDirty([this]() { options_.bandActive.StoreSilently(bandActive.Get()); });
 			}
 
 			std::vector<Entry> items_;

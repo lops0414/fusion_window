@@ -11,35 +11,126 @@ namespace fusion::ui {
 
 		class Tabs final : public UIComponent {
 		public:
-			Tabs(std::vector<std::wstring> items,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& mutedTextColor,
-				int initialIndex,
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				Property<int> selected{ 0 };
+				std::vector<std::wstring> items;   // 构造期常量（外壳只读）
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				D2D1_COLOR_F textColor{};
+				D2D1_COLOR_F mutedTextColor{};
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<int> input; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			Tabs(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  items_(options.items),
+				  dwriteFactory_(context.dwriteFactory),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  selected_(options.selected),
+				  selected(options.selected) {
+				onChanged_ = [this](int v) {
+					options_.selected.StoreSilently(v);
+					events_.input.Emit(v);
+				};
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Tabs(std::vector<std::wstring> items, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedTextColor, int initialIndex,
 				std::function<void(int)> onChanged)
-				: items_(std::move(items)),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  items_(std::move(items)),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  selected_(initialIndex, [this]() { MarkDirty(); }),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
+				  selected_(options_.selected),
 				  onChanged_(std::move(onChanged)),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  mutedStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), mutedTextColor), [this]() { MarkContentChanged(); })),
-				  selected(selected_) {
-				// Tabs 没有外框填充，唯一的"表面"是底部 1px 基线（旧硬编码：
-				// bounds.bottom - 0.5f、宽 1.0f、颜色 outlineColor）。把它表达成
-				// "仅下边框可见"的 SurfaceStyle：其余三边置 visible=false（不是 0 宽），
-				// DrawSurfaceBorder 的逐边路径就只会画这一条线。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 0.0f, EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+				  selected(options_.selected) {
+				options_.items = items_;
+				options_.selected.StoreSilently(initialIndex);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				mutedStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), mutedTextColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& mutedTextColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				mutedStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), mutedTextColor);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 0.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
 				for (auto& edge : surface_.edges) {
 					edge.visible = false;
 				}
 				surface_.edges[kBorderBottom].visible = true;
 			}
+
+			void WireProperties() {
+				selected_.AddOnDirty([this]() { MarkDirty(); });
+				accentColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this]() { SyncSurface(); MarkContentChanged(); });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			std::vector<std::wstring> items_;
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			Property<D2D1_COLOR_F>& accentColor_;   // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;  // = options_.outlineColor
+			Property<int>& selected_;               // = options_.selected
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
@@ -127,12 +218,7 @@ namespace fusion::ui {
 				return index >= 0 && index < static_cast<int>(items_.size()) ? index : -1;
 			}
 
-			std::vector<std::wstring> items_;
-			ComPtr<IDWriteFactory> dwriteFactory_;
-			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
-			Property<int> selected_;
+
 			std::function<void(int)> onChanged_;
 			TextStyleProperty textStyle_;
 			TextStyleProperty mutedStyle_;

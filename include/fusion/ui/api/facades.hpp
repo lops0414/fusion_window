@@ -605,54 +605,39 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Tabs
 	// ------------------------------------------------------------------
-	class Tabs final : public ComponentFacade {
+	class Tabs final
+		: public fusion::ui::FacadeBase<Tabs, fusion::ui::detail::Tabs, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Tabs, fusion::ui::detail::Tabs, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			int selected = 0;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Tabs::Options;
+		using Slots = fusion::ui::detail::Tabs::Slots;
+		using Events = fusion::ui::detail::Tabs::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Tabs(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Tabs>(
-				  options_.items, context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.primary, context.tokens.border,
-				  context.tokens.foreground, context.tokens.mutedForeground, options_.selected,
-				  [this](int value) { onInput_.Emit(value); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.primary, context.tokens.border, context.tokens.foreground,
+				context.tokens.mutedForeground);
 			InitPreferredHeight(context, 40.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnInput(std::function<void(int)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
 
-		Property<int&> selected = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->selected.Get() : 0; },
-			[this](int value) { selectedCell_.Store(value); });
-		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
-			[this] { return options_.items; });
-
-		void CommitFrame() override { selectedCell_.Commit(); }
-
-
-	private:
-		fusion::ui::detail::Tabs* Raw() const {
-			return static_cast<fusion::ui::detail::Tabs*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Tabs> widget_;
-		Signal<int> onInput_;
-		WidgetCell<int> selectedCell_{ [this](const int& value) {
-			if (auto* widget = Raw()) { widget->selected = value; }
-		} };
+		// 只读：条目在构造时定下（改 items 需要重建控件）。
+		Property<const std::vector<std::wstring>&> items = Property<const std::vector<std::wstring>&>(
+			[this]() -> const std::vector<std::wstring>& { return this->Options::items; });
 	};
 
 	// ------------------------------------------------------------------

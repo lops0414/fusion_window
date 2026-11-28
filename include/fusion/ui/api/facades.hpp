@@ -81,45 +81,32 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Badge
 	// ------------------------------------------------------------------
-	class Badge final : public LeafFacade {
+	class Badge final
+		: public fusion::ui::FacadeBase<Badge, fusion::ui::detail::Badge, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Badge, fusion::ui::detail::Badge, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			float fontSize = 0.0f;
-			// 6a-6b: weight. Default NORMAL = v1 gallery baseline.
-			bool bold = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Badge::Options;
+		using Slots = fusion::ui::detail::Badge::Slots;
+		using Events = fusion::ui::detail::Badge::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Badge(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Badge>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  options_.fontSize > 0.0f ? options_.fontSize : context.theme.captionFontSize,
-					  options_.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.primary, context.tokens.foreground)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context,
+					this->Options::fontSize > 0.0f ? this->Options::fontSize : context.theme.captionFontSize,
+					this->Options::bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.primary, context.tokens.foreground);
 			InitPreferredHeight(context, 24.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { textCell_.Store(value); });
-
-
-	private:
-		fusion::ui::detail::Badge* Raw() const { return static_cast<fusion::ui::detail::Badge*>(component_); }
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Badge> widget_;
-		WidgetCell<std::wstring> textCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->text = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

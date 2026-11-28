@@ -12,21 +12,61 @@ namespace fusion::ui {
 
 		class Badge final : public UIComponent {
 		public:
-			Badge(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& accentColor,
+			// ---- 三件套（R62 / 阶段 3）：Options 是唯一存储 ----
+			struct Options {
+				Property<std::wstring> text{};
+				float fontSize = 0.0f;   // 0 = 主题 captionFontSize（构造期常量）
+				bool bold = false;
+				// a == 0 → 跟随主题（accent / foreground）
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			// 迁移期兼容构造（Tag 等仍直接 new Badge；阶段 4 全部改走 Options 后删）。
+			Badge(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& accentColor,
 				const D2D1_COLOR_F& textColor)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
 				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
+				  text_(options_.text),
+				  accentColor_(options_.accentColor),
+				  text(options_.text),
 				  textStyle(textStyle_) {
-				// 胶囊徽标：1px 描边、颜色跟随 accentColor；圆角半径由半高决定（见 Render）。
-				surface_ = SurfaceStyle::Uniform(1.0f, accentColor, 12.0f,
-					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+				options_.text = std::move(text);
+				InitializeLook(std::move(format), accentColor, textColor);
+				WireProperties();
+			}
+
+			template <class Context>
+			Badge(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  accentColor_(options.accentColor),
+				  text(options.text),
+				  textStyle(textStyle_) {
+				WireProperties();
+			}
+
+			// 框架引导：format 与主题色由 facade 解析后注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				if (options_.accentColor.Get().a <= 0.0f) {
+					options_.accentColor.StoreSilently(accentColor);
+				}
+				SyncSurface();
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -72,12 +112,33 @@ namespace fusion::ui {
 			TextStyleProperty& textStyle;
 
 		private:
+			void WireProperties() {
+				text_.AddOnDirty([this] { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] {
+					SyncSurface();
+					MarkContentChanged();
+				});
+			}
+
+			// 胶囊描边跟随 accentColor（Render 里也是这么画的）。
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.accentColor.Get(), 12.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
 			mutable TextLayoutCache measureCache_;
-			Property<std::wstring> text_;
+			Options& options_;
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty accentColor_;
-			TextStyleProperty textStyle_;
+			Property<std::wstring>& text_;                 // = options_.text
+			Property<D2D1_COLOR_F>& accentColor_;          // = options_.accentColor
+			TextStyleProperty textStyle_;                  // 派生：format + textColor 合成
 			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
 				EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });

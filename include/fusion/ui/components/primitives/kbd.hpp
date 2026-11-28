@@ -15,20 +15,64 @@ namespace fusion::ui {
 
 		class Kbd final : public UIComponent {
 		public:
-			Kbd(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& background,
-				const D2D1_COLOR_F& border,
-				const D2D1_COLOR_F& textColor)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> text{};
+				float fontSize = 12.0f;   // 构造期常量
+				// a == 0 → 跟随主题（muted / border / mutedForeground）
+				Property<D2D1_COLOR_F> background{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> border{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Kbd(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& background, const D2D1_COLOR_F& border, const D2D1_COLOR_F& textColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
 				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  background_(MakeColorProperty(background, [this]() { MarkContentChanged(); })),
-				  border_(MakeColorProperty(border, [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
+				  text_(options_.text),
+				  background_(options_.background),
+				  border_(options_.border),
+				  text(options_.text),
 				  textStyle(textStyle_) {
+				options_.text = std::move(text);
+				InitializeLook(std::move(format), background, border, textColor);
+				WireProperties();
+			}
+
+			template <class Context>
+			Kbd(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  background_(options.background),
+				  border_(options.border),
+				  text(options.text),
+				  textStyle(textStyle_) {
+				WireProperties();
+			}
+
+			// 框架引导：format 与主题色由 facade 解析后注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& background,
+				const D2D1_COLOR_F& border, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				if (options_.background.Get().a <= 0.0f) {
+					options_.background.StoreSilently(background);
+				}
+				if (options_.border.Get().a <= 0.0f) {
+					options_.border.StoreSilently(border);
+				}
 			}
 
 			void Render(ID2D1DeviceContext* context) override {
@@ -61,11 +105,24 @@ namespace fusion::ui {
 			TextStyleProperty& textStyle;
 
 		private:
-			Property<std::wstring> text_;
+			void WireProperties() {
+				text_.AddOnDirty([this] { MarkContentChanged(); });
+				background_.AddOnDirty([this] { MarkContentChanged(); });
+				border_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& text_;              // = options_.text
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty background_;
-			ColorProperty border_;
+			Property<D2D1_COLOR_F>& background_;        // = options_.background
+			Property<D2D1_COLOR_F>& border_;            // = options_.border
 			TextStyleProperty textStyle_;
 		};
 

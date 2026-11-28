@@ -94,43 +94,32 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Kbd
 	// ------------------------------------------------------------------
-	class Kbd final : public LeafFacade {
+	class Kbd final
+		: public fusion::ui::FacadeBase<Kbd, fusion::ui::detail::Kbd, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Kbd, fusion::ui::detail::Kbd, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			float fontSize = 12.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Kbd::Options;
+		using Slots = fusion::ui::detail::Kbd::Slots;
+		using Events = fusion::ui::detail::Kbd::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Kbd(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Kbd>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  FontSpec{ .families = { L"Cascadia Mono", L"Consolas", L"Courier New" }, .size = options_.fontSize },
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.muted,
-				  context.tokens.border,
-				  context.tokens.mutedForeground)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context,
+					FontSpec{ .families = { L"Cascadia Mono", L"Consolas", L"Courier New" },
+						.size = this->Options::fontSize },
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.muted, context.tokens.border, context.tokens.mutedForeground);
 			InitPreferredHeight(context, 20.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
-
-	private:
-		fusion::ui::detail::Kbd* Raw() const {
-			return static_cast<fusion::ui::detail::Kbd*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Kbd> widget_;
 	};
 
 	// ------------------------------------------------------------------

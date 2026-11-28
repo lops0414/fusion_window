@@ -58,7 +58,7 @@ namespace ui {
 			Size height{};
 		};
 
-		TreeView(const detail::WidgetContext& context, Options options)
+		TreeView(const facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<fusion::ui::detail::TreeView>(
 				  fusion::ui::detail::TreeView::Options{
@@ -350,15 +350,15 @@ namespace ui {
 			return static_cast<const fusion::ui::detail::TreeView*>(component_);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeIconFormat(const detail::WidgetContext& context) {
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeIconFormat(const facade::WidgetContext& context) {
 			fusion::ui::FontSpec spec;
 			spec.families = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets", L"Segoe UI" };
 			spec.size = context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f;
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFormat(const detail::WidgetContext& context) {
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFormat(const facade::WidgetContext& context) {
 			// R16：字号走 FontSpec / FontRegistry（正文 400，tokens.fontSm），不写死 family。
 			fusion::ui::FontSpec spec;
 			if (context.fonts != nullptr) {
@@ -366,7 +366,7 @@ namespace ui {
 			}
 			spec.size = context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f;
 			spec.weight = DWRITE_FONT_WEIGHT_NORMAL;
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 

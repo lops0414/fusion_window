@@ -54,13 +54,13 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Avatar(const detail::WidgetContext& context, Options options)
+		Avatar(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
-					detail::ResolveFontSize(context, this->Options::fontSize),
+				facade::CreateWidgetTextFormat(context,
+					facade::ResolveFontSize(context, this->Options::fontSize),
 					this->Options::bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
@@ -85,12 +85,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Badge(const detail::WidgetContext& context, Options options)
+		Badge(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
+				facade::CreateWidgetTextFormat(context,
 					this->Options::fontSize > 0.0f ? this->Options::fontSize : context.theme.captionFontSize,
 					this->Options::bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -116,15 +116,15 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ChipStrip(const detail::WidgetContext& context, Options options)
+		ChipStrip(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.muted, context.tokens.primary, context.tokens.border,
@@ -149,12 +149,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ComboBox(const detail::WidgetContext& context, Options options)
+		ComboBox(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.border,
@@ -187,16 +187,16 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ExpandableNote(const detail::WidgetContext& context, Options options)
+		ExpandableNote(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					this->Options::boldTitle ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_WRAP),
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP),
 				context.tokens.muted, context.tokens.border, context.tokens.foreground,
@@ -221,13 +221,13 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ImageButton(const detail::WidgetContext& context, Options options)
+		ImageButton(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
-					detail::ResolveFontSize(context, this->Options::fontSize),
+				facade::CreateWidgetTextFormat(context,
+					facade::ResolveFontSize(context, this->Options::fontSize),
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.border,
@@ -256,7 +256,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ImageFrame(const detail::WidgetContext& context, Options options)
+		ImageFrame(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -300,12 +300,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Knob(const detail::WidgetContext& context, Options options)
+		Knob(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.muted, context.tokens.primary, context.tokens.border,
@@ -339,12 +339,12 @@ namespace ui {
 			[this] { return GetImpl().Value(); },
 			[this](const float& v) { GetImpl().SetValue(v); });
 
-		ProgressBar(const detail::WidgetContext& context, Options options)
+		ProgressBar(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.muted, context.tokens.primary, context.tokens.foreground);
@@ -369,12 +369,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		RadioButton(const detail::WidgetContext& context, Options options)
+		RadioButton(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.foreground,
@@ -403,7 +403,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ScrollArea(const detail::WidgetContext& context, Options options)
+		ScrollArea(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -428,7 +428,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ScrollBar(const detail::WidgetContext& context, Options options)
+		ScrollBar(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -480,10 +480,10 @@ namespace ui {
 		using Slots = fusion::ui::detail::Separator::Slots;
 		using Events = fusion::ui::detail::Separator::Events;
 
-		Separator(const detail::WidgetContext& context, Options options)
+		Separator(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.border, context.tokens.mutedForeground);
@@ -507,12 +507,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Slider(const detail::WidgetContext& context, Options options)
+		Slider(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.captionFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.muted, context.tokens.primary, context.tokens.foreground,
@@ -541,7 +541,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Spinner(const detail::WidgetContext& context, Options options)
+		Spinner(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -566,12 +566,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Table(const detail::WidgetContext& context, Options options)
+		Table(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, this->Options::fontSize,
+				facade::CreateWidgetTextFormat(context, this->Options::fontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.border, context.tokens.foreground,
@@ -600,12 +600,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Tabs(const detail::WidgetContext& context, Options options)
+		Tabs(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.primary, context.tokens.border, context.tokens.foreground,
@@ -638,12 +638,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ToggleButton(const detail::WidgetContext& context, Options options)
+		ToggleButton(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.border,
@@ -670,7 +670,7 @@ namespace ui {
 			float grow = 0.0f;
 		};
 
-		Spacer(const detail::WidgetContext& context, Options options) {
+		Spacer(const facade::WidgetContext& context, Options options) {
 			preferredWidth = options.width.value;
 			stretch = options.grow;
 			InitPreferredHeight(context, options.height.value);

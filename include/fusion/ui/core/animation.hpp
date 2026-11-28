@@ -312,13 +312,13 @@ namespace ui {
 			}
 		}
 
-		detail::AnimationRequest request;
+		facade::AnimationRequest request;
 		request.slot = slot;
 		request.generation = generation;
 		request.bindToken = bindToken;
 		request.owner = owner;
 		request.propertyId = &target;
-		request.kind = detail::AnimationKindOf<T>();
+		request.kind = facade::AnimationKindOf<T>();
 		request.infinite = infinite;
 		request.roundDuration = timing.duration;
 		request.iterations = infinite ? -1.0 : timing.iterations;
@@ -326,12 +326,12 @@ namespace ui {
 			// 一个周期：Normal/Reverse 1 轮，Alternate* 2 轮（正向+反向）。
 			const int cycleRounds = (timing.direction == Direction::Alternate
 				|| timing.direction == Direction::AlternateReverse) ? 2 : 1;
-			request.keys = detail::ExpandCycle(std::move(raw), current, timing.direction, timing.duration, cycleRounds);
+			request.keys = facade::ExpandCycle(std::move(raw), current, timing.direction, timing.duration, cycleRounds);
 			request.cycleDuration = request.keys.empty() ? 0.0 : request.keys.back().first;
 			request.duration = request.cycleDuration;   // 循环周期（供诊断/日志）
 		}
 		else {
-			request.keys = detail::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
+			request.keys = facade::ExpandKeyframes(std::move(raw), current, timing.direction, timing.duration, timing.iterations);
 			// P0-4：总时长 = 单轮 × 轮次（以展开后的末键时刻为准，含 Alternate 取整）。
 			request.duration = request.keys.empty() ? 0.0 : request.keys.back().first;
 		}
@@ -346,7 +346,7 @@ namespace ui {
 			return Animation(&runtime, slot, generation, bindToken);
 		}
 
-		auto setter = detail::PropertyAccess::Writer(target);
+		auto setter = facade::PropertyAccess::Writer(target);
 		request.write = [setter](const double& value) {
 			setter(static_cast<T>(value));
 		};

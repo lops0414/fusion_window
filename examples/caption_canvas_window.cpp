@@ -221,7 +221,7 @@ namespace {
 	struct TemplateState {
 		ui::App* app = nullptr;
 		HWND hwnd = nullptr;
-		ui::detail::CaptionIconWidget* icon = nullptr;
+		ui::facade::CaptionIconWidget* icon = nullptr;
 		ui::TextBlock* title = nullptr;
 		ui::Spacer* iconLead = nullptr;
 		ui::Spacer* titleGap = nullptr;
@@ -572,7 +572,7 @@ int main() {
 	state.metrics = captionMetrics;
 	auto& titleRow = band.Add<ui::Row>({ .gap = 0.0f, .padding = 0.0f });
 	auto& iconLead = titleRow.Add<ui::Spacer>({ .width = captionMetrics.IconLeftDip() });
-	auto& icon = titleRow.Add<ui::detail::CaptionIconWidget>(ui::detail::CaptionIconWidget::Options{
+	auto& icon = titleRow.Add<ui::facade::CaptionIconWidget>(ui::facade::CaptionIconWidget::Options{
 		.hwnd = state.hwnd, .iconPixels = captionMetrics.iconPixels, .leftMarginPixels = 0,
 		.dpiScale = captionMetrics.scale, .width = captionMetrics.IconSizeDip(),
 		.height = captionDip });

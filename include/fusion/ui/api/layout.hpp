@@ -913,7 +913,7 @@ namespace ui {
 		void SetOverflowOptions(Overflow x, Overflow y);
 
 		// ScrollView 专用：在 App 构建场景时创建内部的 ScrollArea 组件。
-		void CreateScrollComponent(const detail::WidgetContext& context);
+		void CreateScrollComponent(const facade::WidgetContext& context);
 		[[nodiscard]] fusion::ui::UIComponent* Component() const;
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent();
 		[[nodiscard]] float ScrollOffset() const;

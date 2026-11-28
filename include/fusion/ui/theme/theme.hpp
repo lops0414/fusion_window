@@ -112,7 +112,7 @@ namespace ui {
 	} // namespace facade
 
 	[[nodiscard]] inline bool operator==(const ThemeTokens& lhs, const ThemeTokens& rhs) {
-		using detail::SameColor;
+		using facade::SameColor;
 		return SameColor(lhs.background, rhs.background)
 			&& SameColor(lhs.foreground, rhs.foreground)
 			&& SameColor(lhs.card, rhs.card)
@@ -308,7 +308,7 @@ namespace ui {
 		mutable std::atomic<Snapshot*> snapshot_{ nullptr };
 		mutable std::atomic<Snapshot*> retired_{ nullptr };
 		// Current 用 seqlock：SetCurrent 任意线程写、Current 任意线程有界重试读。
-		mutable detail::SeqCellStorage<Theme> current_{};
+		mutable facade::SeqCellStorage<Theme> current_{};
 	};
 
 	// 进入绘制帧之前的主题输入（R19.3）：Light/Dark/System。

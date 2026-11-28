@@ -48,12 +48,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Label(const detail::WidgetContext& context, Options options)
+		Label(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, this->Options::fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, this->Options::fontSize, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.foreground, context.tokens.mutedForeground);
@@ -88,12 +88,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Kbd(const detail::WidgetContext& context, Options options)
+		Kbd(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
+				facade::CreateWidgetTextFormat(context,
 					FontSpec{ .families = { L"Cascadia Mono", L"Consolas", L"Courier New" },
 						.size = this->Options::fontSize },
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -119,7 +119,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Skeleton(const detail::WidgetContext& context, Options options)
+		Skeleton(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -152,15 +152,15 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Empty(const detail::WidgetContext& context, Options options)
+		Empty(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			GetImpl().SetActionSink([this] { EventsRef().action.Emit(); });
@@ -197,15 +197,15 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Alert(const detail::WidgetContext& context, Options options)
+		Alert(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 64.0f);
@@ -242,13 +242,13 @@ namespace ui {
 		using Slots = fusion::ui::detail::Toast::Slots;
 		using Events = fusion::ui::detail::Toast::Events;
 
-		Toast(const detail::WidgetContext& context, Options options)
+		Toast(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			preferredWidth = this->Options::width.value;
@@ -284,13 +284,13 @@ namespace ui {
 		using Slots = fusion::ui::detail::Tooltip::Slots;
 		using Events = fusion::ui::detail::Tooltip::Events;
 
-		Tooltip(const detail::WidgetContext& context, Options options)
+		Tooltip(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			// Popup lane：真弹层，压过诊断浮层且不被卡片裁剪（R7/R37）。
@@ -332,16 +332,16 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Card(const detail::WidgetContext& context, Options options)
+		Card(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontBase, DWRITE_FONT_WEIGHT_SEMI_BOLD,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 240.0f);
 		}
@@ -363,12 +363,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Pagination(const detail::WidgetContext& context, Options options)
+		Pagination(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 36.0f);
@@ -403,12 +403,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Breadcrumb(const detail::WidgetContext& context, Options options)
+		Breadcrumb(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(context.tokens,
-				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP));
 			InitPreferredHeight(context, 24.0f);
@@ -448,7 +448,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Panel(const detail::WidgetContext& context, Options options)
+		Panel(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -472,13 +472,13 @@ namespace ui {
 			Size height{};
 		};
 
-		Icon(const detail::WidgetContext& context, Options options)
+		Icon(const facade::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::TextBlock>(
 				  options_.glyph,
 				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  detail::MakeWidgetFontSpec(context, FontSpec{},
+				  facade::CreateWidgetTextFormat(context,
+					  facade::MakeWidgetFontSpec(context, FontSpec{},
 						  options_.size > 0.0f ? options_.size : 16.0f, false, false,
 						  std::wstring{ L"Segoe Fluent Icons" }),
 					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -526,13 +526,13 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Tag(const detail::WidgetContext& context, Options options)
+		Tag(const facade::WidgetContext& context, Options options)
 			: Base(ApplyTagDefaults(std::move(options)), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			const float size = this->Options::fontSize > 0.0f ? this->Options::fontSize : 12.0f;
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, size, DWRITE_FONT_WEIGHT_NORMAL,
+				facade::CreateWidgetTextFormat(context, size, DWRITE_FONT_WEIGHT_NORMAL,
 					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.primary, context.tokens.primaryForeground);

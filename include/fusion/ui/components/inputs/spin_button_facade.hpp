@@ -25,7 +25,7 @@ namespace ui {
 	public:
 		using Options = SpinButtonOptions;
 
-		SpinButton(const detail::WidgetContext& context, Options options)
+		SpinButton(const facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<fusion::ui::detail::SpinButton>(
 				  options_,
@@ -105,17 +105,17 @@ namespace ui {
 			return static_cast<fusion::ui::detail::SpinButton*>(component_);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const detail::WidgetContext& context) {
-			const fusion::ui::FontSpec spec = detail::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const facade::WidgetContext& context) {
+			const fusion::ui::FontSpec spec = facade::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
 				context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f, false, false, std::wstring{});
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 
-		static std::unique_ptr<fusion::ui::detail::TextInput> MakeEditor(const detail::WidgetContext& context, const Options& options) {
-			const fusion::ui::FontSpec spec = detail::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
+		static std::unique_ptr<fusion::ui::detail::TextInput> MakeEditor(const facade::WidgetContext& context, const Options& options) {
+			const fusion::ui::FontSpec spec = facade::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
 				context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f, false, false, std::wstring{});
-			auto format = detail::CreateWidgetTextFormat(context, spec,
+			auto format = facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 			return std::make_unique<fusion::ui::detail::TextInput>(
 				std::wstring{}, std::wstring{}, fusion::ui::detail::FormatSpinValue(options, options.value),

@@ -202,7 +202,7 @@ namespace ui {
 			}
 		}
 
-		detail::CanvasSlot<T, kSmall> slot_{};
+		facade::CanvasSlot<T, kSmall> slot_{};
 		std::function<T()> getter_;
 		std::function<void(const T&)> setter_;
 		std::function<void()> onChanged_;
@@ -446,7 +446,7 @@ namespace ui {
 		CanvasStyleSnapshot Snapshot() const;
 		void MarkContentChanged();
 
-		mutable detail::CanvasCommandRing ring_;
+		mutable facade::CanvasCommandRing ring_;
 		std::function<void()> onContentChanged_;
 		IDWriteFactory* dwriteFactory_ = nullptr;
 
@@ -583,13 +583,13 @@ namespace ui {
 	// ------------------------------------------------------------------
 	class Canvas final : public WidgetFacade {
 	private:
-		std::unique_ptr<detail::CanvasComponent> widget_;
+		std::unique_ptr<facade::CanvasComponent> widget_;
 		// 不再有自己的 component_（那会遮蔽基类同名成员，导致 WidgetFacade::Component() 永远
 		// 返回 nullptr，布局/渲染都拿不到这个控件）。只留一个：基类的那份。
-		[[nodiscard]] detail::CanvasComponent* CanvasRaw() const {
-			return component_ != nullptr ? static_cast<detail::CanvasComponent*>(component_) : nullptr;
+		[[nodiscard]] facade::CanvasComponent* CanvasRaw() const {
+			return component_ != nullptr ? static_cast<facade::CanvasComponent*>(component_) : nullptr;
 		}
-		detail::WidgetContext context_;
+		facade::WidgetContext context_;
 		// App 没有提供 Layer 基础设施时的兜底 Layer 0 句柄（Composited 模式只用
 		// z/visible 两个属性；Canvas::Add 会在断言里拒绝）。
 		Layer fallbackLayer_;
@@ -613,7 +613,7 @@ namespace ui {
 			float originY = 0.0f;
 		};
 
-		Canvas(const detail::WidgetContext& context, Options options);
+		Canvas(const facade::WidgetContext& context, Options options);
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
 			component_ = widget_.get();
@@ -1812,8 +1812,8 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Canvas facade 实现
 	// ------------------------------------------------------------------
-	inline Canvas::Canvas(const detail::WidgetContext& context, Options options)
-		: widget_(std::make_unique<detail::CanvasComponent>(InitialExtent(options.width, 320.0f),
+	inline Canvas::Canvas(const facade::WidgetContext& context, Options options)
+		: widget_(std::make_unique<facade::CanvasComponent>(InitialExtent(options.width, 320.0f),
 			  InitialExtent(options.height, 200.0f), options.mode, context.dwriteFactory.Get())),
 		  context_(context),
 		  fallbackLayer_(nullptr, &context_, 0, false),
@@ -1874,7 +1874,7 @@ namespace ui {
 			return result;
 		}
 		const std::wstring fontSpec = font;
-		const detail::ParsedCanvasFont parsed = detail::ParseCanvasFont(fontSpec);
+		const facade::ParsedCanvasFont parsed = facade::ParseCanvasFont(fontSpec);
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
 		if (FAILED(dwriteFactory_->CreateTextFormat(parsed.family.c_str(), nullptr, parsed.weight, parsed.style,
 			DWRITE_FONT_STRETCH_NORMAL, parsed.size, L"zh-cn", &format)) || !format) {

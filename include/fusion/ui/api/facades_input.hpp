@@ -67,7 +67,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Input(const detail::WidgetContext& context, Options options)
+		Input(const facade::WidgetContext& context, Options options)
 			: Base(FillFormats(std::move(options), context), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -126,7 +126,7 @@ namespace ui {
 
 	private:
 		// 宽度度量依赖 bodyFormat ⇒ 构造前就进 Options（坑 11）。
-		static Options FillFormats(Options options, const detail::WidgetContext& context) {
+		static Options FillFormats(Options options, const facade::WidgetContext& context) {
 			options.factory = context.dwriteFactory;
 			options.bodyFormat = input_facade::BodyFormat(context, options.fontSize);
 			options.iconFormat = input_facade::IconFormat(context);
@@ -153,7 +153,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Textarea(const detail::WidgetContext& context, Options options)
+		Textarea(const facade::WidgetContext& context, Options options)
 			: Base(FillFormats(std::move(options), context), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -202,7 +202,7 @@ namespace ui {
 
 	private:
 		// 高度依赖文本布局 ⇒ format 必须在**构造前**就进 Options（见 TODO 的根因记录）。
-		static Options FillFormats(Options options, const detail::WidgetContext& context) {
+		static Options FillFormats(Options options, const facade::WidgetContext& context) {
 			options.factory = context.dwriteFactory;
 			options.bodyFormat = input_facade::BodyFormat(context, 0.0f, false,
 				DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -227,7 +227,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Select(const detail::WidgetContext& context, Options options)
+		Select(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
@@ -284,7 +284,7 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Combobox(const detail::WidgetContext& context, Options options)
+		Combobox(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {

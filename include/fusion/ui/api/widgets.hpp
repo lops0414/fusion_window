@@ -549,8 +549,8 @@ namespace ui {
 		// 之后外部写 `widget.opacity = 0.5f` 就从当前值动画到 0.5（首次写按初值直落）。
 		// 返回句柄：Active() 可查这次绑定到的通道是否还有隐式过渡在跑。
 		Transition transition(const TransitionSpec& spec) {
-			auto group = std::make_shared<detail::TransitionGroup>();
-			detail::TransitionManager& manager = EnsureTransitions();
+			auto group = std::make_shared<facade::TransitionGroup>();
+			facade::TransitionManager& manager = EnsureTransitions();
 			void* owner = static_cast<void*>(component_);
 			if (spec.opacity) {
 				manager.Bind(opacity, *spec.opacity, owner, *group);
@@ -586,7 +586,7 @@ namespace ui {
 		// 通用：任意 facade Property（float 布局/视觉通道，D2D1_COLOR_F 颜色，D2D1_RECT_F 等）。
 		template <typename T>
 		Transition transition(Property<T&>& target, TransitionTiming timing) {
-			auto group = std::make_shared<detail::TransitionGroup>();
+			auto group = std::make_shared<facade::TransitionGroup>();
 			EnsureTransitions().Bind(target, timing, static_cast<void*>(component_), *group);
 			return Transition(std::move(group));
 		}
@@ -853,7 +853,7 @@ namespace ui {
 		// 子类构造时调用：写入默认高度并接上 requestRedraw（属性 setter 用）。
 		// 8b：默认高度只是"内容高度算不出来时"的兜底；preferredHeight 属性只存
 		// 用户显式写下的值（0 = 未指定），这样"不设高度由内容算"才成立。
-		void InitPreferredHeight(const detail::WidgetContext& context, float value) {
+		void InitPreferredHeight(const facade::WidgetContext& context, float value) {
 			defaultHeightValue_ = value > 0.0f ? value : 0.0f;
 			requestRedraw_ = context.requestRedraw;
 			requestLayout_ = context.requestLayout;
@@ -885,9 +885,9 @@ namespace ui {
 		}
 
 		// api/3：隐式过渡管理器（惰性分配：没配 transition 的 facade 不付出任何成本）。
-		detail::TransitionManager& EnsureTransitions() {
+		facade::TransitionManager& EnsureTransitions() {
 			if (!transitions_) {
-				transitions_ = std::make_unique<detail::TransitionManager>();
+				transitions_ = std::make_unique<facade::TransitionManager>();
 			}
 			return *transitions_;
 		}
@@ -934,7 +934,7 @@ namespace ui {
 		std::atomic<float> dragThresholdValue_{ 4.0f };
 		bool dragActive_ = false;
 		// api/3：隐式过渡通道（按属性地址管理；没有配置时为空）。
-		std::unique_ptr<detail::TransitionManager> transitions_;
+		std::unique_ptr<facade::TransitionManager> transitions_;
 	};
 
 	// ------------------------------------------------------------------
@@ -1026,15 +1026,15 @@ namespace ui {
 		using Slots = fusion::ui::detail::TextBlock::Slots;
 		using Events = fusion::ui::detail::TextBlock::Events;
 
-		TextBlock(const detail::WidgetContext& context, Options options)
+		TextBlock(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			// format 由 FontRegistry 按 FontSpec 缓存解析（R16），再交给组件。
-			const FontSpec spec = detail::MakeWidgetFontSpec(context, this->font.Get(),
+			const FontSpec spec = facade::MakeWidgetFontSpec(context, this->font.Get(),
 				this->fontSize, this->bold, this->italic, this->fontFamily);
 			GetImpl().InitializeFormat(spec,
-				detail::CreateWidgetTextFormat(context, spec, this->verticalAlign,
+				facade::CreateWidgetTextFormat(context, spec, this->verticalAlign,
 					DWRITE_TEXT_ALIGNMENT_LEADING, this->wrap, this->lineSpacing),
 				this->accentColor.Get(), context.tokens.foreground);
 			// 文本变化 → 布局/重绘的决策在**外壳**（与改造前的 textCell_ 完全一致）：
@@ -1176,16 +1176,16 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Button(const detail::WidgetContext& context, Options options)
+		Button(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			// 变体 → 调色板仍在 facade 解析（它属于"外观策略"，不是组件状态）；
 			// 两个填充槽传同一个颜色（见改造前注释：避免次要按钮画成纯白）。
-			const detail::ButtonPalette palette_ = detail::ResolveButtonPalette(context.tokens, Variant());
+			const facade::ButtonPalette palette_ = facade::ResolveButtonPalette(context.tokens, Variant());
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
-					detail::ResolveFontSize(context, this->Options::fontSize),
+				facade::CreateWidgetTextFormat(context,
+					facade::ResolveFontSize(context, this->Options::fontSize),
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
 				palette_.fill, palette_.border, palette_.text);
@@ -1233,13 +1233,13 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		TextInput(const detail::WidgetContext& context, Options options)
+		TextInput(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context,
-					detail::MakeWidgetFontSpec(context, this->Options::font.Get(),
+				facade::CreateWidgetTextFormat(context,
+					facade::MakeWidgetFontSpec(context, this->Options::font.Get(),
 						this->Options::font.Get().size > 0.0f ? this->Options::font.Get().size : 0.0f,
 						false, false, std::wstring{}),
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1296,12 +1296,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		ListBox(const detail::WidgetContext& context, Options options)
+		ListBox(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.border,
@@ -1330,12 +1330,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Checkbox(const detail::WidgetContext& context, Options options)
+		Checkbox(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.foreground,
@@ -1367,12 +1367,12 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		Switch(const detail::WidgetContext& context, Options options)
+		Switch(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.tokens.background, context.tokens.primary, context.tokens.foreground,

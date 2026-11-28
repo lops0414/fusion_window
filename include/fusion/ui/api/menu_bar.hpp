@@ -39,15 +39,15 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		MenuBar(const detail::WidgetContext& context, Options options)
+		MenuBar(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
 			GetImpl().InitializeLook(
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+				facade::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 					DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP),
 				context.theme.surfaceColor, context.theme.outlineColor,

@@ -44,7 +44,7 @@ namespace ui {
 	class Layer {
 	public:
 		// 由 App 创建（sink/context 必须有效，否则 Add 断言）。
-		Layer(LayerSceneSink* sink, const detail::WidgetContext* context, int id, bool hasCanvas)
+		Layer(LayerSceneSink* sink, const facade::WidgetContext* context, int id, bool hasCanvas)
 			: sink_(sink), context_(context), id_(id), hasCanvas_(hasCanvas) {
 		}
 
@@ -111,7 +111,7 @@ namespace ui {
 
 		// 动作：内容/状态变化，请求下一帧重画该层。
 		LayerSceneSink* sink_ = nullptr;
-		const detail::WidgetContext* context_ = nullptr;
+		const facade::WidgetContext* context_ = nullptr;
 		int id_ = 0;
 		bool hasCanvas_ = false;
 		int zValue_ = 1;

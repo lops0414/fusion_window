@@ -36,7 +36,7 @@ namespace ui {
 	public:
 		using Options = DatePickerOptions;
 
-		DatePicker(const detail::WidgetContext& context, Options options)
+		DatePicker(const facade::WidgetContext& context, Options options)
 			: options_(std::move(options)),
 			  widget_(std::make_unique<fusion::ui::detail::DatePicker>(
 				  options_,
@@ -124,10 +124,10 @@ namespace ui {
 			return static_cast<fusion::ui::detail::DatePicker*>(component_);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const detail::WidgetContext& context, bool bold) {
-			const fusion::ui::FontSpec spec = detail::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const facade::WidgetContext& context, bool bold) {
+			const fusion::ui::FontSpec spec = facade::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
 				context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f, bold, false, std::wstring{});
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 

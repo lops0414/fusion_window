@@ -409,7 +409,7 @@ namespace ui {
 		aver::verify(app != nullptr, "ChromeWindow 只能接在 App::Root(...) 返回的容器上");
 		app->ApplyChrome(ChromeMode::System);
 		Container::WrapResult wrapped = content.WrapWith(Column{ .gap = 0.0f, .padding = 0.0f });
-		auto attachment = std::make_shared<detail::ChromeAttachment>(*app, wrapped.band, wrapped.content);
+		auto attachment = std::make_shared<facade::ChromeAttachment>(*app, wrapped.band, wrapped.content);
 		app->AddWindowProcHook([attachment](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
 			LRESULT& result) { return attachment->OnWindowProc(hwnd, msg, wParam, lParam, result); });
 		app->AddFrameCallback([attachment] { attachment->OnFrame(); });

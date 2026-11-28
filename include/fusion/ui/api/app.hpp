@@ -431,8 +431,8 @@ namespace ui {
 			return layerHost_ ? layerHost_->SumDrawMs() : 0.0;
 		}
 
-		[[nodiscard]] std::vector<detail::LayerHost::LayerStats> LayerStats() const {
-			return layerHost_ ? layerHost_->Stats() : std::vector<detail::LayerHost::LayerStats>{};
+		[[nodiscard]] std::vector<facade::LayerHost::LayerStats> LayerStats() const {
+			return layerHost_ ? layerHost_->Stats() : std::vector<facade::LayerHost::LayerStats>{};
 		}
 
 		// 诊断：控件当前所属层（0 = 主层），用于验证 widget.layer 运行期迁移。
@@ -442,7 +442,7 @@ namespace ui {
 
 		// R36：ScrollBar Lane 的入口。每窗口一条 Lane，与内容层共用同一 GPU 设备
 		// （LayerHost 的 swapchain/DComp visual 记账）。运行期可 Attach/Detach。
-		[[nodiscard]] detail::LayerHost* LayerHostForLane() const {
+		[[nodiscard]] facade::LayerHost* LayerHostForLane() const {
 			return layerHost_.get();
 		}
 
@@ -472,7 +472,7 @@ namespace ui {
 			fusion::ui::UIComponent* component = nullptr;   // RemoveComponent 的键
 			Container* container = nullptr;       // RemoveContainer / Clear 的目标
 			std::unique_ptr<WidgetFacade> ownedFacade;      // AddWidget：应用前由节点持有
-			detail::SceneEntry entry;             // AddWidget 的场景项
+			facade::SceneEntry entry;             // AddWidget 的场景项
 			std::atomic<StructureOp*> next{ nullptr };
 		};
 		// 纯结构删除项（帧首在渲染线程执行；字段只在渲染线程读）。
@@ -503,7 +503,7 @@ namespace ui {
 		void ApplyRemovalNow(fusion::ui::UiHost& host, const PendingRemoval& item);
 		void ClearContainerNow(fusion::ui::UiHost& host, Container& container);
 		void RemoveContainerNow(fusion::ui::UiHost& host, Container& container);
-		void AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry);
+		void AdoptPendingEntry(fusion::ui::UiHost& host, facade::SceneEntry entry);
 		[[nodiscard]] bool IsContainerAlive(const Container* container) const;
 		Container* FindContainerOwning(const WidgetFacade& widget);
 		void EraseFacade(WidgetFacade& widget);
@@ -548,8 +548,8 @@ namespace ui {
 		// R31：Layer 基础设施（必须在 Canvas 构造前就绪）。
 		void InitLayerInfra();
 		void EnsureCompositionLayers();
-		Layer* CreateCanvasLayer(detail::CanvasComponent* canvas, float width, float height, CanvasMode mode);
-		Layer* MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas);
+		Layer* CreateCanvasLayer(facade::CanvasComponent* canvas, float width, float height, CanvasMode mode);
+		Layer* MakeLayerRecord(LayerOptions options, facade::CanvasComponent* canvas);
 		void AdoptLayerWidget(std::unique_ptr<WidgetFacade> facade, int layerId) override;
 
 		// 声明在最前：析构顺序保证它比场景/宿主（以及其中的 Property 订阅）活得久。
@@ -575,14 +575,14 @@ namespace ui {
 		ThemeService themeService_{ &themes };
 		bool themePublished_ = false;
 		FrameStyle frame_{};
-		detail::WidgetContext widgetContext_{};
-		std::unique_ptr<detail::LayerHost> layerHost_;
+		facade::WidgetContext widgetContext_{};
+		std::unique_ptr<facade::LayerHost> layerHost_;
 		std::unique_ptr<Layer> hostLayer_;
 		std::vector<std::unique_ptr<Layer>> ownedLayers_;
 		std::unique_ptr<Container> root_;
 		// 所有子容器都由 App 持有（根容器单独在 root_）；Container 之间只存裸指针。
 		std::vector<std::unique_ptr<Container>> containers_;
-		std::vector<detail::SceneEntry> scene_;
+		std::vector<facade::SceneEntry> scene_;
 		std::vector<std::unique_ptr<WidgetFacade>> facades_;
 		// R4：Run() 之后的结构变更（Add/Remove/Clear）压进这条无锁栈，帧首 FIFO 应用。
 		std::atomic<StructureOp*> pendingOps_{ nullptr };
@@ -644,7 +644,7 @@ namespace ui {
 				frame_ = resolved;
 				if (hwnd != nullptr) {
 					// DWM 调用不能在属性线程做：发布 + 投递，窗口线程消费（R30/R27）。
-					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
+					fusion::platform::dwm::RequestApply(hwnd, facade::ToFrameSpec(resolved));
 				}
 			}),
 		  options_(std::move(options)) {
@@ -683,7 +683,7 @@ namespace ui {
 		// TSF 由 App/平台托管（默认 true）。自己已经有一套 TSF 的迁移期应用显式设 false。
 		config_.manageTextService = options_.manageTextService;
 		config_.clearColor = theme_.tokens.background;
-		config_.frame = detail::ToFrameSpec(frame_);
+		config_.frame = facade::ToFrameSpec(frame_);
 
 		hooks_.buildHost = [this](fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
 			return BuildHost(std::move(graphics), std::move(callbacks));
@@ -722,7 +722,7 @@ namespace ui {
 					fusion::ui::detail::g_propertyCommitActive.store(false, std::memory_order_release);
 				}
 				else {
-					static_cast<detail::ShadowHost&>(host).CommitFrame();
+					static_cast<facade::ShadowHost&>(host).CommitFrame();
 					fusion::ui::detail::g_propertyCommitActive.store(false, std::memory_order_release);
 				}
 			}
@@ -778,7 +778,7 @@ namespace ui {
 				}
 				frame_ = resolved;
 				if (hwnd != nullptr) {
-					fusion::platform::dwm::RequestApply(hwnd, detail::ToFrameSpec(resolved));
+					fusion::platform::dwm::RequestApply(hwnd, facade::ToFrameSpec(resolved));
 				}
 			}),
 		  menus([this] { return menus_; },
@@ -801,7 +801,7 @@ namespace ui {
 		previousDefaultPropertyQueue_ = ui::detail::DefaultPropertyDispatchQueue();
 		ui::detail::SetDefaultPropertyDispatchQueue(propertyQueue_.get());
 		config_ = config;
-		frame_ = detail::ToFrameStyle(config.frame);
+		frame_ = facade::ToFrameStyle(config.frame);
 		showDiagnostics_ = config.showDiagnostics;
 		// title/className 是裸指针：复制进 App 自己的成员再指回去，调用方传临时
 		// std::wstring 时窗口过程也不会读到悬垂内存。
@@ -875,7 +875,7 @@ namespace ui {
 				}
 				// 任意线程投递的 Add/Remove/Clear 在此合并执行（R4，见 docs/LIFECYCLE.md）。
 				ApplyStructureChanges(host);
-				static_cast<detail::ShadowHost&>(host).CommitFrame();
+				static_cast<facade::ShadowHost&>(host).CommitFrame();
 				if (layerHost_) {
 					layerHost_->Sync();
 					layerHost_->Render();
@@ -939,7 +939,7 @@ namespace ui {
 				frame_.captionHeightLogical =
 					static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(nullptr));
 			}
-			config_.frame = detail::ToFrameSpec(frame_);
+			config_.frame = facade::ToFrameSpec(frame_);
 			config_.noRedirectionBitmap = true;
 			config_.clearColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
 			hooks_.clearColor = [] { return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); };
@@ -1029,7 +1029,7 @@ namespace ui {
 			"Chrome 装饰器要求 noRedirectionBitmap=true（默认 true）：装饰器在 CreateWindow 前覆盖，"
 			"若用户显式设 false 无法补救");
 		frame_ = frame;
-		config_.frame = detail::ToFrameSpec(frame);
+		config_.frame = facade::ToFrameSpec(frame);
 		fusion::platform::detail::Trace("apply chrome: mode={} frameless={} extend={} custom={} capDip={}\n",
 			mode == ChromeMode::System ? 1 : 2, frame.window == WindowFrame::Frameless,
 			frame.extendIntoClientArea, frame.customCaption, frame.captionHeightLogical);
@@ -1121,7 +1121,7 @@ namespace ui {
 			frame_.captionHeightLogical = static_cast<float>(fusion::platform::dwm::StandardCaptionHeight(hwnd))
 				/ (scale > 0.0f ? scale : 1.0f);
 			config_.captionHeight = frame_.captionHeightLogical;
-			config_.frame = detail::ToFrameSpec(frame_);
+			config_.frame = facade::ToFrameSpec(frame_);
 			fusion::platform::dwm::RequestApply(hwnd, config_.frame);
 		}
 		hwnd_.store(hwnd, std::memory_order_release);
@@ -1154,11 +1154,11 @@ namespace ui {
 	// R31：Layer 基础设施
 	// ------------------------------------------------------------------
 	inline void App::InitLayerInfra() {
-		layerHost_ = std::make_unique<detail::LayerHost>();
+		layerHost_ = std::make_unique<facade::LayerHost>();
 		hostLayer_ = std::make_unique<Layer>(static_cast<LayerSceneSink*>(this), &widgetContext_, 0, false);
 		widgetContext_.layerHost = layerHost_.get();
 		widgetContext_.hostLayer = hostLayer_.get();
-		widgetContext_.createCanvasLayer = [this](detail::CanvasComponent* canvas, float width, float height, CanvasMode mode) -> Layer* {
+		widgetContext_.createCanvasLayer = [this](facade::CanvasComponent* canvas, float width, float height, CanvasMode mode) -> Layer* {
 			if (mode == CanvasMode::Composited) {
 				return hostLayer_.get();
 			}
@@ -1210,7 +1210,7 @@ namespace ui {
 		config_.layers.push_back(composition);
 	}
 
-	inline Layer* App::MakeLayerRecord(LayerOptions options, detail::CanvasComponent* canvas) {
+	inline Layer* App::MakeLayerRecord(LayerOptions options, facade::CanvasComponent* canvas) {
 		aver::verify(!sceneCommitted_.load(std::memory_order_acquire),
 			"App::CreateLayer 只能在 App::Run() 之前调用：层表是结构变更");
 		const int id = layerHost_->Allocate(options.width, options.height, options.z, canvas);
@@ -1242,7 +1242,7 @@ namespace ui {
 			component->SetDragTarget(static_cast<DragTarget*>(rawFacade));
 		}
 
-		detail::SceneEntry entry;
+		facade::SceneEntry entry;
 		entry.id = "ui.app.layer.widget." + std::to_string(sceneCounter_++);
 		entry.facade = rawFacade;
 		entry.height = rawFacade->PreferredHeight();
@@ -1299,7 +1299,7 @@ namespace ui {
 	inline std::unique_ptr<fusion::ui::UiHost> App::BuildHost(fusion::ui::GraphicsContext graphics, fusion::ui::HostCallbacks callbacks) {
 		// 只有 App 拥有场景时才会走到这里；外部 hooks.buildHost 走弃用路径、不经过本函数。
 		fusion::platform::detail::Trace("app: build internal scene host\n");
-		std::vector<detail::SceneEntry> entries;
+		std::vector<facade::SceneEntry> entries;
 		std::vector<WidgetFacade*> facades;
 		Container* root = nullptr;
 		Theme theme;
@@ -1321,7 +1321,7 @@ namespace ui {
 		}
 		// R16：宿主 5 个固定格式从 DefaultFont 派生（同一注册表，缓存命中）。
 		graphics.fonts = widgetContext_.fonts;
-		auto host = std::make_unique<detail::ShadowHost>(std::move(graphics),
+		auto host = std::make_unique<facade::ShadowHost>(std::move(graphics),
 			std::move(callbacks), std::move(entries), root, std::move(facades), &layoutRequested_, theme,
 			showDiagnostics_, layerHost_.get());
 		fusion::platform::UiWindowLoop::Instance().RequestRedraw();
@@ -1760,8 +1760,8 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		}
 		// ---- Grid（契约 §3.3.1）：按行取最大子项高 ----
 		if (kind_ == ContainerKind::Grid) {
-			const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
-			const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
+			const std::vector<GridTrack> rowTracks = facade::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
+			const std::vector<GridTrack> columnTracks = facade::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
 			const int rowCount = static_cast<int>(rowTracks.size());
 
 			// 只看真正参与网格流的子项（锚定子项由 SolveAnchoredChildren 接管，不占格位）。
@@ -1798,10 +1798,10 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 						(std::max)(0.0f, rowTracks[static_cast<std::size_t>(index)].value);
 				}
 			}
-			const std::vector<detail::GridPlacement> placements = detail::ResolveGridPlacements(
+			const std::vector<facade::GridPlacement> placements = facade::ResolveGridPlacements(
 				columnSpans, rowSpans, static_cast<int>(columnTracks.size()), rowCount);
 			for (std::size_t index = 0; index < items.size(); ++index) {
-				const detail::GridPlacement& placement = placements[index];
+				const facade::GridPlacement& placement = placements[index];
 				const int span = (std::max)(1, placement.rowEnd - placement.rowStart);
 				const float share = ChildMeasureHeight(*items[index], 0.0f) / static_cast<float>(span);
 				for (int row = placement.rowStart; row < placement.rowEnd && row <= rowCount; ++row) {
@@ -1849,8 +1849,8 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		}
 		float best = 0.0f;
 		if (kind_ == ContainerKind::Grid) {
-			const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
-			const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
+			const std::vector<GridTrack> columnTracks = facade::NormalizeGridTracks(grid_.columns, GridTrack::Fr(1.0f));
+			const std::vector<GridTrack> rowTracks = facade::NormalizeGridTracks(grid_.rows, GridTrack::Auto());
 			const int columnCount = static_cast<int>(columnTracks.size());
 
 			std::vector<const Child*> items;
@@ -1886,10 +1886,10 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 						(std::max)(0.0f, columnTracks[static_cast<std::size_t>(index)].value);
 				}
 			}
-			const std::vector<detail::GridPlacement> placements = detail::ResolveGridPlacements(
+			const std::vector<facade::GridPlacement> placements = facade::ResolveGridPlacements(
 				columnSpans, rowSpans, columnCount, static_cast<int>(rowTracks.size()));
 			for (std::size_t index = 0; index < items.size(); ++index) {
-				const detail::GridPlacement& placement = placements[index];
+				const facade::GridPlacement& placement = placements[index];
 				const int span = (std::max)(1, placement.columnEnd - placement.columnStart);
 				const float share = ChildMeasureWidth(*items[index]) / static_cast<float>(span);
 				for (int column = placement.columnStart; column < placement.columnEnd && column <= columnCount; ++column) {
@@ -2283,7 +2283,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			bool heightExact = false;
 		};
 		std::vector<Slot> slots;
-		std::vector<detail::FlexItem> flex;
+		std::vector<facade::FlexItem> flex;
 		slots.reserve(owner.children_.size());
 		flex.reserve(owner.children_.size());
 		const float available = (std::max)(1.0f, inner.right - inner.left);
@@ -2299,7 +2299,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			}
 			Slot slot;
 			slot.child = &child;
-			detail::FlexItem item;
+			facade::FlexItem item;
 			if (child.facade) {
 				item.grow = child.facade->Stretch();
 				item.minExtent = child.facade->MinHeight();
@@ -2386,7 +2386,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			slots.push_back(slot);
 			flex.push_back(item);
 		}
-		detail::DistributeFlexMainAxis(flex, inner.bottom - inner.top, owner.column_.gap);
+		facade::DistributeFlexMainAxis(flex, inner.bottom - inner.top, owner.column_.gap);
 		float y = inner.top - scrollY;
 		float used = 0.0f;
 		bool anyGrow = false;
@@ -2455,7 +2455,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			bool heightIntrinsic = false;   // 未写高：height 待定，按子树内容测量
 		};
 		std::vector<Slot> slots;
-		std::vector<detail::FlexItem> flex;
+		std::vector<facade::FlexItem> flex;
 		slots.reserve(owner.children_.size());
 		flex.reserve(owner.children_.size());
 		// 横向可滚动时"剩余宽度"不存在（宽度由内容决定），不做弹性推断。
@@ -2467,7 +2467,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			}
 			Slot slot;
 			slot.child = &child;
-			detail::FlexItem item;
+			facade::FlexItem item;
 			bool mainExact = false;
 			if (child.facade) {
 				item.grow = child.facade->Stretch();
@@ -2528,7 +2528,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			slots.push_back(slot);
 			flex.push_back(item);
 		}
-		detail::DistributeFlexMainAxis(flex, available, owner.row_.gap);
+		facade::DistributeFlexMainAxis(flex, available, owner.row_.gap);
 		float used = 0.0f;
 		for (std::size_t index = 0; index < flex.size(); ++index) {
 			used += flex[index].extent;
@@ -2717,7 +2717,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	return contentHeight;
 	}
 
-	inline void Container::CreateScrollComponent(const detail::WidgetContext& context) {
+	inline void Container::CreateScrollComponent(const facade::WidgetContext& context) {
 		if (!IsScrollContainer() || scrollArea_) {
 			return;
 		}
@@ -2912,8 +2912,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		const float availableWidth = (std::max)(1.0f, inner.right - inner.left);
 		const float availableHeight = (std::max)(0.0f, inner.bottom - inner.top);
 		// 轨道为空时补隐式轨道（列 Fr(1)、行 Auto），否则下面会索引空的 spec.columns/rows。
-		const std::vector<GridTrack> columnTracks = detail::NormalizeGridTracks(spec.columns, GridTrack::Fr(1.0f));
-		const std::vector<GridTrack> rowTracks = detail::NormalizeGridTracks(spec.rows, GridTrack::Auto());
+		const std::vector<GridTrack> columnTracks = facade::NormalizeGridTracks(spec.columns, GridTrack::Fr(1.0f));
+		const std::vector<GridTrack> rowTracks = facade::NormalizeGridTracks(spec.rows, GridTrack::Auto());
 		const int columnCount = static_cast<int>(columnTracks.size());
 		const int rowCount = static_cast<int>(rowTracks.size());
 		owner.SplitAnchoredChildren();
@@ -2996,8 +2996,8 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			columnSpans.push_back(cell.explicitColumn ? GridSpan(cell.columnStart, cell.columnEnd) : GridSpan{});
 			rowSpans.push_back(cell.explicitRow ? GridSpan(cell.rowStart, cell.rowEnd) : GridSpan{});
 		}
-		const std::vector<detail::GridPlacement> placements =
-			detail::ResolveGridPlacements(columnSpans, rowSpans, columnCount, rowCount);
+		const std::vector<facade::GridPlacement> placements =
+			facade::ResolveGridPlacements(columnSpans, rowSpans, columnCount, rowCount);
 		for (std::size_t index = 0; index < cells.size(); ++index) {
 			cells[index].columnStart = placements[index].columnStart;
 			cells[index].columnEnd = placements[index].columnEnd;
@@ -3062,7 +3062,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			if (remaining < 0.0f && frTotal > 0.0f) {
 				static std::atomic<bool> warned{ false };
 				if (!warned.exchange(true, std::memory_order_acq_rel)) {
-					if (std::ostream* stream = detail::LayoutTraceStream()) {
+					if (std::ostream* stream = facade::LayoutTraceStream()) {
 						utils::console(*stream, "[grid] Fr 轨道剩余空间为负（axis={}, remaining={:.1f}）：按 0 处理\n",
 							axis, remaining);
 					}
@@ -3130,7 +3130,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			if (child.facade != nullptr && !child.facade->HasExplicitBounds()) {
 				static std::atomic<bool> warned{ false };
 				if (!warned.exchange(true, std::memory_order_acq_rel)) {
-					if (std::ostream* stream = detail::LayoutTraceStream()) {
+					if (std::ostream* stream = facade::LayoutTraceStream()) {
 						utils::console(*stream,
 							"[layout] 自由定位容器里的子节点既没有 anchors 也没有显式 bounds：按流式堆叠（Debug 提示一次）\n");
 					}
@@ -3303,13 +3303,13 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			return;
 		}
 
-		detail::AnchorSolveGraph graph = detail::BuildAnchorSolveGraph(dependents);
+		facade::AnchorSolveGraph graph = facade::BuildAnchorSolveGraph(dependents);
 
 		// Release 语义（契约 §3.4.4）：环内节点强制 unset，降级为流式；本轮先堆叠摆放。
 		if (graph.hasCycle) {
 			static std::atomic<bool> warned{ false };
 			if (!warned.exchange(true, std::memory_order_acq_rel)) {
-				if (std::ostream* stream = detail::LayoutTraceStream()) {
+				if (std::ostream* stream = facade::LayoutTraceStream()) {
 					utils::console(*stream, "[anchors] 检测到环（{}）：环内节点降级为流式布局\n", graph.cyclePath);
 				}
 			}
@@ -3366,7 +3366,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				// 契约 §2.7：非文本目标 → 退化为 bottom + Debug warning。
 				static std::atomic<bool> warned{ false };
 				if (!warned.exchange(true, std::memory_order_acq_rel)) {
-					if (std::ostream* stream = detail::LayoutTraceStream()) {
+					if (std::ostream* stream = facade::LayoutTraceStream()) {
 						utils::console(*stream, "[anchors] baseline 目标是容器/非文本控件：退化为 bottom\n");
 					}
 				}
@@ -3412,7 +3412,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				if (set.Left().bound && set.Right().bound) {
 					static std::atomic<bool> warned{ false };
 					if (!warned.exchange(true, std::memory_order_acq_rel)) {
-						if (std::ostream* stream = detail::LayoutTraceStream()) {
+						if (std::ostream* stream = facade::LayoutTraceStream()) {
 							utils::console(*stream, "[anchors] 显式 width 与 left+right 对拉并存：width 优先\n");
 						}
 					}
@@ -3540,7 +3540,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 				}
 				static std::atomic<bool> warned{ false };
 				if (!warned.exchange(true, std::memory_order_acq_rel)) {
-					if (std::ostream* stream = detail::LayoutTraceStream()) {
+					if (std::ostream* stream = facade::LayoutTraceStream()) {
 						utils::console(*stream, "[anchors] 求解结果非法（NaN/Inf）：兜底为当前 bounds\n");
 					}
 				}
@@ -3589,7 +3589,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		if (dependents.empty()) {
 			return violations;
 		}
-		const detail::AnchorSolveGraph graph = detail::BuildAnchorSolveGraph(dependents);
+		const facade::AnchorSolveGraph graph = facade::BuildAnchorSolveGraph(dependents);
 		if (graph.hasCycle) {
 #ifndef NDEBUG
 			throw std::runtime_error("anchors 检测到环：" + graph.cyclePath);
@@ -3858,7 +3858,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 		if (kind == ContainerKind::ScrollView || raw->IsScrollContainer()) {
 			raw->CreateScrollComponent(widgetContext_);
-			detail::SceneEntry entry;
+			facade::SceneEntry entry;
 			entry.id = "ui.app.scroll." + std::to_string(sceneCounter_++);
 			entry.container = raw;
 			entry.height = 200.0f;
@@ -3966,7 +3966,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		handle.SetParentNodes(parent.OwnerFacade(), &parent);
 		fusion::ui::UIComponent* component = handle.Component();
 
-		detail::SceneEntry entry;
+		facade::SceneEntry entry;
 		entry.id = "ui.app.widget." + std::to_string(sceneCounter_.fetch_add(1, std::memory_order_relaxed));
 		entry.facade = &handle;
 		// 场景项高度优先用显式固定高（R62），否则走 preferred/内容/默认。
@@ -4294,7 +4294,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 		}
 	}
 
-	inline void App::AdoptPendingEntry(fusion::ui::UiHost& host, detail::SceneEntry entry) {
+	inline void App::AdoptPendingEntry(fusion::ui::UiHost& host, facade::SceneEntry entry) {
 		std::unique_ptr<fusion::ui::UIComponent> component;
 		if (entry.facade != nullptr) {
 			component = entry.facade->ReleaseComponent();
@@ -4331,12 +4331,12 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			layerHost_->AttachComponent(entry.layer, raw, local);
 		}
 		if (entry.facade != nullptr) {
-			static_cast<detail::ShadowHost&>(host).RegisterFacade(entry.facade);
+			static_cast<facade::ShadowHost&>(host).RegisterFacade(entry.facade);
 		}
 	}
 
 	inline void App::ApplyRemovalNow(fusion::ui::UiHost& host, const PendingRemoval& item) {
-		auto& shadow = static_cast<detail::ShadowHost&>(host);
+		auto& shadow = static_cast<facade::ShadowHost&>(host);
 		// 幂等：Remove 调用线程已经 Detach 过；帧首再补一次（清捕获/可见）。
 		DetachComponentForRemoval(item.component);
 		// R9 顺序：visible=false（Remove 时已置）→ detach layer visual → 释放资源。

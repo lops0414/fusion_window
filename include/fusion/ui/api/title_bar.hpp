@@ -77,7 +77,7 @@ namespace ui {
 			row.preferredHeight = height_;
 			row_ = &row;
 
-			iconWidget = &row.Add<detail::CaptionIconWidget>(detail::CaptionIconWidget::Options{
+			iconWidget = &row.Add<facade::CaptionIconWidget>(facade::CaptionIconWidget::Options{
 				.hwnd = hwnd_, .iconPixels = iconPixels, .leftMarginPixels = marginPixels,
 				.dpiScale = scale, .width = iconSlotWidth, .height = height_ });
 			iconWidget->preferredWidth = iconSlotWidth;
@@ -90,8 +90,8 @@ namespace ui {
 			title.preferredHeight = height_;
 			titleBlock = &title;
 
-			auto addButton = [&](fusion::ui::detail::CaptionButtonKind kind) -> detail::CaptionButtonWidget& {
-				auto& button = row.Add<detail::CaptionButtonWidget>(detail::CaptionButtonWidget::Options{
+			auto addButton = [&](fusion::ui::detail::CaptionButtonKind kind) -> facade::CaptionButtonWidget& {
+				auto& button = row.Add<facade::CaptionButtonWidget>(facade::CaptionButtonWidget::Options{
 					.kind = kind, .hwnd = hwnd_, .width = buttonWidth, .height = height_ });
 				button.preferredWidth = buttonWidth;
 				button.preferredHeight = height_;
@@ -128,10 +128,10 @@ namespace ui {
 
 		// 三键（窗口动作由应用绑定：app.minimize()/maximize()/close()）。
 		TextBlock* titleBlock = nullptr;
-		detail::CaptionIconWidget* iconWidget = nullptr;
-		detail::CaptionButtonWidget* minimizeButton = nullptr;
-		detail::CaptionButtonWidget* maximizeButton = nullptr;
-		detail::CaptionButtonWidget* closeButton = nullptr;
+		facade::CaptionIconWidget* iconWidget = nullptr;
+		facade::CaptionButtonWidget* minimizeButton = nullptr;
+		facade::CaptionButtonWidget* maximizeButton = nullptr;
+		facade::CaptionButtonWidget* closeButton = nullptr;
 
 		[[nodiscard]] Container* RowContainer() const { return row_; }
 

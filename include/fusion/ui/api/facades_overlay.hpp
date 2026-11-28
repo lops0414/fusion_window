@@ -86,11 +86,11 @@ namespace ui {
 		Property<Size&>& width;    // = WidgetFacade::width
 		Property<Size&>& height;   // = WidgetFacade::height
 
-		OverlayTrigger(const detail::WidgetContext& context, Options options)
+		OverlayTrigger(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 36.0f);
 			preferredWidth = 132.0f;
 		}
@@ -118,9 +118,9 @@ namespace ui {
 
 		// 弹层外壳**不**钉 width/height：它的 bounds 是整个视口（见下），
 		// 面板宽度在 Options::width 里，由组件按 R62 语义消费。
-		Popover(const detail::WidgetContext& context, Options options)
+		Popover(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
@@ -163,9 +163,9 @@ namespace ui {
 		using Events = fusion::ui::detail::overlay::Dialog::Events;
 
 		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
-		Dialog(const detail::WidgetContext& context, Options options)
+		Dialog(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
@@ -199,9 +199,9 @@ namespace ui {
 		using Events = fusion::ui::detail::overlay::AlertDialog::Events;
 
 		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
-		AlertDialog(const detail::WidgetContext& context, Options options)
+		AlertDialog(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
@@ -259,9 +259,9 @@ namespace ui {
 		using Events = fusion::ui::detail::overlay::MenuOverlay::Events;
 
 		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
-		DropdownMenu(const detail::WidgetContext& context, Options options)
+		DropdownMenu(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			GetImpl().SetAnchor(this->Options::anchor);
@@ -368,9 +368,9 @@ namespace ui {
 		using Events = fusion::ui::detail::overlay::ContextMenuOverlay::Events;
 
 		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
-		ContextMenu(const detail::WidgetContext& context, Options options)
+		ContextMenu(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
@@ -438,9 +438,9 @@ namespace ui {
 		using Events = fusion::ui::detail::overlay::CommandPalette::Events;
 
 		// 浮层外壳不钉 width/height（bounds = 视口、popupLane）。
-		Command(const detail::WidgetContext& context, Options options)
+		Command(const facade::WidgetContext& context, Options options)
 			: Base(std::move(options), context) {
-			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
+			GetImpl().InitializeLook(facade::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
 			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;

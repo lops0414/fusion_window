@@ -316,7 +316,7 @@ namespace ui {
 		[[nodiscard]] uint64_t BindToken() const {
 			return bindGeneration_.load(std::memory_order_acquire);
 		}
-		bool Submit(detail::AnimationRequest&& request);       // 队列满/非法 → false（Rejected）
+		bool Submit(facade::AnimationRequest&& request);       // 队列满/非法 → false（Rejected）
 		void RequestControl(uint32_t slot, uint32_t generation, uint64_t bindToken, int action); // 1=cancel 2=finish 3=reverse
 		ui::Connection RegisterFinishCallback(uint32_t slot, uint32_t generation, uint64_t bindToken,
 			std::function<void(const AnimationFinish&)> callback);
@@ -522,7 +522,7 @@ namespace ui {
 			std::atomic<uint8_t> inFreeList{ 0 };
 			std::atomic<uint32_t> freeNext{ 0xFFFFFFFFu };
 			std::function<void(const AnimationFinish&)> callbacks[4];
-			std::shared_ptr<detail::ConnectionToken> tokens[4];
+			std::shared_ptr<facade::ConnectionToken> tokens[4];
 		};
 
 		struct FinishEvent {
@@ -544,7 +544,7 @@ namespace ui {
 		static constexpr uintptr_t kTombstoneClaim = 1;
 
 		HandleSlot& SlotOf(uint32_t slot);
-		void StartRequest(detail::AnimationRequest&& request, double now);
+		void StartRequest(facade::AnimationRequest&& request, double now);
 		bool BuildStoryboard(Track& track, double now);
 		// 无限循环：原生 `RepeatBetweenKeyframes(kfBegin, kfEnd, UI_ANIMATION_REPEAT_INDEFINITELY)`。
 		// 失败或被 FUSION_ANIM_LOOP_MODE=rebuild 强制时走"周期重建"fallback（nativeRepeat=false）。
@@ -625,7 +625,7 @@ namespace ui {
 		std::atomic<uint32_t> nextSlot_{ 0 };
 		std::atomic<uint32_t> slotHighWater_{ 0 };
 		// R26：请求队列/终态事件队列改为无界 deque + 短锁；Submit 任意线程，Pump/Dispatch 单消费。
-		MpscBatchQueue<detail::AnimationRequest> requests_;
+		MpscBatchQueue<facade::AnimationRequest> requests_;
 		MpscBatchQueue<FinishEvent> finishEvents_;
 		std::atomic<size_t> active_{ 0 };
 		std::atomic<size_t> internalActive_{ 0 };
@@ -987,7 +987,7 @@ namespace ui {
 		return slot;
 	}
 
-	inline bool AnimationRuntime::Submit(detail::AnimationRequest&& request) {
+	inline bool AnimationRuntime::Submit(facade::AnimationRequest&& request) {
 		const uint32_t slot = request.slot;
 		const uint32_t generation = request.generation;
 		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
@@ -1007,7 +1007,7 @@ namespace ui {
 		}
 		catch (const std::bad_alloc&) {
 			const uint64_t total = rejectedOutOfMemory_.fetch_add(1, std::memory_order_acq_rel) + 1;
-			detail::CapacityLog("anim-capacity: reason=outOfMemory rejectedOutOfMemory={} active={}\n",
+			facade::CapacityLog("anim-capacity: reason=outOfMemory rejectedOutOfMemory={} active={}\n",
 				total, active_.load(std::memory_order_acquire));
 			RejectSlot(slot, generation, token);
 			return false;
@@ -1070,7 +1070,7 @@ namespace ui {
 		// P0-4：复用槽位预建的持久 token（避免在派发并发路径上搬 shared_ptr）。
 		auto token = target.tokens[index];
 		if (!token) {
-			token = std::make_shared<detail::ConnectionToken>();
+			token = std::make_shared<facade::ConnectionToken>();
 			target.tokens[index] = token;
 		}
 		token->active.store(true, std::memory_order_release);
@@ -1193,9 +1193,9 @@ namespace ui {
 			nodes.back() = 1.0;
 			for (uint32_t index = 1; index < segments; ++index) {
 				const double x = static_cast<double>(index) / static_cast<double>(segments);
-				nodes[index] = detail::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
+				nodes[index] = facade::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
 			}
-			error = detail::CubicBezierLinearError(easing, nodes);
+			error = facade::CubicBezierLinearError(easing, nodes);
 			if (error <= 1e-3) {
 				break;
 			}
@@ -1311,9 +1311,9 @@ namespace ui {
 			nodes.back() = 1.0;
 			for (uint32_t index = 1; index < segments; ++index) {
 				const double x = static_cast<double>(index) / static_cast<double>(segments);
-				nodes[index] = detail::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
+				nodes[index] = facade::CubicBezierYForX(x, easing.x1, easing.y1, easing.x2, easing.y2);
 			}
-			error = detail::CubicBezierLinearError(easing, nodes);
+			error = facade::CubicBezierLinearError(easing, nodes);
 			if (error <= 1e-3) {
 				break;
 			}
@@ -1378,7 +1378,7 @@ namespace ui {
 			return false;
 		}
 		const double scheduleAt = now + track.delay;
-		if (!detail::ForceLoopRebuild()) {
+		if (!facade::ForceLoopRebuild()) {
 			Microsoft::WRL::ComPtr<IUIAnimationVariable> variable;
 			if (FAILED(system_->Manager()->CreateAnimationVariable(track.startValue, &variable)) || !variable) {
 				return false;
@@ -1519,7 +1519,7 @@ namespace ui {
 		PushFinishEvent(std::move(event));
 	}
 
-	inline void AnimationRuntime::StartRequest(detail::AnimationRequest&& request, double now) {
+	inline void AnimationRuntime::StartRequest(facade::AnimationRequest&& request, double now) {
 		// P0-A2/P0-B1：启动前**双重校验**——令牌必须仍是提交时那个宿主，owner 必须没有墓碑
 		// （Pump 处理期间也可能刚落墓碑）。任一不成立就丢弃：不写属性、不建 storyboard。
 		const uint64_t token = bindGeneration_.load(std::memory_order_acquire);
@@ -1963,7 +1963,7 @@ namespace ui {
 		// P0-B1：墓碑**持久**（不再 exchange 清空）。逐条消费请求时按实时墓碑 + 代际双重校验；
 		// 死 owner 的未消费请求直接丢弃（= 清空该 owner 队列），不 re-push，避免挤丢别人的请求。
 		// R26：队列无界，一次 Pump 会把当前所有请求都启动（不再受 16 条环限制）。
-		std::vector<detail::AnimationRequest> requestBatch;
+		std::vector<facade::AnimationRequest> requestBatch;
 		requests_.Drain(requestBatch);
 		for (auto& request : requestBatch) {
 			if (request.bindToken != token) {
@@ -2003,7 +2003,7 @@ namespace ui {
 		const size_t soft = softLimit_.load(std::memory_order_acquire);
 		if (activeTracks > soft) {
 			const uint64_t frames = softLimited_.fetch_add(1, std::memory_order_acq_rel) + 1;
-			detail::CapacityLog("anim-soft: active={} softLimit={} softLimitedFrames={}\n",
+			facade::CapacityLog("anim-soft: active={} softLimit={} softLimitedFrames={}\n",
 				activeTracks, soft, frames);
 		}
 		// R26 观测：track 表峰值字节（capacity × sizeof(Track)），给 animation_capacity.txt 用。

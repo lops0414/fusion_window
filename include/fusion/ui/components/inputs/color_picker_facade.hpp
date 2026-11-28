@@ -37,7 +37,7 @@ namespace ui {
 	public:
 		using Options = ColorPickerOptions;
 
-		ColorPicker(const detail::WidgetContext& context, Options options)
+		ColorPicker(const facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<fusion::ui::detail::ColorPicker>(
 				  options_,
@@ -128,13 +128,13 @@ namespace ui {
 			return static_cast<fusion::ui::detail::ColorPicker*>(component_);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const detail::WidgetContext& context, bool compact) {
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(const facade::WidgetContext& context, bool compact) {
 			const float size = compact
 				? (context.tokens.fontXs > 0.0f ? context.tokens.fontXs : 12.0f)
 				: (context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f);
-			const fusion::ui::FontSpec spec = detail::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
+			const fusion::ui::FontSpec spec = facade::MakeWidgetFontSpec(context, fusion::ui::FontSpec{},
 				size, false, false, std::wstring{});
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 

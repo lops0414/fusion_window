@@ -151,7 +151,7 @@ namespace ui {
 			for (std::size_t index = 0; index < count; ++index) {
 				Node* node = snapshot[index];
 				if (node->token && node->callback) {
-					detail::InvokeIfActive(*node->token, [&] { node->callback(args...); });
+					facade::InvokeIfActive(*node->token, [&] { node->callback(args...); });
 				}
 			}
 		}
@@ -186,16 +186,16 @@ namespace ui {
 
 	private:
 		struct Node {
-			std::shared_ptr<detail::ConnectionToken> token;
+			std::shared_ptr<facade::ConnectionToken> token;
 			Callback callback;
 			Node* nextOwned = nullptr;
 		};
 
-		std::shared_ptr<detail::ConnectionToken> Claim(Callback callback, std::shared_ptr<detail::LifetimeState> lifetime) {
+		std::shared_ptr<facade::ConnectionToken> Claim(Callback callback, std::shared_ptr<facade::LifetimeState> lifetime) {
 			if (!callback) {
 				return {};
 			}
-			auto token = std::make_shared<detail::ConnectionToken>();
+			auto token = std::make_shared<facade::ConnectionToken>();
 			token->lifetime = std::move(lifetime);
 
 			auto created = std::make_unique<Node>();

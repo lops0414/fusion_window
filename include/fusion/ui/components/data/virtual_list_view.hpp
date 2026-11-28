@@ -807,7 +807,7 @@ namespace ui {
 			Size height{};
 		};
 
-		VirtualListView(const detail::WidgetContext& context, Options options)
+		VirtualListView(const facade::WidgetContext& context, Options options)
 			: options_(options),
 			  widget_(std::make_unique<fusion::ui::detail::VirtualListView>(
 				  fusion::ui::detail::VirtualListView::Options{
@@ -1012,14 +1012,14 @@ namespace ui {
 			return static_cast<const fusion::ui::detail::VirtualListView*>(component_);
 		}
 
-		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFormat(const detail::WidgetContext& context) {
+		static Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFormat(const facade::WidgetContext& context) {
 			fusion::ui::FontSpec spec;
 			if (context.fonts != nullptr) {
 				spec = context.fonts->DefaultFont.Get();
 			}
 			spec.size = context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f;
 			spec.weight = DWRITE_FONT_WEIGHT_NORMAL;
-			return detail::CreateWidgetTextFormat(context, spec,
+			return facade::CreateWidgetTextFormat(context, spec,
 				DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 

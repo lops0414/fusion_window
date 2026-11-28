@@ -252,7 +252,7 @@ namespace ui {
 
 		// 已生效值：渲染线程帧首写；Current() 走 seqlock 供任意线程读。
 		Theme currentFrame_{};
-		detail::SeqCellStorage<Theme> currentPublished_{};
+		facade::SeqCellStorage<Theme> currentPublished_{};
 		ThemeMode appliedMode_ = ThemeMode::Light;
 		std::atomic<std::uint64_t> appliedCount_{ 0 };
 		std::atomic<bool> changedPending_{ false };

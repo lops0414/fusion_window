@@ -597,7 +597,7 @@ namespace ui {
 	class Transition {
 	public:
 		Transition() = default;
-		explicit Transition(std::shared_ptr<detail::TransitionGroup> group)
+		explicit Transition(std::shared_ptr<facade::TransitionGroup> group)
 			: group_(std::move(group)) {
 		}
 
@@ -606,7 +606,7 @@ namespace ui {
 		}
 
 	private:
-		std::shared_ptr<detail::TransitionGroup> group_;
+		std::shared_ptr<facade::TransitionGroup> group_;
 	};
 
 } // namespace ui

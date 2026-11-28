@@ -102,8 +102,8 @@ namespace ui {
 	class WidgetCell {
 	public:
 		using CommitFn = std::function<void(const T&)>;
-		using Storage = std::conditional_t<detail::kAtomicCell<T>,
-			detail::AtomicCellStorage<T>, detail::SeqCellStorage<T>>;
+		using Storage = std::conditional_t<facade::kAtomicCell<T>,
+			facade::AtomicCellStorage<T>, facade::SeqCellStorage<T>>;
 
 		WidgetCell() = default;
 		explicit WidgetCell(CommitFn commit)
@@ -130,7 +130,7 @@ namespace ui {
 				return false;
 			}
 			T value{};
-			if constexpr (detail::kAtomicCell<T>) {
+			if constexpr (facade::kAtomicCell<T>) {
 				value = storage_.Load(lastRetries_);
 			}
 			else {

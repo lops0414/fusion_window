@@ -178,6 +178,13 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 （像老 Select 的 `SelectOptions`），`FacadeBase<..., T, ...>` 会直接报 C7602「关联约束未满足」。
 搬进类内即可；需要过渡时在类内 `using OldName = Options;`。
 
+
+### 坑 9：Options 字段类型必须与成员一致（颜色）
+
+组件成员若是 `MakeColorProperty(...)`（`Property<D2D1_COLOR_F>`），Options 里对应字段
+**也必须是 Property**。写成裸 `D2D1_COLOR_F` 会直接报「无法从 D2D1_COLOR_F 转换为
+Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，

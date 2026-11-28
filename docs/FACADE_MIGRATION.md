@@ -121,6 +121,15 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 
 ## 5. 已知坑
 
+- **替换构造时最容易丢成员**：`Tooltip` 的 `showDriver_`/`hoverDriver_` 被整段漏掉后，
+  `Property<float&>` 默认构造 = 空 getter/setter，`ui::animate_for` 一写值就
+  `std::bad_function_call` → 进程 0xC0000409 快速失败、**连证据文件都不写**。
+  自检方式：`grep -c "成员名(" 组件文件`，新老构造各应出现一次。
+- **GUI 子系统 exe 的退出码别信 MSYS**：`ui_primitives_test` 崩溃时 bash 报 127
+  （看起来像"命令找不到"）。用 `cmd /c "start /wait ... & echo EXITCODE=%ERRORLEVEL%"`
+  看真实值：`-1073740791` = 0xC0000409 = 快速失败。
+
+
 - **别把相邻的成员初始化合并**：`Tooltip` 的 `showDriver_(a, b), hoverDriver_(a, b, {过渡})`
   是两个成员；我一度把 `hoverDriver_` 的 `{ .duration, .easing }` 并进了 `showDriver_`，
   编译报"Property<float&> 不接受 3 个参数"——不是缺能力，是我拼错了。改组件构造时

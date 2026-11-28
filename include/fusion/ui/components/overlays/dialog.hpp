@@ -26,11 +26,62 @@ namespace fusion::ui::detail::overlay {
 
 	class Dialog : public OverlayBase {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  Dialog 的 Options 就是外壳的字段集（title/description/actions/width/viewport
+		//  按值；只有事件走 Events）。浮层不钉 width/height，因此 width 是 R62 的 Size。
+		struct Options {
+			std::wstring title = L"对话框";
+			std::wstring description;
+			std::vector<std::wstring> actions{ L"取消", L"确认" };
+			bool destructiveLast = false;   // AlertDialog 用
+			bool alert = false;             // AlertDialog 语义标记
+			Size width = 420.0f;            // R62：面板宽度 = value
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<int> action; };
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		Dialog(Options& options, Slots&, Events& events, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  options_(options),
+			  events_(events) {
+			onAction_ = [this](int index) { events_.action.Emit(index); };
+		}
+
+		// 迁移期兼容构造（旧签名）。
 		Dialog(OverlayStyle style, DialogOptions options, std::function<void(int)> onAction)
 			: OverlayBase(std::move(style)),
-			  options_(std::move(options)),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(storage_->events),
 			  onAction_(std::move(onAction)) {
+			storage_->options.title = std::move(options.title);
+			storage_->options.description = std::move(options.description);
+			storage_->options.actions = std::move(options.actions);
+			storage_->options.destructiveLast = options.destructiveLast;
+			storage_->options.alert = options.alert;
+			storage_->options.width = Size{ options.width };
 		}
+
+	public:
+		void InitializeLook(OverlayStyle style) { SetStyle(std::move(style)); }
+
+	private:
+		struct OwnedStorage {
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Events& events_;
+		std::function<void(int)> onAction_;
+
+	public:
 
 		float SurfaceRadius() const override { return 12.0f; }
 
@@ -38,7 +89,7 @@ namespace fusion::ui::detail::overlay {
 		float SurfaceScale() const override { return 0.98f + 0.02f * OpenAlpha(); }
 
 		[[nodiscard]] D2D1_RECT_F SurfaceRect() const override {
-			const float width = (std::min)(options_.width, (bounds_.right - bounds_.left) - 32.0f);
+			const float width = (std::min)(options_.width.value, (bounds_.right - bounds_.left) - 32.0f);
 			const float height = DesiredHeight();
 			const float centerX = (bounds_.left + bounds_.right) * 0.5f;
 			const float centerY = (bounds_.top + bounds_.bottom) * 0.5f;
@@ -202,8 +253,7 @@ namespace fusion::ui::detail::overlay {
 			}
 		}
 
-		DialogOptions options_;
-		std::function<void(int)> onAction_;
+
 		int hoverAction_ = -1;
 		int pressedAction_ = -1;
 	};

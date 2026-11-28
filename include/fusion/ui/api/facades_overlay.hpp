@@ -159,78 +159,37 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Dialog
 	// ------------------------------------------------------------------
-	class Dialog final : public ComponentFacade {
-	public:
-		struct Options {
-			std::wstring title = L"对话框";
-			std::wstring description;
-			std::vector<std::wstring> actions{ L"取消", L"确认" };
-			Size width = 420.0f;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+	class Dialog final
+		: public fusion::ui::FacadeBase<Dialog, fusion::ui::detail::overlay::Dialog, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Dialog, fusion::ui::detail::overlay::Dialog, ComponentFacade>;
 
+	public:
+		using Options = fusion::ui::detail::overlay::Dialog::Options;
+		using Slots = fusion::ui::detail::overlay::Dialog::Slots;
+		using Events = fusion::ui::detail::overlay::Dialog::Events;
+
+		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
 		Dialog(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::Dialog>(
-				  detail::MakeOverlayStyle(context), MakeDialogOptions(options_),
-				  [this](int index) { onAction_.Emit(index); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		void Open() {
-			if (auto* widget = Raw()) {
-				widget->Open();
-			}
-		}
-		void Close() {
-			if (auto* widget = Raw()) {
-				widget->Close();
-			}
-		}
-		void focusNext() {
-			if (auto* widget = Raw()) {
-				widget->focusNext();
-			}
-		}
-		void focusPrevious() {
-			if (auto* widget = Raw()) {
-				widget->focusPrevious();
-			}
+		Connection OnAction(std::function<void(int)> callback) {
+			return EventsRef().action.Connect(std::move(callback));
 		}
 
-		Connection OnAction(std::function<void(int)> callback) { return onAction_.Connect(std::move(callback)); }
+		void Open() { GetImpl().Open(); }
+		void Close() { GetImpl().Close(); }
+		void focusNext() { GetImpl().focusNext(); }
+		void focusPrevious() { GetImpl().focusPrevious(); }
 
-		Property<bool&> isOpen = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<int&> focusedIndex = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->FocusedIndex() : 0; });
-		Property<int&> actionCount = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->ActionCount() : 0; });
-		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-
-	private:
-		static fusion::ui::detail::overlay::DialogOptions MakeDialogOptions(const Options& options) {
-			fusion::ui::detail::overlay::DialogOptions dialog;
-			dialog.title = options.title;
-			dialog.description = options.description;
-			dialog.actions = options.actions;
-			dialog.width = options.width.value;
-			return dialog;
-		}
-
-		fusion::ui::detail::overlay::Dialog* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::Dialog*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::Dialog> widget_;
-		Signal<int> onAction_;
+		Property<bool&> isOpen = Property<bool&>([this] { return GetImpl().IsOpen(); });
+		Property<int&> focusedIndex = Property<int&>([this] { return GetImpl().FocusedIndex(); });
+		Property<int&> actionCount = Property<int&>([this] { return GetImpl().ActionCount(); });
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>([this] { return GetImpl().SurfaceRect(); });
 	};
 
 	// ------------------------------------------------------------------

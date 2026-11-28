@@ -547,3 +547,25 @@ overlay 测试立刻报 `itemRects 不是成员`。
 
 **重做时的做法**：先只动组件（保留旧 facade），确认 `input` 全绿；再动 facade。
 不要一次改两边——这一轮两条链路同时改了，失败点无法二分。
+
+### Textarea 失败根因（本轮用二分法定位）
+
+**方法**：先只动组件（保留旧 facade）→ `ui_input_test pass=1`；再只动 facade
+→ `textarea.overflow,textarea.scroll` 失败。**问题一定在 facade 侧的新构造路径。**
+
+**根因**：`Textarea::DesiredHeight()` 用的是
+`input_.ContentSize(textWidth)`，而 `input_`（InnerField）在**构造时**就用
+`bodyFormat_` 建好了文本布局。我走 "先构造、后 `SetFormats` 注入" 的路子，
+`input_` 里那份布局仍建在 `nullptr` format 上 → 量到 0 高度 → 高度被 clamp 到
+最小/最大行数之间，溢出与滚动两条断言就挂了。
+
+**结论**：对**高度依赖文本布局**的控件，format 必须在构造期就有，
+`SetFormats` 这种"事后补"只对"布局不依赖文本度量"的控件（如 Combobox 的列表项）成立。
+
+**下一步（两种做法，二选一）**：
+1. 给 `InnerField`/`InputField` 加 `SetFormats()` 并**重建内部布局**（较干净，但要小心
+   已有的 TSF 状态）；
+2. 让 facade 在 `Base(...)` 之前把两个 format 塞进 Options（`ComPtr` 字段），
+   组件构造期就有——缺点是 Options 里出现 COM 指针。
+
+`Input` 大概率是同一问题（它也走 `DesiredHeight`/宽度度量），一并按上面的结论处理。

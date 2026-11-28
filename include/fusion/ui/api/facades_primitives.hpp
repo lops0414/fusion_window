@@ -275,105 +275,45 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Tooltip
 	// ------------------------------------------------------------------
-	class Tooltip final : public LeafFacade {
+	class Tooltip final
+		: public fusion::ui::FacadeBase<Tooltip, fusion::ui::detail::Tooltip, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Tooltip, fusion::ui::detail::Tooltip, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring trigger = L"悬停查看";
-			std::wstring text;
-			double delayMs = 400.0;
-			Size width = 128.0f;
-		};
+		using Options = fusion::ui::detail::Tooltip::Options;
+		using Slots = fusion::ui::detail::Tooltip::Slots;
+		using Events = fusion::ui::detail::Tooltip::Events;
 
 		Tooltip(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Tooltip>(
-				  options_.trigger,
-				  options_.text,
-				  options_.delayMs,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP))) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
 			// Popup lane：真弹层，压过诊断浮层且不被卡片裁剪（R7/R37）。
 			popupLane = true;
-			preferredWidth = options_.width.value;
+			preferredWidth = this->Options::width.value;
 			InitPreferredHeight(context, 32.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+		// 动作（R29）：立即显示/隐藏气泡。
+		void show() { GetImpl().showNow(); }
+		void hide() { GetImpl().hide(); }
 
-		// 动作（R29）：立即显示气泡（预热 / 演示控制）。
-		void show() {
-			if (auto* widget = Raw()) {
-				widget->showNow();
-			}
-		}
-
-		// 动作（R29）：立即隐藏气泡（Esc / 外部控制）。
-		void hide() {
-			if (auto* widget = Raw()) {
-				widget->hide();
-			}
-		}
-
-		[[nodiscard]] bool TipVisible() const {
-			const auto* widget = Raw();
-			return widget ? widget->TipVisible() : false;
-		}
-		[[nodiscard]] bool Pending() const {
-			const auto* widget = Raw();
-			return widget ? widget->Pending() : false;
-		}
-		[[nodiscard]] bool HoverActive() const {
-			const auto* widget = Raw();
-			return widget ? widget->HoverActive() : false;
-		}
-		[[nodiscard]] int RenderCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->RenderCount() : 0;
-		}
-		[[nodiscard]] int ShowStartCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->ShowStartCount() : 0;
-		}
-		[[nodiscard]] int HoverOnCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->HoverOnCount() : 0;
-		}
-		[[nodiscard]] int HoverOffCount() const {
-			const auto* widget = Raw();
-			return widget ? widget->HoverOffCount() : 0;
-		}
-		[[nodiscard]] double LastHoverElapsedMs() const {
-			const auto* widget = Raw();
-			return widget ? widget->LastHoverElapsedMs() : -1.0;
-		}
-		[[nodiscard]] float ShowProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->ShowProgress() : 0.0f;
-		}
-		[[nodiscard]] D2D1_RECT_F BubbleRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->BubbleRect() : D2D1::RectF();
-		}
-
-		Property<std::wstring&> trigger = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->trigger.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->trigger = value; } });
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->tip.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->tip = value; } });
-
-	private:
-		fusion::ui::detail::Tooltip* Raw() const {
-			return static_cast<fusion::ui::detail::Tooltip*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Tooltip> widget_;
+		// 探针（测试用）。
+		[[nodiscard]] bool TipVisible() const { return GetImpl().TipVisible(); }
+		[[nodiscard]] bool Pending() const { return GetImpl().Pending(); }
+		[[nodiscard]] bool HoverActive() const { return GetImpl().HoverActive(); }
+		[[nodiscard]] int RenderCount() const { return GetImpl().RenderCount(); }
+		[[nodiscard]] int ShowStartCount() const { return GetImpl().ShowStartCount(); }
+		[[nodiscard]] int HoverOnCount() const { return GetImpl().HoverOnCount(); }
+		[[nodiscard]] int HoverOffCount() const { return GetImpl().HoverOffCount(); }
+		[[nodiscard]] D2D1_RECT_F BubbleRect() const { return GetImpl().BubbleRect(); }
+		[[nodiscard]] float ShowProgress() const { return GetImpl().ShowProgress(); }
+		[[nodiscard]] double LastHoverElapsedMs() const { return GetImpl().LastHoverElapsedMs(); }
 	};
 
 	// ------------------------------------------------------------------

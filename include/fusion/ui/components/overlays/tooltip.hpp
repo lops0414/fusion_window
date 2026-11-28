@@ -19,15 +19,36 @@ namespace fusion::ui {
 
 		class Tooltip final : public UIComponent {
 		public:
-			Tooltip(std::wstring trigger,
-				std::wstring tip,
-				double delayMs,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> trigger{ std::wstring(L"悬停查看") };
+				Property<std::wstring> text{};
+				double delayMs = 400.0;   // 构造期常量
+				Size width = 128.0f;      // R62 一等尺寸（Add 时消费）
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Tooltip(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  delayMs_(options.delayMs),
+				  dwriteFactory_(context.dwriteFactory),
+				  trigger_(options.trigger),
+				  tip_(options.text),
+				  trigger(trigger_),
+				  tip(tip_) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Tooltip(std::wstring trigger, std::wstring tip, double delayMs, const ::ui::ThemeTokens& tokens,
+				ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
 				ComPtr<IDWriteTextFormat> tipFormat)
-				: trigger_(std::move(trigger), [this]() { MarkContentChanged(); }),
-				  tip_(std::move(tip), [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
 				  delayMs_(delayMs),
 				  tokens_(tokens),
 				  dwriteFactory_(std::move(dwriteFactory)),
@@ -35,18 +56,28 @@ namespace fusion::ui {
 				  tipFormat_(std::move(tipFormat)),
 				  triggerStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
 				  tipStyle_(MakeTextStyleProperty(CaptureTextStyle(tipFormat_.Get(), tokens.primaryForeground), [this]() { MarkContentChanged(); })),
-				  showDriver_([this]() { return showValue_; },
-					  [this](float value) {
-						  showValue_ = (std::clamp)(value, 0.0f, 1.0f);
-						  MarkCacheDirty();
-					  }),
-				  hoverDriver_([this]() { return hoverValue_; },
-					  [this](float value) {
-						  hoverValue_ = (std::clamp)(value, 0.0f, 1.0f);
-						  MarkCacheDirty();
-					  }),
+				  options_(storage_->options),
+				  trigger_(options_.trigger),
+				  tip_(options_.text),
 				  trigger(trigger_),
 				  tip(tip_) {
+				options_.trigger = std::move(trigger);
+				options_.text = std::move(tip);
+				WireProperties();
+			}
+
+			// 框架引导：tokens 与两个 format 由 facade 注入，派生两个 TextStyle。
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> format,
+				ComPtr<IDWriteTextFormat> tipFormat) {
+				tokens_ = tokens;
+				format_ = std::move(format);
+				tipFormat_ = std::move(tipFormat);
+				triggerStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
+				tipStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(tipFormat_.Get(), tokens_.primaryForeground);
+				});
 			}
 
 			[[nodiscard]] bool IsFocusable() const override { return enabled_; }
@@ -215,8 +246,20 @@ namespace fusion::ui {
 					{ .duration = 0.10, .easing = ::ui::Easing::EaseOut });
 			}
 
-			Property<std::wstring> trigger_;
-			Property<std::wstring> tip_;
+			void WireProperties() {
+				trigger_.AddOnDirty([this] { MarkContentChanged(); });
+				tip_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& trigger_;   // = options_.trigger
+			Property<std::wstring>& tip_;       // = options_.text
 			double delayMs_ = 400.0;
 			::ui::ThemeTokens tokens_{};
 			ComPtr<IDWriteFactory> dwriteFactory_;

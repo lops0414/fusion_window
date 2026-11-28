@@ -156,3 +156,14 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
   （split 的 1:1 跟随会出现稳定 47px 误差）。
 - `FacadeBase` 用 `unique_ptr` 持组件 + `implRaw_` 存活指针：`ReleaseComponent()` 之后
   外壳仍要能度量（`*impl_` 会空指针崩溃）。
+
+## 5. 例外清单（明确不套 FacadeBase 的控件）
+
+套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，
+强行套会改掉公开字段名（= 需求变更，需用户批准），所以保留为预置包装：
+
+| 控件 | 原因 | 处理 |
+|---|---|---|
+| `Icon` | 是 `TextBlock` 的**预置**：`glyph → text`、`size → fontSize`、`color → accentColor`，并固定 Segoe Fluent Icons 字体。若改用它自己的 FacadeBase，`Add<Icon>({.glyph=…})` 必须改成 `.text=…`。 | 保留包装；等"Icon 独立组件"进阶段 4 再收编 |
+| `Spacer` | 没有组件（纯布局占位），无 Options 可托管 | 无需迁移 |
+| `MenuBar` / `OverlayTrigger` / `Command` | 是 Component（宿主子控件/浮层），生命周期与 Leaf 不同 | 并入阶段 4 的 Component 批次 |

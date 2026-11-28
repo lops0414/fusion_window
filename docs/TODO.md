@@ -416,6 +416,13 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
       / Avatar / Spinner / Pagination / ProgressBar / Slider / Breadcrumb / RadioButton
       / Knob / Checkbox / Switch / ImageFrame / ChipStrip / ExpandableNote / Tag
       （23 个，TextBlock 另算第 1 个）
+### 阶段 3 结论（27 个控件全部有了去处）
+
+- **23 个**已迁到 FacadeBase；
+- **Icon** 保留为预置包装（原因见 docs/FACADE_MIGRATION.md §5：字段名 `glyph/size/color`
+  与 TextBlock 的 `text/fontSize/accentColor` 不同，改就是需求变更）；
+- **MenuBar / OverlayTrigger / Command** 是 Component，并入阶段 4。
+
 - [ ] 阶段 3c：其余 4 个 —— Icon / MenuBar / OverlayTrigger / Command
       · Icon：包装 TextBlock 但字段名不同（glyph/size/color vs text/fontSize/accentColor），
         不能直接套 FacadeBase（会让 `Add<Icon>({ .glyph = ... })` 失效），

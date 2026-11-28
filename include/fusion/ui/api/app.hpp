@@ -696,7 +696,7 @@ namespace ui {
 		// R19：根背景随主题切换（swapchain clear color 每帧从已生效主题取）。
 		hooks_.clearColor = [this]() { return theme_.tokens.background; };
 		themeService_.SetRequestFrame([] { fusion::platform::UiWindowLoop::Instance().RequestRedraw(); });
-		fusion::ui::detail::g_propertyBatchRequestFrame = [] {
+		::ui::facade::g_propertyBatchRequestFrame = [] {
 			fusion::platform::UiWindowLoop::Instance().RequestRedraw();
 		};
 		// 第 4 步：WidgetCell 的帧首提交。平台在每帧渲染前调用 onFrame，
@@ -715,10 +715,10 @@ namespace ui {
 			// 先提交 WidgetCell（按钮文字等），再画层——否则层画的是上一帧的
 			// 文本缓冲，点击后"文字变了但屏幕不变"。
 			// R4：ui::property::all 批内推迟提交，整批结束后的下一帧一次性 apply。
-			if (fusion::ui::detail::g_propertyBatchDepth.load(std::memory_order_acquire) == 0
-				&& !fusion::ui::detail::g_propertyBatchPending.load(std::memory_order_acquire)) {
+			if (::ui::facade::g_propertyBatchDepth.load(std::memory_order_acquire) == 0
+				&& !::ui::facade::g_propertyBatchPending.load(std::memory_order_acquire)) {
 				fusion::ui::detail::g_propertyCommitActive.store(true, std::memory_order_release);
-				if (fusion::ui::detail::g_propertyBatchPending.load(std::memory_order_acquire)) {
+				if (::ui::facade::g_propertyBatchPending.load(std::memory_order_acquire)) {
 					fusion::ui::detail::g_propertyCommitActive.store(false, std::memory_order_release);
 				}
 				else {

@@ -227,3 +227,17 @@ Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
    做成 Property 只是多一层 `.Get()`。
 
 判据：`ui_input_test`（`inputEcho=true typedLen=2 clear=true`）——它真的验了双向。
+
+## 8. 浮层组件（Popover / Dialog / AlertDialog / DropdownMenu / ContextMenu）
+
+与普通 Component 的两点差异（见 `989f9ab`，Popover 是模板）：
+
+1. **外壳不钉 `width`/`height`**：浮层的 bounds 是整个视口，走 `popupLane = true`；
+   面板宽度放在 `Options::width`（R62 口径），组件自己消费。
+   所以浮层 facade 里**没有**那两行 `Property<Size&>& width/height`。
+2. **样式后注入**：`OverlayBase` 的 `OverlayStyle` 由 facade 的
+   `detail::MakeOverlayStyle(context)` 造，组件构造时还没有 → 先以空样式构造，
+   再 `InitializeLook(style)` → `OverlayBase::SetStyle()`。
+
+其余（Options 类内、三件套、旧构造过渡）与普通 Component 完全相同。
+判据：`ui_overlay_test`（浮层专项，`pass=1`）。

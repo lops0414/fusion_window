@@ -198,3 +198,18 @@ static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
 
 **已验证的子控件路径**：`deps.Add<ui::Card>({...})` 的返回值仍是 `ComponentFacade&`，
 后续 `card.Add<ui::Button>(...)` 照旧可用（继承而非替换）。
+
+## 7. "组件自己也会改状态"的控件（TextInput 型）
+
+前面所有样板都是**单向**的（facade 写 → 组件读）。TextInput 不是：TSF 线程会改文本。
+
+配方（见 `8c85693`）：
+
+1. **权威副本留在组件**（`text_` + `textMutex_`），`Options::text` 做**镜像属性**；
+2. 外部写 → `onDirty` → `SetText()`（整段替换）；
+3. 内部编辑 → 在**锁内** `StoreSilently` 把权威副本刷进 `Options::text`（不会递归）；
+4. 用一个 `currentText_` 快照挡住"外部写回自己"造成的重复整段替换；
+5. 构造期常量（label/placeholder/颜色）**不要**做成 Property——facade 没有写入口，
+   做成 Property 只是多一层 `.Get()`。
+
+判据：`ui_input_test`（`inputEcho=true typedLen=2 clear=true`）——它真的验了双向。

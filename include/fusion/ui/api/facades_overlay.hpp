@@ -434,26 +434,27 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Command
 	// ------------------------------------------------------------------
-	class Command final : public LeafFacade {
-	public:
-		struct Options {
-			std::vector<CommandItem> items;
-			Size width = 520.0f;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+	class Command final
+		: public fusion::ui::FacadeBase<Command, fusion::ui::detail::overlay::CommandPalette, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Command, fusion::ui::detail::overlay::CommandPalette, LeafFacade>;
 
+	public:
+		using Options = fusion::ui::detail::overlay::CommandPalette::Options;
+		using Slots = fusion::ui::detail::overlay::CommandPalette::Slots;
+		using Events = fusion::ui::detail::overlay::CommandPalette::Events;
+
+		// 浮层外壳不钉 width/height（bounds = 视口、popupLane）。
 		Command(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::CommandPalette>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width.value,
-				  [this](const CommandItem& item) { onExecute_.Emit(item); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+		Connection OnExecute(std::function<void(const CommandItem&)> callback) {
+			return EventsRef().execute.Connect(std::move(callback));
+		}
 
 		void Open() {
 			if (auto* widget = Raw()) {
@@ -479,10 +480,6 @@ namespace ui {
 			if (auto* widget = Raw()) {
 				widget->executeSelected();
 			}
-		}
-
-		Connection OnExecute(std::function<void(const CommandItem&)> callback) {
-			return onExecute_.Connect(std::move(callback));
 		}
 
 		Property<bool&> isOpen = Property<bool&>(
@@ -513,12 +510,8 @@ namespace ui {
 
 	private:
 		fusion::ui::detail::overlay::CommandPalette* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::CommandPalette*>(component_);
+			return static_cast<fusion::ui::detail::overlay::CommandPalette*>(&const_cast<Command*>(this)->Impl());
 		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::CommandPalette> widget_;
-		Signal<const CommandItem&> onExecute_;
 	};
 
 } // namespace ui

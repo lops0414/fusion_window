@@ -28,12 +28,49 @@ namespace fusion::ui::detail::overlay {
 		static constexpr float kSearchHeight = 52.0f;
 		static constexpr float kOverscan = 4.0f;
 
+		// ---- 三件套（R62 / 阶段 4）----
+		//  items 是构造期常量（外壳只读）；查询串由控件自己改，外壳只读。
+		struct Options {
+			std::vector<CommandItem> items;
+			Size width = 520.0f;        // R62：面板宽度 = value
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<const CommandItem&> execute; };
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		CommandPalette(Options& options, Slots&, Events& events, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(events),
+			  items_(options.items),
+			  width_(options.width.value > 240.0f ? options.width.value : 520.0f) {
+			options_.items = items_;
+			options_.width = Size{ width_ };
+			options_.viewport = options.viewport;
+			onExecute_ = [this](const CommandItem& item) { events_.execute.Emit(item); };
+			WireProperties();
+			RebuildFilter();
+		}
+
+		void InitializeLook(OverlayStyle style) { SetStyle(std::move(style)); }
+
+		// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
 		CommandPalette(OverlayStyle style, std::vector<CommandItem> items, float width,
 			std::function<void(const CommandItem&)> onExecute)
 			: OverlayBase(std::move(style)),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(storage_->events),
 			  items_(std::move(items)),
 			  width_(width > 240.0f ? width : 520.0f),
 			  onExecute_(std::move(onExecute)) {
+			options_.items = items_;
+			options_.width = Size{ width_ };
 			RebuildFilter();
 		}
 
@@ -444,6 +481,18 @@ namespace fusion::ui::detail::overlay {
 			}
 			return result;
 		}
+
+		struct OwnedStorage {
+			OwnedStorage() = default;
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Events& events_;
+
+		void WireProperties() {}
 
 		std::vector<CommandItem> items_;
 		std::vector<int> filtered_;

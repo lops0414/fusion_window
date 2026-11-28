@@ -591,6 +591,52 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	class InputField final : public TextInputSurface {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  末尾三个 ComPtr 是**构造期依赖**（宽度度量用 bodyFormat，见坑 11），
+		//  由 facade 在 Base(...) 之前填好。
+		struct Options {
+			std::wstring text;
+			std::wstring placeholder;
+			std::wstring prefix;
+			std::wstring suffix;
+			std::wstring prefixIcon;
+			std::wstring suffixIcon;
+			bool clearable = false;
+			bool disabled = false;
+			bool error = false;
+			float fontSize = 0.0f;
+			Size width{};
+			Size height{};
+			Microsoft::WRL::ComPtr<IDWriteFactory> factory;
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat;
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat;
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<> changed; };
+
+		static constexpr bool kAcceptsChildren = false;
+
+		template <class Context>
+		InputField(Options& options, Slots&, Events& events, const Context&)
+			: TextInputSurface(ToLegacy(options), options.factory, options.bodyFormat,
+				  options.iconFormat, [&events]() { events.changed.Emit(); }) {
+			enabled = !options.disabled;
+		}
+
+		static InputOptions ToLegacy(const Options& options) {
+			InputOptions legacy;
+			legacy.text = options.text;
+			legacy.placeholder = options.placeholder;
+			legacy.prefix = options.prefix;
+			legacy.suffix = options.suffix;
+			legacy.prefixIcon = options.prefixIcon;
+			legacy.suffixIcon = options.suffixIcon;
+			legacy.clearable = options.clearable;
+			legacy.editable = !options.disabled;
+			return legacy;
+		}
+
 		InputField(InputOptions options, Microsoft::WRL::ComPtr<IDWriteFactory> factory,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat,

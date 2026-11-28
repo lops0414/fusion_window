@@ -54,120 +54,85 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Input（单行）
 	// ------------------------------------------------------------------
-	class Input final : public WidgetFacade {
+	class Input final
+		: public fusion::ui::FacadeBase<Input, fusion::ui::detail::InputField, WidgetFacade> {
+		using Base = fusion::ui::FacadeBase<Input, fusion::ui::detail::InputField, WidgetFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			std::wstring placeholder;
-			std::wstring prefix;
-			std::wstring suffix;
-			std::wstring prefixIcon;
-			std::wstring suffixIcon;
-			bool clearable = false;
-			bool disabled = false;
-			bool error = false;
-			float fontSize = 0.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::InputField::Options;
+		using Slots = fusion::ui::detail::InputField::Slots;
+		using Events = fusion::ui::detail::InputField::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Input(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::InputField>(
-				  MakeComponentOptions(options_),
-				  context.dwriteFactory,
-				  input_facade::BodyFormat(context, options_.fontSize),
-				  input_facade::IconFormat(context),
-				  [this] { onChanged_.Emit(ReadText()); })) {
-			component_ = widget_.get();
+			: Base(FillFormats(std::move(options), context), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
 			InitPreferredHeight(context, 36.0f);
 			requestRedraw_ = context.requestRedraw;
 			requestLayout_ = context.requestLayout;
-			widget_->enabled = !options_.disabled;
-			widget_->SetError(options_.error);
+			GetImpl().enabled = !this->Options::disabled;
+			GetImpl().SetError(this->Options::error);
 			if (context.requestLayout) {
-				widget_->SetLayoutRequestSink(context.requestLayout);
+				GetImpl().SetLayoutRequestSink(context.requestLayout);
 			}
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
 		Connection OnChanged(std::function<void(const std::wstring&)> callback) {
-			return onChanged_.Connect(std::move(callback));
+			return EventsRef().changed.Connect([this, callback = std::move(callback)] {
+				if (callback) {
+					callback(GetImpl().Text());
+				}
+			});
 		}
 
 		void Clear() {
-			if (auto* widget = Raw()) {
-				widget->ClearText();
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
+			GetImpl().ClearText();
+			if (requestRedraw_) {
+				requestRedraw_();
 			}
 		}
 
 		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { return ReadText(); },
+			[this] { return GetImpl().Text(); },
 			[this](const std::wstring& value) {
-				if (auto* widget = Raw()) {
-					widget->SetText(value);
-				}
+				GetImpl().SetText(value);
 				if (requestRedraw_) {
 					requestRedraw_();
 				}
 			});
 
 		Property<bool&> error = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget != nullptr && widget->Error(); },
-			[this](bool value) {
-				if (auto* widget = Raw()) {
-					widget->SetError(value);
-				}
+			[this] { return GetImpl().Error(); },
+			[this](const bool& value) {
+				GetImpl().SetError(value);
 				if (requestRedraw_) {
 					requestRedraw_();
 				}
 			});
 
 		Property<bool&> disabled = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget != nullptr && !widget->Enabled(); },
-			[this](bool value) {
-				if (auto* widget = Raw()) {
-					widget->enabled = !value;
-					widget->SetEditable(!value);
-				}
+			[this] { return !GetImpl().Enabled(); },
+			[this](const bool& value) {
+				GetImpl().enabled = !value;
+				GetImpl().SetEditable(!value);
 				if (requestRedraw_) {
 					requestRedraw_();
 				}
 			});
 
 	private:
-		static fusion::ui::detail::InputOptions MakeComponentOptions(const Options& options) {
-			fusion::ui::detail::InputOptions input;
-			input.text = options.text;
-			input.placeholder = options.placeholder;
-			input.prefix = options.prefix;
-			input.suffix = options.suffix;
-			input.prefixIcon = options.prefixIcon;
-			input.suffixIcon = options.suffixIcon;
-			input.clearable = options.clearable;
-			input.multiline = false;
-			input.editable = !options.disabled;
-			return input;
+		// 宽度度量依赖 bodyFormat ⇒ 构造前就进 Options（坑 11）。
+		static Options FillFormats(Options options, const detail::WidgetContext& context) {
+			options.factory = context.dwriteFactory;
+			options.bodyFormat = input_facade::BodyFormat(context, options.fontSize);
+			options.iconFormat = input_facade::IconFormat(context);
+			return options;
 		}
 
-		[[nodiscard]] std::wstring ReadText() const {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->Text() : std::wstring{};
-		}
-
-		fusion::ui::detail::InputField* Raw() const {
-			return static_cast<fusion::ui::detail::InputField*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::InputField> widget_;
-		Signal<std::wstring> onChanged_;
 		std::function<void()> requestRedraw_;
 		std::function<void()> requestLayout_;
 	};

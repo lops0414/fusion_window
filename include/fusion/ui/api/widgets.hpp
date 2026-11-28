@@ -41,7 +41,6 @@
 #include "fusion/ui/components/inputs/text_input.hpp"
 #include "fusion/ui/core/events.hpp"
 #include "fusion/ui/core/events.hpp"
-#include "fusion/ui/core/property.hpp"
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/core/transition.hpp"
 #include "fusion/ui/core/widget_cell.hpp"
@@ -335,7 +334,7 @@ namespace ui {
 		}
 
 		// SizeHint 落点：用户直接写属性（R29），不是 SetXxx()。
-		Property<float> preferredHeight = Property<float>(
+		Property<float&> preferredHeight = Property<float&>(
 			[this] { return preferredHeightValue_; },
 			[this](float value) {
 				preferredHeightValue_ = value > 0.0f ? value : 0.0f;
@@ -378,56 +377,56 @@ namespace ui {
 			return idealHeightValue_;
 		}
 
-		Property<float> preferredWidth = Property<float>(
+		Property<float&> preferredWidth = Property<float&>(
 			[this] { return preferredWidthValue_; },
 			[this](float value) {
 				preferredWidthValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<float> stretch = Property<float>(
+		Property<float&> stretch = Property<float&>(
 			[this] { return stretchValue_; },
 			[this](float value) {
 				stretchValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<float> minWidth = Property<float>(
+		Property<float&> minWidth = Property<float&>(
 			[this] { return minWidthValue_; },
 			[this](float value) {
 				minWidthValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<float> maxWidth = Property<float>(
+		Property<float&> maxWidth = Property<float&>(
 			[this] { return maxWidthValue_; },
 			[this](float value) {
 				maxWidthValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<float> minHeight = Property<float>(
+		Property<float&> minHeight = Property<float&>(
 			[this] { return minHeightValue_; },
 			[this](float value) {
 				minHeightValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<float> maxHeight = Property<float>(
+		Property<float&> maxHeight = Property<float&>(
 			[this] { return maxHeightValue_; },
 			[this](float value) {
 				maxHeightValue_ = value > 0.0f ? value : 0.0f;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<Size> idealWidth = Property<Size>(
+		Property<Size&> idealWidth = Property<Size&>(
 			[this] { return idealWidthValue_; },
 			[this](const Size& value) {
 				idealWidthValue_ = value;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<Size> idealHeight = Property<Size>(
+		Property<Size&> idealHeight = Property<Size&>(
 			[this] { return idealHeightValue_; },
 			[this](const Size& value) {
 				idealHeightValue_ = value;
@@ -437,14 +436,14 @@ namespace ui {
 		// ---- R62：一等尺寸 width / height（docs/FACADE_SIZE.md 尺寸语义表）----
 		// 解析优先级：数字（固定）> min/max 夹紧 > Inherit/Auto > preferred*/内容 SizeHint > 默认。
 		// 写属性走 R4 无锁路径（这里只存值 + 请求重排，与 preferred* 同一条链路）。
-		Property<Size> width = Property<Size>(
+		Property<Size&> width = Property<Size&>(
 			[this] { return widthSpec_; },
 			[this](const Size& value) {
 				widthSpec_ = value;
 				RequestLayoutAfterPropertyChange();
 			});
 
-		Property<Size> height = Property<Size>(
+		Property<Size&> height = Property<Size&>(
 			[this] { return heightSpec_; },
 			[this](const Size& value) {
 				heightSpec_ = value;
@@ -507,7 +506,7 @@ namespace ui {
 			layerValue_ = layer;
 		}
 
-		Property<int> layer = Property<int>(
+		Property<int&> layer = Property<int&>(
 			[this] { return layerValue_; },
 			[this](int value) {
 				layerValue_ = value;
@@ -522,7 +521,7 @@ namespace ui {
 		// OnFinish（Completed/Cancelled/Replaced）后恢复隐式过渡。
 		template <typename T>
 			requires (std::same_as<T, float> || std::same_as<T, int>)
-		Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+		Animation animate(Property<T&>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
 			if (transitions_) {
 				transitions_->SuppressFor(&target);
 			}
@@ -578,7 +577,7 @@ namespace ui {
 
 		// 通用：任意 facade Property（float 布局/视觉通道，D2D1_COLOR_F 颜色，D2D1_RECT_F 等）。
 		template <typename T>
-		Transition transition(Property<T>& target, TransitionTiming timing) {
+		Transition transition(Property<T&>& target, TransitionTiming timing) {
 			auto group = std::make_shared<detail::TransitionGroup>();
 			EnsureTransitions().Bind(target, timing, static_cast<void*>(component_), *group);
 			return Transition(std::move(group));
@@ -600,7 +599,7 @@ namespace ui {
 
 		// ---- 9c：视觉通道（动画直接写这些 Property；帧首提交后由渲染路径施加）----
 		// 只要不是恒等状态，该控件就不进静态段（逐帧直绘 + PushLayer/变换）。
-		Property<float> opacity = Property<float>(
+		Property<float&> opacity = Property<float&>(
 			[this] { return component_ ? component_->Visual().opacity : 1.0f; },
 			[this](float value) {
 				if (component_) {
@@ -609,7 +608,7 @@ namespace ui {
 				}
 			});
 
-		Property<float> translateX = Property<float>(
+		Property<float&> translateX = Property<float&>(
 			[this] { return component_ ? component_->Visual().translateX : 0.0f; },
 			[this](float value) {
 				if (component_) {
@@ -618,7 +617,7 @@ namespace ui {
 				}
 			});
 
-		Property<float> translateY = Property<float>(
+		Property<float&> translateY = Property<float&>(
 			[this] { return component_ ? component_->Visual().translateY : 0.0f; },
 			[this](float value) {
 				if (component_) {
@@ -627,7 +626,7 @@ namespace ui {
 				}
 			});
 
-		Property<float> scale = Property<float>(
+		Property<float&> scale = Property<float&>(
 			[this] { return component_ ? component_->Visual().scale : 1.0f; },
 			[this](float value) {
 				if (component_) {
@@ -636,7 +635,7 @@ namespace ui {
 				}
 			});
 
-		Property<float> rotate = Property<float>(
+		Property<float&> rotate = Property<float&>(
 			[this] { return component_ ? component_->Visual().rotate : 0.0f; },
 			[this](float value) {
 				if (component_) {
@@ -655,7 +654,7 @@ namespace ui {
 			return explicitBoundsValue_;
 		}
 
-		Property<D2D1_RECT_F> bounds = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> bounds = Property<D2D1_RECT_F&>(
 			[this] { return explicitBoundsValue_; },
 			[this](const D2D1_RECT_F& value) {
 				explicitBoundsValue_ = value;
@@ -667,7 +666,7 @@ namespace ui {
 		// 对**非 layout-managed** 控件（floating lane / Layer 里手工定位的控件）写 x/y
 		// 会同步 bounds；被父布局 Arrange 的控件仍由布局覆盖（不静默：控件会标脏）。
 		// 只请求重绘、不请求重排——纯位移不该触发整树布局。
-		Property<float> x = Property<float>(
+		Property<float&> x = Property<float&>(
 			[this] { return component_ ? static_cast<float>(component_->x) : 0.0f; },
 			[this](float value) {
 				if (component_) {
@@ -678,7 +677,7 @@ namespace ui {
 				}
 			});
 
-		Property<float> y = Property<float>(
+		Property<float&> y = Property<float&>(
 			[this] { return component_ ? static_cast<float>(component_->y) : 0.0f; },
 			[this](float value) {
 				if (component_) {
@@ -690,7 +689,7 @@ namespace ui {
 			});
 
 		// 水平对齐（见文件头的 ui::Align）；父布局在 Arrange 时读它。
-		Property<Align> align = Property<Align>(
+		Property<Align&> align = Property<Align&>(
 			[this] { return alignValue_; },
 			[this](Align value) {
 				// Start/End 是 Left/Right 的同义写法（core/align.hpp），这里归一化，
@@ -799,12 +798,12 @@ namespace ui {
 		}
 
 		// 只读状态（与 ListBox.selected 同型）：当前是否持有指针捕获。
-		Property<bool> pointerCaptured = Property<bool>([this] {
+		Property<bool&> pointerCaptured = Property<bool&>([this] {
 			return component_ != nullptr && component_->IsPointerCaptured();
 		});
 
 		// 拖拽阈值（DIP，默认 4）。原子读/写：任意线程可写，输入线程无锁读（R27）。
-		Property<float> dragThreshold = Property<float>(
+		Property<float&> dragThreshold = Property<float&>(
 			[this] { return dragThresholdValue_.load(std::memory_order_acquire); },
 			[this](float value) {
 				dragThresholdValue_.store(value > 0.0f ? value : 0.0f, std::memory_order_release);
@@ -1206,10 +1205,10 @@ namespace ui {
 			return onLinkClicked_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text;
-		Property<D2D1_COLOR_F> accentColor;
-		Property<FontSpec> font;
-		Property<float> fontSize;
+		Property<std::wstring&> text;
+		Property<D2D1_COLOR_F&> accentColor;
+		Property<FontSpec&> font;
+		Property<float&> fontSize;
 
 	private:
 		fusion::ui::detail::TextBlock* Raw() const {
@@ -1362,7 +1361,7 @@ namespace ui {
 			return widget != nullptr ? widget->ContentSize(availableWidth).width : 0.0f;
 		}
 
-		Property<std::wstring> text;
+		Property<std::wstring&> text;
 
 		// 构造期解析出来的变体（读回/调试用；运行期换变体需重建控件）。
 		[[nodiscard]] ButtonVariant Variant() const { return variant_; }
@@ -1506,12 +1505,12 @@ namespace ui {
 			}
 		}
 
-		Property<std::wstring> text;
+		Property<std::wstring&> text;
 		// 只读：构造时定下的多行标志，驱动布局高度。
-		Property<bool> multiline;
+		Property<bool&> multiline;
 		// R16.5：input.font = FontSpec{...} / input.fontSize = 16。
-		Property<FontSpec> font;
-		Property<float> fontSize;
+		Property<FontSpec&> font;
+		Property<float&> fontSize;
 
 	private:
 		fusion::ui::detail::TextInput* Raw() const {
@@ -1566,7 +1565,7 @@ namespace ui {
 		}
 
 		// 只读：选中项由用户点击驱动，赋值是 no-op。
-		Property<std::wstring> selected;
+		Property<std::wstring&> selected;
 
 	private:
 		fusion::ui::detail::ListBox* Raw() const {
@@ -1648,8 +1647,8 @@ namespace ui {
 			textCell_.Commit();
 		}
 
-		Property<std::wstring> text;
-		Property<bool> checked;
+		Property<std::wstring&> text;
+		Property<bool&> checked;
 
 	private:
 		fusion::ui::detail::Checkbox* Raw() const {
@@ -1732,8 +1731,8 @@ namespace ui {
 			textCell_.Commit();
 		}
 
-		Property<std::wstring> text;
-		Property<bool> checked;
+		Property<std::wstring&> text;
+		Property<bool&> checked;
 
 	private:
 		fusion::ui::detail::Switch* Raw() const {

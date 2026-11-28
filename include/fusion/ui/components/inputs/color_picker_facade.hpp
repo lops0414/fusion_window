@@ -93,7 +93,7 @@ namespace ui {
 		}
 
 		// ---- 公共状态（Property，R4）----
-		Property<ColorF> color = Property<ColorF>(
+		Property<ColorF&> color = Property<ColorF&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Value() : ColorF{}; },
 			[this](const ColorF& next) {
 				if (auto* widget = Raw()) {
@@ -104,7 +104,7 @@ namespace ui {
 				}
 			});
 
-		Property<ColorMode> mode = Property<ColorMode>(
+		Property<ColorMode&> mode = Property<ColorMode&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->mode.Get() : ColorMode::Both; },
 			[this](const ColorMode& next) {
 				if (auto* widget = Raw()) {
@@ -116,11 +116,11 @@ namespace ui {
 			});
 
 		// 只读：弹层是否打开。
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
 
 		// 只读：最近色个数。
-		Property<int> recentCount = Property<int>(
+		Property<int&> recentCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? static_cast<int>(widget->RecentCountForTest()) : 0; });
 
 	private:

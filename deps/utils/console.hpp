@@ -1040,7 +1040,7 @@ namespace utils {
 		// =================================================================
 
 		// 静态前缀，例如 "[bot] "。
-		common::Property<std::string> prefix{
+		common::Property<std::string&> prefix{
 			[this] {
 				const auto sp = static_prefix_.load(std::memory_order_acquire);
 				return sp ? *sp : std::string{};
@@ -1051,13 +1051,13 @@ namespace utils {
 		};
 
 		// 动态前缀回调，优先于 prefix。
-		common::Property<PrefixFunc> prefix_callback{
+		common::Property<PrefixFunc&> prefix_callback{
 			[this] { return prefix_func_.load(std::memory_order_acquire); },
 			[this](const PrefixFunc& v) { prefix_func_.store(v, std::memory_order_release); }
 		};
 
 		// std::cout 颜色（ANSI 转义），空串表示不着色。
-		common::Property<std::string> cout_color{
+		common::Property<std::string&> cout_color{
 			[this] {
 				const auto sp = cout_color_.load(std::memory_order_acquire);
 				return sp ? *sp : std::string{};
@@ -1068,7 +1068,7 @@ namespace utils {
 		};
 
 		// std::cerr 颜色（ANSI 转义）。
-		common::Property<std::string> cerr_color{
+		common::Property<std::string&> cerr_color{
 			[this] {
 				const auto sp = cerr_color_.load(std::memory_order_acquire);
 				return sp ? *sp : std::string{};
@@ -1079,19 +1079,19 @@ namespace utils {
 		};
 
 		// 是否在每条日志前打印 [文件:行:列 函数]。
-		common::Property<bool> source_location{
+		common::Property<bool&> source_location{
 			[this] { return print_source_location_.load(std::memory_order_acquire); },
 			[this](const bool& v) { print_source_location_.store(v, std::memory_order_release); }
 		};
 
 		// 每条消息落屏后的回调（可用于进度条等）。
-		common::Property<PostPrintFunc> post_print{
+		common::Property<PostPrintFunc&> post_print{
 			[this] { return post_print_func_.load(std::memory_order_acquire); },
 			[this](const PostPrintFunc& v) { post_print_func_.store(v, std::memory_order_release); }
 		};
 
 		// 异步打印的内存预算（字节），写入即重算水位线。
-		common::Property<std::uint64_t> memory_budget{
+		common::Property<std::uint64_t&> memory_budget{
 			[this] { return memory_budget_.load(std::memory_order_acquire); },
 			[this](const std::uint64_t& v) { update_watermarks_from_budget(v); }
 		};

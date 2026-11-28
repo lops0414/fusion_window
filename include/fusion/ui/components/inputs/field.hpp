@@ -129,11 +129,11 @@ namespace ui {
 			return descriptionBlock_ != nullptr && !descriptionValue_.empty();
 		}
 
-		Property<std::wstring> label;
-		Property<std::wstring> description;
-		Property<std::wstring> error;
-		Property<bool> required;
-		Property<std::wstring> htmlFor;
+		Property<std::wstring&> label;
+		Property<std::wstring&> description;
+		Property<std::wstring&> error;
+		Property<bool&> required;
+		Property<std::wstring&> htmlFor;
 
 	private:
 		static std::wstring MakeLabelText(const FieldOptions& options) {

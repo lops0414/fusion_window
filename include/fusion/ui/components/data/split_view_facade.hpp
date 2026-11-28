@@ -114,7 +114,7 @@ namespace ui {
 
 		// ---- 比例 ----
 		// 第一栏占比（所有 Pane 都弹性时 = 第一栏宽度 / 所有栏宽度合计）。
-		Property<float> ratio = Property<float>(
+		Property<float&> ratio = Property<float&>(
 			[this] { return ratioValue_; },
 			[this](float value) { ApplyUserRatio(value); });
 

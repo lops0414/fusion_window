@@ -36,7 +36,6 @@
 // 颜色/矩形：TransitionLerp 对算术类型 / D2D1_COLOR_F / D2D1_RECT_F 做分量插值。
 
 #include "fusion/ui/core/animation.hpp"
-#include "fusion/ui/core/property.hpp"
 
 
 #include <d2d1.h>
@@ -51,7 +50,7 @@ namespace ui {
 	};
 
 	// 每个字段设了就为对应属性启用隐式过渡。width/height 映射到 preferredWidth/preferredHeight。
-	// background/foreground：facade 没有统一的颜色通道，用 transition(Property<D2D1_COLOR_F>&, t)
+	// background/foreground：facade 没有统一的颜色通道，用 transition(Property<D2D1_COLOR_F&>&, t)
 	// 绑定到具体颜色属性（例如 TextBlock::accentColor）；本 spec 里保留字段以固定 API。
 	struct TransitionSpec {
 		std::optional<TransitionTiming> opacity;
@@ -138,7 +137,7 @@ namespace ui {
 		template <typename T>
 		class TransitionChannel final : public TransitionChannelBase {
 		public:
-			TransitionChannel(Property<T>& target, void* owner, const TransitionTiming& timing)
+			TransitionChannel(Property<T&>& target, void* owner, const TransitionTiming& timing)
 				: target_(&target),
 				  writer_(PropertyAccess::Writer(target)),
 				  reader_(PropertyAccess::Reader(target)),
@@ -314,9 +313,9 @@ namespace ui {
 				return false;
 			}
 
-			Property<T>* target_ = nullptr;
-			typename Property<T>::Setter writer_;
-			typename Property<T>::Getter reader_;
+			Property<T&>* target_ = nullptr;
+			typename Property<T&>::Setter writer_;
+			typename Property<T&>::Getter reader_;
 			std::atomic<const TransitionTiming*> timing_{ nullptr };
 			std::atomic<TimingNode*> retired_{ nullptr };
 			std::atomic<bool> primed_{ false };
@@ -342,7 +341,7 @@ namespace ui {
 			TransitionManager& operator=(const TransitionManager&) = delete;
 
 			template <typename T>
-			TransitionChannel<T>* Bind(Property<T>& target, const TransitionTiming& timing,
+			TransitionChannel<T>* Bind(Property<T&>& target, const TransitionTiming& timing,
 				void* owner, TransitionGroup& group) {
 				AcquireBind();
 				TransitionChannel<T>* result = nullptr;
@@ -456,7 +455,7 @@ namespace ui {
 				listBusy_.store(false, std::memory_order_release);
 			}
 
-			Property<float> pulse_;
+			Property<float&> pulse_;
 			std::atomic<float> pulseValue_{ 0.0f };
 			std::atomic<bool> running_{ false };
 			std::atomic<AnimationRuntime*> defaultRuntime_{ nullptr };

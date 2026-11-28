@@ -477,7 +477,7 @@ namespace fusion::ui {
 			current_.month = std::chrono::year_month{ today.ymd.year(), today.ymd.month() };
 			current_.monthView = false;
 			appliedSelected_ = today;
-			selected.ValueRef() = today;
+			selected.Mutate([&](auto& v){ v = today; });
 			RegisterAnimationSlot(L"monthFade", 0.0f);
 			RegisterAnimationSlot(L"selectIn", 1.0f);
 			RegisterAnimationSlot(L"selectOut", 0.0f);
@@ -509,7 +509,7 @@ namespace fusion::ui {
 			const Date next = selected.Get();
 			if (next.HasValue() && !IsDayEnabled(next)) {
 				// 边界外：拒绝写入，回退到已生效值。
-				selected.ValueRef() = appliedSelected_;
+				selected.Mutate([&](auto& v){ v = appliedSelected_; });
 				return;
 			}
 			ApplySelection(next);
@@ -529,7 +529,7 @@ namespace fusion::ui {
 			}
 			previous_ = current_;
 			current_ = next;
-			monthView.ValueRef() = current_.monthView;
+			monthView.Mutate([&](auto& v){ v = current_.monthView; });
 			JumpSlot(L"monthFade", 1.0f);
 			AnimateSlot(L"monthFade", 0.0f, 0.15, 0.3, 0.3);
 			MarkContentChanged();
@@ -541,7 +541,7 @@ namespace fusion::ui {
 				return;
 			}
 			appliedSelected_ = next;
-			selected.ValueRef() = next;
+			selected.Mutate([&](auto& v){ v = next; });
 			previousSelected_ = old.HasValue() ? std::optional<Date>(old) : std::nullopt;
 			JumpSlot(L"selectOut", previousSelected_.has_value() ? 1.0f : 0.0f);
 			JumpSlot(L"selectIn", 0.0f);

@@ -116,7 +116,7 @@ namespace ui {
 		TitleBar& operator=(const TitleBar&) = delete;
 
 		// 标题：写 = 改 TextBlock（任意线程，属性写只做一次赋值 + 置脏）。
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this]() -> std::wstring {
 				return titleBlock ? std::wstring(titleBlock->text) : std::wstring{};
 			},

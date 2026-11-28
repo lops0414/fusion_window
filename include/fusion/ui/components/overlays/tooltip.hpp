@@ -224,8 +224,8 @@ namespace fusion::ui {
 			ComPtr<IDWriteTextFormat> tipFormat_;
 			TextStyleProperty triggerStyle_;
 			TextStyleProperty tipStyle_;
-			::ui::Property<float> showDriver_;
-			::ui::Property<float> hoverDriver_;
+			 Property<float&> showDriver_;
+			 Property<float&> hoverDriver_;
 			::ui::Animation showAnimation_{};
 			::ui::Animation hoverAnimationDriver_{};
 			std::chrono::steady_clock::time_point hoverStartedAt_{};

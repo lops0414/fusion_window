@@ -329,6 +329,13 @@ target_compile_options(ui_api_surface_window_test PRIVATE "/bigobj")
 
 # R4：Property 订阅槽无上限（内联 8 + 溢出链）headless 验收。
 # 1000 订阅全回调 / 取消 500 后 500 / 8 个以内零堆分配 / 并发零拒绝 residual=0。
+# 阶段 1：Facade 骨架自证（headless）—— 三件套继承 / Property 移动语义 / seqlock / 零堆分配。
+add_executable(ui_facade_skeleton_test WIN32 "${FUSION_TESTS_DIR}/facade_skeleton_test.cpp")
+target_link_libraries(ui_facade_skeleton_test PRIVATE fusion_ui)
+target_compile_definitions(ui_facade_skeleton_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ui_facade_skeleton_test PRIVATE "/bigobj")
+target_link_options(ui_facade_skeleton_test PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+
 add_executable(ui_property_subscribers_test WIN32 "${FUSION_TESTS_DIR}/property_subscribers_test.cpp")
 target_link_libraries(ui_property_subscribers_test PRIVATE fusion_ui)
 target_compile_definitions(ui_property_subscribers_test PRIVATE FUSION_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

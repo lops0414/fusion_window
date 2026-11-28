@@ -51,7 +51,6 @@
 #include "fusion/ui/api/layout.hpp"
 #include "fusion/ui/components/data/scroll_bar.hpp"
 #include "fusion/ui/api/menu_bar.hpp"
-#include "fusion/ui/core/property.hpp"
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/theme/theme_service.hpp"
 #include "fusion/ui/api/widgets.hpp"
@@ -347,12 +346,12 @@ namespace ui {
 		//   app.title = std::format(L"你好，{}", name.text);
 		//   ui::Theme t = app.theme;  app.theme = t;
 		// 线程契约：任意线程可读写；写标题 = 一次 SetWindowTextW，写主题 = 一次值拷贝。
-		Property<std::wstring> title;
+		Property<std::wstring&> title;
 		// 主题（R19）：赋值即请求切换，**帧首**统一生效（同一帧所有控件同一主题）；
 		// 已创建的控件不重建、不重排，绘制期按 token 角色换色。
-		Property<Theme> theme;
+		Property<Theme&> theme;
 		// 主题模式：Light / Dark / System（System 跟随 AppsUseLightTheme + WM_SETTINGCHANGE）。
-		Property<ThemeMode> themeMode;
+		Property<ThemeMode&> themeMode;
 		// App 拥有的主题注册表（构造即注册 light/dark/high-contrast）。
 		//   app.themes.Register(L"brand", custom); app.theme = *app.themes.Find(L"brand");
 		ThemeRegistry themes;
@@ -361,7 +360,7 @@ namespace ui {
 		Connection OnThemeChanged(LifetimeToken& lifetime, std::function<void(const Theme&)> callback);
 		// 窗口外观（R30）：任意线程可写；DWM 调用在窗口线程的消息里执行。
 		//   app.frame = ui::FrameStyle{ .extendIntoClientArea = true, ... };
-		Property<FrameStyle> frame;
+		Property<FrameStyle&> frame;
 
 		// R53：装饰器要求并覆盖的窗口 chrome。attach-before-Run；同步下发
 		// dwm::ApplyFrameStyle + SWP_FRAMECHANGED，保证扩展帧/三键立即生效。
@@ -372,7 +371,7 @@ namespace ui {
 		// R53：band 菜单的唯一来源。赋值在帧边界重建 MenuBar；默认空 = 只显示图标+标题。
 		//   app.menus = { { .text = L"文件(F)", .children = { ... } }, ... };
 		// 线程契约：任意线程可写（值拷贝 + 一次 RequestLayout）；读 = 一次 vector 拷贝。
-		Property<std::vector<MenuBar::Item>> menus;
+		Property<std::vector<MenuBar::Item>&> menus;
 		// 菜单版本号：facade 的帧回调据此决定是否 MenuBar::SetItems（同一帧只重建一次）。
 		[[nodiscard]] std::uint64_t MenusRevision() const {
 			return menusRevision_.load(std::memory_order_acquire);
@@ -1410,25 +1409,25 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		: owner_(owner), kind_(kind), column_(options),
 		  anchors(ui::anchors::EnsureContainerSet(anchorSet_, this)) {
 		policy_ = MakeLayoutPolicy(kind_);
-		overflowX = Property<Overflow>(
+		overflowX = Property<Overflow&>(
 			[this] { return overflowXValue_; },
 			[this](Overflow value) { overflowXValue_ = value; RequestRedraw(); });
-		overflowY = Property<Overflow>(
+		overflowY = Property<Overflow&>(
 			[this] { return overflowYValue_; },
 			[this](Overflow value) { overflowYValue_ = value; RequestRedraw(); });
-		scrollOffsetX = Property<float>(
+		scrollOffsetX = Property<float&>(
 			[this] { return scrollOffsetXValue_; },
 			[this](float value) {
 				scrollOffsetXValue_ = (std::max)(0.0f, value);
 				RequestRedraw();
 			});
-		scrollOffsetY = Property<float>(
+		scrollOffsetY = Property<float&>(
 			[this] { return scrollOffsetYValue_; },
 			[this](float value) {
 				scrollOffsetYValue_ = (std::max)(0.0f, value);
 				RequestRedraw();
 			});
-		scrollOffset = Property<float>(
+		scrollOffset = Property<float&>(
 			[this] { return ScrollOffset(); },
 			[this](float value) {
 				if (scrollRaw_) {

@@ -249,7 +249,7 @@ namespace ui {
 		}
 
 		// ---- 公共状态（Property，R4）----
-		Property<std::wstring> selectedId = Property<std::wstring>(
+		Property<std::wstring&> selectedId = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->selectedId.Get() : std::wstring{}; },
 			[this](const std::wstring& value) {
 				if (auto* widget = Raw()) {
@@ -257,7 +257,7 @@ namespace ui {
 				}
 			});
 
-		Property<std::vector<std::wstring>> selectedIds = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> selectedIds = Property<std::vector<std::wstring>&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->selectedIds.Get() : std::vector<std::wstring>{}; },
 			[this](const std::vector<std::wstring>& value) {
 				if (auto* widget = Raw()) {
@@ -265,7 +265,7 @@ namespace ui {
 				}
 			});
 
-		Property<std::vector<std::wstring>> checkedIds = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> checkedIds = Property<std::vector<std::wstring>&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->checkedIds.Get() : std::vector<std::wstring>{}; },
 			[this](const std::vector<std::wstring>& value) {
 				if (auto* widget = Raw()) {
@@ -273,7 +273,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> multiSelect = Property<bool>(
+		Property<bool&> multiSelect = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->multiSelect.Get() : false; },
 			[this](bool value) {
 				if (auto* widget = Raw()) {

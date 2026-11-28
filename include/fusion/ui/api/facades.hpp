@@ -67,7 +67,7 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> initials = Property<std::wstring>(
+		Property<std::wstring&> initials = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->initials.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->initials = value; } });
 
@@ -108,7 +108,7 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
 
@@ -154,7 +154,7 @@ namespace ui {
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
 		// 只读：芯片内容在构造时定下（改 items 需要重建控件，5b 再做）。
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] { return options_.items; });
 
 
@@ -195,7 +195,7 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] { return options_.items; });
 
 
@@ -238,13 +238,13 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { titleCell_.Store(value); });
-		Property<std::wstring> body = Property<std::wstring>(
+		Property<std::wstring&> body = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->body.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { bodyCell_.Store(value); });
-		Property<bool> expanded = Property<bool>(
+		Property<bool&> expanded = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->expanded.Get() : false; },
 			[this](bool value) { if (auto* widget = Raw()) { widget->expanded = value; } });
 
@@ -298,7 +298,7 @@ namespace ui {
 			return onClick_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
 
@@ -358,10 +358,10 @@ namespace ui {
 			return width * options_.contentHeight / options_.contentWidth;
 		}
 
-		Property<float> scrollX = Property<float>(
+		Property<float&> scrollX = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->scrollX.Get() : 0.0f; },
 			[this](float value) { scrollXCell_.Store(value); });
-		Property<float> scrollY = Property<float>(
+		Property<float&> scrollY = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->scrollY.Get() : 0.0f; },
 			[this](float value) { scrollYCell_.Store(value); });
 
@@ -418,10 +418,10 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> label = Property<std::wstring>(
+		Property<std::wstring&> label = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { labelCell_.Store(value); });
-		Property<float> value = Property<float>(
+		Property<float&> value = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->value.Get() : 0.0f; },
 			[this](float newValue) { valueCell_.Store(newValue); });
 
@@ -474,10 +474,10 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> label = Property<std::wstring>(
+		Property<std::wstring&> label = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { labelCell_.Store(value); });
-		Property<float> value = Property<float>(
+		Property<float&> value = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Value() : 0.0f; },
 			[this](float newValue) { valueCell_.Store(newValue); });
 
@@ -537,10 +537,10 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
-		Property<bool> selected = Property<bool>(
+		Property<bool&> selected = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->selected.Get() : false; });
 
 		void CommitFrame() override { textCell_.Commit(); }
@@ -582,10 +582,10 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<float> contentHeight = Property<float>(
+		Property<float&> contentHeight = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->contentHeight.Get() : 0.0f; },
 			[this](float value) { contentHeightCell_.Store(value); });
-		Property<float> scrollOffset = Property<float>(
+		Property<float&> scrollOffset = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->scrollOffset.Get() : 0.0f; },
 			[this](float value) { scrollOffsetCell_.Store(value); });
 
@@ -642,7 +642,7 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<float> value = Property<float>(
+		Property<float&> value = Property<float&>(
 			[this] { return value_; },
 			[this](float newValue) { valueCell_.Store(newValue); });
 
@@ -704,7 +704,7 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> label = Property<std::wstring>(
+		Property<std::wstring&> label = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { labelCell_.Store(value); });
 
@@ -754,10 +754,10 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> label = Property<std::wstring>(
+		Property<std::wstring&> label = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { labelCell_.Store(value); });
-		Property<float> value = Property<float>(
+		Property<float&> value = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->value.Get() : 0.0f; },
 			[this](float newValue) { valueCell_.Store(newValue); });
 
@@ -840,7 +840,7 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::vector<std::wstring>> headers = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> headers = Property<std::vector<std::wstring>&>(
 			[this] { return options_.headers; });
 
 
@@ -881,10 +881,10 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<int> selected = Property<int>(
+		Property<int&> selected = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->selected.Get() : 0; },
 			[this](int value) { selectedCell_.Store(value); });
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] { return options_.items; });
 
 		void CommitFrame() override { selectedCell_.Commit(); }
@@ -934,10 +934,10 @@ namespace ui {
 			return onInput_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { textCell_.Store(value); });
-		Property<bool> pressed = Property<bool>(
+		Property<bool&> pressed = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->pressed.Get() : false; },
 			[this](bool value) { if (auto* widget = Raw()) { widget->pressed = value; } });
 

@@ -88,7 +88,7 @@ namespace fusion::ui {
 				  ringColor_(ringColor),
 				  value_(options_.value, [this]() { OnExternalValueWrite(); }),
 				  value(value_) {
-				value_.ValueRef() = Normalize(options_.value);
+				value_.Mutate([&](auto& v){ v = Normalize(options_.value); });
 				RegisterAnimationSlot(L"hoverUp", 0.0f);
 				RegisterAnimationSlot(L"hoverDown", 0.0f);
 				RegisterAnimationSlot(L"pressUp", 0.0f);
@@ -133,7 +133,7 @@ namespace fusion::ui {
 				const double previous = value_.Get();
 				options_ = Sanitize(options);
 				const double next = Normalize(previous);
-				value_.ValueRef() = next;
+				value_.Mutate([&](auto& v){ v = next; });
 				if (std::fabs(next - previous) > 1e-12) {
 					CommitValueChange(next);
 				}
@@ -493,7 +493,7 @@ namespace fusion::ui {
 
 			void OnExternalValueWrite() {
 				const double next = Normalize(value_.Get());
-				value_.ValueRef() = next;
+				value_.Mutate([&](auto& v){ v = next; });
 				CommitValueChange(next);
 			}
 
@@ -502,7 +502,7 @@ namespace fusion::ui {
 				if (std::fabs(next - value_.Get()) <= 1e-12) {
 					return;
 				}
-				value_.ValueRef() = next;
+				value_.Mutate([&](auto& v){ v = next; });
 				CommitValueChange(next);
 			}
 

@@ -3,6 +3,8 @@
 import fusion;
 import utils.fatal_trap;
 
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // ui_property_subscribers_test —— R4「Property 订阅槽必须无限」headless 验收（无窗口）。
 //
 // 判据来源 docs/todo.md 第 13 条：

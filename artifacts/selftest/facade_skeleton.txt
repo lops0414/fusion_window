@@ -1,0 +1,1 @@
+facade_skeleton inherits=1 sameObject=1 detachedMove=1 attachGuarded=1 view=1 seqlock=1 failures=0 pass=1

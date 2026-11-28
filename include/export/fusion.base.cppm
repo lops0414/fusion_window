@@ -17,4 +17,5 @@ export import std;
 // 本库 1000+ 处 C 定宽整数名与 CRT 全局名靠它继续可用（R0/R57 允许，禁止的是 #include）。
 export import std.compat;
 export import utils.aver;
+export import utils.property;
 export import utils.console;

@@ -8,6 +8,8 @@
 #include <wrl.h>
 import fusion;
 import utils.fatal_trap;
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // ui_overlay_test：Popover / Dialog / AlertDialog / DropdownMenu / ContextMenu / Command
 // 的真实窗口验收（R7 Popup lane、R23 动画、R32 焦点作用域、R37 测试模式、R44 自驱动帧）。
 //
@@ -30,7 +32,7 @@ namespace {
 	constexpr double kWatchdogSeconds = 60.0;
 
 	template <typename T>
-	T Prop(const ui::Property<T>& property) {
+	T Prop(const Property<T&>& property) {
 		return static_cast<T>(property);
 	}
 

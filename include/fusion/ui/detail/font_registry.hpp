@@ -329,7 +329,7 @@ namespace fusion::ui {
 		}
 
 		// DefaultFont：全局默认。改它只影响之后新建的控件（R16.5）。
-		Property<FontSpec, FontSpecEqualComparator> DefaultFont{ BuiltinDefault() };
+		Property<FontSpec> DefaultFont{ BuiltinDefault(), [](const FontSpec& a, const FontSpec& b) { return FontSpecEqual(a, b); } };
 
 	private:
 

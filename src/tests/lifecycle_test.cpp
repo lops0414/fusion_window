@@ -8,6 +8,8 @@
 #include <wrl.h>
 import fusion;
 import utils.fatal_trap;
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // v2(api/2) 验收窗口：无限循环 iterations + 动态 Remove/Clear（真实窗口、真实帧边界）。
 //
 // 自检全部在渲染线程的 onFrame 里推进（与用户回调同一线程、同一 API 路径），结论写数值 trace：
@@ -305,7 +307,7 @@ namespace {
 		// A. 无限循环
 		ui::Animation loopAnim;
 		bool loopStarted = false;
-		ui::Property<float> loopValue;
+		Property<float&> loopValue;
 		Clock::time_point loopStart{};
 		Clock::time_point lastFrame{};
 		float previousValue = 0.0f;
@@ -326,7 +328,7 @@ namespace {
 
 		// A. finish / cancel / reverse
 		ui::Animation actionAnim;
-		ui::Property<float> actionValue;
+		Property<float&> actionValue;
 		float actionValueAtControl = 0.0f;
 		float actionValueAfterFinish = 0.0f;
 		int actionFinishReason = -1;
@@ -373,7 +375,7 @@ namespace {
 		int detachedActiveZeroOk = 0;
 		int detachedCallbackZeroOk = 0;
 		ui::Animation detachedAnim;
-		ui::Property<float> detachedValue;
+		Property<float&> detachedValue;
 		ui::Button* hoverButton = nullptr;
 		ui::Button* captureButton = nullptr;
 		ui::TextInput* focusInput = nullptr;
@@ -601,7 +603,7 @@ namespace {
 	}
 
 	void StartLoopAnimation(TestState& state) {
-		state.loopValue = ui::Property<float>(
+		state.loopValue = Property<float&>(
 			[] { return g_loopValue; },
 			[](float value) { g_loopValue = value; });
 		g_loopValue = 0.0f;
@@ -621,7 +623,7 @@ namespace {
 	}
 
 	void StartActionAnimation(TestState& state, float from, float to, double duration) {
-		state.actionValue = ui::Property<float>(
+		state.actionValue = Property<float&>(
 			[] { return g_actionValue; },
 			[](float value) { g_actionValue = value; });
 		g_actionValue = from;
@@ -643,7 +645,7 @@ namespace {
 		if (facade == nullptr) {
 			return;
 		}
-		state.detachedValue = ui::Property<float>(
+		state.detachedValue = Property<float&>(
 			[] { return g_detachedValue; },
 			[](float value) { g_detachedValue = value; });
 		g_detachedValue = 0.0f;

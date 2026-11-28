@@ -133,10 +133,10 @@ namespace ui {
 		}
 
 		// 数据驱动：读 = 当前项；写 = 整体替换（下一帧生效，任意线程）。
-		Property<std::vector<Item>> items;
+		Property<std::vector<Item>&> items;
 
 		// 只读：菜单当前是否可见（悬停激活或已展开）。
-		Property<bool> active = Property<bool>([this] {
+		Property<bool&> active = Property<bool&>([this] {
 			const auto* widget = Raw();
 			return widget != nullptr && widget->IsActive();
 		});
@@ -146,10 +146,10 @@ namespace ui {
 		// false = 不画菜单标签、不参与命中、WantsFrameTick=false；
 		// true  = 菜单标签 150ms 淡入（动画中途反向从当前进度）。
 		// app 按“指针是否在 band 内”写它；关弹层但指针仍在 band 内时保持 true。
-		Property<bool> bandActive;
+		Property<bool&> bandActive;
 
 		// 只读：菜单淡入淡出进度（动画 slot 驱动；标题层据此同步淡出）。
-		Property<float> menuAlpha = Property<float>([this] {
+		Property<float&> menuAlpha = Property<float&>([this] {
 			const auto* widget = Raw();
 			return widget != nullptr ? widget->MenuAlpha() : 0.0f;
 		});

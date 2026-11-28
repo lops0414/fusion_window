@@ -7,6 +7,61 @@ module;
 #include "prelude/win32_prelude.hpp"
 export module fusion:core;
 import :base;
+
+// R62：Property 只有一份实现（deps/utils/property.hpp），由 :base 导出。
+// 这里在**所有项目头之前**做一次命名空间别名，于是 widgets/facades 里的
+// `Property<T>`（视图）与组件里的 `Property<T>`（值）都指向同一个模板，
+// 区别只在模板实参是不是引用——不需要每个头各自 include 什么。
+namespace ui {
+	using common::Property;
+	using common::Connection;
+	using common::Subscription;
+	using common::LifetimeToken;
+	using common::ScopedConnection;
+	namespace detail {
+		using common::detail::PropertyAccess;
+		using common::PropertyChangeQueue;
+		using common::PropertyDispatchItem;
+		using common::PropertyDispatchScope;
+		using common::PropertyHost;
+		using common::LifetimeState;
+		using common::ConnectionToken;
+		using common::ChangedSlotHeapAllocationCount;
+		using common::NoteChangedSlotHeapAllocation;
+		using common::InvokeIfActive;
+		using common::InvokeIfAlive;
+		using common::NextPropertyDispatchId;
+		using common::CurrentPropertyDispatchQueue;
+		using common::DefaultPropertyDispatchQueue;
+		using common::SetDefaultPropertyDispatchQueue;
+		using common::GlobalDefaultPropertyQueue;
+		using common::DrainDefaultPropertyDispatchQueue;
+		using common::PropertyImmediateDispatchEnabled;
+		using common::PropertyCallback;
+		using common::PropertyCallbackToken;
+		using common::DefaultEqual;
+		using common::t_currentLifetime;
+		using common::t_currentPropertyQueue;
+		using common::g_propertyBatchDepth;
+		using common::g_propertyBatchPending;
+		using common::g_propertyBatchRequestFrame;
+		using common::g_propertyCommitActive;
+	}
+}
+
+namespace fusion::ui {
+	using common::Property;
+	using common::PropertyHost;
+	using common::PropertyCallback;
+	using common::PropertyCallbackToken;
+	using common::DefaultEqual;
+
+	namespace detail {
+		using namespace ::ui::detail;   // 派发原语只有一套（common），这里只是转发
+		using common::detail::PropertyAccess;
+	}
+}
+
 export {
 // ==== core 类型（先声明，供 layout/widgets 使用）====
 #include "fusion/ui/core/anchors.hpp"
@@ -32,7 +87,6 @@ export {
 #include "fusion/ui/core/host.hpp"
 #include "fusion/ui/core/layer.hpp"
 #include "fusion/ui/api/layout.hpp"
-#include "fusion/ui/core/property.hpp"
 #include "fusion/ui/core/scene_graph.hpp"
 #include "fusion/ui/core/surface_style.hpp"
 #include "fusion/ui/core/transition.hpp"
@@ -127,6 +181,7 @@ export {
 #include "gallery/gallery_scene.hpp"
 #include "gallery/winui_icons.hpp"
 #include "demo/demo_scene.hpp"
+#include "fusion/ui/api/facade_base.hpp"
 #include "hitindex_legacy.hpp"
 
 }

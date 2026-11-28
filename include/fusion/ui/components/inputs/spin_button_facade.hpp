@@ -73,7 +73,7 @@ namespace ui {
 		}
 
 		// ---- 公共状态（Property，R4）----
-		Property<double> value = Property<double>(
+		Property<double&> value = Property<double&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Value() : 0.0; },
 			[this](const double& next) {
 				if (auto* widget = Raw()) {
@@ -84,7 +84,7 @@ namespace ui {
 				}
 			});
 
-		Property<Options> options = Property<Options>(
+		Property<Options&> options = Property<Options&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->OptionsValue() : options_; },
 			[this](const Options& next) {
 				options_ = next;
@@ -97,7 +97,7 @@ namespace ui {
 			});
 
 		// 只读：当前显示文本（未聚焦 = 格式化值；聚焦 = 编辑缓冲区）。
-		Property<std::wstring> displayText = Property<std::wstring>(
+		Property<std::wstring&> displayText = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->DisplayText() : std::wstring{}; });
 
 	private:

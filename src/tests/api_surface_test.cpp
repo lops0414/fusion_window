@@ -8,6 +8,8 @@
 #include <wrl.h>
 import fusion;
 import utils.fatal_trap;
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // ui_api_surface_test —— api/1a + api/1b 的 headless 验收（控制台工具，无窗口）。
 //
 // 覆盖：

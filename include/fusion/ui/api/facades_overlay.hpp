@@ -96,7 +96,7 @@ namespace ui {
 
 		Connection OnClick(std::function<void()> callback) { return onClick_.Connect(std::move(callback)); }
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Text() : std::wstring{}; },
 			[this](const std::wstring&) {});
 
@@ -153,10 +153,10 @@ namespace ui {
 			}
 		}
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
 
-		Property<D2D1_RECT_F> anchor = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> anchor = Property<D2D1_RECT_F&>(
 			[this] { return options_.anchor; },
 			[this](const D2D1_RECT_F& value) {
 				options_.anchor = value;
@@ -165,7 +165,7 @@ namespace ui {
 				}
 			});
 
-		Property<PopoverPlacement> placement = Property<PopoverPlacement>(
+		Property<PopoverPlacement&> placement = Property<PopoverPlacement&>(
 			[this] { return options_.placement; },
 			[this](const PopoverPlacement& value) {
 				options_.placement = value;
@@ -174,7 +174,7 @@ namespace ui {
 				}
 			});
 
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
 
 	private:
@@ -235,13 +235,13 @@ namespace ui {
 
 		Connection OnAction(std::function<void(int)> callback) { return onAction_.Connect(std::move(callback)); }
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<int> focusedIndex = Property<int>(
+		Property<int&> focusedIndex = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->FocusedIndex() : 0; });
-		Property<int> actionCount = Property<int>(
+		Property<int&> actionCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->ActionCount() : 0; });
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
 
 	private:
@@ -334,13 +334,13 @@ namespace ui {
 		Connection OnCancel(std::function<void()> callback) { return onCancel_.Connect(std::move(callback)); }
 		Connection OnResult(std::function<void(bool)> callback) { return onResult_.Connect(std::move(callback)); }
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<bool> destructive = Property<bool>(
+		Property<bool&> destructive = Property<bool&>(
 			[this] { return options_.destructive; });
-		Property<int> focusedIndex = Property<int>(
+		Property<int&> focusedIndex = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->FocusedIndex() : 0; });
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
 
 	private:
@@ -419,9 +419,9 @@ namespace ui {
 			return onSelect_.Connect(std::move(callback));
 		}
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<D2D1_RECT_F> anchor = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> anchor = Property<D2D1_RECT_F&>(
 			[this] { return options_.anchor; },
 			[this](const D2D1_RECT_F& value) {
 				options_.anchor = value;
@@ -429,9 +429,9 @@ namespace ui {
 					widget->SetAnchor(value);
 				}
 			});
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-		Property<std::vector<D2D1_RECT_F>> itemRects = Property<std::vector<D2D1_RECT_F>>(
+		Property<std::vector<D2D1_RECT_F>&> itemRects = Property<std::vector<D2D1_RECT_F>&>(
 			[this] {
 				std::vector<D2D1_RECT_F> rects;
 				const auto* widget = Raw();
@@ -443,7 +443,7 @@ namespace ui {
 				}
 				return rects;
 			});
-		Property<std::vector<D2D1_RECT_F>> shortcutRects = Property<std::vector<D2D1_RECT_F>>(
+		Property<std::vector<D2D1_RECT_F>&> shortcutRects = Property<std::vector<D2D1_RECT_F>&>(
 			[this] {
 				std::vector<D2D1_RECT_F> rects;
 				const auto* widget = Raw();
@@ -455,21 +455,21 @@ namespace ui {
 				}
 				return rects;
 			});
-		Property<int> hoveredItem = Property<int>(
+		Property<int&> hoveredItem = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->HoveredItem() : -1; });
-		Property<int> selectedItem = Property<int>(
+		Property<int&> selectedItem = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SelectedItem() : -1; });
-		Property<bool> submenuOpen = Property<bool>(
+		Property<bool&> submenuOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuOpen() : false; });
-		Property<int> submenuItem = Property<int>(
+		Property<int&> submenuItem = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuItem() : -1; });
-		Property<float> submenuProgress = Property<float>(
+		Property<float&> submenuProgress = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuAlpha() : 0.0f; });
-		Property<float> hoverProgress = Property<float>(
+		Property<float&> hoverProgress = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->HoverAlpha() : 0.0f; });
-		Property<D2D1_RECT_F> submenuRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> submenuRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuRect() : D2D1::RectF(); });
-		Property<D2D1_RECT_F> submenuChildRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> submenuChildRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget && widget->SubmenuHoveredChild() >= 0 ? widget->SubmenuChildRect(widget->SubmenuHoveredChild()) : D2D1::RectF(); });
 
 	private:
@@ -533,21 +533,21 @@ namespace ui {
 			return onSelect_.Connect(std::move(callback));
 		}
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-		Property<bool> flippedHorizontally = Property<bool>(
+		Property<bool&> flippedHorizontally = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->FlippedHorizontally() : false; });
-		Property<bool> flippedVertically = Property<bool>(
+		Property<bool&> flippedVertically = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->FlippedVertically() : false; });
-		Property<int> hoveredItem = Property<int>(
+		Property<int&> hoveredItem = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->HoveredItem() : -1; });
-		Property<int> selectedItem = Property<int>(
+		Property<int&> selectedItem = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SelectedItem() : -1; });
-		Property<bool> submenuOpen = Property<bool>(
+		Property<bool&> submenuOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuOpen() : false; });
-		Property<float> submenuProgress = Property<float>(
+		Property<float&> submenuProgress = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuAlpha() : 0.0f; });
 
 	private:
@@ -614,30 +614,30 @@ namespace ui {
 			return onExecute_.Connect(std::move(callback));
 		}
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<std::wstring> query = Property<std::wstring>(
+		Property<std::wstring&> query = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Query() : std::wstring{}; },
 			[this](const std::wstring& value) {
 				if (auto* widget = Raw()) {
 					widget->SetQuery(value);
 				}
 			});
-		Property<int> selectedIndex = Property<int>(
+		Property<int&> selectedIndex = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SelectedIndex() : -1; });
-		Property<int> filteredCount = Property<int>(
+		Property<int&> filteredCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->FilteredCount() : 0; });
-		Property<int> visibleRowCount = Property<int>(
+		Property<int&> visibleRowCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->VisibleRowCount() : 0; });
-		Property<int> rowControlCount = Property<int>(
+		Property<int&> rowControlCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->RowControlCount() : 0; });
-		Property<int> modelCount = Property<int>(
+		Property<int&> modelCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->ModelCount() : 0; });
-		Property<int> executeCount = Property<int>(
+		Property<int&> executeCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->ExecuteCount() : 0; });
-		Property<D2D1_RECT_F> surfaceRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-		Property<D2D1_RECT_F> listRect = Property<D2D1_RECT_F>(
+		Property<D2D1_RECT_F&> listRect = Property<D2D1_RECT_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->ListRect() : D2D1::RectF(); });
 
 	private:

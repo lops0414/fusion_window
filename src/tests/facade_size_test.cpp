@@ -10,6 +10,8 @@ import fusion;
 import utils.fatal_trap;
 import fusion.testing;
 
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // 宿主合并（core/align.hpp 同时是 Align 与 Size 的家）：下面这些写法必须继续成立。
 // 编译期就锁住，避免以后有人把 Size 又拆回独立头文件（AGENTS.md R54）。
 // 另：`Size` 只有**一套**取值名（类内静态常量，首字母大写），不存在 `ui::size::unset` 之类别名。

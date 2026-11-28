@@ -8,6 +8,8 @@
 #include <wrl.h>
 import fusion;
 import utils.fatal_trap;
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // v2 9a/9b/9c 验收窗口：动画 API（animate + UIAnimation 后端 + 帧尾派发 + 视觉通道）。
 //
 // 自检在渲染线程的帧首跑（hooks.onFrame），全部结论写数值 trace：
@@ -256,10 +258,10 @@ namespace {
 		int paceOver25 = 0;
 		// R15 命中同步探针（9d2）：真实 Button + 真实 WM_LBUTTON 消息 + PickForTest 对照。
 		fusion::ui::detail::Button* r15Probe = nullptr;
-		ui::Property<float> r15ProbeX;   // ui::Property 桥：驱动探针组件的 cell-backed x（R15 场景 A）
-		ui::Property<float> r15ProbeTranslateY;   // 桥：探针视觉平移（场景 C1）
-		ui::Property<float> r15ProbeScale;        // 桥：探针视觉缩放（场景 C2）
-		ui::Property<float> r15ProbeRotate;       // 桥：探针视觉旋转（场景 D）
+		Property<float&> r15ProbeX;   // ui::Property 桥：驱动探针组件的 cell-backed x（R15 场景 A）
+		Property<float&> r15ProbeTranslateY;   // 桥：探针视觉平移（场景 C1）
+		Property<float&> r15ProbeScale;        // 桥：探针视觉缩放（场景 C2）
+		Property<float&> r15ProbeRotate;       // 桥：探针视觉旋转（场景 D）
 		int r15RotateStaticInsideOk = -1;
 		int r15RotateStaticOutsideOk = -1;
 		int r15ScaleStaticInsideOk = -1;
@@ -422,25 +424,25 @@ int main() {
 	config.showDiagnostics = false;
 	config.manageTextService = false;
 
-	ui::Property<float> animated = ui::Property<float>(
+	Property<float&> animated = Property<float&>(
 		[] { return g_value; },
 		[](const float& value) { g_value = value; });
 
 	// 9e 目标：各自独立的标量属性（不经 WidgetCell，trace 直接读全局）。
 	auto floatTarget = [](float& storage) {
-		return ui::Property<float>(
+		return Property<float&>(
 			[&storage] { return storage; },
 			[&storage](const float& value) { storage = value; });
 	};
-	ui::Property<float> bezierTarget = floatTarget(g_bezier);
-	ui::Property<float> stagger0 = floatTarget(g_stagger0);
-	ui::Property<float> stagger1 = floatTarget(g_stagger1);
-	ui::Property<float> stagger2 = floatTarget(g_stagger2);
-	ui::Property<float> reducedTarget = floatTarget(g_reduced);
+	Property<float&> bezierTarget = floatTarget(g_bezier);
+	Property<float&> stagger0 = floatTarget(g_stagger0);
+	Property<float&> stagger1 = floatTarget(g_stagger1);
+	Property<float&> stagger2 = floatTarget(g_stagger2);
+	Property<float&> reducedTarget = floatTarget(g_reduced);
 
 	// P0-1：8 个独立目标，用于"新宿主请求一条不丢"的并发压测（instant 动画，落值即可观测）。
 	float p0Storage[8]{};
-	std::vector<ui::Property<float>> p0Targets;
+	std::vector<Property<float&>> p0Targets;
 	p0Targets.reserve(8);
 	for (int index = 0; index < 8; ++index) {
 		p0Targets.push_back(floatTarget(p0Storage[index]));
@@ -457,13 +459,13 @@ int main() {
 	// R26：宿主内 5000 并发 opacity 用的 5000 个独立标量 Property（不建控件，避免渲染开销
 	// 混进并发测量；值的中间值/单调性就是"动画是否真的在动"的证据）。
 	std::vector<std::unique_ptr<float>> bigStorage;
-	std::vector<std::unique_ptr<ui::Property<float>>> bigTargets;
+	std::vector<std::unique_ptr<Property<float&>>> bigTargets;
 	bigStorage.reserve(5000);
 	bigTargets.reserve(5000);
 	for (int index = 0; index < 5000; ++index) {
 		bigStorage.push_back(std::make_unique<float>(0.0f));
 		float* storage = bigStorage.back().get();
-		bigTargets.push_back(std::make_unique<ui::Property<float>>(
+		bigTargets.push_back(std::make_unique<Property<float&>>(
 			[storage] { return *storage; },
 			[storage](const float& value) { *storage = value; }));
 	}
@@ -945,19 +947,19 @@ int main() {
 			}
 			state.r15Probe = rawProbe;
 			// UIComponent 的 x 是 cell-backed `fusion::ui::Property`，与 `ui::animate` 的
-			// `ui::Property<T>&` 不是同一类型；这里用 ui::Property 桥把读写接到组件 x 上。
-			state.r15ProbeX = ui::Property<float>(
+			// `Property<T&>&` 不是同一类型；这里用 ui::Property 桥把读写接到组件 x 上。
+			state.r15ProbeX = Property<float&>(
 				[rawProbe] { return rawProbe->x.Get(); },
 				[rawProbe](const float& value) { rawProbe->x = value; });
-			state.r15ProbeTranslateY = ui::Property<float>(
+			state.r15ProbeTranslateY = Property<float&>(
 				[rawProbe] { return rawProbe->Visual().translateY; },
 				[rawProbe](const float& value) {
 					rawProbe->SetVisualTranslate(rawProbe->Visual().translateX, value);
 				});
-			state.r15ProbeScale = ui::Property<float>(
+			state.r15ProbeScale = Property<float&>(
 				[rawProbe] { return rawProbe->Visual().scale; },
 				[rawProbe](const float& value) { rawProbe->SetVisualScale(value); });
-			state.r15ProbeRotate = ui::Property<float>(
+			state.r15ProbeRotate = Property<float&>(
 				[rawProbe] { return rawProbe->Visual().rotate; },
 				[rawProbe](const float& value) { rawProbe->SetVisualRotate(value); });
 			state.r15Anim = ui::animate(state.r15ProbeX,

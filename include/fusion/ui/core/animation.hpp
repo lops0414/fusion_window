@@ -1,7 +1,7 @@
 #ifndef FUSION_UI_CORE_ANIMATION_HPP
 #define FUSION_UI_CORE_ANIMATION_HPP
 
-// 动画 API（M1 公开面）：`animate(Property<T>&, keyframes, timing)` + `Animation` 句柄。
+// 动画 API（M1 公开面）：`animate(Property<T&>&, keyframes, timing)` + `Animation` 句柄。
 // 设计见 docs/ANIMATION_API.md；本文件只做"把用户意图变成一次提交"，不碰 COM。
 //
 // 线程（R4）：`animate()` / `cancel()` / `finish()` / `reverse()` / `OnFinish` 任意线程可调，
@@ -16,7 +16,6 @@
 //   · iterations > 16           → Rejected（有限轮次在构建期展开，超过展开上限显式拒绝）
 
 #include "fusion/ui/detail/animation_backend.hpp"
-#include "fusion/ui/core/property.hpp"
 
 
 namespace ui {
@@ -169,18 +168,18 @@ namespace ui {
 			  runtime_(runtime), slot_(slot), generation_(generation), bindToken_(bindToken) {
 		}
 
-		[[nodiscard]] Property<float>& progress() const {
+		[[nodiscard]] Property<float&>& progress() const {
 			return state_->progress;
 		}
 
-		[[nodiscard]] Property<bool>& finished() const {
+		[[nodiscard]] Property<bool&>& finished() const {
 			return state_->finished;
 		}
 
 		// 已完成轮次数（无限循环下持续递增；有限轮次动画结束时 = iterations）。
 		// 无限循环里 `progress` 归一化到**本轮** 0..1（Alternate 反向轮的值在回落，
 		// 但 progress 仍是该轮的时间比例 0→1）。
-		[[nodiscard]] Property<uint64_t>& iterationsCompleted() const {
+		[[nodiscard]] Property<uint64_t&>& iterationsCompleted() const {
 			return state_->iterationsCompleted;
 		}
 
@@ -227,9 +226,9 @@ namespace ui {
 				  }) {
 			}
 
-			Property<float> progress;
-			Property<bool> finished;
-			Property<uint64_t> iterationsCompleted;
+			Property<float&> progress;
+			Property<bool&> finished;
+			Property<uint64_t&> iterationsCompleted;
 		};
 
 		std::shared_ptr<State> state_{};
@@ -274,7 +273,7 @@ namespace ui {
 	// ---- 唯一入口：任意线程、任意 Property<T>（M1：float / int）----
 	template <typename T>
 		requires (std::same_as<T, float> || std::same_as<T, int>)
-	Animation animate_for(void* owner, Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+	Animation animate_for(void* owner, Property<T&>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
 		AnimationRuntime* currentRuntime = AnimationRuntime::CurrentRuntime();
 		AnimationRuntime& runtime = currentRuntime != nullptr ? *currentRuntime : AnimationRuntime::Instance();
 		// 9e：reduced-motion（环境变量 FUSION_REDUCED_MOTION=1 或系统"显示动画"关闭）——
@@ -357,13 +356,13 @@ namespace ui {
 
 	template <typename T>
 		requires (std::same_as<T, float> || std::same_as<T, int>)
-	Animation animate(Property<T>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
+	Animation animate(Property<T&>& target, std::initializer_list<KeyframeOf<T>> keyframes, Timing timing = {}) {
 		return animate_for(nullptr, target, std::move(keyframes), timing);
 	}
 
 	template <typename T>
 		requires (std::same_as<T, float> || std::same_as<T, int>)
-	Animation animate_to(Property<T>& target, T value, Timing timing = {}) {
+	Animation animate_to(Property<T&>& target, T value, Timing timing = {}) {
 		return animate(target, { KeyframeOf<T>{ 0.0f, value } }, timing);
 	}
 

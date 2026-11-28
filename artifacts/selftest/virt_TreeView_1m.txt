@@ -1,1 +1,1 @@
-virt=TreeView rows=1010117 visible=10 peakVisible=10 overscan=4 pool=18 p50=17.20 p99=18.10 drop=0.0000 over=0 rebuilds=2 peakCpu=1.004 rawP50=17.236 rawP99=18.073 min=15.95 max=18.21 pass=1
+virt=TreeView rows=1010117 visible=10 peakVisible=10 overscan=4 pool=18 p50=17.30 p99=18.20 drop=0.0000 over=0 rebuilds=2 peakCpu=0.935 rawP50=17.297 rawP99=18.218 min=15.98 max=18.51 pass=1

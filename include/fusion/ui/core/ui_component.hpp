@@ -606,107 +606,6 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		ComPtr<IUIAnimationTransitionLibrary> library_;
 	};
 
-	class PropertyCallback {
-	public:
-		static constexpr size_t InlineBytes = sizeof(void*) * 4;
-
-		PropertyCallback() = default;
-		PropertyCallback(std::nullptr_t) {}
-		PropertyCallback(const PropertyCallback&) = delete;
-		PropertyCallback& operator=(const PropertyCallback&) = delete;
-
-		PropertyCallback(PropertyCallback&& other) noexcept {
-			MoveFrom(std::move(other));
-		}
-
-		PropertyCallback& operator=(PropertyCallback&& other) noexcept {
-			if (this != &other) {
-				Reset();
-				MoveFrom(std::move(other));
-			}
-			return *this;
-		}
-
-		~PropertyCallback() {
-			Reset();
-		}
-
-		template <typename Callback>
-			requires (std::is_invocable_r_v<void, std::decay_t<Callback>&> && sizeof(std::decay_t<Callback>) <= InlineBytes && alignof(std::decay_t<Callback>) <= alignof(std::max_align_t))
-		PropertyCallback(Callback&& callback) {
-			Emplace(std::forward<Callback>(callback));
-		}
-
-		explicit operator bool() const {
-			return invoke_ != nullptr;
-		}
-
-		void operator()() {
-			if (invoke_) {
-				invoke_(storage_);
-			}
-		}
-
-		template <typename Owner>
-		static PropertyCallback Bind(Owner* owner, void (Owner::*method)()) {
-			return PropertyCallback([owner, method]() {
-				(owner->*method)();
-			});
-		}
-
-	private:
-		template <typename Callback>
-		void Emplace(Callback&& callback) {
-			using Stored = std::decay_t<Callback>;
-			new (storage_) Stored(std::forward<Callback>(callback));
-			invoke_ = [](void* storage) {
-				(*static_cast<Stored*>(storage))();
-			};
-			destroy_ = [](void* storage) {
-				static_cast<Stored*>(storage)->~Stored();
-			};
-			move_ = [](void* source, void* destination) {
-				new (destination) Stored(std::move(*static_cast<Stored*>(source)));
-				static_cast<Stored*>(source)->~Stored();
-			};
-		}
-
-		void MoveFrom(PropertyCallback&& other) {
-			if (!other.invoke_) {
-				return;
-			}
-			other.move_(other.storage_, storage_);
-			invoke_ = other.invoke_;
-			destroy_ = other.destroy_;
-			move_ = other.move_;
-			other.invoke_ = nullptr;
-			other.destroy_ = nullptr;
-			other.move_ = nullptr;
-		}
-
-		void Reset() {
-			if (destroy_) {
-				destroy_(storage_);
-			}
-			invoke_ = nullptr;
-			destroy_ = nullptr;
-			move_ = nullptr;
-		}
-
-		alignas(std::max_align_t) unsigned char storage_[InlineBytes]{};
-		void (*invoke_)(void*) = nullptr;
-		void (*destroy_)(void*) = nullptr;
-		void (*move_)(void*, void*) = nullptr;
-	};
-
-	struct PropertyCallbackToken {
-		uint32_t id = 0;
-
-		explicit operator bool() const {
-			return id != 0;
-		}
-	};
-
 	inline bool ColorEqualValue(const D2D1_COLOR_F& lhs, const D2D1_COLOR_F& rhs) {
 		return std::fabs(lhs.r - rhs.r) <= 0.001f
 			&& std::fabs(lhs.g - rhs.g) <= 0.001f
@@ -791,6 +690,15 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	// 它是 Property<T> 在派发链路上的**类型擦除视图**（栈上临时对象，不是基类：
 	// 不给成百上千个 Property 成员加 vtable）。真正的排期/合并/路由在
 	// ui::detail::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
+	using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
+	namespace detail {
+		using common::detail::PropertyAccess;
+		using common::PropertyCallback;
+		using common::PropertyCallbackToken;
+		using common::DefaultEqual;
+	}
+
 	using PropertyBase = ::ui::detail::PropertyDispatchItem;
 
 	// 对外兼容入口：安装"全局默认 sink"（进程级默认队列 + 该 sink），
@@ -807,544 +715,42 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		return ::ui::detail::DrainDefaultPropertyDispatchQueue();
 	}
 
-	template <typename T, typename Equal = std::equal_to<>>
-	class Property {
-	public:
-		// 值变化订阅（api/1a）：**内联 8 槽 + 溢出链，订阅数只受内存限制**。
-		// 8 只是"内联容量"（零堆分配的快路径），不是上限：第 9 个起挂溢出链，永不拒绝。
-		static constexpr std::size_t kInlineChangedSlots = 8;
-		// 历史名（api/1a 时期是硬上限）：保留给旧调用点，语义已改为内联容量。
-		static constexpr std::size_t kMaxChangedSubscribers = kInlineChangedSlots;
-		using ChangedCallback = std::function<void(const T&)>;
+	// R62：只有一个 Property<T>；比较策略是运行期函数指针，在**声明点**显式传入。
+	// 这些 T 没有 operator==，若不传就会退化成"恒不等"（每次写都标脏）。
+	using RectProperty = Property<D2D1_RECT_F>;
+	using ColorProperty = Property<D2D1_COLOR_F>;
+	using TextStyleProperty = Property<TextStyle>;
+	using StyledRangesProperty = Property<std::vector<StyledTextRange>>;
+	using FontProperty = Property<FontSpec>;
 
-		Property() = default;
-		explicit Property(T initialValue)
-			: value_(std::move(initialValue)) {
-		}
-
-		template <typename Callback>
-			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
-		Property(T initialValue, Callback&& onDirty, Equal equal = Equal{})
-			: value_(std::move(initialValue)), equal_(std::move(equal)) {
-			AddOnDirty(std::forward<Callback>(onDirty));
-		}
-
-		Property(const Property&) = delete;
-		Property& operator=(const Property&) = delete;
-		Property(Property&&) = delete;
-		Property& operator=(Property&&) = delete;
-
-		// 析构：先关闸（等正在执行的回调退出），再从宿主待派发队列摘除，最后断开订阅
-		// 令牌并回收订阅表/槽 —— 队列里残留的视图靠 alive 令牌二次校验，不会悬垂。
-		~Property() {
-			ChangedRegistry* registry = changed_.exchange(nullptr, std::memory_order_acq_rel);
-			if (registry == nullptr) {
-				return;
-			}
-			if (registry->alive) {
-				registry->alive->Invalidate();
-			}
-			if (registry->queue != nullptr) {
-				registry->queue->Cancel(registry->dispatchId);
-			}
-			ReleaseChangedRegistry(registry);
-			changedOwner_.reset();
-		}
-
-		const T& Get() const {
-			return value_;
-		}
-
-		T& ValueRef() {
-			return value_;
-		}
-
-		const T& ValueRef() const {
-			return value_;
-		}
-
-		operator const T&() const {
-			return value_;
-		}
-
-		const T* operator->() const {
-			return &value_;
-		}
-
-		T* operator->() {
-			return &value_;
-		}
-
-		Property& operator=(const T& value) {
-			Assign(value);
-			return *this;
-		}
-
-		Property& operator=(T&& value) {
-			Assign(std::move(value));
-			return *this;
-		}
-
-		template <typename Mutator>
-		decltype(auto) Mutate(Mutator&& mutator) {
-			T previous = value_;
-			if constexpr (std::is_void_v<std::invoke_result_t<Mutator, T&>>) {
-				mutator(value_);
-				if (!equal_(previous, value_)) {
-					NotifyDirty();
-					if (changed_.load(std::memory_order_relaxed) != nullptr) {
-						PublishChangedSlow();
-					}
-				}
-				return;
-			}
-			else {
-				auto result = mutator(value_);
-				if (!equal_(previous, value_)) {
-					NotifyDirty();
-					if (changed_.load(std::memory_order_relaxed) != nullptr) {
-						PublishChangedSlow();
-					}
-				}
-				return result;
-			}
-		}
-
-		template <typename Callback>
-			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
-		PropertyCallbackToken BindOnDirty(Callback&& onDirty) {
-			ClearCallbacks();
-			return AddOnDirty(std::forward<Callback>(onDirty));
-		}
-
-		template <typename Callback>
-			requires std::is_invocable_r_v<void, std::decay_t<Callback>&>
-		PropertyCallbackToken AddOnDirty(Callback&& onDirty) {
-			PropertyCallback callback(std::forward<Callback>(onDirty));
-			if (!callback) {
-				return {};
-			}
-			PropertyCallbackToken token{ nextCallbackId_++ };
-			if (!primaryCallback_) {
-				primaryCallback_ = std::move(callback);
-				primaryCallbackId_ = token.id;
-				return token;
-			}
-			auto node = std::make_unique<CallbackNode>();
-			node->token = token;
-			node->callback = std::move(callback);
-			node->next = std::move(extraCallbacks_);
-			extraCallbacks_ = std::move(node);
-			return token;
-		}
-
-		bool RemoveOnDirty(PropertyCallbackToken token) {
-			if (!token) {
-				return false;
-			}
-			if (primaryCallbackId_ == token.id) {
-				primaryCallback_ = {};
-				primaryCallbackId_ = 0;
-				if (extraCallbacks_) {
-					primaryCallback_ = std::move(extraCallbacks_->callback);
-					primaryCallbackId_ = extraCallbacks_->token.id;
-					extraCallbacks_ = std::move(extraCallbacks_->next);
-				}
-				return true;
-			}
-			auto* link = &extraCallbacks_;
-			while (*link) {
-				if ((*link)->token.id == token.id) {
-					*link = std::move((*link)->next);
-					return true;
-				}
-				link = &((*link)->next);
-			}
-			return false;
-		}
-
-		// ---- 值变化订阅（api/1b）----
-		// 语义：只有"提交后值真的变了"才通知（Assign/Mutate 里 equal_ 判等通过后才进）；
-		//       同值重复写不通知；Touch() 只标脏、不算值变化，因此也不通知。
-		// 派发：**宿主帧尾**（EndDraw 之后）统一派发；同一帧多次写只回调一次、读末值。
-		//       订阅时捕获当前宿主队列（PropertyDispatchScope）；无宿主上下文时退化为
-		//       写线程立即派发（无窗口工具），FUSION_PROPERTY_IMMEDIATE=1 可强制后者。
-		//       回调执行时不持任何锁；回调里再写同一属性会落到下一帧（不递归）。
-		// 句柄：返回**持有型** ui::Connection（析构自动断开、Disconnect 幂等、Connected() 可查）。
-		// 槽位：内联 8 个（零堆分配）+ 溢出链（按需分配、无上限）；**任何数量都不会被拒绝**，
-		//       `RejectedCount()` 对订阅路径恒为 0（保留接口给"队列满"等其它兜底统计）。
-		// 线程：任意线程可订阅/退订/写；回调在宿主帧尾线程执行。
-		template <typename Callback>
-			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
-				|| std::is_invocable_v<std::decay_t<Callback>&>)
-		::ui::Connection OnChanged(Callback&& callback) {
-			return AddChangedSubscriber(nullptr, MakeChangedCallback(std::forward<Callback>(callback)));
-		}
-
-		// 带 owner 生命周期令牌：owner 析构（LifetimeToken 失效）后回调不再触发，
-		// 即使派发已经开始也会在"调用每个回调前"复查令牌。
-		template <typename Callback>
-			requires (std::is_invocable_v<std::decay_t<Callback>&, const T&>
-				|| std::is_invocable_v<std::decay_t<Callback>&>)
-		::ui::Connection OnChanged(::ui::LifetimeToken& lifetime, Callback&& callback) {
-			return AddChangedSubscriber(lifetime.State(), MakeChangedCallback(std::forward<Callback>(callback)));
-		}
-
-		// 槽满被拒的累计次数（api/1a 遗留）：订阅路径现在不再拒绝（内联 + 溢出链无上限），
-		// 因此恒为 0；保留接口是给"派发队列满"等其它兜底统计复用。
-		[[nodiscard]] std::uint64_t RejectedCount() const {
-			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			return registry != nullptr ? registry->rejected.load(std::memory_order_relaxed) : 0;
-		}
-
-		// 当前有效订阅数（诊断/测试用，任意线程）：内联 + 溢出链合计。
-		[[nodiscard]] std::size_t ChangedSubscriberCount() const {
-			return InlineChangedCount() + OverflowChangedCount();
-		}
-
-		// 内联 / 溢出两档的**有效**订阅数（证据用：`inline=8 overflow=992`）。
-		[[nodiscard]] std::size_t InlineChangedCount() const {
-			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			if (registry == nullptr) {
-				return 0;
-			}
-			std::size_t count = 0;
-			for (const auto& slot : registry->slots) {
-				const ChangedSlot* existing = slot.load(std::memory_order_acquire);
-				if (existing != nullptr && existing->token && existing->token->Active()) {
-					++count;
-				}
-			}
-			return count;
-		}
-
-		[[nodiscard]] std::size_t OverflowChangedCount() const {
-			const ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			if (registry == nullptr) {
-				return 0;
-			}
-			std::size_t count = 0;
-			for (const ChangedSlot* node = registry->overflowHead.load(std::memory_order_acquire);
-				node != nullptr; node = node->nextOverflow) {
-				if (node->token && node->token->Active()) {
-					++count;
-				}
-			}
-			return count;
-		}
-
-		// 溢出链节点累计堆分配次数（进程级）：内联 8 槽走完全内嵌路径，此处不增加。
-		[[nodiscard]] static std::uint64_t ChangedSlotHeapAllocations() {
-			return ::ui::detail::ChangedSlotHeapAllocationCount();
-		}
-
-		void UseEqualComparator(Equal equal) {
-			equal_ = std::move(equal);
-		}
-
-		void Touch() {
-			NotifyDirty();
-		}
-
-	private:
-		struct CallbackNode {
-			PropertyCallbackToken token{};
-			PropertyCallback callback{};
-			std::unique_ptr<CallbackNode> next{};
-		};
-
-		void NotifyDirty() {
-			if (primaryCallback_) {
-				primaryCallback_();
-			}
-			for (auto* node = extraCallbacks_.get(); node; node = node->next.get()) {
-				if (node->callback) {
-					node->callback();
-				}
-			}
-		}
-
-		void ClearCallbacks() {
-			primaryCallback_ = {};
-			primaryCallbackId_ = 0;
-			extraCallbacks_.reset();
-		}
-
-		template <typename Value>
-		void Assign(Value&& value) {
-			if (equal_(value_, value)) {
-				return;
-			}
-			value_ = std::forward<Value>(value);
-			NotifyDirty();
-			// fast path：无订阅时只多一次 relaxed 原子 load，不增加函数调用。
-			if (changed_.load(std::memory_order_relaxed) != nullptr) {
-				PublishChangedSlow();
-			}
-		}
-
-		// ---- OnChanged 订阅表（api/1b：惰性分配 + 宿主队列路由）----
-		// 惰性分配：没有订阅时 changed_ 为 nullptr，属性写路径只多一次 relaxed load。
-		//
-		// 槽位结构（R4：订阅数只受内存限制）：
-		//   · 内联 8 槽 = **内嵌在 registry 里的节点**，claim-once：某个格被认领后
-		//     填充一次、release 发布指针，之后内容永不改写 → 派发端无锁读永远安全，
-		//     且 ≤8 个订阅**零堆分配**（只有 registry 本身 + ConnectionToken）。
-		//   · 第 9 个起挂 `overflowHead` 原子链（CAS 头插，无上限、永不拒绝）。
-		//   · 两类节点都进 `owned` 链：Property 析构时统一 Disconnect，堆节点顺带 delete。
-		//     订阅路径上**不回收**节点（派发可能正读到它），代价是"订阅次数 = 节点数"，
-		//     与改动前的 owned 链行为一致（同样只在析构时回收）。
-		struct ChangedSlot {
-			std::shared_ptr<::ui::detail::ConnectionToken> token;
-			ChangedCallback callback;
-			ChangedSlot* nextOwned = nullptr;      // 生命周期链（析构统一断开/回收）
-			ChangedSlot* nextOverflow = nullptr;   // 溢出链（只有堆节点会挂）
-			bool heapOwned = false;                // true = new 出来的，析构时要 delete
-		};
-
-		struct ChangedRegistry {
-			// 内联槽指针（nullptr = 未认领）；发布后指向 inlineNodes[index]。
-			std::array<std::atomic<ChangedSlot*>, kInlineChangedSlots> slots{};
-			// 内联节点本体：随 registry 一起分配，不再单独 new。
-			std::array<ChangedSlot, kInlineChangedSlots> inlineNodes{};
-			// 认领位（CAS false→true）：保证一个格只被一个线程填充。
-			std::array<std::atomic<bool>, kInlineChangedSlots> claimed{};
-			// 溢出链头（CAS 头插，节点不可变，可安全并发遍历）。
-			std::atomic<ChangedSlot*> overflowHead{ nullptr };
-			std::atomic<std::uint64_t> rejected{ 0 };
-			// 分配过的槽（含被替换下来的）：派发可能并发读到旧槽，所以不能在订阅
-			// 路径上 free，统一在 Property 析构时回收（对象生命周期契约同 Signal）。
-			std::atomic<ChangedSlot*> owned{ nullptr };
-
-			// ---- api/1b：路由与帧尾派发状态 ----
-			// queue = 订阅时捕获的宿主队列（nullptr = 无宿主，立即派发）。
-			::ui::detail::PropertyChangeQueue* queue = nullptr;
-			std::uint64_t dispatchId = 0;
-			// 生命周期令牌：Property 析构先 Invalidate（等 in-flight 回调退出），
-			// 队列里的视图靠它二次校验，绝不调用已销毁的 context。
-			std::shared_ptr<::ui::detail::LifetimeState> alive;
-			// 同一帧只入队一次；Drain 派发前清零，所以回调里再写会落到下一帧。
-			std::shared_ptr<std::atomic<bool>> queued;
-		};
-
-		template <typename Callback>
-		static ChangedCallback MakeChangedCallback(Callback&& callback) {
-			if constexpr (std::is_invocable_v<std::decay_t<Callback>&, const T&>) {
-				return ChangedCallback(std::forward<Callback>(callback));
-			}
-			else {
-				// 无参回调：忽略传入值，回调自己读属性。
-				return ChangedCallback([fn = std::decay_t<Callback>(std::forward<Callback>(callback))](const T&) mutable {
-					fn();
-				});
-			}
-		}
-
-		ChangedRegistry* EnsureChangedRegistry() {
-			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			if (registry != nullptr) {
-				return registry;
-			}
-			std::shared_ptr<ChangedRegistry> fresh = std::make_shared<ChangedRegistry>();
-			fresh->dispatchId = ::ui::detail::NextPropertyDispatchId().fetch_add(1, std::memory_order_relaxed);
-			fresh->alive = std::make_shared<::ui::detail::LifetimeState>();
-			fresh->queued = std::make_shared<std::atomic<bool>>(false);
-			// 路由：宿主帧内（PropertyDispatchScope）创建的订阅进该宿主队列；
-			// 否则退到全局默认队列；两者都没有 → nullptr（写线程立即派发）。
-			::ui::detail::PropertyChangeQueue* queue = ::ui::detail::CurrentPropertyDispatchQueue();
-			if (queue == nullptr) {
-				queue = ::ui::detail::DefaultPropertyDispatchQueue();
-			}
-			fresh->queue = queue;
-			ChangedRegistry* candidate = fresh.get();
-			if (changed_.compare_exchange_strong(registry, candidate,
-				std::memory_order_acq_rel, std::memory_order_acquire)) {
-				changedOwner_ = std::move(fresh);
-				return candidate;
-			}
-			return registry;   // 别人先发布了：fresh 自动释放
-		}
-
-		::ui::Connection AddChangedSubscriber(std::shared_ptr<::ui::detail::LifetimeState> lifetime,
-			ChangedCallback callback) {
-			if (!callback) {
-				return {};
-			}
-			auto token = std::make_shared<::ui::detail::ConnectionToken>();
-			token->lifetime = std::move(lifetime);
-
-			ChangedRegistry* registry = EnsureChangedRegistry();
-
-			// 快路径：内联 8 槽。认领（CAS）之后本线程独占该节点，填完再 release 发布，
-			// 派发端 acquire 读到指针就一定能看到完整内容。节点内容发布后永不改写，
-			// 因此"边派发边订阅"不会撕裂 std::function / shared_ptr。
-			for (std::size_t index = 0; index < kInlineChangedSlots; ++index) {
-				bool expected = false;
-				if (!registry->claimed[index].compare_exchange_strong(expected, true,
-					std::memory_order_acq_rel, std::memory_order_relaxed)) {
-					continue;   // 已被认领（含已断开的历史订阅：内联节点不回收，见上）
-				}
-				ChangedSlot& node = registry->inlineNodes[index];
-				node.token = token;
-				node.callback = std::move(callback);
-				node.heapOwned = false;
-				LinkOwned(*registry, node);
-				registry->slots[index].store(&node, std::memory_order_release);
-				return ::ui::Connection(::ui::Subscription(std::move(token)));
-			}
-
-			// 溢出链：按需分配、CAS 头插、无上限。节点同样"填完再发布"。
-			auto nodeOwner = std::make_unique<ChangedSlot>();
-			ChangedSlot* raw = nodeOwner.get();
-			raw->token = token;
-			raw->callback = std::move(callback);
-			raw->heapOwned = true;
-			LinkOwned(*registry, *raw);
-			nodeOwner.release();   // 所有权交给 owned 链（析构时回收）
-			::ui::detail::NoteChangedSlotHeapAllocation();
-			ChangedSlot* head = registry->overflowHead.load(std::memory_order_relaxed);
-			do {
-				raw->nextOverflow = head;
-			} while (!registry->overflowHead.compare_exchange_weak(head, raw,
-				std::memory_order_release, std::memory_order_relaxed));
-			return ::ui::Connection(::ui::Subscription(std::move(token)));
-		}
-
-		// 生命周期链：所有节点（内联 + 溢出）都挂进来，析构时统一 Disconnect。
-		static void LinkOwned(ChangedRegistry& registry, ChangedSlot& node) {
-			ChangedSlot* head = registry.owned.load(std::memory_order_relaxed);
-			do {
-				node.nextOwned = head;
-			} while (!registry.owned.compare_exchange_weak(head, &node,
-				std::memory_order_release, std::memory_order_relaxed));
-		}
-
-		// 值变化后：无订阅时只有 Assign/Mutate 里的一次 relaxed 原子 load（没有额外函数调用）。
-		// 有订阅时按订阅时捕获的路由派发：
-		//   · 宿主队列存在 → 每帧每属性只入队一次（同帧多次写合并成末值）；
-		//   · 无宿主队列 / FUSION_PROPERTY_IMMEDIATE=1 → 写线程立即派发（api/1a 行为）。
-		void PublishChangedSlow() {
-			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			if (registry == nullptr) {
-				return;
-			}
-			PropertyBase view;
-			view.context = this;
-			view.dispatch = &DispatchChangedThunk;
-			view.alive = registry->alive;
-
-			if (registry->queue == nullptr || ::ui::detail::PropertyImmediateDispatchEnabled()) {
-				view.DispatchNow();
-				return;
-			}
-			if (registry->queued->exchange(true, std::memory_order_acq_rel)) {
-				return;   // 本帧已经入队：值已经更新，帧尾读末值
-			}
-			if (!registry->queue->Post(view, registry->dispatchId, registry->queued)) {
-				// 队列满：不丢通知，退化为立即派发（RejectedCount 已在队列里记数）。
-				registry->queued->store(false, std::memory_order_release);
-				view.DispatchNow();
-			}
-		}
-
-		static void DispatchChangedThunk(void* context) {
-			static_cast<Property*>(context)->DispatchChanged();
-		}
-
-		// 立即派发：逐个复查令牌（owner 可能刚失效），回调与 token 各拷一份，
-		// 这样回调里 Disconnect 自己/别人不会破坏本次遍历。
-		// 内联 8 槽 + 溢出链两段：节点内容不可变，读不需要任何锁。
-		void DispatchChanged() {
-			ChangedRegistry* registry = changed_.load(std::memory_order_acquire);
-			if (registry == nullptr) {
-				return;
-			}
-			// 二次校验：Property 析构已经把 alive 置 false（InInvoke 期间也不会进用户代码）。
-			if (registry->alive && !registry->alive->Active()) {
-				return;
-			}
-			const T& value = value_;
-			for (std::size_t index = 0; index < kInlineChangedSlots; ++index) {
-				ChangedSlot* slot = registry->slots[index].load(std::memory_order_acquire);
-				if (slot == nullptr) {
-					continue;
-				}
-				DispatchSlot(*slot, value);
-			}
-			for (ChangedSlot* node = registry->overflowHead.load(std::memory_order_acquire);
-				node != nullptr; node = node->nextOverflow) {
-				DispatchSlot(*node, value);
-			}
-		}
-
-		static void DispatchSlot(ChangedSlot& slot, const T& value) {
-			if (!slot.token || !slot.token->Active()) {
-				return;
-			}
-			std::shared_ptr<::ui::detail::ConnectionToken> token = slot.token;
-			ChangedCallback callback = slot.callback;
-			::ui::detail::InvokeIfActive(*token, [&] { callback(value); });
-		}
-
-		void ReleaseChangedRegistry(ChangedRegistry* registry) {
-			if (registry == nullptr) {
-				return;
-			}
-			// registry 的所有权在 changedOwner_（shared_ptr）：这里只清槽，不 delete 表本身。
-			// 先断开全部令牌（含已经被替换下来的孤儿槽），再释放堆节点。
-			for (ChangedSlot* slot = registry->owned.load(std::memory_order_acquire);
-				slot != nullptr; slot = slot->nextOwned) {
-				if (slot->token) {
-					slot->token->Disconnect();
-				}
-			}
-			// 内联节点是 registry 的成员（heapOwned == false），只摘链不 delete。
-			ChangedSlot* slot = registry->owned.exchange(nullptr, std::memory_order_acq_rel);
-			while (slot != nullptr) {
-				ChangedSlot* next = slot->nextOwned;
-				if (slot->heapOwned) {
-					std::unique_ptr<ChangedSlot> nodeOwner(slot);
-				}
-				slot = next;
-			}
-		}
-
-		T value_{};
-		PropertyCallback primaryCallback_{};
-		uint32_t primaryCallbackId_ = 0;
-		uint32_t nextCallbackId_ = 1;
-		std::unique_ptr<CallbackNode> extraCallbacks_{};
-		Equal equal_{};
-		// 只有 OnChanged 订阅过才非空；属性写路径 fast path 只读它。
-		std::atomic<ChangedRegistry*> changed_{ nullptr };
-		// 持有订阅表（用 shared_ptr 是为了让 alive/queued 令牌能在队列里多活一会儿）。
-		std::shared_ptr<ChangedRegistry> changedOwner_;
-	};
-
-	using RectProperty = Property<D2D1_RECT_F, RectEqualComparator>;
-	using ColorProperty = Property<D2D1_COLOR_F, ColorEqualComparator>;
-	using TextStyleProperty = Property<TextStyle, TextStyleEqualComparator>;
-	using StyledRangesProperty = Property<std::vector<StyledTextRange>, StyledRangesEqualComparator>;
-	using FontProperty = Property<FontSpec, FontSpecEqualComparator>;
+	inline constexpr RectProperty::Compare kRectEqual = &RectEqualValue;
+	inline constexpr ColorProperty::Compare kColorEqual = &ColorEqualValue;
+	inline constexpr TextStyleProperty::Compare kTextStyleEqual = &TextStyleEqualValue;
+	inline bool StyledRangesEqualFn(const std::vector<StyledTextRange>& lhs,
+		const std::vector<StyledTextRange>& rhs) {
+		return StyledRangesEqualValue(lhs, rhs);
+	}
+	inline constexpr StyledRangesProperty::Compare kStyledRangesEqual = &StyledRangesEqualFn;
+	inline constexpr FontProperty::Compare kFontEqual = &FontSpecEqual;
 
 	template <typename Callback>
 	inline ColorProperty MakeColorProperty(const D2D1_COLOR_F& initialValue, Callback&& onDirty) {
-		return ColorProperty(initialValue, std::forward<Callback>(onDirty), ColorEqualComparator{});
+		return ColorProperty(initialValue, std::forward<Callback>(onDirty), kColorEqual);
 	}
 
 	template <typename Callback>
 	inline TextStyleProperty MakeTextStyleProperty(const TextStyle& initialValue, Callback&& onDirty) {
-		return TextStyleProperty(initialValue, std::forward<Callback>(onDirty), TextStyleEqualComparator{});
+		return TextStyleProperty(initialValue, std::forward<Callback>(onDirty), kTextStyleEqual);
 	}
 
 	template <typename Callback>
 	inline StyledRangesProperty MakeStyledRangesProperty(std::vector<StyledTextRange> initialValue, Callback&& onDirty) {
-		return StyledRangesProperty(std::move(initialValue), std::forward<Callback>(onDirty), StyledRangesEqualComparator{});
+		return StyledRangesProperty(std::move(initialValue), std::forward<Callback>(onDirty), kStyledRangesEqual);
 	}
 
 	template <typename Callback>
 	inline FontProperty MakeFontProperty(FontSpec initialValue, Callback&& onDirty) {
-		return FontProperty(std::move(initialValue), std::forward<Callback>(onDirty), FontSpecEqualComparator{});
+		return FontProperty(std::move(initialValue), std::forward<Callback>(onDirty), kFontEqual);
 	}
 
 	namespace detail {
@@ -1401,7 +807,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		// 渲染线程只做 acquire load + 扫描，最坏阻塞 0。
 		mutable std::atomic<int64_t> scheduledDeadlineNs{ 0 };
 		UIComponent()
-			: boundsProperty_(D2D1::RectF(), PropertyCallback::Bind(this, &UIComponent::OnBoundsPropertyChanged), RectEqualComparator{}),
+			: boundsProperty_(D2D1::RectF(), PropertyCallback::Bind(this, &UIComponent::OnBoundsPropertyChanged), &RectEqualValue),
 			zIndex_(0, PropertyCallback::Bind(this, &UIComponent::MarkGeometryChanged)),
 			visible_(true, PropertyCallback::Bind(this, &UIComponent::OnVisiblePropertyChanged)),
 			enabled_(true, PropertyCallback::Bind(this, &UIComponent::MarkContentChanged)),
@@ -1422,7 +828,7 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			parent(parent_),
 			layoutHorizontalAlign(layoutHorizontalAlign_),
 			layoutVerticalAlign(layoutVerticalAlign_),
-			bounds_(boundsProperty_.ValueRef()) {
+			bounds_(boundsProperty_.Get()) {
 		}
 
 		virtual ~UIComponent() {
@@ -1490,8 +896,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			layoutManaged_ = true;
 			if (RectEqualValue(bounds_, bounds)) {
 				positionSyncGuard_ = true;
-				x_.ValueRef() = bounds.left;
-				y_.ValueRef() = bounds.top;
+				x_.Mutate([&](auto& v){ v = bounds.left; });
+				y_.Mutate([&](auto& v){ v = bounds.top; });
 				positionSyncGuard_ = false;
 				return;
 			}
@@ -2326,8 +1732,9 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		}
 
 	protected:
-		D2D1_RECT_F& bounds_;
+		// 注意声明顺序：bounds_ 是 boundsProperty_ 内部快照的引用，必须先构造存储。
 		RectProperty boundsProperty_;
+		const D2D1_RECT_F& bounds_;   // R62：指向 Property 的宿主快照（只读）
 		Property<float> x_;
 		Property<float> y_;
 		Property<UIComponent*> parent_;
@@ -2343,8 +1750,8 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		void OnBoundsPropertyChanged() {
 			if (!positionSyncGuard_) {
 				positionSyncGuard_ = true;
-				x_.ValueRef() = bounds_.left;
-				y_.ValueRef() = bounds_.top;
+				x_.Mutate([&](auto& v){ v = bounds_.left; });
+				y_.Mutate([&](auto& v){ v = bounds_.top; });
 				positionSyncGuard_ = false;
 			}
 			// 只是位置/尺寸变了：不置 cacheDirty_。

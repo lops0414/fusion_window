@@ -71,13 +71,13 @@ namespace ui {
 			return onClick_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
-		Property<std::wstring> htmlFor = Property<std::wstring>(
+		Property<std::wstring&> htmlFor = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->htmlFor.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->htmlFor = value; } });
-		Property<bool> disabled = Property<bool>(
+		Property<bool&> disabled = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? !widget->Enabled() : options_.disabled; },
 			[this](bool value) { if (auto* widget = Raw()) { widget->enabled = !value; } });
 
@@ -120,7 +120,7 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
 
@@ -162,9 +162,9 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		// 宽高只有基类那份 Property<Size>（R62 单语义）：`skeleton.width = 120` 改的就是
+		// 宽高只有基类那份 Property<Size&>（R62 单语义）：`skeleton.width = 120` 改的就是
 		// 布局尺寸，`= ui::Size::Auto` 就是撑满。这里只留组件自己的圆角。
-		Property<float> radius = Property<float>(
+		Property<float&> radius = Property<float&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->RadiusProperty().Get() : options_.radius; },
 			[this](float value) { if (auto* widget = Raw()) { widget->RadiusProperty() = value; } });
 		[[nodiscard]] float ShimmerProgress() const {
@@ -222,13 +222,13 @@ namespace ui {
 			return onAction_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring> description = Property<std::wstring>(
+		Property<std::wstring&> description = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<std::wstring> actionText = Property<std::wstring>(
+		Property<std::wstring&> actionText = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->actionText.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->actionText = value; } });
 		[[nodiscard]] D2D1_RECT_F ActionRect() const {
@@ -294,13 +294,13 @@ namespace ui {
 			}
 		}
 
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring> description = Property<std::wstring>(
+		Property<std::wstring&> description = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<Variant> variant = Property<Variant>(
+		Property<Variant&> variant = Property<Variant&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->variant.Get() : Variant::Info; },
 			[this](const Variant& value) { if (auto* widget = Raw()) { widget->variant = value; } });
 		[[nodiscard]] D2D1_RECT_F CloseRect() const {
@@ -391,13 +391,13 @@ namespace ui {
 			return widget ? widget->CloseRect() : D2D1::RectF();
 		}
 
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring> description = Property<std::wstring>(
+		Property<std::wstring&> description = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<int> variant = Property<int>(
+		Property<int&> variant = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->variant.Get() : 0; },
 			[this](int value) { if (auto* widget = Raw()) { widget->variant = value; } });
 
@@ -499,10 +499,10 @@ namespace ui {
 			return widget ? widget->BubbleRect() : D2D1::RectF();
 		}
 
-		Property<std::wstring> trigger = Property<std::wstring>(
+		Property<std::wstring&> trigger = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->trigger.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->trigger = value; } });
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->tip.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->tip = value; } });
 
@@ -552,19 +552,19 @@ namespace ui {
 
 		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
 
-		Property<std::wstring> header = Property<std::wstring>(
+		Property<std::wstring&> header = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->header.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->header = value; } });
-		Property<std::wstring> title = Property<std::wstring>(
+		Property<std::wstring&> title = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring> description = Property<std::wstring>(
+		Property<std::wstring&> description = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<std::wstring> content = Property<std::wstring>(
+		Property<std::wstring&> content = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->content.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->content = value; } });
-		Property<std::wstring> footer = Property<std::wstring>(
+		Property<std::wstring&> footer = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->footer.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->footer = value; } });
 
@@ -633,10 +633,10 @@ namespace ui {
 			return widget ? widget->EllipsisCount() : 0;
 		}
 
-		Property<int> current = Property<int>(
+		Property<int&> current = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->current.Get() : options_.current; },
 			[this](int value) { if (auto* widget = Raw()) { widget->GoTo(value); } });
-		Property<int> totalPages = Property<int>(
+		Property<int&> totalPages = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->totalPages.Get() : options_.totalPages; },
 			[this](int value) {
 				if (auto* widget = Raw()) {
@@ -703,10 +703,10 @@ namespace ui {
 			return widget ? widget->ItemCount() : 0;
 		}
 
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->items.Get() : options_.items; },
 			[this](const std::vector<std::wstring>& value) { if (auto* widget = Raw()) { widget->items = value; } });
-		Property<std::wstring> separator = Property<std::wstring>(
+		Property<std::wstring&> separator = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->separator.Get() : options_.separator; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->separator = value; } });
 
@@ -759,7 +759,7 @@ namespace ui {
 			return std::move(widget_);
 		}
 
-		Property<D2D1_COLOR_F> background = Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> background = Property<D2D1_COLOR_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->background : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
 			[this](const D2D1_COLOR_F& value) {
 				if (auto* widget = Raw()) {
@@ -767,7 +767,7 @@ namespace ui {
 					widget->MarkContentChanged();
 				}
 			});
-		Property<D2D1_COLOR_F> borderColor = Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> borderColor = Property<D2D1_COLOR_F&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->borderColor : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f); },
 			[this](const D2D1_COLOR_F& value) {
 				if (auto* widget = Raw()) {
@@ -820,7 +820,7 @@ namespace ui {
 			return std::move(widget_);
 		}
 
-		Property<std::wstring> glyph = Property<std::wstring>(
+		Property<std::wstring&> glyph = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
 
@@ -862,7 +862,7 @@ namespace ui {
 			return std::move(widget_);
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
 			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
 

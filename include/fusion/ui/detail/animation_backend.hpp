@@ -22,7 +22,6 @@
 
 #include "fusion/ui/core/ui_component.hpp"
 #include "fusion/ui/core/events.hpp"
-#include "fusion/ui/core/property.hpp"
 
 
 namespace ui {

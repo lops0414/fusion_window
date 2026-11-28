@@ -8,6 +8,8 @@
 #include <wrl.h>
 import fusion;
 import utils.fatal_trap;
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 // ui_target_range —— 极简打靶场（v2 10/10-mvp → 10b 多轨迹 + 多目标）。
 //
 // 只用公开 facade / ui::animate：不出现框架内部实现类型。
@@ -142,21 +144,21 @@ namespace {
 			: fill_(fill), border_(border) {
 		}
 
-		ui::Property<D2D1_COLOR_F> borderColor = ui::Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> borderColor = Property<D2D1_COLOR_F&>(
 			[this] { return border_; },
 			[this](const D2D1_COLOR_F& value) {
 				border_ = value;
 				MarkContentChanged();
 			});
 
-		ui::Property<D2D1_COLOR_F> fillColor = ui::Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> fillColor = Property<D2D1_COLOR_F&>(
 			[this] { return fill_; },
 			[this](const D2D1_COLOR_F& value) {
 				fill_ = value;
 				MarkContentChanged();
 			});
 
-		ui::Property<float> ghostOpacity = ui::Property<float>(
+		Property<float&> ghostOpacity = Property<float&>(
 			[this] { return ghostOpacity_; },
 			[this](float value) {
 				ghostOpacity_ = (std::clamp)(value, 0.0f, 1.0f);
@@ -325,7 +327,7 @@ namespace {
 			return onHit_.Connect(std::move(callback));
 		}
 
-		ui::Property<D2D1_COLOR_F> borderColor = ui::Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> borderColor = Property<D2D1_COLOR_F&>(
 			[this] {
 				const auto* widget = Raw();
 				return widget != nullptr ? static_cast<D2D1_COLOR_F>(widget->borderColor) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
@@ -336,7 +338,7 @@ namespace {
 				}
 			});
 
-		ui::Property<D2D1_COLOR_F> fillColor = ui::Property<D2D1_COLOR_F>(
+		Property<D2D1_COLOR_F&> fillColor = Property<D2D1_COLOR_F&>(
 			[this] {
 				const auto* widget = Raw();
 				return widget != nullptr ? static_cast<D2D1_COLOR_F>(widget->fillColor) : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
@@ -347,7 +349,7 @@ namespace {
 				}
 			});
 
-		ui::Property<float> ghostOpacity = ui::Property<float>(
+		Property<float&> ghostOpacity = Property<float&>(
 			[this] {
 				const auto* widget = Raw();
 				return widget != nullptr ? static_cast<float>(widget->ghostOpacity) : 0.0f;
@@ -369,7 +371,7 @@ namespace {
 	};
 
 	template <std::size_t N>
-	ui::Animation AnimateArray(ui::Property<float>& property,
+	ui::Animation AnimateArray(Property<float&>& property,
 		const std::array<ui::KeyframeOf<float>, N>& keys, ui::Timing timing) {
 		return std::apply([&property, &timing](auto... key) {
 			return ui::animate(property, { key... }, timing);

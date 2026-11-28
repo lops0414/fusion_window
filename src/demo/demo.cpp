@@ -11,6 +11,8 @@ import fusion;
 
 
 
+using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
+
 #pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 #include <windows.h>
@@ -1235,7 +1237,7 @@ void LogProgressTrace(float value, bool running) {
 // 值域 [0,1]、Linear，观感与原来的手写 fmod 三角波一致。
 // M2 的 kForever 会被 animate_for 显式 Rejected（animation.hpp：iterations < 0 → RejectSlot），
 // 所以这里按 4 轮展开（总 16s）构建一次，OnFinish(Completed) 再重建，等价于无限循环。
-void StartDemoProgressAnimation(ui::Property<float>& value) {
+void StartDemoProgressAnimation(Property<float&>& value) {
 	if (ui::AnimationRuntime::ReducedMotion()) {
 		// reduced-motion：animate 会以 0 时长直接完成；重建会变成每帧空转，故不启动循环。
 		return;

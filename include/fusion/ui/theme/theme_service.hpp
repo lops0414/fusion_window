@@ -36,7 +36,6 @@
 // 判定用的工具：`ChangedTokensAreGeometryOnly(before, after)`。
 
 #include "fusion/ui/core/events.hpp"
-#include "fusion/ui/core/property.hpp"
 #include "fusion/ui/theme/theme.hpp"
 #include "fusion/ui/core/widget_cell.hpp"
 
@@ -108,13 +107,13 @@ namespace ui {
 		ThemeService& operator=(ThemeService&&) = delete;
 
 		// 赋值即请求切换；帧首 ApplyPendingTheme() 才真正生效。
-		Property<Theme> theme{
+		Property<Theme&> theme{
 			[this] { return Current(); },
 			[this](const Theme& value) { RequestTheme(value); }
 		};
 
 		// 写的是"请求值"（读回即时可见）；渲染帧读 `AppliedMode()`。
-		Property<ThemeMode> mode{
+		Property<ThemeMode&> mode{
 			[this] { return pendingMode_.load(std::memory_order_acquire); },
 			[this](const ThemeMode& value) { RequestMode(value); }
 		};

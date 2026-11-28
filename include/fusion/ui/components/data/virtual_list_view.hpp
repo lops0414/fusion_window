@@ -894,7 +894,7 @@ namespace ui {
 			return widget != nullptr ? widget->OnLoadMore(std::move(callback)) : ::ui::Connection{};
 		}
 
-		Property<std::wstring> selectedId = Property<std::wstring>(
+		Property<std::wstring&> selectedId = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->selectedId.Get() : std::wstring{}; },
 			[this](const std::wstring& value) {
 				if (auto* widget = Raw()) {

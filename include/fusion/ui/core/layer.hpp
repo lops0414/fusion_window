@@ -81,7 +81,7 @@ namespace ui {
 			}
 		}
 
-		Property<int> z = Property<int>(
+		Property<int&> z = Property<int&>(
 			[this] { return zValue_; },
 			[this](int value) {
 				zValue_ = value;
@@ -90,7 +90,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> visible = Property<bool>(
+		Property<bool&> visible = Property<bool&>(
 			[this] { return visibleValue_; },
 			[this](bool value) {
 				visibleValue_ = value;

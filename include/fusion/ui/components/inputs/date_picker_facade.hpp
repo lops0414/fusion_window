@@ -88,7 +88,7 @@ namespace ui {
 		}
 
 		// ---- 公共状态（Property，R4）----
-		Property<Date> date = Property<Date>(
+		Property<Date&> date = Property<Date&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->Value() : Date{}; },
 			[this](const Date& next) {
 				if (auto* widget = Raw()) {
@@ -100,7 +100,7 @@ namespace ui {
 			});
 
 		// 弹层日历的日/月视图（false = 6×7 日网格，true = 4×3 月网格）。
-		Property<bool> monthView = Property<bool>(
+		Property<bool&> monthView = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->CalendarComponent().monthView.Get() : false; },
 			[this](bool next) {
 				if (auto* widget = Raw()) {
@@ -112,11 +112,11 @@ namespace ui {
 			});
 
 		// 只读：输入框当前显示文本（编辑中是缓冲区原文）。
-		Property<std::wstring> displayText = Property<std::wstring>(
+		Property<std::wstring&> displayText = Property<std::wstring&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->DisplayText() : std::wstring{}; });
 
 		// 只读：弹层是否打开。
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
 
 	private:

@@ -21,7 +21,6 @@
 //
 // 包含写法保持 "ui/api/layout.hpp"（include/ 是搜索根）。
 
-#include "fusion/ui/core/property.hpp"
 #include "fusion/ui/core/align.hpp"
 #include "fusion/ui/core/anchors.hpp"
 #include "fusion/ui/core/grid_track.hpp"
@@ -786,45 +785,45 @@ namespace ui {
 		}
 
 		// 容器自身的布局参数（R29：属性，不是 SetXxx）。
-		Property<float> preferredHeight = Property<float>(
+		Property<float&> preferredHeight = Property<float&>(
 			[this] { return preferredHeightValue_; },
 			[this](float value) { preferredHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> preferredWidth = Property<float>(
+		Property<float&> preferredWidth = Property<float&>(
 			[this] { return preferredWidthValue_; },
 			[this](float value) { preferredWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> stretch = Property<float>(
+		Property<float&> stretch = Property<float&>(
 			[this] { return stretchValue_; },
 			[this](float value) { stretchValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> minWidth = Property<float>(
+		Property<float&> minWidth = Property<float&>(
 			[this] { return minWidthValue_; },
 			[this](float value) { minWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> maxWidth = Property<float>(
+		Property<float&> maxWidth = Property<float&>(
 			[this] { return maxWidthValue_; },
 			[this](float value) { maxWidthValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> minHeight = Property<float>(
+		Property<float&> minHeight = Property<float&>(
 			[this] { return minHeightValue_; },
 			[this](float value) { minHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<float> maxHeight = Property<float>(
+		Property<float&> maxHeight = Property<float&>(
 			[this] { return maxHeightValue_; },
 			[this](float value) { maxHeightValue_ = value > 0.0f ? value : 0.0f; RequestRedraw(); });
-		Property<Size> idealWidth = Property<Size>(
+		Property<Size&> idealWidth = Property<Size&>(
 			[this] { return idealWidthValue_; },
 			[this](const Size& value) { idealWidthValue_ = value; RequestRedraw(); });
-		Property<Size> idealHeight = Property<Size>(
+		Property<Size&> idealHeight = Property<Size&>(
 			[this] { return idealHeightValue_; },
 			[this](const Size& value) { idealHeightValue_ = value; RequestRedraw(); });
 
 		// ScrollView 的滚动偏移（R29 属性）。读 = 当前偏移；写 = 夹到
 		// [0, maxScroll] 并请求下一帧重排。其它容器上写是 no-op。
-		Property<float> scrollOffset;
+		Property<float&> scrollOffset;
 
 		// ---- 终稿 §二·法则 3：溢出能力（任何容器都有）----
 		// 内容内缩 2 DIP + 滚动条预留 8 DIP（R35/R43）由 ContentClipRect() 统一给出；
 		// 滚动条本体仍是唯一实现 ui::ScrollBar（BindScrollBar 绑定）。
-		Property<Overflow> overflowX;
-		Property<Overflow> overflowY;
-		Property<float> scrollOffsetX;
-		Property<float> scrollOffsetY;
+		Property<Overflow&> overflowX;
+		Property<Overflow&> overflowY;
+		Property<float&> scrollOffsetX;
+		Property<float&> scrollOffsetY;
 		bool alwaysVisible = false;   // R38 例外位：滚动条常驻可见
 		bool overlay = false;         // R35 例外位：条浮在内容上、不挤内容
 
@@ -872,7 +871,7 @@ namespace ui {
 		// 不写（nullopt）= 继承父容器/窗口全局主题。切换只影响本子树：
 		//   sidebar.theme = ui::Theme::Dark();   // 暗色侧栏嵌在亮色窗口
 		//   sidebar.theme = std::nullopt;        // 恢复继承
-		Property<std::optional<Theme>> theme = Property<std::optional<Theme>>(
+		Property<std::optional<Theme>&> theme = Property<std::optional<Theme>&>(
 			[this] { return ownTheme_; },
 			[this](const std::optional<Theme>& value) {
 				ownTheme_ = value;

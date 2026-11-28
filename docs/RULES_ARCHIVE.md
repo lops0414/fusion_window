@@ -782,6 +782,30 @@
 - 改 z 帧边界生效并请求重绘；禁止靠增删子控件调层级。
 - 验收：两个重叠兄弟交换 z → 绘制与命中同时交换；`artifacts/selftest/z_order.txt`：`z_order draw=1 hit=1 sameZ=insertion pass=1`。
 
+## R62 — `Property` 全仓只有一个实现文件：`deps/utils/property.hpp`
+
+- **唯一文件**：`Property<T>`（值 + 订阅派发）与 `Property<T&>`（getter/setter 视图）
+  **两个模板都在 `deps/utils/property.hpp`（`export module utils.property;`）里**。
+- **禁止第二份**：不得再出现 `include/fusion/ui/core/property.hpp`、`ui_component.hpp` 里内联的
+  `Property<T>`、`widget_cell.hpp`（已并入）、任何 `property_*.hpp`／别名头／`using` 第二定义入口。
+- **命名唯一**：只有 `Property<T>` 一个名字，`ui::Property` / `fusion::ui::Property` 两个名字废弃；
+  值语义写 `Property<T>`（T 非引用），视图语义写 `Property<T&>`。
+- **约束用 Concept**：主模板 `template<ValueType T> class Property`，
+  `concept ValueType = !std::is_reference_v<T>`；`Property<T&>` 是偏特化。**禁止 `static_assert` 做类型约束**。
+- **自包含**：Property 依赖的派发原语（`LifetimeState` / `ConnectionToken` / `PropertyDispatchItem` /
+  `PropertyChangeQueue` / `PropertyHost` / `Connection` / `Subscription` / `InvokeIfAlive`）与 Property 同文件；
+  该文件只依赖 std，模块层次固定 `utils.property`（叶） ← `utils.console` ← `fusion:base` ← `fusion:core`，
+  **禁止反向 import**。
+- **单一存储**：`Property<T>` 自带 seqlock 值槽 + 宿主线程快照（`committed_`）+ 惰性订阅表
+  （首个 `OnChanged` 才建 registry，内联 8 槽 + 溢出链不变）；**不再有 `WidgetCell`**。
+- **读三入口**：`const T& Get()` 只给宿主线程（Debug 断言线程 id 与该属性无非宿主写者）；
+  `operator T()` / `PeekCopy()` 给任意线程（seqlock 拷贝）。
+- **移动**：`move ctor` 仅 detached（`aver::verify(!attached_)`）；`move-assign` 与拷贝全 `= delete`；
+  facade/外壳 4 个特殊成员全 delete ⇒ attach 后地址不可能变。
+- 验收：`git ls-files | grep -c 'property\.hpp'` == **1**；`class Property` 只在
+  `deps/utils/property.hpp`（主模板 + `T&` 偏特化两处）；`git grep "ui::Property\|fusion::ui::Property"` 为空；
+  `git grep -c WidgetCell` == 0；双配置构建绿 + `ui_hello` 用户代码零 diff。
+
 ---
 
 # 附录 A — 历史归档（旧版 R15–R49 全文，仅作病例参考）

@@ -107,7 +107,7 @@ namespace ui {
 			}
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { return ReadText(); },
 			[this](const std::wstring& value) {
 				if (auto* widget = Raw()) {
@@ -118,7 +118,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> error = Property<bool>(
+		Property<bool&> error = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && widget->Error(); },
 			[this](bool value) {
 				if (auto* widget = Raw()) {
@@ -129,7 +129,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> disabled = Property<bool>(
+		Property<bool&> disabled = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && !widget->Enabled(); },
 			[this](bool value) {
 				if (auto* widget = Raw()) {
@@ -219,7 +219,7 @@ namespace ui {
 			return onChanged_.Connect(std::move(callback));
 		}
 
-		Property<std::wstring> text = Property<std::wstring>(
+		Property<std::wstring&> text = Property<std::wstring&>(
 			[this] { return ReadText(); },
 			[this](const std::wstring& value) {
 				if (auto* widget = Raw()) {
@@ -233,7 +233,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> disabled = Property<bool>(
+		Property<bool&> disabled = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && !widget->Enabled(); },
 			[this](bool value) {
 				if (auto* widget = Raw()) {
@@ -330,7 +330,7 @@ namespace ui {
 			}
 		}
 
-		Property<int> selectedIndex = Property<int>(
+		Property<int&> selectedIndex = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr ? widget->SelectedIndex() : -1; },
 			[this](int value) {
 				if (auto* widget = Raw()) {
@@ -341,7 +341,7 @@ namespace ui {
 				}
 			});
 
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] {
 				const auto* widget = Raw();
 				return widget != nullptr ? widget->ItemsRef() : std::vector<std::wstring>{};
@@ -355,7 +355,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && widget->IsOpen(); });
 
 	private:
@@ -436,7 +436,7 @@ namespace ui {
 			}
 		}
 
-		Property<int> selectedIndex = Property<int>(
+		Property<int&> selectedIndex = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr ? widget->SelectedIndex() : -1; },
 			[this](int value) {
 				if (auto* widget = Raw()) {
@@ -447,7 +447,7 @@ namespace ui {
 				}
 			});
 
-		Property<std::vector<std::wstring>> items = Property<std::vector<std::wstring>>(
+		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
 			[this] {
 				const auto* widget = Raw();
 				return widget != nullptr ? widget->ItemsRef() : std::vector<std::wstring>{};
@@ -461,7 +461,7 @@ namespace ui {
 				}
 			});
 
-		Property<bool> allowCustom = Property<bool>(
+		Property<bool&> allowCustom = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && widget->AllowCustom(); },
 			[this](bool value) {
 				if (auto* widget = Raw()) {
@@ -469,15 +469,15 @@ namespace ui {
 				}
 			});
 
-		Property<bool> isOpen = Property<bool>(
+		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && widget->IsOpen(); });
 
 		// 只读：过滤后的结果数 / Empty 态 / 本帧绘制行数（R21 虚拟化取证）。
-		Property<int> filteredCount = Property<int>(
+		Property<int&> filteredCount = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr ? static_cast<int>(widget->FilteredCount()) : 0; });
-		Property<bool> emptyState = Property<bool>(
+		Property<bool&> emptyState = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr && widget->EmptyState(); });
-		Property<int> drawnRows = Property<int>(
+		Property<int&> drawnRows = Property<int&>(
 			[this] { const auto* widget = Raw(); return widget != nullptr ? widget->LastDrawnRowsForTest() : 0; });
 
 	private:

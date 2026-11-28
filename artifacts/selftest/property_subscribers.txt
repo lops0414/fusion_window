@@ -1,2 +1,2 @@
 subs=1000 fired=1000 rejected=0 inline=8 overflow=992 cancel=500 pass=1
-subs: inline-slots=8 limit=none(overflow-chain) config=release failures=0
+subs: inline-slots=8 limit=none(overflow-chain) config=debug failures=0

@@ -92,7 +92,7 @@ namespace fusion::ui {
 			ColorProperty fill_;
 			ColorProperty shimmerColor_;
 			Property<float> radius_;
-			::ui::Property<float> shimmerDriver_;
+			 Property<float&> shimmerDriver_;
 			::ui::Animation shimmerAnimation_{};
 			float shimmerValue_ = 0.0f;
 			bool shimmerStarted_ = false;

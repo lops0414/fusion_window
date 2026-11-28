@@ -883,3 +883,22 @@ facades_overlay.hpp 15…），而且它们**语义混杂**——有的指 api �
 再合并。这一步是**纯机械且可验证**的（清完 grep 为 0），不涉及猜测。
 
 批 1/2 成果保留（`0495128`、`84ca7a4`），本轮无代码改动，树保持绿。
+
+### 批 3 第 58 轮：C2757 已消除，剩余为**级联语法错误**（暂回退）
+
+本轮按上轮结论执行：清掉残留 `detail = facade` 别名 → 单点别名头 → 合并 → 自动收敛。
+
+结果：**C2757 消失**（证明"别名残留"确实是它的原因），但收敛仍停在 **40 个错误**，
+且全部是 C3878/C2760/C2059 级联语法错误，定位到两处：
+
+- `api/app.hpp(1340/1346/1349/1356)`：`fusion::ui::detail::PropertyDispatchScope`——符号属 facade；
+- `api/facades_input.hpp(131/132/207/209)`：`input_facade::BodyFormat/IconFormat`——
+  说明 `namespace input_facade`（ui 的嵌套命名空间）与 `namespace fusion::ui` 的
+  合并顺序/可见性有问题。
+
+**这两个都不再是"猜"，而是有明确文件行号的待修点。** 下一步只需：
+1. 把 `PropertyDispatchScope` 等 facade 符号的引用改到 `facade::`（脚本因级联错误抓不到，
+   需手工点掉这几处，让错误重回"干净"的 C2039 形态）；
+2. 检查 `input_facade` 命名空间在合并后的定义位置。
+
+本轮改动已回退，树保持绿（模块编译 0 error）。批 1/2 成果保留。

@@ -461,59 +461,35 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// RadioButton
 	// ------------------------------------------------------------------
-	class RadioButton final : public LeafFacade {
+	class RadioButton final
+		: public fusion::ui::FacadeBase<RadioButton, fusion::ui::detail::RadioButton, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<RadioButton, fusion::ui::detail::RadioButton, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			int value = 0;
-			std::shared_ptr<fusion::ui::Property<int>> group;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::RadioButton::Options;
+		using Slots = fusion::ui::detail::RadioButton::Slots;
+		using Events = fusion::ui::detail::RadioButton::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		RadioButton(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  group_(options_.group ? options_.group : std::make_shared<fusion::ui::Property<int>>(0)),
-			  widget_(std::make_unique<fusion::ui::detail::RadioButton>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.background, context.tokens.primary,
-				  context.tokens.foreground, context.tokens.border,
-				  group_, options_.value,
-				  [this](int value) { onInput_.Emit(value); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.bodyFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.background, context.tokens.primary, context.tokens.foreground,
+				context.tokens.border);
 			InitPreferredHeight(context, 32.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnInput(std::function<void(int)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { textCell_.Store(value); });
-		Property<bool&> selected = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->selected.Get() : false; });
-
-		void CommitFrame() override { textCell_.Commit(); }
-
-
-	private:
-		fusion::ui::detail::RadioButton* Raw() const {
-			return static_cast<fusion::ui::detail::RadioButton*>(component_);
-		}
-		Options options_;
-		std::shared_ptr<fusion::ui::Property<int>> group_;
-		std::unique_ptr<fusion::ui::detail::RadioButton> widget_;
-		Signal<int> onInput_;
-		WidgetCell<std::wstring> textCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->text = value; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

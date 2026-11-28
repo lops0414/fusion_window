@@ -11,36 +11,80 @@ namespace fusion::ui {
 
 		class RadioButton final : public UIComponent {
 		public:
-			RadioButton(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& textColor,
-				const D2D1_COLOR_F& outlineColor,
-				std::shared_ptr<Property<int>> selectedValue,
-				int ownValue,
-				std::function<void(int)> onChanged)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<bool> selected{ false };   // 派生视图值，真正状态在 group
+				int value = 0;                     // 本项在 group 里的取值（构造期常量）
+				std::shared_ptr<Property<int>> group;
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<int> input; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			RadioButton(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  selectedValue_(options.group ? options.group : std::make_shared<Property<int>>(0)),
+				  ownValue_(options.value),
+				  selected_(options.selected),
+				  text(options.text),
+				  selected(options.selected),
+				  textStyle(textStyle_) {
+				onChanged_ = [this](int v) { events_.input.Emit(v); };
+				selected_.StoreSilently(selectedValue_ && selectedValue_->Get() == ownValue_);
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			RadioButton(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& outlineColor, std::shared_ptr<Property<int>> selectedValue,
+				int ownValue, std::function<void(int)> onChanged)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  dwriteFactory_(std::move(dwriteFactory)),
 				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
+				  text_(options_.text),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
 				  selectedValue_(std::move(selectedValue)),
 				  ownValue_(ownValue),
 				  onChanged_(std::move(onChanged)),
-				  selected_(selectedValue_ && selectedValue_->Get() == ownValue_, [this]() { MarkCacheDirty(); }),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  text(text_),
-				  selected(selected_),
+				  selected_(options_.selected),
+				  text(options_.text),
+				  selected(options_.selected),
 				  textStyle(textStyle_) {
-				// 单选圈是控件表面：20x20 的外框 + 10 圆角 == 原来的 r=10 圆。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 10.0f,
-					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
-				if (selectedValue_) {
-						selectedValue_->AddOnDirty([this]() { SyncSelectionState(); });
-				}
+				options_.text = std::move(text);
+				options_.value = ownValue;
+				options_.group = selectedValue_;
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				selected_.StoreSilently(selectedValue_ && selectedValue_->Get() == ownValue_);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -117,16 +161,57 @@ namespace fusion::ui {
 				}
 			}
 
-			Property<std::wstring> text_;
+		public:
+			// 框架引导：format 与主题色由 facade 注入（a == 0 时生效）。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& textColor,
+				const D2D1_COLOR_F& outlineColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+			void WireProperties() {
+				text_.AddOnDirty([this] { MarkContentChanged(); });
+				surfaceColor_.AddOnDirty([this] { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this] { SyncSurface(); MarkContentChanged(); });
+			}
+
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 10.0f,
+					EdgeInsets{ 0.0f, 0.0f, 0.0f, 0.0f });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& text_;            // = options_.text
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
+			Property<D2D1_COLOR_F>& surfaceColor_;    // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;     // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;    // = options_.outlineColor
 			TextStyleProperty textStyle_;
 			std::shared_ptr<Property<int>> selectedValue_;
 			int ownValue_ = 0;
-			Property<bool> selected_;
+			Property<bool>& selected_;   // = options_.selected
 			UIAnimation selectionAnimation_{};
 			std::function<void(int)> onChanged_;
 			// 表面样式（边框/圆角/内边距）；逐边定制入口见 SetSurfaceStyle。

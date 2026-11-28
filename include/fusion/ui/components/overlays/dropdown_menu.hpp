@@ -44,13 +44,69 @@ namespace fusion::ui::detail::overlay {
 			float height = kRowHeight;
 		};
 
+		// ---- 三件套（R62 / 阶段 4）----
+		//  菜单 items 是构造期常量（外壳只读），所以 Options 全按值；事件走 Events。
+		struct Options {
+			std::vector<MenuItem> items;
+			Size width = 240.0f;        // R62：面板宽度 = value
+			D2D1_RECT_F anchor{};
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+			bool contextMode = false;   // ContextMenu 用
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<const MenuItem&> select; };
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		MenuOverlay(Options& options, Slots&, Events& events, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  options_(options),
+			  events_(events),
+			  items_(options.items),
+			  width_(options.width.value > 120.0f ? options.width.value : 240.0f),
+			  contextMode_(options.contextMode) {
+			onActivate_ = [this](const MenuItem& item) { events_.select.Emit(item); };
+			RebuildRows();
+			selectedItem_ = FirstEnabledItem();
+		}
+
+		// 派生类型（ContextMenuOverlay）把翻译后的 Options 按值交进来。
+		template <class Context>
+		MenuOverlay(Options&& options, Slots&, Events& events, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(events),
+			  items_(options_.items),
+			  width_(240.0f),
+			  contextMode_(false) {
+			options_ = std::move(options);
+			items_ = options_.items;
+			width_ = options_.width.value > 120.0f ? options_.width.value : 240.0f;
+			contextMode_ = options_.contextMode;
+			onActivate_ = [this](const MenuItem& item) { events_.select.Emit(item); };
+			RebuildRows();
+			selectedItem_ = FirstEnabledItem();
+		}
+
+		void InitializeLook(OverlayStyle style) { SetStyle(std::move(style)); }
+
+		// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
 		MenuOverlay(OverlayStyle style, std::vector<MenuItem> items, float width,
 			bool contextMode, std::function<void(const MenuItem&)> onActivate)
 			: OverlayBase(std::move(style)),
-			  items_(std::move(items)),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(storage_->events),
+			  items_(options_.items),
 			  width_(width > 120.0f ? width : 240.0f),
 			  contextMode_(contextMode),
 			  onActivate_(std::move(onActivate)) {
+			options_.items = items_;
+			options_.width = Size{ width_ };
+			options_.contextMode = contextMode;
 			RebuildRows();
 			selectedItem_ = FirstEnabledItem();
 		}
@@ -550,7 +606,15 @@ namespace fusion::ui::detail::overlay {
 			}
 		}
 
-		std::vector<MenuItem> items_;
+		struct OwnedStorage {
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Events& events_;
+		std::vector<MenuItem> items_;          // = options_.items 的副本（布局用）
 		std::vector<Row> rows_;
 		float width_ = 240.0f;
 		bool contextMode_ = false;

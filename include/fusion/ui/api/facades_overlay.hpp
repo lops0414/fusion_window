@@ -253,30 +253,30 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// DropdownMenu
 	// ------------------------------------------------------------------
-	class DropdownMenu final : public ComponentFacade {
+	class DropdownMenu final
+		: public fusion::ui::FacadeBase<DropdownMenu, fusion::ui::detail::overlay::MenuOverlay, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<DropdownMenu, fusion::ui::detail::overlay::MenuOverlay, ComponentFacade>;
+
 	public:
 		static constexpr float RowHeight = fusion::ui::detail::overlay::MenuOverlay::kRowHeight;
 
-		struct Options {
-			std::vector<MenuItem> items;
-			Size width = 240.0f;
-			D2D1_RECT_F anchor{};
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+		using Options = fusion::ui::detail::overlay::MenuOverlay::Options;
+		using Slots = fusion::ui::detail::overlay::MenuOverlay::Slots;
+		using Events = fusion::ui::detail::overlay::MenuOverlay::Events;
 
+		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
 		DropdownMenu(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::MenuOverlay>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width.value, false,
-				  [this](const MenuItem& item) { onSelect_.Emit(item); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
-			widget_->SetAnchor(options_.anchor);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
+			GetImpl().SetAnchor(this->Options::anchor);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+		Connection OnSelect(std::function<void(const MenuItem&)> callback) {
+			return EventsRef().select.Connect(std::move(callback));
+		}
 
 		void Open() {
 			if (auto* widget = Raw()) {
@@ -299,16 +299,12 @@ namespace ui {
 			}
 		}
 
-		Connection OnSelect(std::function<void(const MenuItem&)> callback) {
-			return onSelect_.Connect(std::move(callback));
-		}
-
 		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
 		Property<D2D1_RECT_F&> anchor = Property<D2D1_RECT_F&>(
-			[this] { return options_.anchor; },
+			[this]() -> D2D1_RECT_F& { return this->Options::anchor; },
 			[this](const D2D1_RECT_F& value) {
-				options_.anchor = value;
+				this->Options::anchor = value;
 				if (auto* widget = Raw()) {
 					widget->SetAnchor(value);
 				}
@@ -320,8 +316,8 @@ namespace ui {
 				std::vector<D2D1_RECT_F> rects;
 				const auto* widget = Raw();
 				if (widget) {
-					rects.reserve(options_.items.size());
-					for (int index = 0; index < static_cast<int>(options_.items.size()); ++index) {
+					rects.reserve(this->Options::items.size());
+					for (int index = 0; index < static_cast<int>(this->Options::items.size()); ++index) {
 						rects.push_back(widget->ItemRect(index));
 					}
 				}
@@ -332,8 +328,8 @@ namespace ui {
 				std::vector<D2D1_RECT_F> rects;
 				const auto* widget = Raw();
 				if (widget) {
-					rects.reserve(options_.items.size());
-					for (int index = 0; index < static_cast<int>(options_.items.size()); ++index) {
+					rects.reserve(this->Options::items.size());
+					for (int index = 0; index < static_cast<int>(this->Options::items.size()); ++index) {
 						rects.push_back(widget->ShortcutRect(index));
 					}
 				}
@@ -357,40 +353,38 @@ namespace ui {
 			[this] { const auto* widget = Raw(); return widget && widget->SubmenuHoveredChild() >= 0 ? widget->SubmenuChildRect(widget->SubmenuHoveredChild()) : D2D1::RectF(); });
 
 	private:
+		// 视图区一个字没动：这里只是把 Raw() 指到 FacadeBase 持有的组件上。
 		fusion::ui::detail::overlay::MenuOverlay* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::MenuOverlay*>(component_);
+			return static_cast<fusion::ui::detail::overlay::MenuOverlay*>(&const_cast<DropdownMenu*>(this)->Impl());
 		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::MenuOverlay> widget_;
-		Signal<const MenuItem&> onSelect_;
 	};
 
 	// ------------------------------------------------------------------
 	// ContextMenu
 	// ------------------------------------------------------------------
-	class ContextMenu final : public ComponentFacade {
+	class ContextMenu final
+		: public fusion::ui::FacadeBase<ContextMenu, fusion::ui::detail::overlay::ContextMenuOverlay, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<ContextMenu, fusion::ui::detail::overlay::ContextMenuOverlay, ComponentFacade>;
+
 	public:
 		static constexpr float RowHeight = DropdownMenu::RowHeight;
 
-		struct Options {
-			std::vector<MenuItem> items;
-			Size width = 240.0f;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+		using Options = fusion::ui::detail::overlay::ContextMenuOverlay::Options;
+		using Slots = fusion::ui::detail::overlay::ContextMenuOverlay::Slots;
+		using Events = fusion::ui::detail::overlay::ContextMenuOverlay::Events;
 
+		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
 		ContextMenu(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::ContextMenuOverlay>(
-				  detail::MakeOverlayStyle(context), options_.items, options_.width.value,
-				  [this](const MenuItem& item) { onSelect_.Emit(item); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
+		Connection OnSelect(std::function<void(const MenuItem&)> callback) {
+			return EventsRef().select.Connect(std::move(callback));
+		}
 
 		void OpenAt(D2D1_POINT_2F point) {
 			if (auto* widget = Raw()) {
@@ -413,10 +407,6 @@ namespace ui {
 			}
 		}
 
-		Connection OnSelect(std::function<void(const MenuItem&)> callback) {
-			return onSelect_.Connect(std::move(callback));
-		}
-
 		Property<bool&> isOpen = Property<bool&>(
 			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
 		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
@@ -435,13 +425,10 @@ namespace ui {
 			[this] { const auto* widget = Raw(); return widget ? widget->SubmenuAlpha() : 0.0f; });
 
 	private:
+		// 视图区一个字没动：这里只是把 Raw() 指到 FacadeBase 持有的组件上。
 		fusion::ui::detail::overlay::ContextMenuOverlay* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::ContextMenuOverlay*>(component_);
+			return static_cast<fusion::ui::detail::overlay::ContextMenuOverlay*>(&const_cast<ContextMenu*>(this)->Impl());
 		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::ContextMenuOverlay> widget_;
-		Signal<const MenuItem&> onSelect_;
 	};
 
 	// ------------------------------------------------------------------

@@ -498,3 +498,22 @@ Property<bool>::PeekCopy ← Property<bool>::operator bool ← UIComponent::Visi
 overlay 测试立刻报 `itemRects 不是成员`。
 **下一轮做法**：只改"类声明 + 构造函数 + 尾部成员"三处，**视图区一个字都不动**，
 把 `Raw()` 改成返回 `Impl()` 的地址即可（其余照旧）。
+
+### 阶段 4 收尾清单（下一轮从这里继续）
+
+**先做（1 个）**
+- [ ] `MenuBar`：组件 `overlays/menu_bar.hpp` 的 `items_` 是裸 vector、`bandActive` 已是
+      公开 Property。迁移点在"items 要变成 Options 里的 Property + 三个回调收进 Events"
+      （`onOpened` / `onClosed` / `onTriggered`）。外壳的 `items` 是可写视图、`bandActive` 只读。
+
+**再做（7 个直连 facade，无独立组件）**
+`Command` / `Icon`（已定为预置包装例外）/ `Input` / `OverlayTrigger` / `ScrollBar` /
+`Spacer`（无组件）/ `Textarea`
+——这批要么是"薄转发"，要么根本没有底层组件，**不需要 FacadeBase**；
+按 `docs/FACADE_MIGRATION.md §5 例外清单`的口径逐个判断，能删的手写视图先删。
+
+**最后（删旧结构）**
+1. 删 `deps/utils/widget_cell.hpp`（确认已无引用）；
+2. 清掉各处 `Raw()`（现在只剩视图里的转发用途）；
+3. 收口 `ui::` / `fusion::ui::` 双命名空间；
+4. 复查 `docs/FACADE_MIGRATION.md` 的坑 1–9 是否都已固化进代码或注释。

@@ -136,49 +136,34 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Skeleton
 	// ------------------------------------------------------------------
-	class Skeleton final : public LeafFacade {
+	class Skeleton final
+		: public fusion::ui::FacadeBase<Skeleton, fusion::ui::detail::Skeleton, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Skeleton, fusion::ui::detail::Skeleton, LeafFacade>;
+
 	public:
-		struct Options {
-			Size width = 0.0f;
-			Size height = 16.0f;
-			float radius = 6.0f;
-		};
+		using Options = fusion::ui::detail::Skeleton::Options;
+		using Slots = fusion::ui::detail::Skeleton::Slots;
+		using Events = fusion::ui::detail::Skeleton::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份（Options 里的只在 Add 时消费）。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Skeleton(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Skeleton>(
-				  context.tokens.muted,
-				  context.tokens.mutedForeground,
-				  options_.radius)) {
-			component_ = widget_.get();
-			if (options_.width.IsFixed()) {
-				preferredWidth = options_.width.value;
-			}
-			if (options_.height.IsFixed()) {
-				preferredHeight = options_.height.value;
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens.muted, context.tokens.mutedForeground);
+			if (this->Options::height.IsFixed()) {
+				preferredHeight = this->Options::height.value;
 			}
 			InitPreferredHeight(context, 16.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		// 宽高只有基类那份 Property<Size&>（R62 单语义）：`skeleton.width = 120` 改的就是
-		// 布局尺寸，`= ui::Size::Auto` 就是撑满。这里只留组件自己的圆角。
-		Property<float&> radius = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->RadiusProperty().Get() : options_.radius; },
-			[this](float value) { if (auto* widget = Raw()) { widget->RadiusProperty() = value; } });
+		// 动画进度（测试/探针用）。
 		[[nodiscard]] float ShimmerProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->ShimmerProgress() : 0.0f;
+			return GetImpl().ShimmerProgress();
 		}
-
-	private:
-		fusion::ui::detail::Skeleton* Raw() const {
-			return static_cast<fusion::ui::detail::Skeleton*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Skeleton> widget_;
 	};
 
 	// ------------------------------------------------------------------

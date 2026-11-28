@@ -15,17 +15,43 @@ namespace fusion::ui {
 
 		class Skeleton final : public UIComponent {
 		public:
-			Skeleton(const D2D1_COLOR_F& fillColor,
-				const D2D1_COLOR_F& shimmerColor,
-				float radius)
-				: fill_(MakeColorProperty(fillColor, [this]() { MarkContentChanged(); })),
-				  shimmerColor_(MakeColorProperty(shimmerColor, [this]() { MarkContentChanged(); })),
-				  radius_(radius, [this]() { MarkContentChanged(); }),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<float> radius{ 6.0f };
+				// a == 0 → 跟随主题（muted / mutedForeground）
+				Property<D2D1_COLOR_F> fill{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> shimmerColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height = 16.0f;
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Skeleton(Options& options, Slots&, Events&, const Context&)
+				: options_(options),
+				  fill_(options.fill),
+				  shimmerColor_(options.shimmerColor),
+				  radius_(options.radius),
 				  shimmerDriver_([this]() { return shimmerValue_; },
 					  [this](float value) {
 						  shimmerValue_ = (std::clamp)(value, 0.0f, 1.0f);
 						  MarkCacheDirty();
 					  }) {
+				WireProperties();
+			}
+
+			// 框架引导：主题色由 facade 解析后注入（a == 0 时生效）。
+			void InitializeLook(const D2D1_COLOR_F& fillColor, const D2D1_COLOR_F& shimmerColor) {
+				if (options_.fill.Get().a <= 0.0f) {
+					options_.fill.StoreSilently(fillColor);
+				}
+				if (options_.shimmerColor.Get().a <= 0.0f) {
+					options_.shimmerColor.StoreSilently(shimmerColor);
+				}
 			}
 
 			// 持续 shimmer：宿主据此持续排帧（reduced-motion 下静止）。
@@ -89,9 +115,16 @@ namespace fusion::ui {
 			[[nodiscard]] const Property<float>& RadiusProperty() const { return radius_; }
 
 		private:
-			ColorProperty fill_;
-			ColorProperty shimmerColor_;
-			Property<float> radius_;
+			void WireProperties() {
+				radius_.AddOnDirty([this] { MarkContentChanged(); });
+				fill_.AddOnDirty([this] { MarkContentChanged(); });
+				shimmerColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			Options& options_;
+			Property<D2D1_COLOR_F>& fill_;          // = options_.fill
+			Property<D2D1_COLOR_F>& shimmerColor_;  // = options_.shimmerColor
+			Property<float>& radius_;               // = options_.radius
 			 Property<float&> shimmerDriver_;
 			::ui::Animation shimmerAnimation_{};
 			float shimmerValue_ = 0.0f;

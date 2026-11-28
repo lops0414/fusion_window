@@ -572,43 +572,44 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Tag（契约 §2.3）：Leaf 层的小号胶囊标签，Flow 里最常用的子项
 	// ------------------------------------------------------------------
-	class Tag final : public LeafFacade {
+	class Tag final
+		: public fusion::ui::FacadeBase<Tag, fusion::ui::detail::Badge, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Tag, fusion::ui::detail::Badge, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			float fontSize = 12.0f;
-			Size width{};
-			Size height{};
-		};
+		// Tag 与 Badge 共用同一套三件套（字段是超集：text/fontSize/bold/accentColor/
+		// textColor/width/height）；Tag 只是在构造时套用自己的默认值（字号 12、
+		// 文字色 primaryForeground、居中）。
+		using Options = fusion::ui::detail::Badge::Options;
+		using Slots = fusion::ui::detail::Badge::Slots;
+		using Events = fusion::ui::detail::Badge::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Tag(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Badge>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, options_.fontSize, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.primary,
-				  context.tokens.primaryForeground)) {
-			component_ = widget_.get();
+			: Base(ApplyTagDefaults(std::move(options)), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			const float size = this->Options::fontSize > 0.0f ? this->Options::fontSize : 12.0f;
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, size, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.primary, context.tokens.primaryForeground);
 			InitPreferredHeight(context, 22.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
-		Property<std::wstring&> text = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->text = value; } });
-
 	private:
-		fusion::ui::detail::Badge* Raw() const {
-			return static_cast<fusion::ui::detail::Badge*>(component_);
+		// Tag 的默认值必须在构造前落到 Options 上（外壳以 Options 为准）。
+		static Options ApplyTagDefaults(Options options) {
+			if (!(options.fontSize > 0.0f)) {
+				options.fontSize = 12.0f;
+			}
+			options.accentColor = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);   // 跟随主题 primary
+			return options;
 		}
-
-		Options options_{};
-		std::unique_ptr<fusion::ui::detail::Badge> widget_;
 	};
 
 } // namespace ui

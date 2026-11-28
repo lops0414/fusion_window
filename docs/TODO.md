@@ -432,7 +432,7 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
       （每个约 6 次工具调用，按 docs/FACADE_MIGRATION.md 逐个走）
 - 备注：`Icon`/`Tag` 是"包装另一个组件"（Icon→TextBlock、Tag→Badge）且 Options 不同，
   要单独设计映射，不能直接套 FacadeBase。
-- [x] 阶段 4a-4e：Component —— Card / Panel / ScrollArea / ToggleButton / Button / TextInput / ListBox / ImageButton / ComboBox / Select / Tabs / Table / Popover（13/18）
+- [x] 阶段 4a-4e：Component —— Card / Panel / ScrollArea / ToggleButton / Button / TextInput / ListBox / ImageButton / ComboBox / Select / Tabs / Table / Popover / Dialog / AlertDialog（15/18）
 - [ ] 阶段 4：18 个 Component（`kAcceptsChildren=true` + 外壳 `Add`）、11 个直连 WidgetFacade
 - [ ] 阶段 4b：删 `widget_cell.hpp`、`Raw()`、手写视图、`ui::`/`fusion::ui::` 双命名空间
 

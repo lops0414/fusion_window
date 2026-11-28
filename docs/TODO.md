@@ -589,3 +589,28 @@ overlay 测试立刻报 `itemRects 不是成员`。
 **结论**：`widget_cell.hpp` 继续存在，但**语义收窄**为"跨线程值传递原语"，
 不再是 facade 的提交队列。清理动作改为：**把过时注释改对**（本轮已做），
 而不是删文件。
+
+### 删旧结构 · 第 2 步结论：残留 `Raw()` 保留（它是 `Impl()` 的一行包装）
+
+普查：`Raw() const` 只剩 **6 处**（Combobox / DropdownMenu / ContextMenu / Command /
+TextBlock / MenuBar），全部是 `return static_cast<X*>(&Impl());` 一行。
+另 1 处在 `WidgetFacade` 基类（`Raw<T>()`），被 `animate_for` 等泛型路径用，必须留。
+
+它们**不再是"绕过 Options 的旁路"**：手写视图早在阶段 3/4 清光，现在只剩探针/动作
+方法里的一次类型还原。删掉能省 6 行，却会让 20 多处调用点改写成 `GetImpl()`，
+收益为负——**保留**，并在注释里写清"这是 Impl() 的薄封装，不是老 Raw() 语义"。
+
+### 删旧结构 · 第 3 步评估：命名空间收口**不能一步做完**
+
+`ui` 与 `fusion::ui` 是**两个不同的命名空间**：
+- `fusion::ui`（core/components，FusionCore 模块）——组件在 `fusion::ui::detail`；
+- `ui`（API 层，全局命名空间下的 UI 命名空间）——facade 在 `ui`，辅助函数在 `ui::detail`。
+
+如果把 API 层整体改到 `fusion::ui`，`ui::detail` 就会**和 `fusion::ui::detail` 撞名**
+（`ui::detail::ButtonPalette`/`ResolveFontSize` vs 组件 `detail::TextBlock`…），
+而 `ui::detail::` 在仓库里有 **659 处**引用。
+
+**安全路径（分两轮）**：
+1. 先把 API 层的辅助命名空间 `ui::detail` 改名 `ui::facade`（659 处机械替换 + 编译验证）；
+2. 再把 `namespace ui {` 整体改为 `namespace fusion::ui {`，并在末尾加
+   `namespace ui = fusion::ui;`（用户代码 `ui::Button` 不变）。

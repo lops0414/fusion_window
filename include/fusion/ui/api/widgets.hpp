@@ -74,7 +74,7 @@ namespace ui {
 	enum class CanvasMode;
 	class Layer;
 
-	namespace detail {
+	namespace facade {
 
 		class CanvasComponent;
 		class LayerHost;
@@ -203,7 +203,7 @@ namespace ui {
 			return spec;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// 控件在父容器（Column / ScrollView）里的水平落点（R29 属性 `align`）。
 	//   Stretch：默认——有 preferredWidth 就按它、左对齐；没有就撑满可用宽度。
@@ -1126,7 +1126,7 @@ namespace ui {
 	// 变体在构造期决定，属于"外观"，不进布局；运行期要换变体就重建控件。
 	using ButtonVariant = fusion::ui::ButtonVariant;
 
-	namespace detail {
+	namespace facade {
 		// 变体 → 填充 / 描边 / 前景 / 悬停覆盖底 + 描边宽度。所有颜色都来自主题 tokens，
 		// 控件源码不出现 #RRGGBB（R18）。
 		//   hoverFill 的 alpha == 0：不叠加覆盖底，交互反馈仍走"原填充透明度调制"；
@@ -1161,7 +1161,7 @@ namespace ui {
 				return { tokens.secondary, tokens.border, tokens.foreground, none, 1.0f, false };
 			}
 		}
-	} // namespace detail
+	} // namespace facade
 
 	class Button final
 		: public fusion::ui::FacadeBase<Button, fusion::ui::detail::Button, ComponentFacade> {

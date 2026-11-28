@@ -492,7 +492,7 @@ namespace {
 		}
 
 		const ui::ThemeTokens tokens = dark ? ui::Theme::Dark().tokens : ui::Theme::Light().tokens;
-		g_state.globalBgAtCapture = HexOf(ColorToRgb(ui::detail::GlobalThemeTokens().background));
+		g_state.globalBgAtCapture = HexOf(ColorToRgb(ui::facade::GlobalThemeTokens().background));
 		g_state.foregroundAtCapture = g_state.hwnd != nullptr && GetForegroundWindow() == g_state.hwnd;
 		const std::uint32_t expectedField = ColorToRgb(tokens.background);
 		const std::uint32_t expectedPopup = ColorToRgb(tokens.popover);

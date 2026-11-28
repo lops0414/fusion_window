@@ -339,7 +339,7 @@ namespace fusion::ui::detail {
 
 } // namespace fusion::ui::detail
 
-namespace ui::detail {
+namespace ui::facade {
 
 	// ------------------------------------------------------------------
 	// facade：Container::Add<T> 需要 WidgetFacade + Options。

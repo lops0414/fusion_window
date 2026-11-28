@@ -30,7 +30,7 @@
 #include "fusion/ui/theme/theme.hpp"
 
 
-namespace ui::detail {
+namespace ui::facade {
 
 	enum class ThemeColorRole : int {
 		Background = 0,

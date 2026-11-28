@@ -54,7 +54,7 @@ namespace ui {
 	//  R62：派发原语已全部搬进 deps/utils/property.hpp（模块 utils.property）。
 	//  这里只保留 using 别名，不改调用点拼写（禁止出现第二份定义）。
 	// ------------------------------------------------------------------
-	namespace detail {
+	namespace facade {
 
 		using common::ChangedSlotHeapAllocationCount;
 		using common::ConnectionToken;

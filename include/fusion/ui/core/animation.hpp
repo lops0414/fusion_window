@@ -30,7 +30,7 @@ namespace ui {
 	// 有限轮次在构建期展开的上限（超过显式 Rejected，不静默截断）。
 	inline constexpr int kMaxFiniteIterations = 16;
 
-	namespace detail {
+	namespace facade {
 
 		// 归一化 + 补齐端点：把用户关键帧变成"以 0 开头、以 1 结尾"的一段。
 		inline std::vector<std::pair<float, double>> NormalizeKeys(
@@ -156,7 +156,7 @@ namespace ui {
 			return std::is_same_v<T, int> ? 1 : 0;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// ---- 句柄：值语义、可拷贝；析构不取消（与 Connection 同一取舍）----
 	class Animation {

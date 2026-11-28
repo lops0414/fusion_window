@@ -606,7 +606,7 @@ namespace {
 		const D2D1_POINT_2F huePoint = widget->HueThumbCenter();
 
 		const ui::ThemeTokens tokens = dark ? ui::Theme::Dark().tokens : ui::Theme::Light().tokens;
-		g_state.globalBgAtCapture = HexOf(ColorToRgb(ui::detail::GlobalThemeTokens().background));
+		g_state.globalBgAtCapture = HexOf(ColorToRgb(ui::facade::GlobalThemeTokens().background));
 		g_state.foregroundAtCapture = g_state.hwnd != nullptr && GetForegroundWindow() == g_state.hwnd;
 
 		const std::pair<int, int> mappings[] = { { frame.offsetX, frame.offsetY }, { 0, 0 } };

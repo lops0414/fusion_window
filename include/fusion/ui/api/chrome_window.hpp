@@ -34,7 +34,7 @@
 
 namespace ui {
 
-	namespace detail {
+	namespace facade {
 		constexpr float kBandMenuHitRightDip = 240.0f;
 		constexpr float kBandPopupZoneHeightDip = 360.0f;
 
@@ -397,7 +397,7 @@ namespace ui {
 			std::atomic<float> iconTopPx_{ 0.0f };
 			std::atomic<float> iconBottomPx_{ 0.0f };
 		};
-	} // namespace detail
+	} // namespace facade
 
 	// R53：空 tag。标题来自 config.title，菜单来自 app.menus。
 	struct ChromeWindow {};

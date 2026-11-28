@@ -19,7 +19,7 @@
 #include "platform/ui_window.hpp"
 
 
-namespace ui::detail {
+namespace ui::facade {
 
 	using Microsoft::WRL::ComPtr;
 

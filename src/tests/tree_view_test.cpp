@@ -395,7 +395,7 @@ namespace {
 			float preferredHeight = 100.0f;
 		};
 
-		ListProbeFacade(const ui::detail::WidgetContext& context, Options options)
+		ListProbeFacade(const ui::facade::WidgetContext& context, Options options)
 			: widget_(std::make_unique<ListProbe>(options.variable, options.rows, context.tokens)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options.preferredHeight);

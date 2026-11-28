@@ -222,7 +222,7 @@ namespace {
 			float height = 120.0f;
 		};
 
-		InteractiveColorBlockFacade(const ui::detail::WidgetContext& context, Options options)
+		InteractiveColorBlockFacade(const ui::facade::WidgetContext& context, Options options)
 			: widget_(std::make_unique<InteractiveColorBlock>(options.color)) {
 			component_ = widget_.get();
 			InitPreferredHeight(context, options.height);

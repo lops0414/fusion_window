@@ -33,7 +33,7 @@
 
 // ==== 以下来自原 ui/core/layout.hpp（R58：布局只保留这一个文件） ====
 
-namespace ui::detail {
+namespace ui::facade {
 	class LayerHost;
 }
 
@@ -242,7 +242,7 @@ namespace ui {
 	class Container;
 	class WidgetFacade;
 
-	namespace detail {
+	namespace facade {
 		struct WidgetContext;
 	}
 
@@ -375,7 +375,7 @@ namespace ui {
 		|| std::same_as<T, ScrollView> || std::same_as<T, Overlay>
 		|| std::same_as<T, Flow> || std::same_as<T, Grid>;
 
-	namespace detail {
+	namespace facade {
 
 		// 标准 Flexbox 主轴分配（TODO#15）：扣固定 → 按比例瓜分剩余 → 递归向下传递。
 		//
@@ -532,7 +532,7 @@ namespace ui {
 			}
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// 布局期写入、绘制期读取的内联裁剪链（终稿 §四 4.1）。
 	struct ClipChain {

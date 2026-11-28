@@ -29,7 +29,7 @@
 
 namespace ui {
 
-	namespace detail {
+	namespace facade {
 		class FramelessAttachment {
 		public:
 			FramelessAttachment(App& app, Container& band, Container& content)
@@ -220,7 +220,7 @@ namespace ui {
 			std::uint64_t appliedMenusRevision_ = 0;
 			std::wstring appliedTitle_;
 		};
-	} // namespace detail
+	} // namespace facade
 
 	struct FramelessWindow {};
 

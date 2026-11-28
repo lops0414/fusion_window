@@ -103,13 +103,13 @@ namespace ui {
 		float shadowMdOpacity = 0.10f;
 	};
 
-	namespace detail {
+	namespace facade {
 
 		[[nodiscard]] inline bool SameColor(D2D1_COLOR_F lhs, D2D1_COLOR_F rhs) {
 			return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	[[nodiscard]] inline bool operator==(const ThemeTokens& lhs, const ThemeTokens& rhs) {
 		using detail::SameColor;

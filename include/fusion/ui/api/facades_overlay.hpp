@@ -35,7 +35,7 @@ namespace ui {
 	using MenuItem = fusion::ui::detail::overlay::MenuItem;
 	using CommandItem = fusion::ui::detail::overlay::CommandItem;
 
-	namespace detail {
+	namespace facade {
 
 		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeOverlayFormat(
 			const WidgetContext& context, float size, DWRITE_FONT_WEIGHT weight,
@@ -68,7 +68,7 @@ namespace ui {
 			return style;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// ------------------------------------------------------------------
 	// OverlayTrigger：可点击的"打开弹层"按钮；弹层打开时退出 Tab 遍历。

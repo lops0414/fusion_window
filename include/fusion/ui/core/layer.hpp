@@ -23,7 +23,7 @@
 
 namespace ui {
 
-	namespace detail {
+	namespace facade {
 		class LayerHost;
 		class CanvasComponent;
 	}

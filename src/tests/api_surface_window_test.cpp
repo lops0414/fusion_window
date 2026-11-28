@@ -145,7 +145,7 @@ namespace {
 
 	int Run() {
 		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-		g_state.immediate = ui::detail::PropertyImmediateDispatchEnabled();
+		g_state.immediate = ui::facade::PropertyImmediateDispatchEnabled();
 
 		fusion::platform::UiWindowConfig config{};
 		config.title = L"ui_api_surface_window_test";

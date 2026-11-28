@@ -118,7 +118,7 @@ namespace ui {
 		std::function<void()> onAfterPresent;
 	};
 
-	namespace detail {
+	namespace facade {
 
 		inline fusion::platform::dwm::FrameSpec ToFrameSpec(const FrameStyle& style) {
 			fusion::platform::dwm::FrameSpec spec;
@@ -317,7 +317,7 @@ namespace ui {
 			ui::detail::LayerHost* layerHost_ = nullptr;
 		};
 
-	} // namespace detail
+	} // namespace facade
 
 	class App : private LayerSceneSink {
 	public:
@@ -1578,7 +1578,7 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 		return 0.0f;
 	}
 
-	namespace detail {
+	namespace facade {
 		// 一个子项在网格里占的格位（1-based、左闭右开 `[start, end)`，与 `ui::GridSpan` 同语义）。
 		struct GridPlacement {
 			int columnStart = 1;
@@ -1712,7 +1712,7 @@ inline Container::Container(App* owner, ContainerKind kind, Column options)
 			}
 			return placements;
 		}
-	} // namespace detail
+	} // namespace facade
 
 	inline float Container::PreferredHeight(float availableWidth) const {
 		if (preferredHeightValue_ > 0.0f) {
@@ -2892,13 +2892,13 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	}
 
 	// ---- Grid（契约 §3.3）----
-	namespace detail {
+	namespace facade {
 		// 一条轴上的轨道解算结果。
 		struct GridAxis {
 			std::vector<float> sizes;   // 每条轨道的最终尺寸
 			std::vector<float> lines;   // 网格线坐标（size + 1 个）
 		};
-	} // namespace detail
+	} // namespace facade
 
 	inline float GridLayout::Arrange(Container& owner, const D2D1_RECT_F& contentRect, float scrollX, float scrollY) {
 		(void)scrollX;
@@ -3170,7 +3170,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 	// 边来自**注册阶段已展开的绑定**（fill → 4 条、centerIn → 2 条），求解期只读不展开。
 	// Kahn 拓扑排序 O(V+E)：一次线性扫描出队，禁止"while 扫边到无变化"。
 	// 环 = 出队结束后仍有剩余节点；环路径沿剩余边还原，供 Debug 报错。
-	namespace detail {
+	namespace facade {
 
 		struct AnchorSolveGraph {
 			std::vector<WidgetFacade*> vertices;
@@ -3277,7 +3277,7 @@ inline std::unique_ptr<LayoutPolicy> MakeLayoutPolicy(ContainerKind kind) {
 			return graph;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	inline std::vector<const Container::Child*> Container::SplitAnchoredChildren() {
 		std::vector<const Child*> anchored;

@@ -26,7 +26,7 @@
 
 namespace ui {
 
-	namespace detail {
+	namespace facade {
 
 		// ≤8B、trivially copyable：单原子值。
 		template <typename T>
@@ -96,7 +96,7 @@ namespace ui {
 			&& std::is_trivially_copyable_v<T>
 			&& std::is_copy_assignable_v<T>;
 
-	} // namespace detail
+	} // namespace facade
 
 	template <typename T>
 	class WidgetCell {

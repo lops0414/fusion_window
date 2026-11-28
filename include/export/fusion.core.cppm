@@ -13,12 +13,16 @@ import :base;
 // `Property<T>`（视图）与组件里的 `Property<T>`（值）都指向同一个模板，
 // 区别只在模板实参是不是引用——不需要每个头各自 include 什么。
 namespace ui {
+	// 过渡别名：`ui::detail` 仍是 `ui::facade` 的别名（命名空间收口第 1 步）。
+	namespace facade {}
+	namespace detail = facade;
+
 	using common::Property;
 	using common::Connection;
 	using common::Subscription;
 	using common::LifetimeToken;
 	using common::ScopedConnection;
-	namespace detail {
+	namespace facade {
 		using common::detail::PropertyAccess;
 		using common::PropertyChangeQueue;
 		using common::PropertyDispatchItem;

@@ -26,7 +26,7 @@
 // R19：主题值类型（子树作用域 / 绘制期颜色角色）。
 #include "fusion/ui/theme/theme.hpp"
 
-namespace ui::detail {
+namespace ui::facade {
 	class LayerHost;
 }
 

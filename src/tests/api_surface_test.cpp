@@ -70,7 +70,7 @@ namespace {
 	volatile long g_benchSink = 0;
 
 	bool ImmediateMode() {
-		return ui::detail::PropertyImmediateDispatchEnabled();
+		return ui::facade::PropertyImmediateDispatchEnabled();
 	}
 
 	// ------------------------------------------------------------------
@@ -205,13 +205,13 @@ namespace {
 		constexpr int kWrites = 3;
 		const bool immediate = ImmediateMode();
 
-		ui::detail::PropertyChangeQueue queue;
+		ui::facade::PropertyChangeQueue queue;
 		std::vector<std::unique_ptr<fusion::ui::Property<int>>> properties;
 		std::vector<ui::Connection> connections;
 		std::vector<int> lastValues(static_cast<std::size_t>(kProps), -1);
 		std::atomic<int> hits{ 0 };
 		{
-			ui::detail::PropertyDispatchScope scope(&queue);
+			ui::facade::PropertyDispatchScope scope(&queue);
 			properties.reserve(kProps);
 			for (int index = 0; index < kProps; ++index) {
 				properties.push_back(std::make_unique<fusion::ui::Property<int>>(0));
@@ -257,11 +257,11 @@ namespace {
 	// ------------------------------------------------------------------
 	void RunDestroyBeforeFrameEnd() {
 		const bool immediate = ImmediateMode();
-		ui::detail::PropertyChangeQueue queue;
+		ui::facade::PropertyChangeQueue queue;
 		int hits = 0;
 		ui::Connection keepAlive;
 		{
-			ui::detail::PropertyDispatchScope scope(&queue);
+			ui::facade::PropertyDispatchScope scope(&queue);
 			auto property = std::make_unique<fusion::ui::Property<int>>(0);
 			keepAlive = property->OnChanged([&hits](const int&) { ++hits; });
 			*property = 1;
@@ -280,15 +280,15 @@ namespace {
 	// ------------------------------------------------------------------
 	void RunQueueIsolation() {
 		const bool immediate = ImmediateMode();
-		ui::detail::PropertyChangeQueue queueA;
-		ui::detail::PropertyChangeQueue queueB;
+		ui::facade::PropertyChangeQueue queueA;
+		ui::facade::PropertyChangeQueue queueB;
 		int hitsA = 0;
 		int hitsB = 0;
 
 		std::vector<std::unique_ptr<fusion::ui::Property<int>>> propertiesA;
 		std::vector<ui::Connection> connectionsA;
 		{
-			ui::detail::PropertyDispatchScope scope(&queueA);
+			ui::facade::PropertyDispatchScope scope(&queueA);
 			for (int index = 0; index < 10; ++index) {
 				propertiesA.push_back(std::make_unique<fusion::ui::Property<int>>(0));
 				connectionsA.push_back(propertiesA.back()->OnChanged([&hitsA](const int&) { ++hitsA; }));
@@ -299,7 +299,7 @@ namespace {
 		std::vector<std::unique_ptr<fusion::ui::Property<int>>> propertiesB;
 		std::vector<ui::Connection> connectionsB;
 		{
-			ui::detail::PropertyDispatchScope scope(&queueB);
+			ui::facade::PropertyDispatchScope scope(&queueB);
 			for (int index = 0; index < 7; ++index) {
 				propertiesB.push_back(std::make_unique<fusion::ui::Property<int>>(0));
 				connectionsB.push_back(propertiesB.back()->OnChanged([&hitsB](const int&) { ++hitsB; }));
@@ -336,14 +336,14 @@ namespace {
 
 	void RunSinkOverride() {
 		const bool immediate = ImmediateMode();
-		ui::detail::PropertyChangeQueue queue;
+		ui::facade::PropertyChangeQueue queue;
 		auto first = std::make_unique<fusion::ui::Property<int>>(0);
 		auto second = std::make_unique<fusion::ui::Property<int>>(0);
 		std::vector<int> order;
 		ui::Connection firstConnection;
 		ui::Connection secondConnection;
 		{
-			ui::detail::PropertyDispatchScope scope(&queue);
+			ui::facade::PropertyDispatchScope scope(&queue);
 			firstConnection = first->OnChanged([&order] { order.push_back(1); });
 			secondConnection = second->OnChanged([&order] { order.push_back(2); });
 			*first = 10;
@@ -398,17 +398,17 @@ namespace {
 		fusion::ui::DrainDefaultPropertyDispatchQueue();
 
 		fusion::ui::SetPropertyChangeSink(nullptr, nullptr);
-		ui::detail::SetDefaultPropertyDispatchQueue(nullptr);   // 恢复：后续用例回到立即派发
+		ui::facade::SetDefaultPropertyDispatchQueue(nullptr);   // 恢复：后续用例回到立即派发
 	}
 
 	void RunCallbackRewriteNextFrame() {
 		const bool immediate = ImmediateMode();
-		ui::detail::PropertyChangeQueue queue;
+		ui::facade::PropertyChangeQueue queue;
 		fusion::ui::Property<int> property{ 0 };
 		int hits = 0;
 		ui::Connection connection;
 		{
-			ui::detail::PropertyDispatchScope scope(&queue);
+			ui::facade::PropertyDispatchScope scope(&queue);
 			connection = property.OnChanged([&](const int& current) {
 				++hits;
 				if (current == 1) {

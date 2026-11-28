@@ -87,7 +87,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// 无锁属性：≤8 字节 POD 用 atomic，其余 seqlock + 双槽（R27）。
 	// ------------------------------------------------------------------
-	namespace detail {
+	namespace facade {
 
 		template <typename T, bool Small>
 		class CanvasSlot;
@@ -137,7 +137,7 @@ namespace ui {
 			std::atomic<uint64_t> seq_{ 0 };
 		};
 
-	} // namespace detail
+	} // namespace facade
 
 	template <typename T>
 	class CanvasValue {
@@ -291,7 +291,7 @@ namespace ui {
 		const CanvasImage* image = nullptr;
 	};
 
-	namespace detail {
+	namespace facade {
 
 		// 无锁 MPSC 命令环（Vyukov 有界队列）。
 		class CanvasCommandRing {
@@ -348,7 +348,7 @@ namespace ui {
 			std::atomic<uint64_t> dequeue_{ 0 };
 		};
 
-	} // namespace detail
+	} // namespace facade
 
 	// ------------------------------------------------------------------
 	// CanvasRenderingContext2D
@@ -456,7 +456,7 @@ namespace ui {
 		Matrix3x2 transform_;
 	};
 
-	namespace detail {
+	namespace facade {
 
 		class CanvasComponent final : public fusion::ui::UIComponent {
 		public:
@@ -570,7 +570,7 @@ namespace ui {
 			D2D1_SIZE_U offscreenSize_{};
 		};
 
-	} // namespace detail
+	} // namespace facade
 
 	inline Layer& RequireCanvasLayer(Layer* layer) {
 		aver::verify(layer != nullptr,
@@ -1116,7 +1116,7 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// CanvasComponent 实现
 	// ------------------------------------------------------------------
-	namespace detail {
+	namespace facade {
 		inline std::ostream* CanvasRenderTrace() {
 			static std::ofstream stream = [] {
 				std::ofstream file;
@@ -1807,7 +1807,7 @@ namespace ui {
 			RenderCommands(context, D2D1::Point2F(0.0f, 0.0f));
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// ------------------------------------------------------------------
 	// Canvas facade 实现

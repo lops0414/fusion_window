@@ -105,7 +105,7 @@ namespace ui {
 
 	inline constexpr double kForever = -1.0;
 
-	namespace detail {
+	namespace facade {
 
 		// CubicBezier 缓动曲线：P0=(0,0) P3=(1,1)，控制点 (x1,y1)/(x2,y2)。
 		// 用二分求 x(t)=x（x(t) 在 [0,1] 上单调），再取 y(t)。256 点采样近似误差由
@@ -215,7 +215,7 @@ namespace ui {
 			return forced;
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// 进程级单例：一个宿主窗口绑定一次；宿主销毁时 Unbind 掉全部 track（不派发用户回调）。
 	// 无锁 MPSC 批量队列：生产者 CAS push，单消费者一次 exchange 取走整条链并反转 FIFO。

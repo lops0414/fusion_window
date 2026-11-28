@@ -66,7 +66,7 @@ namespace ui {
 		std::optional<TransitionTiming> foreground;
 	};
 
-	namespace detail {
+	namespace facade {
 
 		template <typename T>
 		struct TransitionLerp {
@@ -591,7 +591,7 @@ namespace ui {
 			TransitionPump::Instance().Unregister(manager);
 		}
 
-	} // namespace detail
+	} // namespace facade
 
 	// transition() 返回的可查询句柄：Active() = 这次调用绑定到的通道里还有正在跑的隐式过渡。
 	class Transition {

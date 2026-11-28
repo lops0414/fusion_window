@@ -403,3 +403,18 @@ build\Release\ui_animation_test.exe --auto --exit-after-tests
 build\Release\ui_scrollbar_controls_test.exe --auto --exit-after-tests
 build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（19 条）
 ```
+
+## 阶段 3/4：Facade 大重构（进行中）
+
+迁移配方见 `docs/FACADE_MIGRATION.md`。进度：
+
+- [x] 阶段 1：Property 三合一（R62）+ Facade 骨架 + `StoreSilently/MutateSilently`
+- [x] 阶段 2：Add 双路径（`AdoptWidget` / `AddComponent`）+ `ComponentContext` 复用 `WidgetContext`
+- [x] 阶段 2b：`ui::TextBlock` 迁移（样板）
+- [x] 阶段 3a：`ui::Separator` 迁移（最简样板）
+- [ ] 阶段 3b：其余 26 个有组件的 Leaf（逐个迁移，每个一次提交）
+- [ ] 阶段 4：18 个 Component（`kAcceptsChildren=true` + 外壳 `Add`）、11 个直连 WidgetFacade
+- [ ] 阶段 4b：删 `widget_cell.hpp`、`Raw()`、手写视图、`ui::`/`fusion::ui::` 双命名空间
+
+已知既有抖动（与本次重构无关，基线同样复现）：`ui_split_view_test` 的 `split_drag maxErr=47`
+（真实鼠标 20 点采样的 80ms 窗口在机器繁忙时差一帧）、`ui_step8_test` 是交互式 demo 无自动用例。

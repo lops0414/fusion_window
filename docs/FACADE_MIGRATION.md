@@ -1,0 +1,113 @@
+# Facade 迁移手册（阶段 3/4 用）
+
+> 两个已完成的样板：`ui::TextBlock`（有文本/字体/rich text）、`ui::Separator`（最简）。
+> 目标：47 个 facade 全部收敛成"Options 是基类、组件持引用、外壳只做转发"。
+
+## 0. 先分类（决定能不能迁）
+
+| 类型 | 特征 | 处理 |
+|---|---|---|
+| **有组件的 Leaf**（27 个） | `ReleaseComponent()` 返回 `unique_ptr<UIComponent>` | 按本文迁移 |
+| **无组件的 Leaf**（如 `Spacer`） | `ReleaseComponent()` 返回 `nullptr`，只占布局 | **不迁**（没有组件可挂三件套，`width/height/grow` 本来就是布局规格） |
+| **Component**（容器，18 个） | `ComponentFacade` + 内嵌 `Container` | 阶段 4：`T::kAcceptsChildren = true` + 外壳转发 `Add` |
+| **直连 WidgetFacade**（11 个） | 没有 Options | 阶段 4 收口 |
+
+## 1. 组件侧（`include/fusion/ui/components/**`）
+
+1. 在组件类里加三件套：
+
+```cpp
+struct Options {
+    // 可写 + 下一帧可见 → Property<T>
+    Property<std::wstring> text{};
+    Property<D2D1_COLOR_F> color{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };  // a==0 = 跟随主题
+    Property<Size> width{};      // 一等尺寸必须是 Options 直接成员（C++20 指定初始化）
+    Property<Size> height{};
+    // 构造期常量 → 裸值，**顺序必须与改造前一致**（指定初始化按声明顺序写）
+    float fontSize = 0.0f;
+    bool bold = false;
+    DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_WRAP;
+};
+struct Slots {};
+struct Events { /* 交互信号，如 Signal<std::wstring,std::size_t> linkClicked; */ };
+static constexpr bool kAcceptsChildren = false;
+```
+
+2. 存储成员改成**对 Options 字段的引用**（同一对象，不是副本）：
+   `Property<std::wstring>& text_ = options.text;` 之类 —— 组件内部原有代码不用改。
+
+3. 声明顺序铁律（否则引用绑到未构造对象 = 崩溃）：
+   ```
+   Options& options_;            // 最先
+   ...其余依赖...
+   TextStyleProperty textStyle_; // 派生状态
+   Property<T>& xxx_;            // 对 options 的引用
+   public: Property<T>& xxx;     // 对外名（如果旧 facade 暴露过）
+   ```
+   引用一律在**被引对象之后**声明；构造初始化表按同一顺序写。
+
+4. 构造统一成：
+   ```cpp
+   template <class Context>
+   Xxx(Options& options, Slots&, Events&, const Context& context)
+       : options_(options), ... { WireProperties(); }
+   ```
+   （`context` 用模板推导：组件在 `widgets.hpp` 之前编译，不能命名 `WidgetContext`。）
+
+5. `WireProperties()`：**只做组件内部反应**（`MarkContentChanged()` / 派生状态同步）。
+   `requestLayout` / `requestRedraw` 的决策在**外壳**——组件拿不到它们。
+
+6. 需要 format / 主题色等 facade 侧解析结果时，加一个引导函数：
+   ```cpp
+   void InitializeLook(ComPtr<IDWriteTextFormat> format, /* 主题色 */ ...);
+   ```
+   由 facade 构造后立刻调一次。
+
+## 2. 外壳侧（`include/fusion/ui/api/*.hpp`）
+
+```cpp
+class Xxx final
+    : public fusion::ui::FacadeBase<Xxx, fusion::ui::detail::Xxx, LeafFacade> {
+    using Base = fusion::ui::FacadeBase<Xxx, fusion::ui::detail::Xxx, LeafFacade>;
+public:
+    using Options = fusion::ui::detail::Xxx::Options;
+    using Slots   = fusion::ui::detail::Xxx::Slots;
+    using Events  = fusion::ui::detail::Xxx::Events;
+
+    Xxx(const detail::WidgetContext& context, Options options)
+        : Base(std::move(options), context) {
+        GetImpl().InitializeLook(detail::CreateWidgetTextFormat(context, ...), context.tokens.xxx);
+        InitPreferredHeight(context, 24.0f);   // 若原来有
+        // 布局决策（如文本变化）在这里挂：
+        this->text.AddOnDirty([this] { /* RequestLayoutAfterPropertyChange / RequestRedrawOnly */ });
+    }
+};
+```
+
+**必须删掉**：手写 `Property<...&>` 视图、`WidgetCell<>` 成员、`CommitFrame()` override、
+`Options options_` 副本、`Raw()`。
+
+**保留**：`ContentHeight/ContentWidth/BaselineOffset` 等度量的转发、组件专属方法
+（`SetRuns`/`HitTestText`/... 一行转发到 `GetImpl()`）。
+
+## 3. Add 侧
+
+具名 facade 走既有 `App::AddWidget<T>`（ctor 仍是 `(ctx, Options)`），**不需要**新代码。
+没有具名 facade 的裸组件走 `App::AddComponent<T>`（阶段 2a 已加）。
+
+## 4. 验收（每个都要过）
+
+1. `cmake --build build --config Release` 与 `--config Debug` 都是 0 error、44/44 exe；
+2. 该控件相关的测试 `rc=0`（`ui_gallery --auto --exit-after-tests` 必跑）；
+3. `git grep -c "WidgetCell"` / 手写视图计数**只减不增**；
+4. `ui_hello` 关窗 < 2s，`python tools/probes/close_ms_probe.py build/Release/ui_hello.exe`。
+
+## 5. 已知坑
+
+- `Property<T>` 的默认比较是 `std::equal_to`；`D2D1_COLOR_F` / `StyledTextRange` / `TextStyle`
+  已补 `operator==`。新类型要么补 `operator==`，要么在声明点传比较器。
+- 指定初始化必须按声明顺序；改 Options 字段顺序会让全仓调用点报 C5337/C2664。
+- 文本变化的重排请求留在**外壳**（`text.AddOnDirty`），漏了会让拖动/布局慢一帧
+  （split 的 1:1 跟随会出现稳定 47px 误差）。
+- `FacadeBase` 用 `unique_ptr` 持组件 + `implRaw_` 存活指针：`ReleaseComponent()` 之后
+  外壳仍要能度量（`*impl_` 会空指针崩溃）。

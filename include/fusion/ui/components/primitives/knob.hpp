@@ -10,39 +10,115 @@ namespace fusion::ui {
 
 		class Knob final : public UIComponent {
 		public:
-			Knob(std::wstring label,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& surfaceColor,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				float value,
-				std::function<void(float)> onChanged)
-				: label_(std::move(label), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  value_(Clamp01(value), [this]() { SyncValueAnimation(); }),
-				  onChanged_(std::move(onChanged)),
-				  labelStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  valueStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  fullCircle_(false, [this]() { MarkCacheDirty(); }),
-				  label(label_),
-				  value(value_),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> label{};
+				Property<float> value{ 0.0f };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<bool> fullCircle{ false };   // 是否画整圈（0..1 环绕）
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<float> input; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Knob(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  label_(options.label),
+				  surfaceColor_(options.surfaceColor),
+				  accentColor_(options.accentColor),
+				  outlineColor_(options.outlineColor),
+				  value_(options.value),
+				  fullCircle_(options.fullCircle),
+				  label(options.label),
+				  value(options.value),
 				  labelStyle(labelStyle_),
 				  valueStyle(valueStyle_),
-				  fullCircle(fullCircle_) {
+				  fullCircle(options.fullCircle) {
+				onChanged_ = [this](float v) { events_.input.Emit(v); };
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Knob(std::wstring label, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> format,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor, float value,
+				std::function<void(float)> onChanged)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  label_(options_.label),
+				  surfaceColor_(options_.surfaceColor),
+				  accentColor_(options_.accentColor),
+				  outlineColor_(options_.outlineColor),
+				  value_(options_.value),
+				  fullCircle_(options_.fullCircle),
+				  onChanged_(std::move(onChanged)),
+				  label(options_.label),
+				  value(options_.value),
+				  labelStyle(labelStyle_),
+				  valueStyle(valueStyle_),
+				  fullCircle(options_.fullCircle) {
+				options_.label = std::move(label);
+				options_.value.StoreSilently(Clamp01(value));
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.textColor, textColor);
+				ColorizeStyles();
+				WireProperties();
+			}
+
+		public:
+			// 框架引导：format 与主题色由 facade 注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& surfaceColor,
+				const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.textColor, textColor);
+				ColorizeStyles();
+			}
+
+		private:
+			void ColorizeStyles() {
+				const D2D1_COLOR_F color = options_.textColor.Get();
+				labelStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), color);
+				});
+				valueStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), color);
+				});
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
 			bool IsAnimating() const override { return UIComponent::IsAnimating() || valueAnimation_.IsAnimating(); }
 
+		public:
 			// 探针/诊断读取指示线当前补间值（0..1）。
 			float ValueAmount() const { return valueAnimation_.Value(); }
+
+		private:
 
 			// 绘制几何的唯一来源：Render 与几何探针都从这里取，
 			// 避免"探针量一套、实际画另一套"。
@@ -71,6 +147,7 @@ namespace fusion::ui {
 				return D2D1::RectF(bounds_.left, bounds_.top, bounds_.right, bounds_.top + kLabelHeight);
 			}
 
+		public:
 			D2D1_RECT_F DialBounds() const {
 				const D2D1_POINT_2F center = DialCenter();
 				const float radius = DialRadius();
@@ -171,16 +248,33 @@ namespace fusion::ui {
 				Animate(valueAnimation_, value_, 0.16, 0.3, 0.3);
 			}
 
-			Property<std::wstring> label_;
+			void WireProperties() {
+				label_.AddOnDirty([this] { MarkContentChanged(); });
+				value_.AddOnDirty([this] { SyncValueAnimation(); });
+				surfaceColor_.AddOnDirty([this] { MarkContentChanged(); });
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this] { MarkContentChanged(); });
+				options_.fullCircle.AddOnDirty([this] { MarkCacheDirty(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& label_;          // = options_.label
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty surfaceColor_;
-			ColorProperty accentColor_;
-			ColorProperty outlineColor_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& accentColor_;    // = options_.accentColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
 			TextStyleProperty labelStyle_;
 			TextStyleProperty valueStyle_;
-			Property<bool> fullCircle_;
-			Property<float> value_{};
+			Property<bool>& fullCircle_;             // = options_.fullCircle
+			Property<float>& value_;                 // = options_.value
 			UIAnimation valueAnimation_{};
 			D2D1_POINT_2F anchor_{ 0.0f, 0.0f };
 			float anchorValue_ = 0.0f;

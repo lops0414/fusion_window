@@ -365,62 +365,35 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Knob
 	// ------------------------------------------------------------------
-	class Knob final : public LeafFacade {
+	class Knob final
+		: public fusion::ui::FacadeBase<Knob, fusion::ui::detail::Knob, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Knob, fusion::ui::detail::Knob, LeafFacade>;
+
 	public:
-		struct Options {
-			std::wstring label;
-			float value = 0.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Knob::Options;
+		using Slots = fusion::ui::detail::Knob::Slots;
+		using Events = fusion::ui::detail::Knob::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Knob(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Knob>(
-				  options_.label,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  context.tokens.muted, context.tokens.primary,
-				  context.tokens.border, context.tokens.foreground, options_.value,
-				  [this](float value) { onInput_.Emit(value); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context, context.theme.captionFontSize,
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
+				context.tokens.muted, context.tokens.primary, context.tokens.border,
+				context.tokens.foreground);
 			InitPreferredHeight(context, 96.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnInput(std::function<void(float)> callback) {
-			return onInput_.Connect(std::move(callback));
+			return EventsRef().input.Connect(std::move(callback));
 		}
-
-		Property<std::wstring&> label = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->label.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { labelCell_.Store(value); });
-		Property<float&> value = Property<float&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->value.Get() : 0.0f; },
-			[this](float newValue) { valueCell_.Store(newValue); });
-
-		void CommitFrame() override {
-			labelCell_.Commit();
-			valueCell_.Commit();
-		}
-
-
-	private:
-		fusion::ui::detail::Knob* Raw() const {
-			return static_cast<fusion::ui::detail::Knob*>(component_);
-		}
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Knob> widget_;
-		Signal<float> onInput_;
-		WidgetCell<std::wstring> labelCell_{ [this](const std::wstring& value) {
-			if (auto* widget = Raw()) { widget->label = value; }
-		} };
-		WidgetCell<float> valueCell_{ [this](const float& newValue) {
-			if (auto* widget = Raw()) { widget->value = newValue; }
-		} };
 	};
 
 	// ------------------------------------------------------------------

@@ -11,28 +11,112 @@ namespace fusion::ui {
 
 		class ExpandableNote final : public UIComponent {
 		public:
-			ExpandableNote(std::wstring title, std::wstring body, ComPtr<IDWriteFactory> dwriteFactory, ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> bodyFormat, const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedColor)
-				: title_(std::move(title), [this]() { MarkContentChanged(); }),
-				body_(std::move(body), [this]() { MarkContentChanged(); }),
-				dwriteFactory_(std::move(dwriteFactory)),
-				titleFormat_(std::move(titleFormat)),
-				bodyFormat_(std::move(bodyFormat)),
-				surfaceColor_(MakeColorProperty(surfaceColor, [this]() { MarkContentChanged(); })),
-				outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				textColor_(MakeColorProperty(textColor, [this]() { MarkContentChanged(); })),
-				mutedColor_(MakeColorProperty(mutedColor, [this]() { MarkContentChanged(); })),
-				titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				bodyStyle_(MakeTextStyleProperty(CaptureTextStyle(bodyFormat_.Get(), mutedColor), [this]() { MarkContentChanged(); })),
-				expanded_(true, [this]() { SyncExpandAnimation(); }),
-				title(title_),
-				body(body_),
-				titleStyle(titleStyle_),
-				bodyStyle(bodyStyle_),
-				expanded(expanded_) {
-				// 表面：旧硬编码是 `RoundedRect(bounds_, 12, 12)` + 1px 描边，
-				// 头部 8/14、底部 12 的内边距统一进 SurfaceStyle；箭头/正文仍是内容绘制。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> title{};
+				Property<std::wstring> body{};
+				Property<bool> expanded{ true };
+				Property<D2D1_COLOR_F> surfaceColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> textColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> mutedColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				bool boldTitle = true;   // 构造期常量
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			ExpandableNote(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  dwriteFactory_(context.dwriteFactory),
+				  title_(options.title),
+				  body_(options.body),
+				  surfaceColor_(options.surfaceColor),
+				  outlineColor_(options.outlineColor),
+				  textColor_(options.textColor),
+				  mutedColor_(options.mutedColor),
+				  expanded_(options.expanded),
+				  title(options.title),
+				  body(options.body),
+				  titleStyle(titleStyle_),
+				  bodyStyle(bodyStyle_),
+				  expanded(options.expanded) {
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			ExpandableNote(std::wstring title, std::wstring body, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> bodyFormat,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedColor)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  titleFormat_(std::move(titleFormat)),
+				  bodyFormat_(std::move(bodyFormat)),
+				  title_(options_.title),
+				  body_(options_.body),
+				  surfaceColor_(options_.surfaceColor),
+				  outlineColor_(options_.outlineColor),
+				  textColor_(options_.textColor),
+				  mutedColor_(options_.mutedColor),
+				  expanded_(options_.expanded),
+				  title(options_.title),
+				  body(options_.body),
+				  titleStyle(titleStyle_),
+				  bodyStyle(bodyStyle_),
+				  expanded(options_.expanded) {
+				options_.title = std::move(title);
+				options_.body = std::move(body);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.textColor, textColor);
+				StoreIfUnset(options_.mutedColor, mutedColor);
+				SyncStyles();
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			// 框架引导：两个 format 与四个主题色由 facade 注入。
+			void InitializeLook(ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> bodyFormat,
+				const D2D1_COLOR_F& surfaceColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, const D2D1_COLOR_F& mutedColor) {
+				titleFormat_ = std::move(titleFormat);
+				bodyFormat_ = std::move(bodyFormat);
+				StoreIfUnset(options_.surfaceColor, surfaceColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				StoreIfUnset(options_.textColor, textColor);
+				StoreIfUnset(options_.mutedColor, mutedColor);
+				SyncStyles();
+				SyncSurface();
+			}
+
+		private:
+			void SyncStyles() {
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), options_.textColor.Get());
+				});
+				bodyStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(bodyFormat_.Get(), options_.mutedColor.Get());
+				});
+			}
+
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 12.0f,
 					EdgeInsets{ 8.0f, 14.0f, 12.0f, 14.0f });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			bool IsDynamic() const override { return true; }
@@ -40,7 +124,10 @@ namespace fusion::ui {
 			CursorKind Cursor() const override { return CursorKind::Hand; }
 
 			// 探针/诊断读取展开补间值（0=收起，1=展开）。
+		public:
 			float ExpandAmount() const { return AnimationSlotValue(L"expand", 0.0f); }
+
+		private:
 
 			void OnAttachAnimations() override {
 				RegisterAnimationSlot(L"expand", expanded_ ? 1.0f : 0.0f);
@@ -97,10 +184,13 @@ namespace fusion::ui {
 				}
 			}
 
+
+		public:
+			// 对外名字（必须声明在 options_/样式之后）。
 			Property<std::wstring>& title;
-			Property<std::wstring>& body;
 			TextStyleProperty& titleStyle;
 			TextStyleProperty& bodyStyle;
+			Property<std::wstring>& body;
 			Property<bool>& expanded;
 
 		private:
@@ -109,18 +199,35 @@ namespace fusion::ui {
 				AnimateSlot(L"expand", expanded_ ? 1.0f : 0.0f, 0.16, 0.3, 0.3);
 			}
 
-			Property<std::wstring> title_;
-			Property<std::wstring> body_;
+			void WireProperties() {
+				title_.AddOnDirty([this] { MarkContentChanged(); });
+				body_.AddOnDirty([this] { MarkContentChanged(); });
+				expanded_.AddOnDirty([this] { SyncExpandAnimation(); });
+				surfaceColor_.AddOnDirty([this] { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this] { SyncSurface(); MarkContentChanged(); });
+				textColor_.AddOnDirty([this] { MarkContentChanged(); });
+				mutedColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<std::wstring>& title_;   // = options_.title
+			Property<std::wstring>& body_;   // = options_.body
 			ComPtr<IDWriteFactory> dwriteFactory_;
 			ComPtr<IDWriteTextFormat> titleFormat_;
 			ComPtr<IDWriteTextFormat> bodyFormat_;
-			ColorProperty surfaceColor_;
-			ColorProperty outlineColor_;
-			ColorProperty textColor_;
-			ColorProperty mutedColor_;
+			Property<D2D1_COLOR_F>& surfaceColor_;   // = options_.surfaceColor
+			Property<D2D1_COLOR_F>& outlineColor_;   // = options_.outlineColor
+			Property<D2D1_COLOR_F>& textColor_;      // = options_.textColor
+			Property<D2D1_COLOR_F>& mutedColor_;     // = options_.mutedColor
 			TextStyleProperty titleStyle_;
 			TextStyleProperty bodyStyle_;
-			Property<bool> expanded_;
+			Property<bool>& expanded_;      // = options_.expanded
 			// 表面样式（外框/圆角/内边距）。箭头与正文排版不属于表面。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,
 				EdgeInsets{ 8.0f, 14.0f, 12.0f, 14.0f });

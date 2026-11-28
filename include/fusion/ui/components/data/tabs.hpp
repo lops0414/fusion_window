@@ -13,8 +13,9 @@ namespace fusion::ui {
 		public:
 			// ---- 三件套（R62 / 阶段 4）----
 			struct Options {
-				Property<int> selected{ 0 };
+				// 顺序 = 调用点惯用顺序（.items → .selected）。
 				std::vector<std::wstring> items;   // 构造期常量（外壳只读）
+				Property<int> selected{ 0 };
 				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
 				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
 				D2D1_COLOR_F textColor{};

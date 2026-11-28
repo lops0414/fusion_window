@@ -743,10 +743,12 @@ namespace fusion::ui {
 			//  只有 text 与 font 是**运行期**可写的（facade 暴露它们）；label/placeholder/
 			//  颜色/multiline 仍是构造期常量，facade 也不暴露写入口。
 			struct Options {
-				Property<std::wstring> text{};
-				Property<FontSpec> font{};
+				// 顺序 = 调用点惯用顺序（.label → .placeholder → .text → .multiline）：
+				// 指定初始化必须按声明顺序写，否则 MSVC 报 C5337 且**按声明顺序执行**。
 				std::wstring label;
 				std::wstring placeholder;
+				Property<std::wstring> text{};
+				Property<FontSpec> font{};
 				D2D1_COLOR_F surfaceColor{};
 				D2D1_COLOR_F outlineColor{};
 				D2D1_COLOR_F textColor{};

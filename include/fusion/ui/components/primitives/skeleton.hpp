@@ -17,12 +17,13 @@ namespace fusion::ui {
 		public:
 			// ---- 三件套（R62 / 阶段 3）----
 			struct Options {
+				// 顺序 = 调用点惯用顺序（.width → .height → .radius）。
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height = 16.0f;
 				Property<float> radius{ 6.0f };
 				// a == 0 → 跟随主题（muted / mutedForeground）
 				Property<D2D1_COLOR_F> fill{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
 				Property<D2D1_COLOR_F> shimmerColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
-				Size width{};    // R62 一等尺寸（Add 时消费）
-				Size height = 16.0f;
 			};
 
 			struct Slots {};

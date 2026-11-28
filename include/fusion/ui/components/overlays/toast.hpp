@@ -20,19 +20,47 @@ namespace fusion::ui {
 
 		class Toast final : public UIComponent {
 		public:
-			Toast(std::wstring title,
-				std::wstring description,
-				int variant,
-				ToastPlacement placement,
-				double autoDismissMs,
-				const ::ui::ThemeTokens& tokens,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> titleFormat,
-				ComPtr<IDWriteTextFormat> format,
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				Property<std::wstring> title{};
+				Property<std::wstring> description{};
+				Property<int> variant{ 0 };
+				ToastPlacement placement = ToastPlacement::BottomRight;   // 构造期常量
+				double autoDismissMs = 3000.0;
+				Size width = 320.0f;    // R62 一等尺寸（Add 时消费）
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> closed; };
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Toast(Options& options, Slots&, Events& events, const Context& context)
+				: storage_(std::nullopt),
+				  options_(options),
+				  events_(events),
+				  placement_(options.placement),
+				  autoDismissMs_(options.autoDismissMs),
+				  dwriteFactory_(context.dwriteFactory),
+				  title_(options.title),
+				  description_(options.description),
+				  variant_(options.variant),
+				  title(options.title),
+				  description(options.description),
+				  variant(options.variant) {
+				onClosed_ = [this]() { events_.closed.Emit(); };
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Toast(std::wstring title, std::wstring description, int variant, ToastPlacement placement,
+				double autoDismissMs, const ::ui::ThemeTokens& tokens, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> titleFormat, ComPtr<IDWriteTextFormat> format,
 				std::function<void()> onClosed)
-				: title_(std::move(title), [this]() { MarkContentChanged(); }),
-				  description_(std::move(description), [this]() { MarkContentChanged(); }),
-				  variant_(variant, [this]() { MarkContentChanged(); }),
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
 				  placement_(placement),
 				  autoDismissMs_(autoDismissMs),
 				  tokens_(tokens),
@@ -40,11 +68,35 @@ namespace fusion::ui {
 				  titleFormat_(std::move(titleFormat)),
 				  format_(std::move(format)),
 				  onClosed_(std::move(onClosed)),
-				  titleStyle_(MakeTextStyleProperty(CaptureTextStyle(titleFormat_.Get(), tokens.foreground), [this]() { MarkContentChanged(); })),
-				  descriptionStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), tokens.mutedForeground), [this]() { MarkContentChanged(); })),
-				  title(title_),
-				  description(description_),
-				  variant(variant_) {
+				  title_(options_.title),
+				  description_(options_.description),
+				  variant_(options_.variant),
+				  title(options_.title),
+				  description(options_.description),
+				  variant(options_.variant) {
+				options_.title = std::move(title);
+				options_.description = std::move(description);
+				options_.variant.StoreSilently(variant);
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), tokens.foreground);
+				});
+				descriptionStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens.mutedForeground);
+				});
+				WireProperties();
+			}
+
+			void InitializeLook(const ::ui::ThemeTokens& tokens, ComPtr<IDWriteTextFormat> titleFormat,
+				ComPtr<IDWriteTextFormat> format) {
+				tokens_ = tokens;
+				titleFormat_ = std::move(titleFormat);
+				format_ = std::move(format);
+				titleStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(titleFormat_.Get(), tokens_.foreground);
+				});
+				descriptionStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), tokens_.mutedForeground);
+				});
 			}
 
 			// 常驻排帧：3s 自动消失的计时器需要帧；关闭过渡也需要。
@@ -214,9 +266,23 @@ namespace fusion::ui {
 				}
 			}
 
-			Property<std::wstring> title_;
-			Property<std::wstring> description_;
-			Property<int> variant_;
+			void WireProperties() {
+				title_.AddOnDirty([this] { MarkContentChanged(); });
+				description_.AddOnDirty([this] { MarkContentChanged(); });
+				variant_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& title_;          // = options_.title
+			Property<std::wstring>& description_;    // = options_.description
+			Property<int>& variant_;                 // = options_.variant
 			ToastPlacement placement_ = ToastPlacement::BottomRight;
 			double autoDismissMs_ = 3000.0;
 			::ui::ThemeTokens tokens_{};

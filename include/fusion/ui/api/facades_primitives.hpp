@@ -232,90 +232,44 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Toast
 	// ------------------------------------------------------------------
-	class Toast final : public LeafFacade {
+	class Toast final
+		: public fusion::ui::FacadeBase<Toast, fusion::ui::detail::Toast, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Toast, fusion::ui::detail::Toast, LeafFacade>;
+
 	public:
 		using Placement = fusion::ui::detail::ToastPlacement;
-
-		struct Options {
-			std::wstring title;
-			std::wstring description;
-			int variant = 0;
-			Placement placement = Placement::BottomRight;
-			double autoDismissMs = 3000.0;
-			Size width = 320.0f;
-		};
+		using Options = fusion::ui::detail::Toast::Options;
+		using Slots = fusion::ui::detail::Toast::Slots;
+		using Events = fusion::ui::detail::Toast::Events;
 
 		Toast(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Toast>(
-				  options_.title,
-				  options_.description,
-				  options_.variant,
-				  options_.placement,
-				  options_.autoDismissMs,
-				  context.tokens,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
-					  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  [this]() { onClosed_.Emit(); })) {
-			component_ = widget_.get();
-			preferredWidth = options_.width.value;
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(context.tokens,
+				detail::CreateWidgetTextFormat(context, context.tokens.fontSm, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP),
+				detail::CreateWidgetTextFormat(context, context.tokens.fontXs, DWRITE_FONT_WEIGHT_NORMAL,
+					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
+					DWRITE_WORD_WRAPPING_NO_WRAP));
+			preferredWidth = this->Options::width.value;
 			InitPreferredHeight(context, 76.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
 		Connection OnClosed(std::function<void()> callback) {
-			return onClosed_.Connect(std::move(callback));
+			return EventsRef().closed.Connect(std::move(callback));
 		}
 
 		void dismiss() {
-			if (auto* widget = Raw()) {
-				widget->dismiss();
-			}
+			GetImpl().dismiss();
 		}
 
-		[[nodiscard]] bool Dismissing() const {
-			const auto* widget = Raw();
-			return widget ? widget->Dismissing() : false;
-		}
-		[[nodiscard]] bool Closed() const {
-			const auto* widget = Raw();
-			return widget ? widget->Closed() : false;
-		}
-		[[nodiscard]] float EnterProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->EnterProgress() : 1.0f;
-		}
-		[[nodiscard]] float ExitProgress() const {
-			const auto* widget = Raw();
-			return widget ? widget->ExitProgress() : 0.0f;
-		}
-		[[nodiscard]] D2D1_RECT_F CloseRect() const {
-			const auto* widget = Raw();
-			return widget ? widget->CloseRect() : D2D1::RectF();
-		}
-
-		Property<std::wstring&> title = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->title.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->title = value; } });
-		Property<std::wstring&> description = Property<std::wstring&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->description.Get() : std::wstring{}; },
-			[this](const std::wstring& value) { if (auto* widget = Raw()) { widget->description = value; } });
-		Property<int&> variant = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->variant.Get() : 0; },
-			[this](int value) { if (auto* widget = Raw()) { widget->variant = value; } });
-
-	private:
-		fusion::ui::detail::Toast* Raw() const {
-			return static_cast<fusion::ui::detail::Toast*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Toast> widget_;
-		Signal<> onClosed_;
+		// 探针（测试/动画 trace 用）。
+		[[nodiscard]] bool Dismissing() const { return GetImpl().Dismissing(); }
+		[[nodiscard]] bool Closed() const { return GetImpl().Closed(); }
+		[[nodiscard]] int DismissCount() const { return GetImpl().DismissCount(); }
+		[[nodiscard]] float EnterProgress() const { return GetImpl().EnterProgress(); }
+		[[nodiscard]] D2D1_RECT_F CloseRect() const { return GetImpl().CloseRect(); }
+		[[nodiscard]] float ExitProgress() const { return GetImpl().AnimationSlotValue(L"exit", 0.0f); }
 	};
 
 	// ------------------------------------------------------------------

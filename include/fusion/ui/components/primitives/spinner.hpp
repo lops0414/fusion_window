@@ -14,14 +14,54 @@ namespace fusion::ui {
 
 		class Spinner final : public UIComponent {
 		public:
-			Spinner(ComPtr<ID2D1Factory1> d2dFactory,
-				const D2D1_COLOR_F& accentColor,
-				const D2D1_COLOR_F& trackColor,
-				float strokeWidth = 3.0f)
-				: d2dFactory_(std::move(d2dFactory)),
-				  accentColor_(MakeColorProperty(accentColor, [this]() { MarkContentChanged(); })),
-				  trackColor_(MakeColorProperty(trackColor, [this]() { MarkContentChanged(); })),
+			// ---- 三件套（R62 / 阶段 3）----
+			struct Options {
+				float strokeWidth = 3.0f;   // 构造期常量
+				Property<D2D1_COLOR_F> accentColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> trackColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Size width{};    // R62 一等尺寸（Add 时消费）
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events {};
+
+			static constexpr bool kAcceptsChildren = false;
+
+			template <class Context>
+			Spinner(Options& options, Slots&, Events&, const Context& context)
+				: options_(options),
+				  d2dFactory_(context.d2dFactory),
+				  accentColor_(options.accentColor),
+				  trackColor_(options.trackColor),
+				  strokeWidth_(options.strokeWidth) {
+				WireProperties();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Spinner(ComPtr<ID2D1Factory1> d2dFactory, const D2D1_COLOR_F& accentColor,
+				const D2D1_COLOR_F& trackColor, float strokeWidth = 3.0f)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  d2dFactory_(std::move(d2dFactory)),
+				  accentColor_(options_.accentColor),
+				  trackColor_(options_.trackColor),
 				  strokeWidth_(strokeWidth) {
+				options_.strokeWidth = strokeWidth;
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.trackColor, trackColor);
+				WireProperties();
+			}
+
+			void InitializeLook(const D2D1_COLOR_F& accentColor, const D2D1_COLOR_F& trackColor) {
+				StoreIfUnset(options_.accentColor, accentColor);
+				StoreIfUnset(options_.trackColor, trackColor);
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
 			}
 
 			// 一直在转：让宿主持续重绘。
@@ -88,8 +128,20 @@ namespace fusion::ui {
 
 			ComPtr<ID2D1Factory1> d2dFactory_;
 			ComPtr<ID2D1PathGeometry> arc_;
-			ColorProperty accentColor_;
-			ColorProperty trackColor_;
+			void WireProperties() {
+				accentColor_.AddOnDirty([this] { MarkContentChanged(); });
+				trackColor_.AddOnDirty([this] { MarkContentChanged(); });
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Property<D2D1_COLOR_F>& accentColor_;   // = options_.accentColor
+			Property<D2D1_COLOR_F>& trackColor_;    // = options_.trackColor
 			float strokeWidth_ = 3.0f;
 		};
 

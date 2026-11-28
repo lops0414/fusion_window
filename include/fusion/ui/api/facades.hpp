@@ -742,29 +742,26 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Spinner
 	// ------------------------------------------------------------------
-	class Spinner final : public LeafFacade {
+	class Spinner final
+		: public fusion::ui::FacadeBase<Spinner, fusion::ui::detail::Spinner, LeafFacade> {
+		using Base = fusion::ui::FacadeBase<Spinner, fusion::ui::detail::Spinner, LeafFacade>;
+
 	public:
-		struct Options {
-			float strokeWidth = 3.0f;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Spinner::Options;
+		using Slots = fusion::ui::detail::Spinner::Slots;
+		using Events = fusion::ui::detail::Spinner::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Spinner(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Spinner>(
-				  context.d2dFactory,
-				  context.tokens.primary, context.tokens.border, options_.strokeWidth)) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(context.tokens.primary, context.tokens.border);
 			InitPreferredHeight(context, 48.0f);
 		}
-
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-
-	private:
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Spinner> widget_;
 	};
 
 	// ------------------------------------------------------------------

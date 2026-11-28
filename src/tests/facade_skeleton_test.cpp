@@ -81,6 +81,12 @@ namespace {
 			"Facade 必须继承 T::Options（tb.text 就是 Options::text）");
 		static_assert(std::is_base_of_v<Dummy::Slots, Facade>, "Facade 必须继承 T::Slots");
 		static_assert(std::is_base_of_v<Dummy::Events, Facade>, "Facade 必须继承 T::Events");
+		// D3.2 判据：句柄上 `x.width` 必须解析到 WidgetFacade 那份**视图属性**
+		// （布局真正读的），不是 Options 里只在 Add 时消费的声明值。
+		// WidgetFacade::width 是 `Property<Size&>`；Options::width 是 `Property<Size>`。
+		static_assert(std::is_same_v<decltype(std::declval<ui::TextBlock&>().width),
+				common::Property<fusion::ui::Size&>&>,
+			"TextBlock::width 必须解析到 WidgetFacade::width（Property<Size&>）");
 		static_assert(!std::is_copy_constructible_v<Facade>, "Facade 禁拷贝");
 		static_assert(!std::is_move_constructible_v<Facade>, "Facade 禁移动（attach 后地址固定）");
 		// R62：`Property<int&&>` 走不到任何形态——视图偏特化要求 T&，值形态的约束是

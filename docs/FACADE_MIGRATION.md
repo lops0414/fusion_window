@@ -84,6 +84,23 @@ public:
 };
 ```
 
+**必须钉住尺寸**（D3.2）：`Options` 里若有 `width/height`，句柄上必须只有一个、且指向
+`WidgetFacade` 那份视图属性。**`using ::ui::WidgetFacade::width;` 不管用**（实测仍解析到
+Options 的同名成员，运行期写进死存储、布局不动），必须用同名引用成员遮蔽：
+
+```cpp
+Property<Size&>& width;    // = WidgetFacade::width
+Property<Size&>& height;
+// ctor: , width(::ui::WidgetFacade::width), height(::ui::WidgetFacade::height)
+```
+
+判据（放进 `facade_skeleton_test`，编译期就能发现回归）：
+
+```cpp
+static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
+    common::Property<fusion::ui::Size&>&>, "x.width 必须解析到 WidgetFacade::width");
+```
+
 **必须删掉**：手写 `Property<...&>` 视图、`WidgetCell<>` 成员、`CommitFrame()` override、
 `Options options_` 副本、`Raw()`。
 

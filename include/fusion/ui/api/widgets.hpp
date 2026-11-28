@@ -1011,17 +1011,21 @@ namespace ui {
 
 	public:
 		using Options = fusion::ui::detail::TextBlock::Options;
-		// Options 里的 width/height 只是"声明用"（Add 消费后写进基类的那份，见
-		// App::AdoptWidget）；句柄上必须**只有一个** width/height（R62/D3.2），
-		// 所以这里显式指名基类那份，避免两个基类同名成员造成歧义。
-		using ::ui::WidgetFacade::width;
-		using ::ui::WidgetFacade::height;
+		// D3.2：Options 里的 width/height 只在 Add 时被 AdoptWidget 消费；句柄上
+		// `tb.width` 必须落到 WidgetFacade 那份视图属性（布局真正读的），否则运行期
+		// `tb.width = 120` 会写进 Options 的死存储、布局不动。
+		// 注意：`using ::ui::WidgetFacade::width;` 做不到这件事（实测仍解析到 Options 的
+		// 同名成员），必须用同名引用成员显式遮蔽。
+		Property<Size&>& width;    // = WidgetFacade::width（视图属性的引用）
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		using Slots = fusion::ui::detail::TextBlock::Slots;
 		using Events = fusion::ui::detail::TextBlock::Events;
 
 		TextBlock(const detail::WidgetContext& context, Options options)
-			: Base(std::move(options), context) {
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
 			// format 由 FontRegistry 按 FontSpec 缓存解析（R16），再交给组件。
 			const FontSpec spec = detail::MakeWidgetFontSpec(context, this->font.Get(),
 				this->fontSize, this->bold, this->italic, this->fontFamily);

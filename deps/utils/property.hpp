@@ -738,6 +738,9 @@ export namespace common {
 	template <class E, class A>
 	inline constexpr bool IsStdVector<std::vector<E, A>> = true;
 
+	template <class>
+	inline constexpr bool always_false_v = false;
+
 	template <class T, bool = std::is_lvalue_reference_v<T>>
 	class Property;
 
@@ -748,6 +751,11 @@ export namespace common {
 				return lhs == rhs;
 			}
 			else {
+				// 兜底：T 不可比较时**永远判为脏**（每次写都触发回调）——语义与性能
+				// 双重隐患，所以编译期就拦住（见 docs/FACADE_MIGRATION.md 坑 3 / 坑 12）。
+				static_assert(always_false_v<T>,
+					"Property<T>: T 必须支持 operator==（否则脏判定恒为 true）。"
+					"请补一个自由函数 `bool operator==(const T&, const T&)`。");
 				return false;
 			}
 		}

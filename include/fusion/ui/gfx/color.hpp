@@ -21,6 +21,24 @@
 #include <d2d1.h>
 #include <d2d1helper.h>
 
+
+// ---- D2D 基础类型的相等比较（阶段 4 收尾 / 坑 12）----
+//   `Property<D2D1_COLOR_F>` 的脏判定走 `lhs == rhs`，而 D2D1_COLOR_F 本身没有
+//   operator==；缺了它 `DefaultEqual` 会退化成"恒不等"（每写必脏）。
+//   放在全局命名空间，ADL 才能从 `common::Property<T>` 的模板里找到。
+inline bool operator==(const D2D1_COLOR_F& lhs, const D2D1_COLOR_F& rhs) noexcept {
+	return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a;
+}
+
+inline bool operator==(const D2D1_RECT_F& lhs, const D2D1_RECT_F& rhs) noexcept {
+	return lhs.left == rhs.left && lhs.top == rhs.top
+		&& lhs.right == rhs.right && lhs.bottom == rhs.bottom;
+}
+
+inline bool operator==(const D2D1_SIZE_F& lhs, const D2D1_SIZE_F& rhs) noexcept {
+	return lhs.width == rhs.width && lhs.height == rhs.height;
+}
+
 namespace ui {
 
 	namespace color_detail {

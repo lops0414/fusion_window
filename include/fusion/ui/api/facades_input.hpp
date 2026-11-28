@@ -333,40 +333,33 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Combobox（Select 弹层 + 可输入过滤）
 	// ------------------------------------------------------------------
-	class Combobox final : public ComponentFacade {
+	class Combobox final
+		: public fusion::ui::FacadeBase<Combobox, fusion::ui::detail::Combobox, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Combobox, fusion::ui::detail::Combobox, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			int selectedIndex = -1;
-			std::wstring placeholder = L"Search...";
-			int maxVisibleRows = 8;
-			bool allowCustom = false;
-			bool disabled = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Combobox::Options;
+		using Slots = fusion::ui::detail::Combobox::Slots;
+		using Events = fusion::ui::detail::Combobox::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Combobox(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Combobox>(
-				  MakeComponentOptions(options_),
-				  context.dwriteFactory,
-				  input_facade::BodyFormat(context, 0.0f),
-				  input_facade::IconFormat(context),
-				  [this](int index) { onChanged_.Emit(index); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(input_facade::BodyFormat(context, 0.0f),
+				input_facade::IconFormat(context));
 			InitPreferredHeight(context, 36.0f);
 			preferredWidth = 280.0f;
 			requestRedraw_ = context.requestRedraw;
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
 		Connection OnChanged(std::function<void(int)> callback) {
-			return onChanged_.Connect(std::move(callback));
+			return EventsRef().changed.Connect(std::move(callback));
 		}
 
 		void Open() {
@@ -431,27 +424,19 @@ namespace ui {
 			[this] { const auto* widget = Raw(); return widget != nullptr ? widget->LastDrawnRowsForTest() : 0; });
 
 	private:
-		static fusion::ui::detail::ComboboxOptions MakeComponentOptions(const Options& options) {
-			fusion::ui::detail::ComboboxOptions combo;
-			combo.items = options.items;
-			combo.selectedIndex = options.selectedIndex;
-			combo.placeholder = options.placeholder;
-			combo.maxVisibleRows = options.maxVisibleRows;
-			combo.allowCustom = options.allowCustom;
-			combo.enabled = !options.disabled;
-			return combo;
-		}
-
+		// 视图区保留不动：Raw() 指到 FacadeBase 持有的组件上。
 		fusion::ui::detail::Combobox* Raw() const {
-			return static_cast<fusion::ui::detail::Combobox*>(component_);
+			return static_cast<fusion::ui::detail::Combobox*>(&const_cast<Combobox*>(this)->Impl());
 		}
 
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Combobox> widget_;
-		Signal<int> onChanged_;
+		void Redraw() {
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
+		}
+
 		std::function<void()> requestRedraw_;
 	};
-
 } // namespace ui
 
 #endif  // FUSION_UI_API_FACADES_INPUT_HPP

@@ -35,21 +35,59 @@ namespace fusion::ui::detail {
 
 	class Combobox final : public TextInputSurface {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  面板/条目/选中是构造期；两项都在控件内部随交互变化，外壳只读。
+		struct Options {
+			std::vector<std::wstring> items;
+			int selectedIndex = -1;
+			std::wstring placeholder = L"Search...";
+			int maxVisibleRows = 8;
+			bool allowCustom = false;
+			bool disabled = false;
+			Size width{};
+			Size height{};
+		};
+
+		struct Slots {};
+		struct Events { ::ui::Signal<int> changed; };
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		Combobox(Options& options, Slots&, Events& events, const Context& context)
+			: TextInputSurface(MakeBaseOptionsFromNew(options), context.dwriteFactory, nullptr, nullptr, {}),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(events),
+			  factory_(context.dwriteFactory),
+			  iconFormat_(nullptr),
+			  list_(factory_, nullptr, nullptr, options.maxVisibleRows, 32.0f) {
+			options_ = options;
+			Bootstrap();
+		}
+
+		// 框架引导：两个 format 与主题色由 facade 注入（formats 必须后补：
+		// TextInputSurface 基类的构造期还没有它们）。
+		void InitializeLook(Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat,
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat) {
+			SetFormats(bodyFormat, iconFormat);
+			iconFormat_ = iconFormat;
+			list_.SetFormats(bodyFormat, iconFormat);
+		}
+
 		Combobox(ComboboxOptions options, Microsoft::WRL::ComPtr<IDWriteFactory> factory,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat,
 			std::function<void(int)> onChanged)
 			: TextInputSurface(MakeBaseOptions(options), factory, bodyFormat, iconFormat, {}),
-			  comboOptions_(std::move(options)),
+			  storage_(std::in_place, TranslateLegacy(options)),
+			  options_(storage_->options),
+			  events_(storage_->events),
 			  factory_(std::move(factory)),
 			  iconFormat_(std::move(iconFormat)),
 			  onChanged_(std::move(onChanged)),
-			  list_(factory_, bodyFormat_, iconFormat_, comboOptions_.maxVisibleRows, 32.0f) {
-			RegisterAnimationSlot(L"comboOpen", 0.0f);
-			list_.SetItems(comboOptions_.items);
-			selected_ = ClampIndex(comboOptions_.selectedIndex);
-			list_.SetSelected(selected_);
-			enabled = comboOptions_.enabled;
+			  list_(factory_, bodyFormat_, iconFormat_, options_.maxVisibleRows, 32.0f) {
+			Bootstrap();
 			suppress_ = true;
 			if (selected_ >= 0) {
 				TextInputSurface::SetText(list_.ItemAt(static_cast<size_t>(selected_)));
@@ -84,8 +122,8 @@ namespace fusion::ui::detail {
 			list_.SetSelected(selected_);
 			MarkContentChanged();
 		}
-		[[nodiscard]] bool AllowCustom() const { return comboOptions_.allowCustom; }
-		void SetAllowCustom(bool allow) { comboOptions_.allowCustom = allow; }
+		[[nodiscard]] bool AllowCustom() const { return options_.allowCustom; }
+		void SetAllowCustom(bool allow) { options_.allowCustom = allow; }
 		[[nodiscard]] bool IsOpen() const { return open_; }
 		[[nodiscard]] size_t FilteredCount() const { return list_.Count(); }
 		[[nodiscard]] bool EmptyState() const { return open_ && list_.Empty(); }
@@ -125,7 +163,7 @@ namespace fusion::ui::detail {
 				if (selected_ >= 0) {
 					TextInputSurface::SetText(list_.ItemAt(static_cast<size_t>(selected_)));
 				}
-				else if (comboOptions_.allowCustom && !customValue_.empty()) {
+				else if (options_.allowCustom && !customValue_.empty()) {
 					TextInputSurface::SetText(customValue_);
 				}
 				else if (prevSelected_ >= 0) {
@@ -379,7 +417,7 @@ namespace fusion::ui::detail {
 						CommitItem(item);
 					}
 				}
-				else if (comboOptions_.allowCustom) {
+				else if (options_.allowCustom) {
 					CommitCustom();
 				}
 				return true;
@@ -475,7 +513,52 @@ namespace fusion::ui::detail {
 			}
 		}
 
-		ComboboxOptions comboOptions_;
+		struct OwnedStorage {
+			OwnedStorage() = default;
+			explicit OwnedStorage(Options initial) : options(std::move(initial)) {}
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Events& events_;
+
+		static ComboboxOptions ToLegacy(const Options& options) {
+			ComboboxOptions legacy;
+			legacy.items = options.items;
+			legacy.selectedIndex = options.selectedIndex;
+			legacy.placeholder = options.placeholder;
+			legacy.maxVisibleRows = options.maxVisibleRows;
+			legacy.allowCustom = options.allowCustom;
+			legacy.enabled = !options.disabled;
+			return legacy;
+		}
+
+		static InputOptions MakeBaseOptionsFromNew(const Options& options) {
+			return MakeBaseOptions(ToLegacy(options));
+		}
+
+		// 旧 ComboboxOptions → 新的 Options（字段一一对应，enabled 取反）。
+		static Options TranslateLegacy(const ComboboxOptions& legacy) {
+			Options options;
+			options.items = legacy.items;
+			options.selectedIndex = legacy.selectedIndex;
+			options.placeholder = legacy.placeholder;
+			options.maxVisibleRows = legacy.maxVisibleRows;
+			options.allowCustom = legacy.allowCustom;
+			options.disabled = !legacy.enabled;
+			return options;
+		}
+
+		void Bootstrap() {
+			RegisterAnimationSlot(L"comboOpen", 0.0f);
+			list_.SetItems(options_.items);
+			selected_ = ClampIndex(options_.selectedIndex);
+			list_.SetSelected(selected_);
+			enabled = !options_.disabled;
+			onChanged_ = [this](int index) { events_.changed.Emit(index); };
+		}
 		Microsoft::WRL::ComPtr<IDWriteFactory> factory_;
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat_;
 		std::function<void(int)> onChanged_;

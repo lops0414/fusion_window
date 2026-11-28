@@ -126,6 +126,13 @@ namespace fusion::ui::detail {
 			SyncGeometry();
 		}
 
+		// 阶段 4：外壳构造时还没有 format（由 InitializeLook 注入），这里后补。
+		void SetFormats(Microsoft::WRL::ComPtr<IDWriteTextFormat> bodyFormat,
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat) {
+			bodyFormat_ = std::move(bodyFormat);
+			iconFormat_ = std::move(iconFormat);
+		}
+
 		~TextInputSurface() override = default;
 
 		TextInputSurface(const TextInputSurface&) = delete;

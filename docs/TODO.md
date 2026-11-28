@@ -786,3 +786,24 @@ facades_overlay.hpp 15…），而且它们**语义混杂**——有的指 api �
 让后续接手者一次做对。
 
 本轮改动全部回退，模块编译 0 error。
+
+### 收口第 2 步：机制已彻底查清（第 50 轮补充，供后续立项）
+
+第 50 轮本想"逐文件推进"，查出最后一块拼图：
+
+**`fusion::ui::detail::g_propertyBatch*` 之所以能用，是因为 `core.cppm` 里那个
+转发块 `namespace detail { using namespace ::ui::detail; }`** —— 它把 api 的
+`facade` 内容**注入**到了组件的 `fusion::ui::detail` 里。合并后这条注入链断掉，
+`app.hpp` 里那 4 处 `fusion::ui::detail::g_propertyBatch*` 全部失效。
+
+**完整映射表（合并时必须逐项处理）**：
+
+| 原写法 | 现在真相 | 合并后应写 |
+|---|---|---|
+| `ui::detail::X` | `ui::facade::X` | `fusion::ui::facade::X` |
+| `fusion::ui::detail::g_propertyBatch*` 等 | 其实是 facade 的（靠 using 注入） | `fusion::ui::facade::*` |
+| `fusion::ui::detail::TextBlock` 等 | 真是组件的 | `fusion::ui::detail::*` |
+| `ui::TextBlock`（facade） | 顶层 | `fusion::ui::TextBlock` |
+
+**结论**：合并的技术账已经算清（4 类映射 + 23 个文件 + 约 260 处），
+剩下的纯粹是"按映射表逐处改 + 每批编译验证"的体力活。

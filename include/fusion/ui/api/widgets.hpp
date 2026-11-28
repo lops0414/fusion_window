@@ -1011,6 +1011,12 @@ namespace ui {
 
 	public:
 		using Options = fusion::ui::detail::TextBlock::Options;
+		// Options 里的 width/height 只是"声明用"（Add 消费后写进基类的那份，见
+		// App::AdoptWidget）；句柄上必须**只有一个** width/height（R62/D3.2），
+		// 所以这里显式指名基类那份，避免两个基类同名成员造成歧义。
+		using ::ui::WidgetFacade::width;
+		using ::ui::WidgetFacade::height;
+
 		using Slots = fusion::ui::detail::TextBlock::Slots;
 		using Events = fusion::ui::detail::TextBlock::Events;
 

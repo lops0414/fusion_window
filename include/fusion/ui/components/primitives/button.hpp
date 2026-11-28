@@ -7,44 +7,143 @@
 #include "fusion/ui/core/surface_style.hpp"
 
 namespace fusion::ui {
+	// 按钮变体：构造期决定，属于"外观"，不进布局。
+	// （定义在组件层，API 层用 `using ButtonVariant = detail::ButtonVariant;` 转出，
+	//   这样组件与 facade 共用同一个类型，不需要 int 中转。）
+	enum class ButtonVariant {
+		Primary,
+		Secondary,
+		Outline,
+		Ghost,
+		Link,
+		Destructive,
+	};
+
 	namespace detail {
 
 		class Button final : public UIComponent {
 		public:
-			Button(std::wstring text,
-				ComPtr<IDWriteFactory> dwriteFactory,
-				ComPtr<IDWriteTextFormat> format,
-				const D2D1_COLOR_F& primaryFillColor,
-				const D2D1_COLOR_F& secondaryFillColor,
-				const D2D1_COLOR_F& outlineColor,
-				const D2D1_COLOR_F& textColor,
-				std::function<void()> onClick,
-				bool primary)
-				: text_(std::move(text), [this]() { MarkContentChanged(); }),
-				  dwriteFactory_(std::move(dwriteFactory)),
-				  format_(std::move(format)),
-				  primaryFillColor_(MakeColorProperty(primaryFillColor, [this]() { MarkContentChanged(); })),
-				  secondaryFillColor_(MakeColorProperty(secondaryFillColor, [this]() { MarkContentChanged(); })),
-				  outlineColor_(MakeColorProperty(outlineColor, [this]() { MarkContentChanged(); })),
-				  hoverFillColor_(MakeColorProperty(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f), [this]() { MarkContentChanged(); })),
-				  textStyle_(MakeTextStyleProperty(CaptureTextStyle(format_.Get(), textColor), [this]() { MarkContentChanged(); })),
-				  horizontalAlign_(HorizontalAlign::Center, [this]() { MarkContentChanged(); }),
-				  verticalAlign_(VerticalAlign::Center, [this]() { MarkContentChanged(); }),
-				  textPaddingX_(14.0f, [this]() { MarkContentChanged(); }),
-				  textPaddingY_(6.0f, [this]() { MarkContentChanged(); }),
-				  onClick_(std::move(onClick)),
-				  primary_(primary),
-				  text(text_),
+			// ---- 三件套（R62 / 阶段 4）----
+			struct Options {
+				Property<std::wstring> text{};
+				Property<D2D1_COLOR_F> fillColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				Property<D2D1_COLOR_F> outlineColor{ D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f) };
+				// 外观策略（构造期；facade 据此解析调色板）：
+				bool primary = false;      // 兼容旧写法
+				ButtonVariant variant = ButtonVariant::Secondary;
+				float fontSize = 0.0f;     // 0 = 主题 bodyFontSize
+				Size width{};
+				Size height{};
+			};
+
+			struct Slots {};
+			struct Events { ::ui::Signal<> click; };
+
+			static constexpr bool kAcceptsChildren = true;
+
+			template <class Context>
+			Button(Options& options, Slots&, Events& events, const Context& context)
+				: options_(options),
+				  events_(events),
+				  dwriteFactory_(context.dwriteFactory),
+				  text_(options.text),
+				  primaryFillColor_(options.fillColor),
+				  secondaryFillColor_(options.fillColor),
+				  outlineColor_(options.outlineColor),
+				  hoverFillColor_(),
+				  text(options.text),
 				  textStyle(textStyle_),
 				  horizontalAlign(horizontalAlign_),
 				  verticalAlign(verticalAlign_),
 				  textPaddingX(textPaddingX_),
 				  textPaddingY(textPaddingY_) {
-				// 以前这里硬编码 `RoundedRect(bounds_, 12, 12)` 与 14/6 内边距；
-				// 现在统一成一份 SurfaceStyle（四边同宽同色可跟随属性，见 SyncSurfaceColor）。
-				surface_ = SurfaceStyle::Uniform(1.0f, outlineColor, 12.0f,
+				onClick_ = [this]() { events_.click.Emit(); };
+				WireProperties();
+				SyncSurface();
+			}
+
+			// 迁移期兼容构造（仍有直接 new 的路径；阶段 4 全改走 Options 后删）。
+			Button(std::wstring text, ComPtr<IDWriteFactory> dwriteFactory,
+				ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& primaryFillColor,
+				const D2D1_COLOR_F& secondaryFillColor, const D2D1_COLOR_F& outlineColor,
+				const D2D1_COLOR_F& textColor, std::function<void()> onClick, bool primary)
+				: storage_(std::in_place),
+				  options_(storage_->options),
+				  events_(storage_->events),
+				  dwriteFactory_(std::move(dwriteFactory)),
+				  format_(std::move(format)),
+				  text_(options_.text),
+				  primaryFillColor_(options_.fillColor),
+				  secondaryFillColor_(options_.fillColor),
+				  outlineColor_(options_.outlineColor),
+				  hoverFillColor_(),
+				  onClick_(std::move(onClick)),
+				  primary_(primary),
+				  text(options_.text),
+				  textStyle(textStyle_),
+				  horizontalAlign(horizontalAlign_),
+				  verticalAlign(verticalAlign_),
+				  textPaddingX(textPaddingX_),
+				  textPaddingY(textPaddingY_) {
+				options_.text = std::move(text);
+				options_.fillColor.StoreSilently(primaryFillColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				WireProperties();
+				SyncSurface();
+			}
+
+		public:
+			void InitializeLook(ComPtr<IDWriteTextFormat> format, const D2D1_COLOR_F& fillColor,
+				const D2D1_COLOR_F& outlineColor, const D2D1_COLOR_F& textColor) {
+				format_ = std::move(format);
+				StoreIfUnset(options_.fillColor, fillColor);
+				StoreIfUnset(options_.outlineColor, outlineColor);
+				textStyle_.MutateSilently([&](TextStyle& style) {
+					style = CaptureTextStyle(format_.Get(), textColor);
+				});
+				SyncSurface();
+			}
+
+		private:
+			void SyncSurface() {
+				surface_ = SurfaceStyle::Uniform(1.0f, options_.outlineColor.Get(), 12.0f,
 					EdgeInsets{ 6.0f, 14.0f, 6.0f, 14.0f });
 			}
+
+			void WireProperties() {
+				text_.AddOnDirty([this]() { MarkContentChanged(); });
+				primaryFillColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				secondaryFillColor_.AddOnDirty([this]() { MarkContentChanged(); });
+				outlineColor_.AddOnDirty([this]() { SyncSurface(); MarkContentChanged(); });
+				hoverFillColor_.AddOnDirty([this]() { MarkContentChanged(); });
+			}
+
+			static void StoreIfUnset(Property<D2D1_COLOR_F>& property, const D2D1_COLOR_F& value) {
+				if (property.Get().a <= 0.0f) {
+					property.StoreSilently(value);
+				}
+			}
+
+			struct OwnedStorage {
+				Options options;
+				Slots slots;
+				Events events;
+			};
+			std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+			Options& options_;
+			Events& events_;
+			Property<std::wstring>& text_;          // = options_.text
+			ComPtr<IDWriteFactory> dwriteFactory_;
+			ComPtr<IDWriteTextFormat> format_;
+			Property<D2D1_COLOR_F>& primaryFillColor_;   // = options_.fillColor
+			Property<D2D1_COLOR_F>& secondaryFillColor_; // = options_.fillColor（两槽同色）
+			Property<D2D1_COLOR_F>& outlineColor_;       // = options_.outlineColor
+			Property<D2D1_COLOR_F> hoverFillColor_;
+
+		public:
 
 			bool IsDynamic() const override { return true; }
 			bool IsFocusable() const override { return true; }
@@ -199,14 +298,7 @@ namespace fusion::ui {
 			static constexpr float kUnderlineOffset = 2.5f;
 			static constexpr float kUnderlineThickness = 1.0f;
 
-			Property<std::wstring> text_;
-			ComPtr<IDWriteFactory> dwriteFactory_;
-			ComPtr<IDWriteTextFormat> format_;
-			ColorProperty primaryFillColor_;
-			ColorProperty secondaryFillColor_;
-			ColorProperty outlineColor_;
-			// 悬停/按下的覆盖底色；alpha == 0 = 不叠加（默认，走原来的透明度调制）。
-			ColorProperty hoverFillColor_;
+
 			// 文本下划线（Link 变体）。DWrite 的 run underline 在本机不可见，见 Render。
 			bool underline_ = false;
 			TextStyleProperty textStyle_;

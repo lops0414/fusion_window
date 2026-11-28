@@ -1120,14 +1120,7 @@ namespace ui {
 	//   Link        无底无描边，文字用 primary 色，hover 出现淡 accent 底
 	//   Destructive 红底（删除/破坏性操作）
 	// 变体在构造期决定，属于"外观"，不进布局；运行期要换变体就重建控件。
-	enum class ButtonVariant {
-		Primary,
-		Secondary,
-		Outline,
-		Ghost,
-		Link,
-		Destructive,
-	};
+	using ButtonVariant = fusion::ui::ButtonVariant;
 
 	namespace detail {
 		// 变体 → 填充 / 描边 / 前景 / 悬停覆盖底 + 描边宽度。所有颜色都来自主题 tokens，
@@ -1166,101 +1159,58 @@ namespace ui {
 		}
 	} // namespace detail
 
-	class Button final : public ComponentFacade {
+	class Button final
+		: public fusion::ui::FacadeBase<Button, fusion::ui::detail::Button, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Button, fusion::ui::detail::Button, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::wstring text;
-			// 兼容旧写法：`.primary = true` 等价于 `.variant = ButtonVariant::Primary`，
-			// 且优先级高于 variant（老代码不用改）。
-			bool primary = false;
-			// 显式变体；不写 = Secondary（浅灰底的次按钮）。
-			ButtonVariant variant = ButtonVariant::Secondary;
-			float fontSize = 0.0f;  // 0 = 主题 bodyFontSize
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Button::Options;
+		using Slots = fusion::ui::detail::Button::Slots;
+		using Events = fusion::ui::detail::Button::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Button(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  variant_(options_.primary ? ButtonVariant::Primary : options_.variant),
-			  palette_(detail::ResolveButtonPalette(context.tokens, variant_)),
-			  widget_(std::make_unique<fusion::ui::detail::Button>(
-				  options_.text,
-				  context.dwriteFactory,
-				  detail::CreateWidgetTextFormat(context,
-					  detail::ResolveFontSize(context, options_.fontSize),
-					  DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-					  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
-				  // detail::Button 的两个填充槽是「primary 用 / secondary 用」，按最后一个
-				  // 参数二选一。变体已经把"该用哪个 token"解析成 palette_，这里两个槽传同
-				  // 一个颜色、统一走 primary 槽，避免"次要按钮画成 background（纯白）"那类
-				  // 接线错误再次出现。
-				  palette_.fill,
-				  palette_.fill,
-				  palette_.border,
-				  palette_.text,
-				  [this]() { onClick_.Emit(); },
-				  true)),
-			  text([this]() { const auto* widget = Raw(); return widget ? widget->text.Get() : std::wstring{}; },
-				  [this, requestRedraw = context.requestRedraw](const std::wstring& value) {
-					  textCell_.Store(value);
-					  if (requestRedraw) {
-						  requestRedraw();
-					  }
-				  }),
-			  textCell_([this](const std::wstring& value) {
-				  if (auto* widget = Raw()) {
-					  widget->text = value;
-				  }
-			  }) {
-			component_ = widget_.get();
-			// 变体差异里不属于"颜色初值"的两项：描边宽度（Ghost/Link 为 0）与 hover 覆盖底。
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			// 变体 → 调色板仍在 facade 解析（它属于"外观策略"，不是组件状态）；
+			// 两个填充槽传同一个颜色（见改造前注释：避免次要按钮画成纯白）。
+			const detail::ButtonPalette palette_ = detail::ResolveButtonPalette(context.tokens, Variant());
+			GetImpl().InitializeLook(
+				detail::CreateWidgetTextFormat(context,
+					detail::ResolveFontSize(context, this->Options::fontSize),
+					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+					DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP),
+				palette_.fill, palette_.border, palette_.text);
+			// 变体差异里不属于"颜色初值"的三项：描边宽度、hover 覆盖底、下划线。
 			if (palette_.borderWidth != 1.0f) {
-				widget_->SetSurfaceStyle(widget_->GetSurfaceStyle().WithEdgeWidth(palette_.borderWidth));
+				GetImpl().SetSurfaceStyle(GetImpl().GetSurfaceStyle().WithEdgeWidth(palette_.borderWidth));
 			}
 			if (palette_.hoverFill.a > 0.0f) {
-				widget_->SetHoverFillColor(palette_.hoverFill);
+				GetImpl().SetHoverFillColor(palette_.hoverFill);
 			}
 			if (palette_.underline) {
-				widget_->SetTextUnderline(true);
+				GetImpl().SetTextUnderline(true);
 			}
 			InitPreferredHeight(context, 44.0f);
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
-		void CommitFrame() override {
-			textCell_.Commit();
-		}
-
 		Connection OnClick(std::function<void()> callback) {
-			return onClick_.Connect(std::move(callback));
+			return EventsRef().click.Connect(std::move(callback));
 		}
 
 		// 8b：按钮内容实际宽度（文本 + padding + 边框）。显式 preferredWidth 优先。
 		[[nodiscard]] float ContentWidth(float availableWidth) const override {
-			const auto* widget = Raw();
-			return widget != nullptr ? widget->ContentSize(availableWidth).width : 0.0f;
+			return GetImpl().ContentSize(availableWidth).width;
 		}
-
-		Property<std::wstring&> text;
 
 		// 构造期解析出来的变体（读回/调试用；运行期换变体需重建控件）。
-		[[nodiscard]] ButtonVariant Variant() const { return variant_; }
-
-	private:
-		fusion::ui::detail::Button* Raw() const {
-			return static_cast<fusion::ui::detail::Button*>(component_);
+		[[nodiscard]] ButtonVariant Variant() const {
+			return this->Options::primary ? ButtonVariant::Primary : this->Options::variant;
 		}
-
-		Options options_;
-		ButtonVariant variant_ = ButtonVariant::Secondary;
-		detail::ButtonPalette palette_{};
-		std::unique_ptr<fusion::ui::detail::Button> widget_;
-		Signal<> onClick_;
-		WidgetCell<std::wstring> textCell_;
 	};
 
 	// ------------------------------------------------------------------

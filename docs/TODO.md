@@ -432,7 +432,7 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
       （每个约 6 次工具调用，按 docs/FACADE_MIGRATION.md 逐个走）
 - 备注：`Icon`/`Tag` 是"包装另一个组件"（Icon→TextBlock、Tag→Badge）且 Options 不同，
   要单独设计映射，不能直接套 FacadeBase。
-- [x] 阶段 4a-4e：Component —— Card / Panel / ScrollArea / ToggleButton / Button / TextInput / ListBox / ImageButton / ComboBox / Select / Tabs / Table / Popover / Dialog / AlertDialog（15/18）
+- [x] 阶段 4a-4e：Component —— Card / Panel / ScrollArea / ToggleButton / Button / TextInput / ListBox / ImageButton / ComboBox / Select / Tabs / Table / Popover / Dialog / AlertDialog / DropdownMenu / ContextMenu（16/18）
 - [ ] 阶段 4：18 个 Component（`kAcceptsChildren=true` + 外壳 `Add`）、11 个直连 WidgetFacade
 - [ ] 阶段 4b：删 `widget_cell.hpp`、`Raw()`、手写视图、`ui::`/`fusion::ui::` 双命名空间
 
@@ -490,7 +490,7 @@ Property<bool>::PeekCopy ← Property<bool>::operator bool ← UIComponent::Visi
 `HasActive` 只读快照；`DetachOwner` 与 `push_back` 走写锁。改完用 lifecycle 连跑 20 次
 作为判据（目标 20/20）。
 
-### 阶段 4 剩余两个的工作笔记（本轮尝试后回退）
+### 阶段 4 剩余两个的工作笔记（已验证有效，DropdownMenu/ContextMenu 已按此完成）
 
 **DropdownMenu / ContextMenu**：菜单 facade 里有 **11 个探针视图**（`itemRects` /
 `shortcutRects` / `hoveredItem` / `submenuRect` / `submenuChildRect` …），全部依赖

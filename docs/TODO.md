@@ -723,3 +723,22 @@ scrollbar=Table    … pass=1
 - `fusion::ui` 里已有 `detail`（组件）与 `facade`（原 ui::detail）两个子命名空间，
   合并后名字不冲突；但 `using namespace` 带来的重载集合会变大，可能出现**歧义调用**；
 - 用户的 `ui::detail::X`（若有外部代码）会经由别名继续可用。
+
+### 收口第 2 步实测失败（回退）：**非限定 `detail::` 的歧义**是真正的拦路虎
+
+本轮按方案执行了改名（39 个文件），编译在 `fusion.core.cppm(66)` 与
+`core/events.hpp(192)` 等处炸掉，根因不是别名，而是：
+
+> 合并后 `fusion::ui` 里同时存在 `detail`（组件命名空间）与 `facade`（原 `ui::detail`），
+> 于是文件里那些**非限定**的 `detail::X` 从"指向 api 的 detail"变成了"指向组件 detail"。
+
+实测规模：14 个文件里 **154 处**裸 `detail::`（app.hpp 64、widgets.hpp 26、
+facades_overlay.hpp 15…），而且它们**语义混杂**——有的指 api 的，有的确实指组件的。
+
+**正确顺序（下一轮照此做）**：
+1. **先**在每个文件里把裸 `detail::` 改成明确的 `facade::`（api 侧）或
+   `fusion::ui::detail::`（组件侧）——逐处判定，不能批量替换；
+2. 确认 `grep -c "detail::"` 后每处的归属都明确，再执行命名空间合并；
+3. 最后才是别名 + 全量验证。
+
+本轮改名已整体回退，树保持绿（模块编译 0 error）。

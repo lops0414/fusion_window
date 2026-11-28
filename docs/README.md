@@ -36,5 +36,5 @@
 
 ## 相关的硬性约定
 
-项目铁律（含每帧绘制 ≤3ms、禁止同步输出流）在仓库根的 [AGENTS.md](../AGENTS.md)。
+项目铁律（含每帧绘制 ≤3ms、禁止同步输出流）唯一来源是 [RULES_ARCHIVE.md](RULES_ARCHIVE.md) 的「现行规则 R0–R61」；根目录 [AGENTS.md](../AGENTS.md) 只有两行入口。接手先看 [HANDOFF.md](HANDOFF.md)。
 提交前照那份自查。

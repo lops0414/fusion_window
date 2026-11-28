@@ -425,7 +425,35 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
 已知既有抖动（与本次重构无关，基线同样复现）：`ui_split_view_test` 的 `split_drag maxErr=47`
 （真实鼠标 20 点采样的 80ms 窗口在机器繁忙时差一帧）、`ui_step8_test` 是交互式 demo 无自动用例。
 
-## 阻塞项：AnimationRuntime 的 tracks_ 数据竞争（既有问题，非重构引入）
+## 已知抖动：ui_lifecycle_test 的动画 owner 悬空崩溃（**既有**，非重构引入）
+
+**最新证据（对照实验）**：session 起点 `7eb3f70`（本次重构开始**之前**）单独构建
+`ui_lifecycle_test` 连跑 10 次 → **1 次 SIGSEGV、1 次 rc=1**，栈与本仓库当前完全一致。
+结论：这是**既有**缺陷 + 本机敏感，不是 Facade 重构引入的；它同一提交两次跑结果不同，
+所以**不适合当验收判据**（与 `ui_split_view_test`、`ui_primitives_test` 的性能判据同类）。
+
+### 机理（栈已固定）
+```
+Property<bool>::PeekCopy ← Property<bool>::operator bool ← UIComponent::Visible
+ ← UIComponent::VisibleInHierarchy ← UiHost 的 ownerVisibility_ lambda
+ ← AnimationRuntime::HasActive ← UiHost::NeedsContinuousRedraw ← RenderThreadMain
+```
+`AnimationRuntime::tracks_` 是裸 `std::vector<Track>`：渲染线程在 `HasActive()` 里遍历并
+经 `ownerVisibility_` **解引用 `track.owner`**，UI 线程同时 `push_back`/`clear`/`DetachOwner`。
+`~UIComponent()` 的 detach 钩子只保证"已析构的 owner 被标记"，挡不住并发读。
+
+### 我试过但**没有**采用的做法
+给 `tracks_` 加 `shared_mutex` + 在 `HasActive` 里按墓碑跳过 owner：改动完成后 lifecycle
+仍然崩（2/7），说明观察到的崩溃**不在** tracks_ 的遍历竞态上（更可能在
+`VisibleInHierarchy` 沿 `parent_` 走到的**已析构父节点**上）。没有证据能证明它有效，
+所以没有提交——按"不引入未验证改动"的规矩退回。
+
+### 建议的正解方向
+宿主注入的 `ownerVisibility_` 不该解引用 owner（把"我在不在视口里"做成
+**owner → bool 的弱注册表**，销毁时注销；查询只查表不解引用），或让
+`VisibleInHierarchy` 改为查场景图快照而不是沿裸 `parent_` 指针走。这是一项独立任务。
+
+## 原记录（保留：机制分析仍然成立）
 
 **证据**（干净树 = `ed372e5`，未含任何未提交改动）：`ui_lifecycle_test` 连跑 8 次
 **2 次 0xC0000409 / SIGSEGV**，栈固定：

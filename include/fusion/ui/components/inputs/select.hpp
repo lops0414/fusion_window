@@ -39,6 +39,14 @@ namespace fusion::ui::detail {
 			bar_.Bind(this);
 		}
 
+		// 阶段 4：外壳构造时还没有 format（由 InitializeLook 注入），这里后补。
+		void SetFormats(Microsoft::WRL::ComPtr<IDWriteTextFormat> itemFormat,
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat) {
+			itemFormat_ = std::move(itemFormat);
+			iconFormat_ = std::move(iconFormat);
+			rowLayouts_.clear();
+		}
+
 		~SelectList() override = default;
 
 		SelectList(const SelectList&) = delete;
@@ -464,34 +472,72 @@ namespace fusion::ui::detail {
 	// ------------------------------------------------------------------
 	// Select
 	// ------------------------------------------------------------------
-	struct SelectOptions {
+
+	class Select final : public UIComponent {
+	public:
+	// ---- 三件套的 Options（R62 / 阶段 4）----
+	// 字段与外壳一一对应（含 width/height 与 disabled 语义），组件内部把
+	// disabled 反成 enabled 再喂给自己。
+	struct Options {
 		std::vector<std::wstring> items;
 		int selectedIndex = -1;
 		std::wstring placeholder = L"Select...";
 		int maxVisibleRows = 8;
 		bool check = true;
-		bool enabled = true;
+		bool disabled = false;
+		Size width{};
+		Size height{};
 	};
+		using SelectOptions = Options;   // 旧名过渡（阶段 4 完成后删）
 
-	class Select final : public UIComponent {
-	public:
+		struct Slots {};
+		struct Events { ::ui::Signal<int> changed; };
+
+		static constexpr bool kAcceptsChildren = true;
+
+		// 迁移期兼容构造（旧签名，按值收 SelectOptions）。
 		Select(SelectOptions options, Microsoft::WRL::ComPtr<IDWriteFactory> factory,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> itemFormat,
 			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat,
 			std::function<void(int)> onChanged)
-			: options_(std::move(options)),
+			: storage_(std::in_place, std::move(options)),
+			  options_(storage_->options),
+			  events_(storage_->events),
 			  factory_(std::move(factory)),
 			  itemFormat_(std::move(itemFormat)),
 			  iconFormat_(std::move(iconFormat)),
 			  onChanged_(std::move(onChanged)),
 			  list_(factory_, itemFormat_, iconFormat_, options_.maxVisibleRows, 32.0f) {
+			Bootstrap();
+		}
+
+		template <class Context>
+		Select(Options& options, Slots&, Events& events, const Context& context)
+			: options_(options),
+			  events_(events),
+			  factory_(context.dwriteFactory),
+			  list_(factory_, nullptr, nullptr, options_.maxVisibleRows, 32.0f) {
+			Bootstrap();
+		}
+
+	public:
+		// 框架引导：两个 format 由 facade 注入（本控件没有主题色字段）。
+		void InitializeLook(Microsoft::WRL::ComPtr<IDWriteTextFormat> itemFormat,
+			Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat) {
+			itemFormat_ = std::move(itemFormat);
+			iconFormat_ = std::move(iconFormat);
+			list_.SetFormats(itemFormat_, iconFormat_);
+		}
+
+		void Bootstrap() {
 			RegisterAnimationSlot(L"selectOpen", 0.0f);
 			RegisterAnimationSlot(L"selectHover", 0.0f);
 			RegisterAnimationSlot(L"selectFocus", 0.0f);
 			list_.SetItems(options_.items);
 			SetSelected(options_.selectedIndex);
-			enabled = options_.enabled;
+			enabled = !options_.disabled;
 		}
+
 
 		~Select() override = default;
 
@@ -893,7 +939,17 @@ namespace fusion::ui::detail {
 			return slot.Get();
 		}
 
-		SelectOptions options_;
+		struct OwnedStorage {
+			explicit OwnedStorage(Options initial) : options(std::move(initial)) {}
+			Options options;
+			Slots slots;
+			Events events;
+		};
+		std::optional<OwnedStorage> storage_;   // 仅"旧构造"路径使用
+		Options& options_;
+		Events& events_;
+
+	public:
 		Microsoft::WRL::ComPtr<IDWriteFactory> factory_;
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> itemFormat_;
 		Microsoft::WRL::ComPtr<IDWriteTextFormat> iconFormat_;

@@ -276,28 +276,25 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// Select
 	// ------------------------------------------------------------------
-	class Select final : public ComponentFacade {
+	class Select final
+		: public fusion::ui::FacadeBase<Select, fusion::ui::detail::Select, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<Select, fusion::ui::detail::Select, ComponentFacade>;
+
 	public:
-		struct Options {
-			std::vector<std::wstring> items;
-			int selectedIndex = -1;
-			std::wstring placeholder = L"Select...";
-			int maxVisibleRows = 8;
-			bool check = true;
-			bool disabled = false;
-			Size width{};    // R62 一等尺寸（docs/FACADE_SIZE.md）
-			Size height{};
-		};
+		using Options = fusion::ui::detail::Select::Options;
+		using Slots = fusion::ui::detail::Select::Slots;
+		using Events = fusion::ui::detail::Select::Events;
+
+		// D3.2：句柄上 width/height 只有 WidgetFacade 那一份。
+		Property<Size&>& width;    // = WidgetFacade::width
+		Property<Size&>& height;   // = WidgetFacade::height
 
 		Select(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::Select>(
-				  MakeComponentOptions(options_),
-				  context.dwriteFactory,
-				  input_facade::BodyFormat(context, 0.0f),
-				  input_facade::IconFormat(context),
-				  [this](int index) { onChanged_.Emit(index); })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context)
+			, width(::ui::WidgetFacade::width)
+			, height(::ui::WidgetFacade::height) {
+			GetImpl().InitializeLook(input_facade::BodyFormat(context, 0.0f),
+				input_facade::IconFormat(context));
 			InitPreferredHeight(context, 36.0f);
 			preferredWidth = 240.0f;
 			requestRedraw_ = context.requestRedraw;
@@ -305,78 +302,31 @@ namespace ui {
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override {
-			return std::move(widget_);
-		}
-
 		Connection OnChanged(std::function<void(int)> callback) {
-			return onChanged_.Connect(std::move(callback));
+			return EventsRef().changed.Connect(std::move(callback));
 		}
 
-		void Open() {
-			if (auto* widget = Raw()) {
-				widget->Open();
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
-			}
-		}
-		void Close() {
-			if (auto* widget = Raw()) {
-				widget->Close();
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
-			}
-		}
+		void Open() { GetImpl().Open(); Redraw(); }
+		void Close() { GetImpl().Close(); Redraw(); }
 
 		Property<int&> selectedIndex = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget != nullptr ? widget->SelectedIndex() : -1; },
-			[this](int value) {
-				if (auto* widget = Raw()) {
-					widget->SetSelectedIndex(value);
-				}
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
-			});
+			[this] { return GetImpl().SelectedIndex(); },
+			[this](const int& value) { GetImpl().SetSelectedIndex(value); Redraw(); });
 
-		Property<std::vector<std::wstring>&> items = Property<std::vector<std::wstring>&>(
-			[this] {
-				const auto* widget = Raw();
-				return widget != nullptr ? widget->ItemsRef() : std::vector<std::wstring>{};
-			},
-			[this](const std::vector<std::wstring>& value) {
-				if (auto* widget = Raw()) {
-					widget->SetItems(value);
-				}
-				if (requestRedraw_) {
-					requestRedraw_();
-				}
-			});
+		// 只读视图：读走 ItemsRef()（组件内部只读），写经 SetItems()。
+		Property<const std::vector<std::wstring>&> items = Property<const std::vector<std::wstring>&>(
+			[this]() -> const std::vector<std::wstring>& { return GetImpl().ItemsRef(); },
+			[this](const std::vector<std::wstring>& value) { GetImpl().SetItems(value); Redraw(); });
 
-		Property<bool&> isOpen = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget != nullptr && widget->IsOpen(); });
+		Property<bool&> isOpen = Property<bool&>([this] { return GetImpl().IsOpen(); });
 
 	private:
-		static fusion::ui::detail::SelectOptions MakeComponentOptions(const Options& options) {
-			fusion::ui::detail::SelectOptions select;
-			select.items = options.items;
-			select.selectedIndex = options.selectedIndex;
-			select.placeholder = options.placeholder;
-			select.maxVisibleRows = options.maxVisibleRows;
-			select.check = options.check;
-			select.enabled = !options.disabled;
-			return select;
+		void Redraw() {
+			if (requestRedraw_) {
+				requestRedraw_();
+			}
 		}
 
-		fusion::ui::detail::Select* Raw() const {
-			return static_cast<fusion::ui::detail::Select*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::Select> widget_;
-		Signal<int> onChanged_;
 		std::function<void()> requestRedraw_;
 	};
 

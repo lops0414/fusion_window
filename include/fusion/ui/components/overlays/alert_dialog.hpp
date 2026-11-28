@@ -25,6 +25,36 @@ namespace fusion::ui::detail::overlay {
 
 	class AlertDialog final : public Dialog {
 	public:
+		// ---- 三件套（R62 / 阶段 4）----
+		//  外壳字段与 Dialog 不同（confirmText/cancelText/destructive），所以自己一份
+		//  Options，构造时翻译成 Dialog::Options 交给基类（右值入口）。
+		struct Options {
+			std::wstring title = L"确认操作";
+			std::wstring description;
+			std::wstring confirmText = L"确认";
+			std::wstring cancelText = L"取消";
+			bool destructive = false;
+			Size width = 420.0f;
+			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
+		};
+
+		using Slots = Dialog::Slots;
+		using Events = Dialog::Events;   // Signal<int>：0 = 取消，1 = 确认
+
+		static constexpr bool kAcceptsChildren = true;
+
+		template <class Context>
+		AlertDialog(Options& options, Slots& slots, Events& events, const Context& context)
+			: Dialog(Translate(options), slots, events, context) {
+			// alertOptions_ 是 Destructive()/测试探针的来源，必须一起填（坑 7 同类）。
+			alertOptions_.title = options.title;
+			alertOptions_.description = options.description;
+			alertOptions_.confirmText = options.confirmText;
+			alertOptions_.cancelText = options.cancelText;
+			alertOptions_.destructive = options.destructive;
+			alertOptions_.width = options.width.value;
+		}
+
 		AlertDialog(OverlayStyle style, AlertDialogOptions options, std::function<void(bool)> onResult)
 			: Dialog(std::move(style),
 				  MakeDialogOptions(options),
@@ -43,6 +73,18 @@ namespace fusion::ui::detail::overlay {
 		[[nodiscard]] D2D1_RECT_F CancelRect() const { return ActionRect(0); }
 
 	private:
+		static Dialog::Options Translate(const Options& options) {
+			Dialog::Options dialog;
+			dialog.title = options.title;
+			dialog.description = options.description;
+			dialog.actions = { options.cancelText, options.confirmText };
+			dialog.destructiveLast = options.destructive;
+			dialog.alert = true;
+			dialog.width = options.width;
+			dialog.viewport = options.viewport;
+			return dialog;
+		}
+
 		static DialogOptions MakeDialogOptions(const AlertDialogOptions& options) {
 			DialogOptions dialog;
 			dialog.title = options.title;

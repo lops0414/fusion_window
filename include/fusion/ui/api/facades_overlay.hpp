@@ -195,104 +195,59 @@ namespace ui {
 	// ------------------------------------------------------------------
 	// AlertDialog
 	// ------------------------------------------------------------------
-	class AlertDialog final : public ComponentFacade {
-	public:
-		struct Options {
-			std::wstring title = L"确认操作";
-			std::wstring description;
-			std::wstring confirmText = L"确认";
-			std::wstring cancelText = L"取消";
-			bool destructive = false;
-			Size width = 420.0f;
-			D2D1_SIZE_F viewport{ 960.0f, 680.0f };
-		};
+	class AlertDialog final
+		: public fusion::ui::FacadeBase<AlertDialog, fusion::ui::detail::overlay::AlertDialog, ComponentFacade> {
+		using Base = fusion::ui::FacadeBase<AlertDialog, fusion::ui::detail::overlay::AlertDialog, ComponentFacade>;
 
+	public:
+		using Options = fusion::ui::detail::overlay::AlertDialog::Options;
+		using Slots = fusion::ui::detail::overlay::AlertDialog::Slots;
+		using Events = fusion::ui::detail::overlay::AlertDialog::Events;
+
+		// 浮层外壳不钉 width/height（bounds = 整个视口，走 popupLane）。
 		AlertDialog(const detail::WidgetContext& context, Options options)
-			: options_(std::move(options)),
-			  widget_(std::make_unique<fusion::ui::detail::overlay::AlertDialog>(
-				  detail::MakeOverlayStyle(context), MakeAlertOptions(options_),
-				  [this](bool confirmed) {
-					  if (confirmed) {
-						  onConfirm_.Emit();
-					  }
-					  else {
-						  onCancel_.Emit();
-					  }
-					  onResult_.Emit(confirmed);
-				  })) {
-			component_ = widget_.get();
+			: Base(std::move(options), context) {
+			GetImpl().InitializeLook(detail::MakeOverlayStyle(context));
 			InitPreferredHeight(context, 1.0f);
-			bounds = D2D1::RectF(0.0f, 0.0f, options_.viewport.width, options_.viewport.height);
+			bounds = D2D1::RectF(0.0f, 0.0f, this->Options::viewport.width, this->Options::viewport.height);
 			popupLane = true;
 		}
 
-		std::unique_ptr<fusion::ui::UIComponent> ReleaseComponent() override { return std::move(widget_); }
-
-		void Open() {
-			if (auto* widget = Raw()) {
-				widget->Open();
-			}
+		// 确认 = action 下标 1；取消 = 0（组件里固定）。
+		Connection OnConfirm(std::function<void()> callback) {
+			return EventsRef().action.Connect([callback = std::move(callback)](int index) {
+				if (index == 1 && callback) {
+					callback();
+				}
+			});
 		}
-		void Close() {
-			if (auto* widget = Raw()) {
-				widget->Close();
-			}
-		}
-		void focusNext() {
-			if (auto* widget = Raw()) {
-				widget->focusNext();
-			}
-		}
-		void focusPrevious() {
-			if (auto* widget = Raw()) {
-				widget->focusPrevious();
-			}
-		}
-		void confirm() {
-			if (auto* widget = Raw()) {
-				widget->ActivateAction(1);
-			}
-		}
-		void cancel() {
-			if (auto* widget = Raw()) {
-				widget->ActivateAction(0);
-			}
+		Connection OnCancel(std::function<void()> callback) {
+			return EventsRef().action.Connect([callback = std::move(callback)](int index) {
+				if (index == 0 && callback) {
+					callback();
+				}
+			});
 		}
 
-		Connection OnConfirm(std::function<void()> callback) { return onConfirm_.Connect(std::move(callback)); }
-		Connection OnCancel(std::function<void()> callback) { return onCancel_.Connect(std::move(callback)); }
-		Connection OnResult(std::function<void(bool)> callback) { return onResult_.Connect(std::move(callback)); }
+		void Open() { GetImpl().Open(); }
+		void Close() { GetImpl().Close(); }
 
-		Property<bool&> isOpen = Property<bool&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->IsOpen() : false; });
-		Property<bool&> destructive = Property<bool&>(
-			[this] { return options_.destructive; });
-		Property<int&> focusedIndex = Property<int&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->FocusedIndex() : 0; });
-		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>(
-			[this] { const auto* widget = Raw(); return widget ? widget->SurfaceRect() : D2D1::RectF(); });
-
-	private:
-		static fusion::ui::detail::overlay::AlertDialogOptions MakeAlertOptions(const Options& options) {
-			fusion::ui::detail::overlay::AlertDialogOptions alert;
-			alert.title = options.title;
-			alert.description = options.description;
-			alert.confirmText = options.confirmText;
-			alert.cancelText = options.cancelText;
-			alert.destructive = options.destructive;
-			alert.width = options.width.value;
-			return alert;
+		// 旧 API：OnResult(bool confirmed) —— 确认 = action 下标 1。
+		Connection OnResult(std::function<void(bool)> callback) {
+			return EventsRef().action.Connect([callback = std::move(callback)](int index) {
+				if (callback) {
+					callback(index == 1);
+				}
+			});
 		}
 
-		fusion::ui::detail::overlay::AlertDialog* Raw() const {
-			return static_cast<fusion::ui::detail::overlay::AlertDialog*>(component_);
-		}
-
-		Options options_;
-		std::unique_ptr<fusion::ui::detail::overlay::AlertDialog> widget_;
-		Signal<> onConfirm_;
-		Signal<> onCancel_;
-		Signal<bool> onResult_;
+		Property<bool&> destructive = Property<bool&>([this] { return GetImpl().Destructive(); });
+		Property<bool&> isOpen = Property<bool&>([this] { return GetImpl().IsOpen(); });
+		Property<int&> focusedIndex = Property<int&>([this] { return GetImpl().FocusedIndex(); });
+		Property<int&> actionCount = Property<int&>([this] { return GetImpl().ActionCount(); });
+		Property<D2D1_RECT_F&> surfaceRect = Property<D2D1_RECT_F&>([this] { return GetImpl().SurfaceRect(); });
+		[[nodiscard]] D2D1_RECT_F ConfirmRect() const { return GetImpl().ConfirmRect(); }
+		[[nodiscard]] D2D1_RECT_F CancelRect() const { return GetImpl().CancelRect(); }
 	};
 
 	// ------------------------------------------------------------------

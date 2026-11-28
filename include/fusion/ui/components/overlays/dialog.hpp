@@ -52,6 +52,18 @@ namespace fusion::ui::detail::overlay {
 			onAction_ = [this](int index) { events_.action.Emit(index); };
 		}
 
+		// 派生类型（AlertDialog）把"翻译后的 Options"按值交进来：它没有自己的
+		// Options 基类可引用，所以这里多一个右值入口，由 Dialog 自己持有。
+		template <class Context>
+		Dialog(Options&& options, Slots&, Events& events, const Context&)
+			: OverlayBase(OverlayStyle{}),
+			  storage_(std::in_place),
+			  options_(storage_->options),
+			  events_(events) {
+			options_ = std::move(options);
+			onAction_ = [this](int index) { events_.action.Emit(index); };
+		}
+
 		// 迁移期兼容构造（旧签名）。
 		Dialog(OverlayStyle style, DialogOptions options, std::function<void(int)> onAction)
 			: OverlayBase(std::move(style)),

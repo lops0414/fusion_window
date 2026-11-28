@@ -424,3 +424,26 @@ build\Release\ui_property_subscribers_test.exe --auto # R4 订阅槽无上限（
 
 已知既有抖动（与本次重构无关，基线同样复现）：`ui_split_view_test` 的 `split_drag maxErr=47`
 （真实鼠标 20 点采样的 80ms 窗口在机器繁忙时差一帧）、`ui_step8_test` 是交互式 demo 无自动用例。
+
+## 阻塞项：AnimationRuntime 的 tracks_ 数据竞争（既有问题，非重构引入）
+
+**证据**（干净树 = `ed372e5`，未含任何未提交改动）：`ui_lifecycle_test` 连跑 8 次
+**2 次 0xC0000409 / SIGSEGV**，栈固定：
+
+```
+Property<bool>::PeekCopy ← Property<bool>::operator bool ← UIComponent::Visible
+ ← UIComponent::VisibleInHierarchy ← UiHost 的 ownerVisibility_ lambda
+ ← AnimationRuntime::HasActive ← UiHost::NeedsContinuousRedraw ← RenderThreadMain
+```
+
+**机理**：`AnimationRuntime::tracks_` 是裸 `std::vector<Track>`——
+渲染线程在 `HasActive()` 里遍历并解引用 `track.owner`，UI 线程同时在
+`push_back`/`clear`/`DetachOwner`。`~UIComponent()` 的 detach 钩子只保证
+"已析构的 owner 被标记"，挡不住**正在析构**那一刻的并发读。
+
+**影响**：所有"动态删除控件 + 无限动画"的场景（lifecycle / gallery 删页）都可能命中；
+它让验收数字不可靠（同一提交两次跑结果不同）。
+
+**修法（下一轮优先做）**：给 `tracks_` 加一把读多写少的锁（或改成"发布不可变快照"），
+`HasActive` 只读快照；`DetachOwner` 与 `push_back` 走写锁。改完用 lifecycle 连跑 20 次
+作为判据（目标 20/20）。

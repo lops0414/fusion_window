@@ -1018,3 +1018,18 @@ FUSION_STEP8_TRACE=xxx.log          # 可选：同时写 trace
 
 **验收**：`--auto` 25/25 通过（修复前 5 项失败）；16 项回归测试全 rc=0；
 关窗探针 pass=1；Release/Debug 构建均 0 error。
+
+### step8_probe.ps1 已修好（`26043ec`）
+
+根因是**编码**而不是语法：仓库要求 UTF-8 无 BOM，而 Windows PowerShell 5.1 把无 BOM 的
+UTF-8 按 cp936 解码，中文注释变乱码 → 解析器在第 209 行报 `Unexpected token '}'`
+（实测：同一文件加 BOM 后解析 0 错误，证明就是它；但加 BOM 违反 RULES_ARCHIVE:727）。
+
+修法：把该脚本 21 行中文注释改成等义英文 → 纯 ASCII，`grep -cP "[^ -]"` = 0。
+另修掉 `FACADE_MIGRATION.md` 一处历史乱码，`tools/check_encoding.py` 回到 0 命中。
+
+**实跑结果**：`PASS=True FAILURES=0`，closeMs=130、over=0、peak 1.282ms、
+bluePixels=828/828、leak blocks=0。
+
+**注意（给后续写脚本的人）**：任何 `.ps1` 里只要出现非 ASCII 字符，PS 5.1 就会解析失败。
+新脚本要么写成纯 ASCII，要么用 `pwsh` 7（本机未安装）。

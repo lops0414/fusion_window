@@ -4,10 +4,10 @@ param(
     [string]$Config = 'release',
     [int]$SettleMs = 1600
 )
-# v2 第 8 步探针：真实 HWND + 真实窗口消息。
-#   · 坐标全部来自被测进程的 FUSION_STEP8_TRACE（layout 行），脚本不写死 DIP；
-#   · 只 SetForegroundWindow / PostMessage(WM_*) / PrintWindow，不改窗口尺寸位置（R6）；
-#   · 断言依据是 trace 数值序列 + 截图（截图只作视觉辅证 + RunRect 像素取色）。
+# v2 step8 probe: real HWND + real window messages.
+#   - all coordinates come from the target's FUSION_STEP8_TRACE (layout lines); no hardcoded DIP;
+#   - only SetForegroundWindow / PostMessage(WM_*) / PrintWindow; never resize/move the window (R6);
+#   - assertions rely on trace numbers + screenshots (screenshots only for RunRect pixel colour).
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
@@ -49,7 +49,7 @@ Remove-Item -LiteralPath $traceRaw, $trace, $summaryPath -Force -ErrorAction Sil
 Get-Process ui_step8_test -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill(); $_.WaitForExit(2000) | Out-Null }
 Start-Sleep -Milliseconds 400
 
-# R49：CreateProcess 直启，不走 ShellExecute（避免"未知发布者"确认框）。
+# R49: launch via CreateProcess, not ShellExecute (avoids the publisher prompt).
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Exe
 $psi.WorkingDirectory = Split-Path -Parent $Exe
@@ -82,7 +82,7 @@ function ForceForeground([IntPtr]$target) {
     return ([S8]::GetForegroundWindow() -eq $target)
 }
 
-# 窗口矩形必须在 Park 之前取（旧脚本在赋值前使用 $wr 是无效判断）。
+# The window rect must be captured before Park (the old script used $wr before assigning it).
 $wr = New-Object S8+RECT; [S8]::GetWindowRect($hwnd, [ref]$wr) | Out-Null
 $cr = New-Object S8+RECT; [S8]::GetClientRect($hwnd, [ref]$cr) | Out-Null
 $org = New-Object S8+POINT; [S8]::ClientToScreen($hwnd, [ref]$org) | Out-Null
@@ -194,7 +194,7 @@ function Shot([string]$name) {
     Write-Host "shot=$file"
 }
 
-# 量化"RunRect 与截图一致"：在 run 的客户端矩形里数蓝色（链接色 rgba 25,107,230）。
+# Quantify "RunRect matches the screenshot": count blue pixels (link colour rgba 25,107,230).
 function BluePixels([string]$name, $rect, [double]$dpiScale) {
     $file = Join-Path $OutDir "$name.png"
     if (-not (Test-Path -LiteralPath $file)) { return 0 }
@@ -234,10 +234,10 @@ foreach ($pair in @(@($rectTap,'tap'),@($rectDrag,'drag'),@($rectAnim,'anim'),@(
 if ($script:failures.Count -gt 0) { $p.Kill(); throw 'initial layout incomplete' }
 Check (($rectScroll[2] - $rectScroll[0]) -gt 500) "layout.scroll_width ($([math]::Round($rectScroll[2]-$rectScroll[0],1)))"
 
-# ---------------- 8b：1 行 → 10 行（先截 1 行，再走富文本初始命中） ----------------
+# ---------------- 8b: 1 line -> 10 lines (capture 1-line state first, then rich-text hit) ----
 Shot '8b_1line'
 
-# ---------------- 8c：点第 2 个链接 + 空白不触发 ----------------
+# ---------------- 8c: click the 2nd link + blank area triggers nothing ----------------
 $linkHitsBefore = @((ReadTrace) | Where-Object { $_ -match '^hit: link=' }).Count
 ClickAt $ptLink2[0] $ptLink2[1]
 Start-Sleep -Milliseconds 500
@@ -259,7 +259,7 @@ Start-Sleep -Milliseconds 450
 $linkHitsAfterBlank = @((ReadTrace) | Where-Object { $_ -match '^hit: link=' }).Count
 Check ($linkHitsAfterBlank -eq $linkHitsBefore + 1) "richtext.blank_click_no_link ($linkHitsBefore->$linkHitsAfterBlank)"
 
-# ---------------- 8b：toggle → 10 行 + maxScrollY 跟随 ----------------
+# ---------------- 8b: toggle -> 10 lines + maxScrollY follows ----------------
 Park
 $tc = RectCenter $rectToggle
 ClickAt $tc[0] $tc[1]
@@ -282,7 +282,7 @@ Check (($h2 - $h1) -ge 120.0) "sizehint.h2-h1 ($([math]::Round($h1,2))->$([math]
 Check ([math]::Abs(($b2 - $b1) - ($h2 - $h1)) -le 3.0) "sizehint.bounds_follow_layout ($([math]::Round($b1,2))->$([math]::Round($b2,2)))"
 Check (($m2 - $m1) -ge 100.0) "sizehint.maxScrollY_follows ($([math]::Round($m1,2))->$([math]::Round($m2,2)))"
 
-# ---------------- 8c：滚动后同一链接坐标仍命中 ----------------
+# ---------------- 8c: the same link still hits after scrolling ----------------
 Park
 $sc = RectCenter $rectScrollDown
 ClickAt $sc[0] $sc[1]
@@ -309,7 +309,7 @@ Shot '8c_link_scrolled'
 $blue2 = BluePixels '8c_link_scrolled' $rectRun1s $scale
 Check ($blue2 -ge 5) "richtext.scrolled_runrect_blue_pixels ($blue2)"
 
-# ---------------- 8a：tap（<4DIP 松手 = click，不是 drag） ----------------
+# ---------------- 8a: tap (release within <4 DIP = click, not drag) ----------------
 $tapC = RectCenter $rectTap
 Park
 DownLeft $tapC[0] $tapC[1]
@@ -321,7 +321,7 @@ Start-Sleep -Milliseconds 450
 Check ($null -ne (LatestLine '^click: id=tap')) 'drag.tap_click_fired'
 Check ($null -eq (LatestLine '^drag: id=tap phase=start')) 'drag.tap_no_dragstart'
 
-# ---------------- 8a：drag（>4DIP = 拖拽，不点击） ----------------
+# ---------------- 8a: drag (>4 DIP = drag, no click) ----------------
 $dragC = RectCenter $rectDrag
 Park
 DownLeft $dragC[0] $dragC[1]
@@ -338,7 +338,7 @@ Check ($dragMoves -ge 1) "drag.moves ($dragMoves)"
 Check ($null -ne (LatestLine '^drag: id=drag phase=end .*cancelled=0')) 'drag.end'
 Check ($null -eq (LatestLine '^click: id=drag_unexpected')) 'drag.no_click_after_threshold'
 
-# ---------------- 8a：双指针独立（左 L + 右 R） ----------------
+# ---------------- 8a: two independent pointers (left L + right R) ----------------
 $Lc = RectCenter $rectL; $Rc = RectCenter $rectR
 Park
 DownLeft $Lc[0] $Lc[1]
@@ -370,7 +370,7 @@ Check ($iRmoveAfterL -gt $iLend) 'drag.right_continues_after_left_end'
 Check ($iRend -gt $iRmoveAfterL) 'drag.right_ended_last'
 Shot '8a_two_pointers'
 
-# ---------------- 8a：拖动中动画（translate 无限循环）仍跟手、捕获不丢 ----------------
+# ---------------- 8a: animation during drag (infinite translate) keeps tracking, capture kept ----
 $animC = RectCenter $rectAnim
 Park
 DownLeft $animC[0] $animC[1]
@@ -395,7 +395,7 @@ $txSpread = if ($txs.Count -gt 1) { ($txs | Measure-Object -Maximum).Maximum - (
 Check ($txSpread -ge 2.0) "drag.anim_geometry_moving (txSpread=$([math]::Round($txSpread,2)))"
 $offs = @()
 foreach ($line in $animLines) { $m = [regex]::Match($line, 'delta=\((-?[0-9.]+),(-?[0-9.]+)\)'); if ($m.Success) { $offs += [double]$m.Groups[1].Value } }
-# 8a/R15：拖动中动画改了 translate/几何，delta 仍是当前事件的指针增量；累计位移必须等于 total。
+# 8a/R15: animation changes translate/geometry, but delta is still the per-event pointer delta; sum must equal total.
 $animStartLine = LatestLine '^drag: id=anim phase=start'
 $animEndLine = LatestLine '^drag: id=anim phase=end'
 $animTotalX = 0.0; $animTotalY = 0.0; $animStartDX = 0.0; $animStartDY = 0.0
@@ -427,7 +427,7 @@ if ($null -ne $animEndLine) {
 Check $animFollowOk 'drag.anim_geometry_follows_pointer'
 Check ((@($animLines) | Where-Object { $_ -match 'captured=1' }).Count -ge 1) 'drag.anim_pointer_captured'
 
-# ---------------- 8a：捕获者销毁 → OnDragEnd cancelled=1 ----------------
+# ---------------- 8a: capture owner destroyed -> OnDragEnd cancelled=1 ----------------
 $dc = RectCenter $rectDestroy
 Park
 DownLeft $dc[0] $dc[1]
@@ -443,7 +443,7 @@ $destroyEnd = LatestLine '^drag: id=destroy phase=end'
 Check ($null -ne $destroyEnd -and $destroyEnd -match 'cancelled=1') 'drag.destroy_end_cancelled'
 $p.Refresh(); Check (-not $p.HasExited) 'drag.destroy_no_crash'
 
-# ---------------- 8d：Overlay z-order ----------------
+# ---------------- 8d: Overlay z-order ----------------
 Park
 ClickAt $ptZ[0] $ptZ[1]
 Start-Sleep -Milliseconds 450
@@ -496,7 +496,7 @@ $popupCount = @((ReadTrace) | Where-Object { $_ -match '^click: id=popup' }).Cou
 Check ($popupCount -ge 1) "overlay.popup_hit_while_overlay_changed ($popupCount)"
 Shot '8d_popup'
 
-# ---------------- 关闭 < 2s ----------------
+# ---------------- close < 2s ----------------
 Park
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 [S8]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
@@ -543,13 +543,13 @@ if ($Config -eq 'debug') {
         $leakBlocks++
         $leakBytes += [int]$m.Groups[1].Value
     }
-    # 场景/控件对象泄漏会带文字（按钮 label、字体名）；CRT/D2D 的进程级静态块不带。
+    # Scene/widget leaks carry text (button labels, font names); CRT/D2D static blocks do not.
     $sceneLeak = ($leakText -match 'Segoe UI|BringToF|SendToBack|ScrollView|SizeHint|popup lane')
     Check (($leakBlocks -le 8) -and ($leakBytes -le 1024) -and (-not $sceneLeak)) `
         "leak.crt_exit_clean (blocks=$leakBlocks bytes=$leakBytes sceneObjects=$sceneLeak)"
 }
 
-# ---------------- 汇总 ----------------
+# ---------------- summary ----------------
 $summary = @()
 $summary += "PASS=$($script:failures.Count -eq 0) FAILURES=$($script:failures.Count)"
 $summary += "config=$Config exit=$exitCode closeMs=$closeMs"

@@ -994,3 +994,27 @@ namespace ui = fusion::ui;       // 用户代码 `ui::Button` 保持不变
 关窗探针：`readyMs=214.6 closeMs=81.8 exit=0 pass=1`（阈值 <2s）。
 
 **计划（阶段 1–4）到此全部完成。**
+
+## ui_step8_test 支持 --auto（`9979451`）
+
+**背景**：`tools/probes/step8_probe.ps1` 当前**跑不起来**——第 209 行 `}` 解析错误
+（PowerShell ParserError，实测）。所以给 `ui_step8_test` 加了进程内自动模式。
+
+用法：
+
+```
+ui_step8_test.exe --auto            # 25 项数值断言，失败时退出码 1
+FUSION_STEP8_TRACE=xxx.log          # 可选：同时写 trace
+```
+
+做法：合成输入直接调 `UiHost::HandleWin32Message(hwnd, msg, wparam, lparam)`，
+与平台消息循环同一条路径；逐帧推进 23 步，覆盖 8a 拖拽 / 8b SizeHint /
+8c 富文本命中 / 8d Overlay z-order。判据全是数值（探针仍负责截图/像素级）。
+
+**它抓到的真实 bug**：`ui::TextBlock` 新构造漏了 `InitPreferredHeight(context, 0.0f)`，
+而 `requestRedraw_`/`requestLayout_` 只在那里接线 → `text.AddOnDirty` 里的
+`RequestLayoutAfterPropertyChange()` 是空调用 → 文本变长后场景不重排
+（boundsH/maxScrollY 停在 18.77/0.00，正确 187.71/130.83）。已修，属"坑 7"同类。
+
+**验收**：`--auto` 25/25 通过（修复前 5 项失败）；16 项回归测试全 rc=0；
+关窗探针 pass=1；Release/Debug 构建均 0 error。

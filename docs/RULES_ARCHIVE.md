@@ -3,13 +3,13 @@
 本文件是 `fusion_window` 的**唯一验收标准**，不是建议。
 `AGENTS.md` 只是入口，指向本文件；动手前必须读完本文件全部约束条目。
 
-- **现行规则**：下方"现行规则（R0–R61）"，唯一判据。
+- **现行规则**：下方"现行规则（R0–R63）"，唯一判据。
 - **历史归档**：附录 A（旧版 R15–R49 全文），已被现行合并版取代，只作病例与细节参考；
   与现行规则冲突时，一律以现行规则为准。
 
 ---
 
-# 现行规则（R0–R61）
+# 现行规则（R0–R63）
 
 本文件是 `fusion_window` 的**验收标准**，不是建议。旧版逐条原文归档在
 `docs/RULES_ARCHIVE.md`（R15–R49 全文，含所有历史细节与病例），本文件只留现行判据。
@@ -805,6 +805,42 @@
 - 验收：`git ls-files | grep -c 'property\.hpp'` == **1**；`class Property` 只在
   `deps/utils/property.hpp`（主模板 + `T&` 偏特化两处）；`git grep "ui::Property\|fusion::ui::Property"` 为空；
   `git grep -c WidgetCell` == 0；双配置构建绿 + `ui_hello` 用户代码零 diff。
+
+
+## R63 — 验收必须"断言 + 视觉"双证据：数值全绿不等于画对了
+
+- **双证据**：任何改动只要碰到**绘制 / 布局 / 字体 / 颜色 / 尺寸 / 内边距 / 对齐**，
+  提交前必须同时给出两类证据，缺一不算过：
+  1. **断言**：相关自动测试 `pass=1`（`ui_gallery` / `ui_primitives_test` / `ui_step8_test --auto` 等）
+     + Release/Debug 0 error + C5337 = 0；
+  2. **视觉**：**至少一张截图**，并且**亲眼看图**后写一句话说明"看到了什么"
+     （截图路径 + 对照结论写进提交信息或 `docs/TODO.md`）。
+- **截图工具**：`tools/probes/capture_gallery_page.ps1 -Page <N> -Out <png>`
+  （Button 页 = 0；ToggleButton = 1；Kbd = 9）。**该脚本必须保持纯 ASCII**——
+  Windows PowerShell 5.1 会把无 BOM 的 UTF-8 按 cp936 解码，一个中文字符就让整个脚本
+  解析失败（`26043ec` / `e05b2ec` 已踩过）。
+- **怀疑视觉变化时，必须做对照构建**：`git worktree add` 检出**上一个已知良好提交**单独构建，
+  抓同一页做像素 diff（Pillow）；差异必须**逐块解释**（"主题图标区"可以，"看起来差不多"不可以）。
+- **禁止**：
+  - 用"测试全绿"代替看画面（反例见下）；
+  - 用"我看过了"代替断言；
+  - 为了让像素 diff 通过而放宽阈值或删断言。
+- **验收清单**（照抄即用）：
+
+  ```
+  cmd //c /tmp/fw_rel.bat        # 0 error
+  cmd //c /tmp/fw_dbg.bat        # 0 error
+  python tools/check_encoding.py # suspect=0 lost-bytes=0 not-utf8=0
+  ui_gallery / ui_primitives_test / ui_input_test / ui_overlay_test /
+  ui_facade_size_test / ui_layout_v7_test / ui_step8_test --auto   # 全 pass=1 / rc=0
+  powershell -File tools/probes/capture_gallery_page.ps1 -Page 0 -Out artifacts/check_p0.png
+  # -> 打开这张图确认：文字居中、内边距正常、没有贴边/重叠/错位
+  ```
+
+- **反例（R63 的由来）**：`e435795` 修复的 Button 文字回归——坏版本 `a2771d2` 上
+  16 项数值测试**全绿**、关窗探针 `pass=1`、`--auto` 25/25，但按钮文字实际贴左上角、
+  内边距为 0（阶段 4e 迁移时丢了 4 个成员初值）。数值断言测的是行为和几何 API，
+  **测不到"画出来是错的"**——所以视觉证据是独立的一票。
 
 ---
 

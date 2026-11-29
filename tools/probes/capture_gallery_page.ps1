@@ -3,7 +3,7 @@ param(
     [string]$Out = "D:\contribute\fusion_window\artifacts\gallery\page.png",
     [string]$Exe = "D:\contribute\fusion_window\build\Release\ui_gallery.exe"
 )
-# R6：进程内 DPI awareness → 前台重试 → PrintWindow(hwnd,hdc,2)；不改窗口尺寸/位置。
+# R6: in-process DPI awareness -> foreground retry -> PrintWindow(hwnd,hdc,2); no resize/move.
 [void][System.Reflection.Assembly]::LoadWithPartialName("System.Drawing")
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -30,7 +30,7 @@ $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 200; $i++) { Start-Sleep -Milliseconds 100; $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break } }
 if ($h -eq [IntPtr]::Zero) { Write-Output "NO_WINDOW"; exit 1 }
 for ($i = 0; $i -lt 40; $i++) { [void][GCAP]::SetForegroundWindow($h); Start-Sleep -Milliseconds 120; if ([GCAP]::GetForegroundWindow() -eq $h) { break } }
-# 预热会依次画一遍全部页面（含 1 万节点树），等日志出现 requested page= 再抓。
+# Warmup paints every page once (incl. the 10k-node tree); wait for 'requested page=' then capture.
 for ($i = 0; $i -lt 300; $i++) {
     Start-Sleep -Milliseconds 100
     if ((Test-Path $logPath) -and (Select-String -Path $logPath -Pattern "requested page=" -Quiet)) { break }

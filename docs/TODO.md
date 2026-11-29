@@ -974,3 +974,23 @@ namespace ui = fusion::ui;       // 用户代码 `ui::Button` 保持不变
 | 3 Leaf 迁移 23 个 | ✅ |
 | 4 Component 18 + 薄转发 5 + 收尾（删旧结构 4/4） | ✅ |
 | 终验 | ✅ 全绿 |
+
+### 终验复核（round 61，HEAD `5e5bd4b`）
+
+| 项 | 结果 |
+|---|---|
+| Release 全量构建 | **0 error** |
+| Debug 全量构建 | **0 error** |
+| C5337（Options 字段顺序） | **0** |
+| 独立 `namespace ui {}` 定义 | **0**（仅剩 1 处别名 `namespace ui = fusion::ui;`） |
+
+测试（`--auto --exit-after-tests`）：`ui_gallery` / `ui_primitives_test`(pass=1) /
+`ui_input_test`(pass=1) / `ui_overlay_test`(pass=1) / `ui_facade_size_test` /
+`ui_api_surface_test` / `ui_property_subscribers_test`(pass=1) / `ui_theme_test`(pass=1) /
+`ui_layout_v7_test` / `ui_transition_test` / `ui_animation_test` /
+`ui_hitindex_accept_test`(pass=1) / `ui_color_picker_test` / `ui_date_picker_test` /
+`ui_scrollbar_controls_test` / `ui_layout_grow_test` —— **16 项全部 rc=0**。
+
+关窗探针：`readyMs=214.6 closeMs=81.8 exit=0 pass=1`（阈值 <2s）。
+
+**计划（阶段 1–4）到此全部完成。**

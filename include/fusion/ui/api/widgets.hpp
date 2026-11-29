@@ -1054,6 +1054,11 @@ namespace fusion::ui {
 			GetImpl().SetLinkClickedSink([this](const std::wstring& link, std::size_t charOffset) {
 				EventsRef().linkClicked.Emit(link, charOffset);
 			});
+			// 坑 7（同类）：requestRedraw_/requestLayout_ 只在 InitPreferredHeight 里接线，
+			// 漏了这行 → 上面 text.AddOnDirty 里的 RequestLayoutAfterPropertyChange() 是空调用，
+			// 文本变长后场景不会重排（bounds/maxScrollY 停在旧值；ui_step8 --auto 实测抓到）。
+			// 传 0 只接线、不改默认高度（空文本仍回退 0）。
+			InitPreferredHeight(context, 0.0f);
 		}
 
 		// 文本度量：baseline 锚线用（相对 bounds.top）。

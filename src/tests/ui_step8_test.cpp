@@ -120,6 +120,79 @@ namespace {
 	bool g_tenLineMode = false;
 
 	fusion::ui::UiHost* g_host = nullptr;
+
+	// ------------------------------------------------------------------
+	// --auto 模式：把探针的 WM_* 注入改成进程内调用 UiHost::HandleWin32Message，
+	// 逐帧推进 + 进程内断言，末尾输出 `pass=/failures=`。与探针分工：探针保留
+	// 截图/像素级判据，--auto 覆盖全部数值判据。
+	// ------------------------------------------------------------------
+	bool g_auto = false;
+	float g_autoScale = 1.0f;
+	HWND g_autoHwnd = nullptr;
+	int g_autoStep = 0;
+	int g_autoNextFrame = 0;
+	int g_autoChecks = 0;
+	int g_autoFailures = 0;
+	std::string g_autoFailNames;
+	bool g_autoDone = false;
+
+	int c_tapClick = 0;
+	int c_tapDragStart = 0;
+	int c_dragStart = 0;
+	int c_dragMove = 0;
+	int c_dragEnd = 0;
+	int c_dragEndCancelled = 0;
+	int c_dragUnexpectedClick = 0;
+	int c_animMove = 0;
+	int c_linkClick = 0;
+	int c_underClick = 0;
+	int c_aboveClick = 0;
+	int c_popupClick = 0;
+	int c_bringClick = 0;
+	int c_sendBackClick = 0;
+	std::wstring g_lastLink;
+	float s_sizehintH1 = 0.0f;
+	float s_sizehintBoundsH1 = 0.0f;
+	float s_maxScrollY1 = 0.0f;
+	D2D1_RECT_F s_run1Before{};
+	float s_scrollBefore = 0.0f;
+
+	void AutoCheck(bool ok, const char* name) {
+		++g_autoChecks;
+		if (ok) {
+			Log("check: pass=1 {}\n", name);
+			return;
+		}
+		++g_autoFailures;
+		g_autoFailNames += " ";
+		g_autoFailNames += name;
+		Log("check: pass=0 {}\n", name);
+	}
+
+	void AutoSend(UINT msg, WPARAM wparam, D2D1_POINT_2F dip) {
+		if (g_autoHwnd == nullptr || g_host == nullptr) {
+			return;
+		}
+		const int x = static_cast<int>(std::lround(dip.x * g_autoScale));
+		const int y = static_cast<int>(std::lround(dip.y * g_autoScale));
+		g_host->HandleWin32Message(g_autoHwnd, msg, wparam, MAKELPARAM(x, y));
+	}
+
+	void AutoClick(D2D1_POINT_2F dip) {
+		AutoSend(WM_MOUSEMOVE, 0, dip);   // 先 hover（真实点击前指针必然移动过）
+		AutoSend(WM_LBUTTONDOWN, MK_LBUTTON, dip);
+		AutoSend(WM_LBUTTONUP, 0, dip);
+	}
+
+	void AutoDrag(D2D1_POINT_2F dip, float dx, float dy) {
+		AutoSend(WM_LBUTTONDOWN, MK_LBUTTON, dip);
+		for (int step = 1; step <= 3; ++step) {
+			const float f = static_cast<float>(step) / 3.0f;
+			AutoSend(WM_MOUSEMOVE, MK_LBUTTON, D2D1::Point2F(dip.x + dx * f, dip.y + dy * f));
+		}
+		AutoSend(WM_LBUTTONUP, 0, D2D1::Point2F(dip.x + dx, dip.y + dy));
+	}
+
 	std::atomic<int> g_frame{ 0 };
 	int g_layoutLoggedAt = -1;
 	int g_sizeHintLogAt = -1;
@@ -238,6 +311,170 @@ namespace {
 		Log("layout: tag={}:end\n", tag);
 	}
 
+	// --auto 脚本：逐帧推进合成输入，末尾汇总（全部是数值判据）。
+	void AutoTick(fusion::ui::UiHost& host) {
+		if (!g_auto || g_autoDone) {
+			return;
+		}
+		const int frame = g_frame.load();
+		if (g_autoStep == 0 && frame < 20) {
+			return;   // 等 warmup(5/10) 与 ResetFrameDrawStats(16) 走完再取初值
+		}
+		if (frame < g_autoNextFrame) {
+			return;
+		}
+		const auto center = [](const D2D1_RECT_F& r) {
+			return D2D1::Point2F((r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f);
+		};
+		switch (g_autoStep++) {
+		case 0: {
+			const D2D1_RECT_F sizedBounds = RectOf(*g_layout.sized);
+			const float width = (std::max)(1.0f, sizedBounds.right - sizedBounds.left);
+			s_sizehintH1 = g_layout.sized->ContentHeight(width);
+			s_sizehintBoundsH1 = sizedBounds.bottom - sizedBounds.top;
+			s_maxScrollY1 = g_layout.scroll->MaxScrollY();
+			s_run1Before = g_layout.rich->RunRect(1);
+			s_scrollBefore = g_layout.scroll->ScrollOffset();
+			const D2D1_RECT_F tapRect = RectOf(*g_layout.tap);
+			AutoCheck(tapRect.right > tapRect.left, "layout.initial");
+			g_autoNextFrame = frame + 2;
+			break;
+		}
+		case 1:
+			AutoClick(center(RectOf(*g_layout.tap)));
+			g_autoNextFrame = frame + 2;
+			break;
+		case 2:
+			AutoCheck(c_tapClick == 1, "drag.tap_click_fired");
+			AutoCheck(c_tapDragStart == 0, "drag.tap_no_dragstart");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 3:
+			AutoDrag(center(RectOf(*g_layout.drag)), 30.0f, 0.0f);
+			g_autoNextFrame = frame + 2;
+			break;
+		case 4:
+			AutoCheck(c_dragStart >= 1, "drag.start");
+			AutoCheck(c_dragMove >= 1, "drag.moves");
+			AutoCheck(c_dragEnd >= 1, "drag.end");
+			AutoCheck(c_dragEndCancelled == 0, "drag.end_not_cancelled");
+			AutoCheck(c_dragUnexpectedClick == 0, "drag.no_click_after_threshold");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 5:
+			AutoDrag(center(RectOf(*g_layout.anim)), 24.0f, 0.0f);
+			g_autoNextFrame = frame + 2;
+			break;
+		case 6:
+			AutoCheck(c_animMove >= 1, "drag.anim_started");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 7:
+			AutoClick(center(g_layout.rich->RunRect(1)));
+			g_autoNextFrame = frame + 2;
+			break;
+		case 8:
+			AutoCheck(c_linkClick == 1, "richtext.link_clicked");
+			AutoCheck(g_lastLink == L"doc://open", "richtext.link_target");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 9: {
+			const D2D1_RECT_F richBounds = RectOf(*g_layout.rich);
+			AutoClick(D2D1::Point2F(richBounds.right - 6.0f, (richBounds.top + richBounds.bottom) * 0.5f));
+			g_autoNextFrame = frame + 2;
+			break;
+		}
+		case 10:
+			AutoCheck(c_linkClick == 1, "richtext.blank_click_no_link");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 11:
+			AutoClick(center(RectOf(*g_layout.toggle)));
+			g_autoNextFrame = frame + 12;
+			break;
+		case 12: {
+			const D2D1_RECT_F sizedBounds = RectOf(*g_layout.sized);
+			const float width = (std::max)(1.0f, sizedBounds.right - sizedBounds.left);
+			const float h2 = g_layout.sized->ContentHeight(width);
+			const float boundsH2 = sizedBounds.bottom - sizedBounds.top;
+			const float maxScrollY2 = g_layout.scroll->MaxScrollY();
+			Log("sizehint_auto: h1={:.2f} h2={:.2f} b1={:.2f} b2={:.2f} m1={:.2f} m2={:.2f}\n",
+				s_sizehintH1, h2, s_sizehintBoundsH1, boundsH2, s_maxScrollY1, maxScrollY2);
+			AutoCheck(h2 - s_sizehintH1 >= 120.0f, "sizehint.h2_minus_h1");
+			AutoCheck(std::abs((boundsH2 - s_sizehintBoundsH1) - (h2 - s_sizehintH1)) <= 3.0f,
+				"sizehint.bounds_follow_layout");
+			AutoCheck(maxScrollY2 - s_maxScrollY1 >= 100.0f, "sizehint.maxScrollY_follows");
+			g_autoNextFrame = frame + 2;
+			break;
+		}
+		case 13:
+			AutoClick(center(RectOf(*g_layout.scrollDown)));
+			g_autoNextFrame = frame + 20;
+			break;
+		case 14: {
+			const float offset = g_layout.scroll->ScrollOffset();
+			const D2D1_RECT_F run1 = g_layout.rich->RunRect(1);
+			AutoCheck(offset >= 19.0f, "richtext.scroll_offset");
+			AutoCheck(std::abs(run1.top - s_run1Before.top) >= 15.0f, "richtext.link_moved_by_scroll");
+			g_autoNextFrame = frame + 3;
+			break;
+		}
+		case 15:
+			AutoClick(center(RectOf(*g_layout.bring)));
+			g_autoNextFrame = frame + 3;
+			break;
+		case 16: {
+			const int zUnder = g_layout.under->Component()->ZIndex();
+			const int zAbove = g_layout.above->Component()->ZIndex();
+			AutoCheck(c_bringClick >= 1, "z.bring_clicked");
+			AutoCheck(zUnder > zAbove, "z.bring_moves_above");
+			g_autoNextFrame = frame + 2;
+			break;
+		}
+		case 17:
+			AutoClick(center(RectOf(*g_layout.sendBack)));
+			g_autoNextFrame = frame + 3;
+			break;
+		case 18: {
+			const int zUnder = g_layout.under->Component()->ZIndex();
+			const int zAbove = g_layout.above->Component()->ZIndex();
+			AutoCheck(c_sendBackClick >= 1, "z.sendback_clicked");
+			AutoCheck(zAbove > zUnder, "z.sendback_restores_order");
+			AutoCheck(g_layout.popup->Component()->ZIndex() >= 2000, "z.popup_lane_kept");
+			g_autoNextFrame = frame + 2;
+			break;
+		}
+		case 19:
+			AutoClick(center(RectOf(*g_layout.above)));
+			g_autoNextFrame = frame + 2;
+			break;
+		case 20:
+			AutoCheck(c_aboveClick == 1, "z.above_hit_on_overlap");
+			AutoCheck(c_underClick == 0, "z.under_not_hit");
+			g_autoNextFrame = frame + 2;
+			break;
+		case 21:
+			AutoClick(center(RectOf(*g_layout.popup)));
+			g_autoNextFrame = frame + 2;
+			break;
+		case 22:
+			AutoCheck(c_popupClick == 1, "z.popup_clickable");
+			g_autoNextFrame = frame + 2;
+			break;
+		default: {
+			g_autoDone = true;
+			const int pass = g_autoFailures == 0 ? 1 : 0;
+			Log("step8_auto: checks={} failures={} pass={} failed=[{}]\n",
+				g_autoChecks, g_autoFailures, pass,
+				g_autoFailNames.empty() ? "" : g_autoFailNames.c_str() + 1);
+			if (g_autoHwnd != nullptr) {
+				PostMessageW(g_autoHwnd, WM_CLOSE, 0, 0);
+			}
+			break;
+		}
+		}
+	}
+
 	void OnFrame(fusion::ui::UiHost& host) {
 		g_host = &host;
 		static bool budgetHookInstalled = false;
@@ -250,6 +487,14 @@ namespace {
 			});
 		}
 		const int frame = ++g_frame;
+		if (g_auto) {
+			if (g_autoHwnd == nullptr) {
+				g_autoHwnd = fusion::platform::detail::State().hwnd;
+				const float scale = g_autoHwnd != nullptr ? static_cast<float>(GetDpiForWindow(g_autoHwnd)) / 96.0f : 1.0f;
+				g_autoScale = scale > 0.0f ? scale : 1.0f;
+			}
+			AutoTick(host);
+		}
 		if (frame == 3 && g_layoutLoggedAt < 0) {
 			LogLayout("initial");
 			LogSizeHint();
@@ -328,7 +573,12 @@ namespace {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+	for (int index = 1; index < argc; ++index) {
+		if (argv[index] != nullptr && std::string_view(argv[index]) == "--auto") {
+			g_auto = true;
+		}
+	}
 #ifndef NDEBUG
 	// Debug 泄漏档：让 CRT 在进程退出（静态对象析构之后）自动做一次
 	// _CrtDumpMemoryLeaks，报告写到 exe 目录的 leak_exit.txt；报告为空 = 0 泄漏。
@@ -371,10 +621,12 @@ int main() {
 		auto& tap = play.Add<ui::Button>({ .text = L"tap（<4DIP 松手 = 点击）" });
 		ArmLayout(tap, g_moverA, D2D1::RectF(60.0f, 100.0f, 260.0f, 144.0f));
 		tap.OnClick([&status] {
+						++c_tapClick;
 			Log("click: id=tap\n");
 			status.text = L"8a tap: OnClick 命中";
 		});
 		tap.OnDragStart([&tap, &status](const ui::DragEvent& event) {
+			++c_tapDragStart;
 			LogDrag("tap", "start", event, tap);
 			status.text = L"8a tap: 意外触发拖拽";
 			return true;
@@ -387,13 +639,15 @@ int main() {
 
 		auto& dragCard = play.Add<ui::Button>({ .text = L"drag（>4DIP = 拖拽，不点击）", .primary = true });
 		ArmLayout(dragCard, g_moverDrag, D2D1::RectF(60.0f, 156.0f, 260.0f, 200.0f));
-		dragCard.OnClick([] { Log("click: id=drag_unexpected\n"); });
+		dragCard.OnClick([] { ++c_dragUnexpectedClick; Log("click: id=drag_unexpected\n"); });
 		dragCard.OnDragStart([&dragCard, &status](const ui::DragEvent& event) {
+			++c_dragStart;
 			LogDrag("drag", "start", event, dragCard);
 			status.text = L"8a drag: start";
 			return true;
 		});
 		dragCard.OnDrag([&dragCard](const ui::DragEvent& event) {
+			++c_dragMove;
 			g_moverDrag.left += event.deltaX;
 			g_moverDrag.top += event.deltaY;
 			dragCard.bounds = D2D1::RectF(g_moverDrag.left, g_moverDrag.top,
@@ -402,6 +656,8 @@ int main() {
 			return true;
 		});
 		dragCard.OnDragEnd([&dragCard, &status](const ui::DragEvent& event) {
+			++c_dragEnd;
+			if (event.cancelled) { ++c_dragEndCancelled; }
 			LogDrag("drag", "end", event, dragCard);
 			status.text = std::format(L"8a drag: end total=({:.1f},{:.1f})", event.totalX, event.totalY);
 		});
@@ -414,6 +670,7 @@ int main() {
 			animCard.CapturePointer(1);
 			g_animating = true;
 			// 3 轮 × 0.36s ≈ 1.08s：覆盖整段拖拽（探针 ~0.5s），DragEnd 时取消。
+			++c_animMove;
 			g_wobble = animCard.animate(animCard.translateX,
 				{ { 0.0f, 0.0f }, { 0.5f, 24.0f }, { 1.0f, 0.0f } },
 				{ .duration = 0.36, .easing = ui::Easing::EaseInOut, .iterations = 3.0 });
@@ -505,8 +762,8 @@ int main() {
 		under.bounds = D2D1::RectF(620.0f, 220.0f, 800.0f, 276.0f);
 		auto& above = zOverlay.Add<ui::Button>({ .text = L"above（上层）", .primary = true });
 		above.bounds = D2D1::RectF(700.0f, 200.0f, 880.0f, 256.0f);
-		under.OnClick([] { Log("click: id=under\n"); });
-		above.OnClick([] { Log("click: id=above\n"); });
+		under.OnClick([] { ++c_underClick; Log("click: id=under\n"); });
+		above.OnClick([] { ++c_aboveClick; Log("click: id=above\n"); });
 
 		auto& bring = play.Add<ui::Button>({ .text = L"BringToFront(under)" });
 		bring.bounds = D2D1::RectF(620.0f, 300.0f, 800.0f, 344.0f);
@@ -515,6 +772,7 @@ int main() {
 			g_pendingIndexPhase = "bring";
 			g_pendingIndexBefore = g_host != nullptr ? g_host->HitIndexRebuilds() : 0;
 			g_pendingIndexFrame = g_frame.load();
+			++c_bringClick;
 			zOverlay.BringToFront(under);
 			Log("z: bring under before={} hitBefore={} indexBefore={}\n",
 				g_pendingIndexBefore, before == &under ? "under" : (before == &above ? "above" : "null"),
@@ -528,6 +786,7 @@ int main() {
 			g_pendingIndexPhase = "sendback";
 			g_pendingIndexBefore = g_host != nullptr ? g_host->HitIndexRebuilds() : 0;
 			g_pendingIndexFrame = g_frame.load();
+			++c_sendBackClick;
 			zOverlay.SendToBack(under);
 			Log("z: send under before={} hitBefore={}\n",
 				g_pendingIndexBefore, before == &under ? "under" : (before == &above ? "above" : "null"));
@@ -537,7 +796,7 @@ int main() {
 		auto& popup = play.Add<ui::Button>({ .text = L"popup lane" });
 		popup.popupLane = true;
 		popup.bounds = D2D1::RectF(300.0f, 300.0f, 440.0f, 344.0f);
-		popup.OnClick([] { Log("click: id=popup\n"); });
+		popup.OnClick([] { ++c_popupClick; Log("click: id=popup\n"); });
 
 		// ---- 8c 富文本 + 8b 长文本（同一个 ScrollView）----
 		auto& scroll = root.Add<ui::ScrollView>({ .gap = 8, .padding = 2 });
@@ -562,6 +821,8 @@ int main() {
 		});
 
 		rich.OnLinkClicked([](const std::wstring& link, std::size_t charOffset) {
+			++c_linkClick;
+			g_lastLink = link;
 			// runIndex 是 styledRanges 下标：0=0..3、1=5..6、2=7..10。
 			int run = -1;
 			if (charOffset <= 3) {
@@ -633,6 +894,9 @@ int main() {
 
 		Log("step8: ready\n");
 		exitCode = app.Run();
+		if (g_auto && g_autoFailures > 0) {
+			exitCode = 1;
+		}
 		// host/场景/设备先确定性释放，之后 App 析构已 ran_ 直接返回；
 		// 反过来（先析构 App 再释放 host）会让 host 析构回调指向已释放的 facade。
 		fusion::platform::detail::ReleaseWindowState();

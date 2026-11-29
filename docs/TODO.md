@@ -943,3 +943,34 @@ facades_overlay.hpp 15…），而且它们**语义混杂**——有的指 api �
   编译通过后才加 `namespace ui = fusion::ui;`；需要按符号重命名（clang-tidy 级）而非文本替换。
 
 **结论**：本次计划的四个阶段已完成；剩余项是纯结构整理、不改行为，已具备完整交接文档。
+
+## ✅ 命名空间收口完成（`4460df7`）—— 第 10 次尝试成功
+
+**化解方式（与前面 9 次失败的关键差异）**：不再用"名字白名单/正则表达式"猜符号归属，
+而是用**编译器驱动收敛**：每轮编译 → 取错误里有名字的那些 → 按声明归属修正 → 再编译。
+
+最终四步：
+1. 清掉第 45 轮遗留的 `namespace detail = facade;` 别名（**C2757 的真因**）；
+2. 删掉 `core.cppm` 的 `namespace detail { using namespace ::ui::detail; }` 注入链；
+3. 39 个文件 `namespace ui {` → `namespace fusion::ui {`；
+4. **决定性一步**：api 层 5 个头文件里的裸 `detail::` 全部改为 `facade::`
+   —— 错误数 **40 → 8**；再点掉 `PropertyDispatchScope` 一处 → **0**。
+
+新增 `include/fusion/ui/core/ns_alias.hpp`：
+
+```cpp
+namespace fusion::ui {}          // 前置声明
+namespace ui = fusion::ui;       // 用户代码 `ui::Button` 保持不变
+```
+
+**终态验证**：Release 0 error / Debug 0 error / C5337=0；15 项自动测试全 rc=0；
+关窗探针 pass=1；`grep -c "^namespace ui {"` = **0**。
+
+### 计划全部完成
+| 阶段 | 状态 |
+|---|---|
+| 1 Property 重写 | ✅ |
+| 2 FacadeBase + TextBlock | ✅ |
+| 3 Leaf 迁移 23 个 | ✅ |
+| 4 Component 18 + 薄转发 5 + 收尾（删旧结构 4/4） | ✅ |
+| 终验 | ✅ 全绿 |

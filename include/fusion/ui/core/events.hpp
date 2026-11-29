@@ -48,7 +48,7 @@
 //     （token 不是 Signal 的弱引用）；Signal 析构前请先 DisconnectAll()/析构全部 Connection。
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// ------------------------------------------------------------------
 	//  R62：派发原语已全部搬进 deps/utils/property.hpp（模块 utils.property）。
@@ -232,12 +232,12 @@ namespace ui {
 		std::atomic<std::uint64_t> rejected_{ 0 };
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 
 // ==== 拖拽事件（原 ui/core/drag_event.hpp，R58 合并进本文件） ====
 
-namespace ui {
+namespace fusion::ui {
 
 	// 与 Web DragEvent/PointEvent 字段对齐。坐标单位是 DIP（客户端坐标），
 	// offset 相对控件 bounds 左上角，start 是按下点，delta 相对上一次 move。
@@ -293,6 +293,6 @@ namespace ui {
 		std::size_t charOffset = 0;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_EVENTS_HPP

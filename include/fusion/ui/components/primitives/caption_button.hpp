@@ -5,7 +5,7 @@
 //
 // 两层：
 //   · fusion::ui::detail::CaptionButton / CaptionIcon —— 真正画图的控件；
-//   · fusion::ui::detail::CaptionButtonWidget / CaptionIconWidget —— Container::Add<T>
+//   · fusion::ui::facade::CaptionButtonWidget / CaptionIconWidget —— Container::Add<T>
 //     需要的 facade（只做组合，不改控件内部）。
 //
 // 控件行为：
@@ -339,7 +339,7 @@ namespace fusion::ui::detail {
 
 } // namespace fusion::ui::detail
 
-namespace ui::facade {
+namespace fusion::ui::facade {
 
 	// ------------------------------------------------------------------
 	// facade：Container::Add<T> 需要 WidgetFacade + Options。
@@ -431,6 +431,6 @@ namespace ui::facade {
 		std::unique_ptr<fusion::ui::detail::CaptionIcon> widget_;
 	};
 
-} // namespace ui::detail
+} // namespace fusion::ui::detail
 
 #endif  // FUSION_UI_COMPONENTS_PRIMITIVES_CAPTION_BUTTON_HPP

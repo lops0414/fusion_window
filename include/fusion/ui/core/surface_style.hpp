@@ -185,7 +185,7 @@ namespace fusion::ui {
 				return;
 			}
 			const float radius = (std::max)(0.0f, style.radius.topLeft);
-			brush->SetColor(::fusion::ui::detail::ResolveThemeColor(edge.color));
+			brush->SetColor(::fusion::ui::facade::ResolveThemeColor(edge.color));
 			if (radius > 0.0f) {
 				const float half = centerStroke ? 0.0f : edge.width * 0.5f;
 				const D2D1_RECT_F stroke = D2D1::RectF(
@@ -208,7 +208,7 @@ namespace fusion::ui {
 			if (!e.Draws()) {
 				return;
 			}
-			brush->SetColor(::fusion::ui::detail::ResolveThemeColor(e.color));
+			brush->SetColor(::fusion::ui::facade::ResolveThemeColor(e.color));
 			context->DrawLine(D2D1::Point2F(bounds.left, y), D2D1::Point2F(bounds.right, y), brush, e.width);
 		};
 		const auto drawVertical = [&](int edgeIndex, float x) {
@@ -216,7 +216,7 @@ namespace fusion::ui {
 			if (!e.Draws()) {
 				return;
 			}
-			brush->SetColor(::fusion::ui::detail::ResolveThemeColor(e.color));
+			brush->SetColor(::fusion::ui::facade::ResolveThemeColor(e.color));
 			context->DrawLine(D2D1::Point2F(x, bounds.top), D2D1::Point2F(x, bounds.bottom), brush, e.width);
 		};
 		const BorderEdge& topEdge = style.edges[kBorderTop];

@@ -35,7 +35,7 @@
 #pragma comment(lib, "user32.lib")   // GetSysColor（HighContrast 用）
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// ------------------------------------------------------------------
 	// 兼容层：旧 `WidgetContext.theme` 的 4 色视图（阶段 2 删除）。
@@ -577,6 +577,6 @@ namespace ui {
 		return snapshot != nullptr ? snapshot->entries.size() : 0;
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_THEME_THEME_HPP

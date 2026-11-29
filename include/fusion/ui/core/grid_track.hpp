@@ -4,7 +4,7 @@
 // Grid 的纯值类型（契约 §2.4）：轨道定义 + 子项占位区间。
 // 放在 core 是因为 facade（`gridColumn` / `gridRow`）与布局策略都要用，且不依赖库内其它类型。
 
-namespace ui {
+namespace fusion::ui {
 
 	// 一条列轨道 / 行轨道。
 	//
@@ -75,6 +75,6 @@ namespace ui {
 		bool operator==(const GridSpan&) const = default;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif // FUSION_UI_CORE_GRID_TRACK_HPP

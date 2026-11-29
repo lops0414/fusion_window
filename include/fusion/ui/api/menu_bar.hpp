@@ -1,7 +1,7 @@
 #ifndef FUSION_UI_API_MENU_BAR_HPP
 #define FUSION_UI_API_MENU_BAR_HPP
 
-// ui::MenuBar —— 数据驱动菜单条的 facade（detail::MenuBar + 属性/事件）。
+// ui::MenuBar —— 数据驱动菜单条的 facade（facade::MenuBar + 属性/事件）。
 //
 // 用法（R29：属性用成员、事件用 OnXxx）：
 //   auto& menu = overlay.Add<ui::MenuBar>({ .items = {
@@ -23,7 +23,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	class MenuBar final
 		: public fusion::ui::FacadeBase<MenuBar, fusion::ui::detail::MenuBar, LeafFacade> {
@@ -117,6 +117,6 @@ namespace ui {
 		}
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_MENU_BAR_HPP

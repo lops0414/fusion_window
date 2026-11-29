@@ -18,7 +18,7 @@
 #include "fusion/ui/detail/animation_backend.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// 通用关键帧：`{ float offset; T value; }`。offset 属于 [0,1]，数组内必须非降。
 	template <typename T>
@@ -366,6 +366,6 @@ namespace ui {
 		return animate(target, { KeyframeOf<T>{ 0.0f, value } }, timing);
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_ANIMATION_HPP

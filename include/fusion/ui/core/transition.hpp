@@ -40,7 +40,7 @@
 
 #include <d2d1.h>
 
-namespace ui {
+namespace fusion::ui {
 
 	// 与 ui::Timing 分开：Transition 只暴露 duration/delay/easing（轮次/方向对隐式过渡无意义）。
 	struct TransitionTiming {
@@ -609,6 +609,6 @@ namespace ui {
 		std::shared_ptr<facade::TransitionGroup> group_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_TRANSITION_HPP

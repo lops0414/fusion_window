@@ -72,7 +72,7 @@ namespace fusion::ui {
 
 } // namespace fusion::ui
 
-namespace ui {
+namespace fusion::ui {
 
 	// R62：facade 侧写 `ui::Size` / `ui::Size::Auto`（组件层写 `fusion::ui::Size`）。
 	using fusion::ui::Size;
@@ -102,6 +102,6 @@ namespace ui {
 		}
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif // FUSION_UI_CORE_ALIGN_HPP

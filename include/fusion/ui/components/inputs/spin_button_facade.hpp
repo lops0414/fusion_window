@@ -17,7 +17,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	using fusion::ui::detail::SpinButtonOptions;
 
@@ -131,6 +131,6 @@ namespace ui {
 		std::function<void()> requestRedraw_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_INPUTS_SPIN_BUTTON_FACADE_HPP

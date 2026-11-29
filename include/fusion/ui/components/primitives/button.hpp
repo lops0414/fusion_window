@@ -211,7 +211,7 @@ namespace fusion::ui {
 				//      所以环色要写进 ringStyle.edges[...].color，光给 brush 不生效。
 				// 用 borderless（补占位之前的判定）：上面已经把边框补成透明可见。
 				if (borderless && focus > 0.001f) {
-					const D2D1_COLOR_F ring = ::fusion::ui::detail::ActiveThemeTokens().ring;
+					const D2D1_COLOR_F ring = ::fusion::ui::facade::ActiveThemeTokens().ring;
 					SurfaceStyle ringStyle = frame;
 					for (auto& edge : ringStyle.edges) {
 						edge.visible = true;

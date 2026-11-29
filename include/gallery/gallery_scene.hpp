@@ -125,7 +125,7 @@ namespace gallery {
 			if (!context) {
 				return;
 			}
-			const ::ui::ThemeTokens tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const ::ui::ThemeTokens tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const auto slot = [this](std::wstring_view key) {
 				return (std::clamp)(AnimationSlotValue(key, 0.0f), 0.0f, 1.0f);
 			};
@@ -202,7 +202,7 @@ namespace gallery {
 			if (alpha <= 0.001f) {
 				return;
 			}
-			const ::ui::ThemeTokens tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const ::ui::ThemeTokens tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const std::wstring& text = button_->TooltipText();
 			TextStyle style = gd::CaptureTextStyle(format_.Get(), tokens.primaryForeground);
 			style.horizontalAlign = HorizontalAlign::Center;
@@ -352,7 +352,7 @@ namespace gallery {
 		}
 
 		void DrawContent(ID2D1DeviceContext* context, const D2D1_RECT_F& surface, float alpha) override {
-			const ::ui::ThemeTokens tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const ::ui::ThemeTokens tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			// OverlayBase 的表面按构造期 tokens 画；主题切换后这里按当前 tokens 再覆盖一遍，
 			// 保证暗色下菜单不会残留浅色面板（R19 运行期主题）。
 			prims::FillRounded(context, surface, 8.0f, tokens.popover, alpha);
@@ -1677,7 +1677,7 @@ namespace gallery {
 
 				std::vector<std::wstring> labels(std::begin(catalog::kThemeLabels), std::end(catalog::kThemeLabels));
 				auto menu = std::make_unique<ThemeMenu>(
-					::fusion::ui::detail::MakeOverlayStyle(widgetContext_), dwriteFactory_, iconFormat_,
+					::fusion::ui::facade::MakeOverlayStyle(widgetContext_), dwriteFactory_, iconFormat_,
 					std::move(labels), 0, [this](int index) { ApplyThemePick(index); });
 				themeMenu_ = menu.get();
 				host_.AddSceneComponent("gallery.page.theme.menu", std::move(menu),
@@ -2059,8 +2059,8 @@ namespace gallery {
 			if (splitDivider_ == nullptr) {
 				return false;
 			}
-			const D2D1_COLOR_F resolved = ::fusion::ui::detail::ResolveThemeColor(outlineColor_);
-			const D2D1_COLOR_F border = ::fusion::ui::detail::ActiveThemeTokens().border;
+			const D2D1_COLOR_F resolved = ::fusion::ui::facade::ResolveThemeColor(outlineColor_);
+			const D2D1_COLOR_F border = ::fusion::ui::facade::ActiveThemeTokens().border;
 			return std::fabs(resolved.r - border.r) <= 0.002f
 				&& std::fabs(resolved.g - border.g) <= 0.002f
 				&& std::fabs(resolved.b - border.b) <= 0.002f;
@@ -2300,14 +2300,14 @@ namespace gallery {
 			theme.fontFamily = L"Microsoft YaHei UI";
 			// 画廊遗留组件（gd::*）仍用自有调色板：登记"颜色 → token 角色"，
 			// 这样运行期切 Light/Dark/brand 时它们也跟着换色。
-			using ::fusion::ui::detail::ThemeColorRole;
-			::fusion::ui::detail::RegisterThemeColorSource(surfaceColor_, ThemeColorRole::Background);
-			::fusion::ui::detail::RegisterThemeColorSource(surfaceAltColor_, ThemeColorRole::Muted);
-			::fusion::ui::detail::RegisterThemeColorSource(outlineColor_, ThemeColorRole::Border);
-			::fusion::ui::detail::RegisterThemeColorSource(accentColor_, ThemeColorRole::Primary);
-			::fusion::ui::detail::RegisterThemeColorSource(accentSoftColor_, ThemeColorRole::Primary);
-			::fusion::ui::detail::RegisterThemeColorSource(textColor_, ThemeColorRole::Foreground);
-			::fusion::ui::detail::RegisterThemeColorSource(mutedTextColor_, ThemeColorRole::MutedForeground);
+			using ::fusion::ui::facade::ThemeColorRole;
+			::fusion::ui::facade::RegisterThemeColorSource(surfaceColor_, ThemeColorRole::Background);
+			::fusion::ui::facade::RegisterThemeColorSource(surfaceAltColor_, ThemeColorRole::Muted);
+			::fusion::ui::facade::RegisterThemeColorSource(outlineColor_, ThemeColorRole::Border);
+			::fusion::ui::facade::RegisterThemeColorSource(accentColor_, ThemeColorRole::Primary);
+			::fusion::ui::facade::RegisterThemeColorSource(accentSoftColor_, ThemeColorRole::Primary);
+			::fusion::ui::facade::RegisterThemeColorSource(textColor_, ThemeColorRole::Foreground);
+			::fusion::ui::facade::RegisterThemeColorSource(mutedTextColor_, ThemeColorRole::MutedForeground);
 			// R16：gallery 也走 FontRegistry；默认链与主题字体一致。
 			fusion::ui::FontSpec defaultFont;
 			defaultFont.families = { theme.fontFamily, L"Microsoft YaHei", L"Segoe UI Emoji" };

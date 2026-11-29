@@ -41,7 +41,7 @@ namespace gallery {
 		// 画一帧演示（angle 只驱动"旋转的矩形 + 圆"）。
 		inline void DrawScene(::ui::Canvas& canvas, float width, float height, float angle) {
 			auto& ctx = canvas.ctx;
-			const ::ui::ThemeTokens tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const ::ui::ThemeTokens tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			ctx.reset();
 
 			// 背景

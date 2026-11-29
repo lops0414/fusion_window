@@ -16,7 +16,7 @@
 // 锚点/居中/右键点算；放在 ui::Overlay 容器里，z=2000（Popup lane）。
 //
 // 焦点（R32）：宿主目前没有 WantsTab/FocusScope，overlay_test 每帧安装
-// detail::overlay::SetFocusBridge；弹层打开时把焦点迁到自己，关闭还给打开者。
+// facade::overlay::SetFocusBridge；弹层打开时把焦点迁到自己，关闭还给打开者。
 // 交互模式：OverlayTrigger 在弹层打开时 IsFocusable=false，因此 Tab 遍历只剩
 // Dialog 自己，WM_CHAR('\t') 到达 Dialog → 内部作用域循环。
 
@@ -29,7 +29,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	using PopoverPlacement = fusion::ui::detail::overlay::Placement;
 	using MenuItem = fusion::ui::detail::overlay::MenuItem;
@@ -508,6 +508,6 @@ namespace ui {
 		}
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_FACADES_OVERLAY_HPP

@@ -209,7 +209,7 @@ namespace fusion::ui {
 			brush->SetOpacity(1.0f);
 			// R19：绘制期把"构造期 token 颜色"映射成当前生效主题的同角色颜色，
 			// 纯颜色切换不需要重建控件/重排；子树作用域由宿主在绘制前设置 active。
-			brush->SetColor(ApplyBrushOpacity(::fusion::ui::detail::ResolveThemeColor(color), opacity));
+			brush->SetColor(ApplyBrushOpacity(::fusion::ui::facade::ResolveThemeColor(color), opacity));
 			return brush.Get();
 		}
 

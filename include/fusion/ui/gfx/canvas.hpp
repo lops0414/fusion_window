@@ -31,7 +31,7 @@
 #include <dwrite.h>
 
 
-namespace ui {
+namespace fusion::ui {
 
 	enum class CanvasMode {
 		Composited,
@@ -1896,6 +1896,6 @@ namespace ui {
 		return result;
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_GFX_CANVAS_HPP

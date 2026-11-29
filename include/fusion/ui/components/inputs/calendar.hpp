@@ -46,7 +46,7 @@
 #include "fusion/ui/theme/theme.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// ------------------------------------------------------------------
 	// R17.4 日期值类型（DatePicker / Calendar 共用）。
@@ -225,7 +225,7 @@ namespace ui {
 		return true;
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 namespace fusion::ui {
 	namespace detail {

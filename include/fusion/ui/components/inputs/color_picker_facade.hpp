@@ -27,7 +27,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	using ColorMode = fusion::ui::detail::ColorMode;
 	using ColorPickerOptions = fusion::ui::detail::ColorPickerOptions;
@@ -143,6 +143,6 @@ namespace ui {
 		std::function<void()> requestRedraw_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_INPUTS_COLOR_PICKER_FACADE_HPP

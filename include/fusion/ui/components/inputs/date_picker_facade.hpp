@@ -27,7 +27,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	using DatePickerMode = fusion::ui::detail::DatePickerMode;
 	using DatePickerOptions = fusion::ui::detail::DatePickerOptions;
@@ -136,6 +136,6 @@ namespace ui {
 		std::function<void()> requestRedraw_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_INPUTS_DATE_PICKER_FACADE_HPP

@@ -21,7 +21,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace facade {
 		class LayerHost;
@@ -152,6 +152,6 @@ namespace ui {
 		std::vector<Layer*> items_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_LAYER_HPP

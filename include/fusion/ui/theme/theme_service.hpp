@@ -44,7 +44,7 @@
 #include <windows.h>
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// 读 HKCU\...\Themes\Personalize\AppsUseLightTheme：
 	//   1 = 应用用浅色主题；0 = 深色；读不到按浅色处理（Windows 默认）。
@@ -306,6 +306,6 @@ namespace ui {
 		return true;
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_THEME_THEME_SERVICE_HPP

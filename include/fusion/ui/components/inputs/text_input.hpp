@@ -2247,9 +2247,9 @@ namespace fusion::ui {
 				float hOpacity,
 				float vOpacity) {
 				// R43：颜色 thumb=primary、track=background（与统一 ScrollBar 同映射）。
-				const auto& active = ::fusion::ui::detail::ActiveThemeTokens();
-				const D2D1_COLOR_F thumb = ::fusion::ui::detail::ThemeRoleColor(active, ::fusion::ui::detail::ThemeColorRole::Primary);
-				const D2D1_COLOR_F track = ::fusion::ui::detail::ThemeRoleColor(active, ::fusion::ui::detail::ThemeColorRole::Background);
+				const auto& active = ::fusion::ui::facade::ActiveThemeTokens();
+				const D2D1_COLOR_F thumb = ::fusion::ui::facade::ThemeRoleColor(active, ::fusion::ui::facade::ThemeColorRole::Primary);
+				const D2D1_COLOR_F track = ::fusion::ui::facade::ThemeRoleColor(active, ::fusion::ui::facade::ThemeColorRole::Background);
 				if (visual.renderHorizontalScroll) {
 					const auto& hs = visual.horizontalScroll;
 					// R39：画法与统一 ScrollBar 共用同一套 Radix 条（宽 8/inset 10/primary-background）。

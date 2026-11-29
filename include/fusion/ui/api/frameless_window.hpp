@@ -27,7 +27,7 @@
 #include "fusion/ui/api/title_bar.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace facade {
 		class FramelessAttachment {
@@ -239,6 +239,6 @@ namespace ui {
 	// 允许用户写 `... | ui::FramelessWindow`（不带 `{}`）。
 	inline constexpr FramelessWindow FramelessWindow{};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_FRAMELESS_WINDOW_HPP

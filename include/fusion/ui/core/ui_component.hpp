@@ -1,6 +1,8 @@
 #ifndef FUSION_UI_CORE_UI_COMPONENT_HPP
 #define FUSION_UI_CORE_UI_COMPONENT_HPP
 
+#include "fusion/ui/core/ns_alias.hpp"
+
 // 组件基类：Property / 动画槽 / UIComponent 虚接口约定。
 // 任何新控件都应继承 UIComponent 并只依赖这个文件 + components/common.hpp。
 
@@ -26,7 +28,7 @@
 // R19：主题值类型（子树作用域 / 绘制期颜色角色）。
 #include "fusion/ui/theme/theme.hpp"
 
-namespace ui::facade {
+namespace fusion::ui::facade {
 	class LayerHost;
 }
 
@@ -701,10 +703,10 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 	// ------------------------------------------------------------------
 	// api/1b：Property<T>::OnChanged 的派发视图
 	// ------------------------------------------------------------------
-	// PropertyBase = fusion::ui::detail::PropertyDispatchItem 的别名：{context, dispatch, alive}。
+	// PropertyBase = fusion::ui::facade::PropertyDispatchItem 的别名：{context, dispatch, alive}。
 	// 它是 Property<T> 在派发链路上的**类型擦除视图**（栈上临时对象，不是基类：
 	// 不给成百上千个 Property 成员加 vtable）。真正的排期/合并/路由在
-	// fusion::ui::detail::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
+	// fusion::ui::facade::PropertyChangeQueue（每宿主一个，见 ui/core/events.hpp）。
 	using common::Property;   // R62：唯一实现（deps/utils/property.hpp）
 
 	namespace detail {
@@ -714,20 +716,20 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 		using common::DefaultEqual;
 	}
 
-	using PropertyBase = ::fusion::ui::detail::PropertyDispatchItem;
+	using PropertyBase = ::fusion::ui::facade::PropertyDispatchItem;
 
 	// 对外兼容入口：安装"全局默认 sink"（进程级默认队列 + 该 sink），
 	// 宿主自己的队列优先（多窗口互不串，见 App 的接线）。
 	// 传 nullptr 恢复默认：只有全局默认队列时才帧尾派发，否则立即派发。
-	inline void SetPropertyChangeSink(::fusion::ui::detail::PropertyChangeQueue::Sink sink, void* context) {
-		::fusion::ui::detail::PropertyChangeQueue& queue = ::fusion::ui::detail::GlobalDefaultPropertyQueue();
+	inline void SetPropertyChangeSink(::fusion::ui::facade::PropertyChangeQueue::Sink sink, void* context) {
+		::fusion::ui::facade::PropertyChangeQueue& queue = ::fusion::ui::facade::GlobalDefaultPropertyQueue();
 		queue.SetSink(sink, context);
-		::fusion::ui::detail::SetDefaultPropertyDispatchQueue(&queue);
+		::fusion::ui::facade::SetDefaultPropertyDispatchQueue(&queue);
 	}
 
 	// 测试/无宿主工具：驱动全局默认队列的帧尾。
 	inline std::size_t DrainDefaultPropertyDispatchQueue() {
-		return ::fusion::ui::detail::DrainDefaultPropertyDispatchQueue();
+		return ::fusion::ui::facade::DrainDefaultPropertyDispatchQueue();
 	}
 
 	// R62：只有一个 Property<T>；比较策略是运行期函数指针，在**声明点**显式传入。

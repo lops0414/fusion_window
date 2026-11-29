@@ -36,7 +36,7 @@
 #include "fusion/ui/components/data/tabs.hpp"
 #include "fusion/ui/components/primitives/toggle_button.hpp"
 
-namespace ui {
+namespace fusion::ui {
 
 	// ------------------------------------------------------------------
 	// Avatar
@@ -682,6 +682,6 @@ namespace ui {
 		}
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_FACADES_HPP

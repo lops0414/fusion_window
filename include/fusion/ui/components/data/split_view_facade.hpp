@@ -38,7 +38,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	class SplitView final : private fusion::ui::detail::SplitViewTarget {
 	public:
@@ -599,6 +599,6 @@ namespace ui {
 		std::vector<float> desired_{};
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_DATA_SPLIT_VIEW_FACADE_HPP

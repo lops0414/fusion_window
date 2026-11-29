@@ -24,7 +24,7 @@
 //   | LastCommitted   | 提交线程 | 普通成员（仅 Commit 线程写）   | 0 |
 
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace facade {
 
@@ -170,6 +170,6 @@ namespace ui {
 		unsigned lastRetries_ = 0;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_CORE_WIDGET_CELL_HPP

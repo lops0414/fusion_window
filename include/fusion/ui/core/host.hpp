@@ -729,7 +729,7 @@ template <typename THost>
 			const bool rebuilt = [&] {
 				// R19：按控件自己的子树作用域切换"当前主题"，绘制期颜色解析据此取 tokens。
 				const ::ui::ThemeTokens* scope = entry.component->ThemeScopeTokens();
-				::fusion::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::detail::GlobalThemeTokens());
+				::fusion::ui::facade::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::facade::GlobalThemeTokens());
 				return entry.component->RenderCached(context);
 			}();
 			for (std::size_t index = 0; index < pushed; ++index) {
@@ -1991,7 +1991,7 @@ template <typename THost>
 				});
 			for (UIComponent* component : popupDrawOrder) {
 				const ::ui::ThemeTokens* scope = component->ThemeScopeTokens();
-				::fusion::ui::detail::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::detail::GlobalThemeTokens());
+				::fusion::ui::facade::ThemeDrawScope themeScope(scope != nullptr ? *scope : ::fusion::ui::facade::GlobalThemeTokens());
 				component->Render(targetContext);
 				// R48：Popup lane 直接 Render 绕过渲染引擎的脏账本，必须在这里清；
 				// 否则非缓存弹层（Popover/Dropdown/ThemeMenu…）cacheDirty_ 恒真，

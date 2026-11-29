@@ -12,10 +12,8 @@ import :base;
 // 这里在**所有项目头之前**做一次命名空间别名，于是 widgets/facades 里的
 // `Property<T>`（视图）与组件里的 `Property<T>`（值）都指向同一个模板，
 // 区别只在模板实参是不是引用——不需要每个头各自 include 什么。
-namespace ui {
+namespace fusion::ui {
 	// 过渡别名：`ui::detail` 仍是 `ui::facade` 的别名（命名空间收口第 1 步）。
-	namespace facade {}
-	namespace detail = facade;
 
 	using common::Property;
 	using common::Connection;
@@ -60,8 +58,7 @@ namespace fusion::ui {
 	using common::PropertyCallbackToken;
 	using common::DefaultEqual;
 
-	namespace detail {
-		using namespace ::ui::detail;   // 派发原语只有一套（common），这里只是转发
+	namespace facade {
 		using common::detail::PropertyAccess;
 	}
 }

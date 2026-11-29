@@ -53,10 +53,10 @@
 #include "fusion/ui/theme/theme.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 	// R17.5：公开 API 用 ui::ColorF（与 ui::rgb/rgba 的返回类型一致）。
 	using ColorF = D2D1_COLOR_F;
-} // namespace ui
+} // namespace fusion::ui
 
 namespace fusion::ui {
 	namespace detail {

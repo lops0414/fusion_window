@@ -19,7 +19,7 @@
 #include "platform/ui_window.hpp"
 
 
-namespace ui::facade {
+namespace fusion::ui::facade {
 
 	using Microsoft::WRL::ComPtr;
 
@@ -697,6 +697,6 @@ namespace ui::facade {
 		double sumPresentMs_ = 0.0;
 	};
 
-} // namespace ui::detail
+} // namespace fusion::ui::detail
 
 #endif  // FUSION_UI_CORE_CANVAS_LAYER_HPP

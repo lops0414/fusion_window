@@ -183,7 +183,7 @@ namespace fusion::ui::detail {
 				lastDrawnRows_ = 0;
 				return;
 			}
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const float a = (std::clamp)(alpha, 0.0f, 1.0f);
 			const D2D1_RECT_F popup = D2D1::RectF(popupRect_.left, popupRect_.top - 4.0f * (1.0f - a),
 				popupRect_.right, popupRect_.bottom - 4.0f * (1.0f - a));
@@ -314,7 +314,7 @@ namespace fusion::ui::detail {
 		void SetHostHovered(bool hovered) { bar_.SetHostHovered(hovered && NeedsBar()); }
 		// R47：首帧预热阴影管线（渲染线程，首帧开销不计 R1 预算）。
 		void WarmupShadow(ID2D1DeviceContext* context) {
-			shadow_.Warmup(context, ::fusion::ui::detail::ActiveThemeTokens());
+			shadow_.Warmup(context, ::fusion::ui::facade::ActiveThemeTokens());
 		}
 
 		void SetFocused(bool focused) { bar_.SetFocused(focused); }
@@ -852,7 +852,7 @@ namespace fusion::ui::detail {
 			MarkContentChanged();
 		}
 		void DrawTrigger(ID2D1DeviceContext* context) {
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const float radius = tokens.radiusMd > 0.0f ? tokens.radiusMd : 6.0f;
 			const float hover = AnimationSlotValue(L"selectHover", 0.0f);
 			const float focus = AnimationSlotValue(L"selectFocus", 0.0f);

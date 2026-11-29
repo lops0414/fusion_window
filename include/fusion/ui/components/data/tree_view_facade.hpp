@@ -21,7 +21,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	using fusion::ui::TreeNode;
 
@@ -374,6 +374,6 @@ namespace ui {
 		std::unique_ptr<fusion::ui::detail::TreeView> widget_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_DATA_TREE_VIEW_FACADE_HPP

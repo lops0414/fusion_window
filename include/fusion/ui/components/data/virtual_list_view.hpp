@@ -784,7 +784,7 @@ namespace fusion::ui::detail {
 
 } // namespace fusion::ui::detail
 
-namespace ui {
+namespace fusion::ui {
 
 	using fusion::ui::VirtualRow;
 
@@ -1031,6 +1031,6 @@ namespace ui {
 	// 没有类可挂方法；虚拟滚动容器以这个别名暴露同一入口（Virtualize(rows/count,textProvider)）。
 	using VirtualScrollView = VirtualListView;
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_DATA_VIRTUAL_LIST_VIEW_HPP

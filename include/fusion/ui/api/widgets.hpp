@@ -6,7 +6,7 @@
 
 // 六个控件门面：TextBlock / Button / TextInput / ListBox / Checkbox / Switch。
 //
-// 这一层只做**组合**：每个 facade 内部持有一个现有 detail::Xxx，转交构造参数、
+// 这一层只做**组合**：每个 facade 内部持有一个现有 facade::Xxx，转交构造参数、
 // 暴露最少属性与订阅入口。不改 ui/components/* 的内部实现。
 //
 // 对外状态一律是 ui::Property 成员（AGENTS.md R29）：
@@ -55,7 +55,7 @@
 
 namespace fusion::ui { class ComponentStore; }
 
-namespace ui {
+namespace fusion::ui {
 
 	class App;
 
@@ -1004,7 +1004,7 @@ namespace ui {
 	//
 	// 与改造前的差别：
 	//  · 没有 `std::wstring text;` 之类的手写 Options 拷贝 —— Options 是**基类**，
-	//    `tb.text` 就是 `detail::TextBlock::Options::text` 本身（同一对象）；
+	//    `tb.text` 就是 `facade::TextBlock::Options::text` 本身（同一对象）；
 	//  · 没有 4 个手写视图（text/accentColor/font/fontSize）+ 3 个 WidgetCell +
 	//    CommitFrame —— 属性直连组件，写下去下一帧生效；
 	//  · 组件专属方法（SetRuns/HitTestText/RunRect/OnLinkClicked）在这里一行转发。
@@ -1394,7 +1394,7 @@ namespace ui {
 		inline AnchorNodeRef::AnchorNodeRef(ui::WidgetFacade& node) : facade_(&node) {}
 	} // namespace anchors
 
-} // namespace ui
+} // namespace fusion::ui
 
 // 其余 18 个控件 facade（Avatar/Badge/…/ToggleButton）；include 本文件即可拿到 24 个。
 #include "fusion/ui/api/facades.hpp"

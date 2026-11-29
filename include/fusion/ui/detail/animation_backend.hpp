@@ -24,7 +24,7 @@
 #include "fusion/ui/core/events.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	enum class Direction {
 		Normal,
@@ -2059,6 +2059,6 @@ namespace ui {
 		ReclaimFinishedSlots();
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_DETAIL_ANIMATION_BACKEND_HPP

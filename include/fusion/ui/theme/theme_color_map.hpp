@@ -30,7 +30,7 @@
 #include "fusion/ui/theme/theme.hpp"
 
 
-namespace ui::facade {
+namespace fusion::ui::facade {
 
 	enum class ThemeColorRole : int {
 		Background = 0,
@@ -194,6 +194,6 @@ namespace ui::facade {
 		ThemeTokens previous_{};
 	};
 
-} // namespace ui::detail
+} // namespace fusion::ui::detail
 
 #endif  // FUSION_UI_THEME_THEME_COLOR_MAP_HPP

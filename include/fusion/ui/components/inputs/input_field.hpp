@@ -116,7 +116,7 @@ namespace fusion::ui::detail {
 			  onTextChanged_(std::move(onTextChanged)),
 			  input_(L"", options_.placeholder, options_.text, factory_, bodyFormat_,
 				  InputTransparent(), InputTransparent(), TextColor(), MutedColor(),
-				  InputWithAlpha(::fusion::ui::detail::ActiveThemeTokens().selection, 0.0f),
+				  InputWithAlpha(::fusion::ui::facade::ActiveThemeTokens().selection, 0.0f),
 				  options_.multiline,
 				  [this](const TextChange&) { HandleInnerChange(); }) {
 			RegisterAnimationSlot(L"inputHover", 0.0f);
@@ -371,7 +371,7 @@ namespace fusion::ui::detail {
 		[[nodiscard]] virtual float InnerExtraHeight() const { return 0.0f; }
 		[[nodiscard]] virtual bool DrawsContentClip() const { return false; }
 		[[nodiscard]] D2D1_COLOR_F RingColor() const {
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			return error_ ? tokens.destructive : tokens.ring;
 		}
 		[[nodiscard]] float InnerPadLeft() const {
@@ -425,7 +425,7 @@ namespace fusion::ui::detail {
 		}
 
 		void DrawChrome(ID2D1DeviceContext* context) {
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const float hover = HoverStateProgress();
 			const float focus = FocusStateProgress();
 			const float error = ErrorStateProgress();
@@ -465,7 +465,7 @@ namespace fusion::ui::detail {
 		}
 
 		void DrawDefaultDecorations(ID2D1DeviceContext* context) {
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			const float cy = (bounds_.top + bounds_.bottom) * 0.5f;
 			ID2D1SolidColorBrush* muted = PrepareSharedBrush(context, SharedBrushSlot::Secondary,
 				Enabled() ? tokens.mutedForeground : InputWithAlpha(tokens.mutedForeground, 0.5f));
@@ -558,10 +558,10 @@ namespace fusion::ui::detail {
 		}
 
 		[[nodiscard]] static D2D1_COLOR_F TextColor() {
-			return ::fusion::ui::detail::ActiveThemeTokens().foreground;
+			return ::fusion::ui::facade::ActiveThemeTokens().foreground;
 		}
 		[[nodiscard]] static D2D1_COLOR_F MutedColor() {
-			return ::fusion::ui::detail::ActiveThemeTokens().mutedForeground;
+			return ::fusion::ui::facade::ActiveThemeTokens().mutedForeground;
 		}
 
 		InputOptions options_;

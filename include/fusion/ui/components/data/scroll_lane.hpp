@@ -96,7 +96,7 @@ namespace fusion::ui {
 			}
 			if (!bar.Overflow()) {
 				// R36 §1：内容不溢出、没有任何滚动条时不创建空 Lane。
-				::fusion::ui::detail::LayerTrace("scrollbar lane skip reason=no-overflow\n");
+				::fusion::ui::facade::LayerTrace("scrollbar lane skip reason=no-overflow\n");
 				return false;
 			}
 			if (slot.layerId <= 0) {
@@ -108,7 +108,7 @@ namespace fusion::ui {
 				host_->AttachComponent(slot.layerId, slot.view.get(), D2D1::RectF(0.0f, 0.0f,
 					laneRect.right - laneRect.left, laneRect.bottom - laneRect.top));
 				host_->SetVisible(slot.layerId, hostVisible_);
-				::fusion::ui::detail::LayerTrace(
+				::fusion::ui::facade::LayerTrace(
 					"scrollbar lane attach layer={} z=content+1({}) vertical={} reserve={:.1f} lane=({:.1f},{:.1f})-({:.1f},{:.1f})\n",
 					slot.layerId, options_.z, AxisOf(bar) == 0 ? 1 : 0, kScrollbarReserveExtent,
 					laneRect.left, laneRect.top, laneRect.right, laneRect.bottom);
@@ -135,7 +135,7 @@ namespace fusion::ui {
 				slot.bar = nullptr;
 			}
 			if (slot.layerId > 0) {
-				::fusion::ui::detail::LayerTrace("scrollbar lane detach layer={} z={}\n", slot.layerId, options_.z);
+				::fusion::ui::facade::LayerTrace("scrollbar lane detach layer={} z={}\n", slot.layerId, options_.z);
 				fusion::platform::detail::Trace("scrollbar lane detach layer={}\n", slot.layerId);
 				host_->Release(slot.layerId);
 				slot.layerId = 0;

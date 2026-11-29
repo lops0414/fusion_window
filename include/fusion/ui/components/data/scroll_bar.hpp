@@ -358,9 +358,9 @@ namespace fusion::ui {
 				state.minThumbExtent = kScrollbarMinThumb;
 				state.hovered = hovered_ || hostHovered_;
 				state.dragging = dragging_;
-				const auto& active = ::fusion::ui::detail::ActiveThemeTokens();
-				const D2D1_COLOR_F thumb = ::fusion::ui::detail::ThemeRoleColor(active, ::fusion::ui::detail::ThemeColorRole::Primary);
-				const D2D1_COLOR_F track = ::fusion::ui::detail::ThemeRoleColor(active, ::fusion::ui::detail::ThemeColorRole::Background);
+				const auto& active = ::fusion::ui::facade::ActiveThemeTokens();
+				const D2D1_COLOR_F thumb = ::fusion::ui::facade::ThemeRoleColor(active, ::fusion::ui::facade::ThemeColorRole::Primary);
+				const D2D1_COLOR_F track = ::fusion::ui::facade::ThemeRoleColor(active, ::fusion::ui::facade::ThemeColorRole::Background);
 				RenderStandardScrollbar(context, state, thumb, track, opacity);
 			}
 

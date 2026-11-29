@@ -4,10 +4,10 @@
 // inputs（Input / Textarea / Select / Combobox / Field）的 facade。
 //
 // 单独成文件是为了并行 track 不改 ui/api/facades.hpp：
-//   ui::Input      -> detail::InputField（包 TextInput 单行，reuse=TextInput）
-//   ui::Textarea   -> detail::Textarea（包 TextInput 多行 + 统一 ScrollBar，reuse=TextInput+ScrollBar）
-//   ui::Select     -> detail::Select（新触发器 + Popup lane 虚拟化列表 + ScrollBar，reuse=new）
-//   ui::Combobox   -> detail::Combobox（TextInput 过滤 + SelectList 弹层，reuse=TextInput+SelectList）
+//   ui::Input      -> facade::InputField（包 TextInput 单行，reuse=TextInput）
+//   ui::Textarea   -> facade::Textarea（包 TextInput 多行 + 统一 ScrollBar，reuse=TextInput+ScrollBar）
+//   ui::Select     -> facade::Select（新触发器 + Popup lane 虚拟化列表 + ScrollBar，reuse=new）
+//   ui::Combobox   -> facade::Combobox（TextInput 过滤 + SelectList 弹层，reuse=TextInput+SelectList）
 //   ui::Field      -> 纯组合（TextBlock label/description/error + 控件槽，reuse=TextBlock）
 //
 // 状态一律 Property（R4），动作带括号（Open/Close/Clear/activateLabel）。
@@ -27,25 +27,25 @@
 #include "fusion/ui/components/inputs/field.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace input_facade {
 
-		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> BodyFormat(const detail::WidgetContext& context,
+		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> BodyFormat(const facade::WidgetContext& context,
 			float fontSize, bool bold = false,
 			DWRITE_PARAGRAPH_ALIGNMENT paragraph = DWRITE_PARAGRAPH_ALIGNMENT_CENTER) {
 			const float size = fontSize > 0.0f ? fontSize
 				: (context.tokens.fontSm > 0.0f ? context.tokens.fontSm : 14.0f);
-			const FontSpec spec = detail::MakeWidgetFontSpec(context, FontSpec{}, size, bold, false, std::wstring{});
-			return detail::CreateWidgetTextFormat(context, spec, paragraph,
+			const FontSpec spec = facade::MakeWidgetFontSpec(context, FontSpec{}, size, bold, false, std::wstring{});
+			return facade::CreateWidgetTextFormat(context, spec, paragraph,
 				DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 
-		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> IconFormat(const detail::WidgetContext& context) {
+		inline Microsoft::WRL::ComPtr<IDWriteTextFormat> IconFormat(const facade::WidgetContext& context) {
 			FontSpec spec = context.fonts ? context.fonts->DefaultFont.Get() : FontSpec{};
 			spec.families = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets", L"Segoe UI Symbol" };
 			spec.size = 14.0f;
-			return detail::CreateWidgetTextFormat(context, spec, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+			return facade::CreateWidgetTextFormat(context, spec, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
 				DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP);
 		}
 
@@ -375,6 +375,6 @@ namespace ui {
 
 		std::function<void()> requestRedraw_;
 	};
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_FACADES_INPUT_HPP

@@ -31,7 +31,7 @@
 
 
 
-namespace ui {
+namespace fusion::ui {
 
 	class TitleBar {
 	public:
@@ -165,6 +165,6 @@ namespace ui {
 		float height_ = 0.0f;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_TITLE_BAR_HPP

@@ -393,7 +393,7 @@ namespace fusion::ui::detail {
 		// R19：弹层表面同样要过绘制期角色映射。控件是"构造期 tokens"建的，运行期
 		// 切主题后 tokens.popover 仍是旧主题的值；不走 ResolveThemeColor 就会出现
 		// "输入框已经是深色、弹层还是白底"的半帧混色（DatePicker/ColorPicker 都中招）。
-		const D2D1_COLOR_F fillColor = ::fusion::ui::detail::ResolveThemeColor(tokens.popover);
+		const D2D1_COLOR_F fillColor = ::fusion::ui::facade::ResolveThemeColor(tokens.popover);
 		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> fill;
 		if (FAILED(context->CreateSolidColorBrush(fillColor, &fill)) || !fill) {
 			return;
@@ -403,7 +403,7 @@ namespace fusion::ui::detail {
 		if (tokens.border.a <= 0.001f) {
 			return;
 		}
-		const D2D1_COLOR_F borderColor = ::fusion::ui::detail::ResolveThemeColor(tokens.border);
+		const D2D1_COLOR_F borderColor = ::fusion::ui::facade::ResolveThemeColor(tokens.border);
 		Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> stroke;
 		if (FAILED(context->CreateSolidColorBrush(borderColor, &stroke)) || !stroke) {
 			return;

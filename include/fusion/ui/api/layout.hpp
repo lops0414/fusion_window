@@ -33,7 +33,7 @@
 
 // ==== 以下来自原 ui/core/layout.hpp（R58：布局只保留这一个文件） ====
 
-namespace ui::facade {
+namespace fusion::ui::facade {
 	class LayerHost;
 }
 
@@ -236,7 +236,7 @@ namespace fusion::ui {
 	}
 }
 
-namespace ui {
+namespace fusion::ui {
 
 	class App;
 	class Container;
@@ -1071,6 +1071,6 @@ namespace ui {
 		std::uint32_t clipGeneration_ = 1;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_LAYOUT_HPP

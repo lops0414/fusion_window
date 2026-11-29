@@ -20,7 +20,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	struct FieldOptions {
 		std::wstring label;
@@ -74,7 +74,7 @@ namespace ui {
 				TextBlock::Options{ .text = errorValue_, .fontSize = 12.0f });
 			// error 行常驻高度：错误出现/消失只改 opacity/translateX，不推动布局。
 			errorBlock_->preferredHeight = 18.0f;
-			const auto& tokens = ::fusion::ui::detail::ActiveThemeTokens();
+			const auto& tokens = ::fusion::ui::facade::ActiveThemeTokens();
 			errorBlock_->accentColor = tokens.destructive;
 			errorBlock_->opacity = errorValue_.empty() ? 0.0f : 1.0f;
 			errorBlock_->translateX = 0.0f;
@@ -181,6 +181,6 @@ namespace ui {
 		std::function<void()> onLabelActivate_;
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_COMPONENTS_INPUTS_FIELD_HPP

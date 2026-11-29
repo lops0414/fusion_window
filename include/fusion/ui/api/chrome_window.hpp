@@ -32,7 +32,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace facade {
 		constexpr float kBandMenuHitRightDip = 240.0f;
@@ -420,6 +420,6 @@ namespace ui {
 	// 类型名在普通查找里被变量隐藏，但 operator| 的声明在变量之前已完成类型解析。
 	inline constexpr ChromeWindow ChromeWindow{};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_CHROME_WINDOW_HPP

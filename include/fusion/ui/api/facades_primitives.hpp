@@ -30,7 +30,7 @@
 #include "fusion/ui/components/overlays/tooltip.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// ------------------------------------------------------------------
 	// Label
@@ -550,6 +550,6 @@ namespace ui {
 		}
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_API_FACADES_PRIMITIVES_HPP

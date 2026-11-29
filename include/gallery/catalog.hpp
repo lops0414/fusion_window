@@ -187,12 +187,12 @@ namespace gallery {
 
 			inline ComponentPtr MakeCaptionButton(CatalogDeps& deps) {
 				deps.firstRowId = L"cap-min";
-				auto& min = deps.Add<fusion::ui::detail::CaptionButtonWidget>({
+				auto& min = deps.Add<fusion::ui::facade::CaptionButtonWidget>({
 					.kind = fusion::ui::detail::CaptionButtonKind::Minimize, .width = 46.0f, .height = 32.0f });
-				auto& max = deps.Add<fusion::ui::detail::CaptionButtonWidget>({
+				auto& max = deps.Add<fusion::ui::facade::CaptionButtonWidget>({
 					.kind = fusion::ui::detail::CaptionButtonKind::Maximize, .width = 46.0f, .height = 32.0f });
 				deps.AddRow(L"cap-max", 40.0f, false, max);
-				auto& close = deps.Add<fusion::ui::detail::CaptionButtonWidget>({
+				auto& close = deps.Add<fusion::ui::facade::CaptionButtonWidget>({
 					.kind = fusion::ui::detail::CaptionButtonKind::Close, .width = 46.0f, .height = 32.0f });
 				deps.AddRow(L"cap-close", 40.0f, false, close);
 				AddHint(deps, L"hint", L"CaptionButton：标题栏三键（min / max / close），hover/press 走主题 tokens；此处 hwnd 为空，仅演示外观。");
@@ -744,9 +744,9 @@ namespace gallery {
 				// 内联控件：标题/描述之后**紧接**日历（16DIP 间距由页内空行留给布局的 gap），
 				// 不再套"40DIP 本体 + 大弹层区"的舞台，避免顶部大片空白。
 				deps.firstRowId = L"cal";
-				auto format = fusion::ui::detail::CreateWidgetTextFormat(deps.widgetContext, 12.0f,
+				auto format = fusion::ui::facade::CreateWidgetTextFormat(deps.widgetContext, 12.0f,
 					DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-				auto headerFormat = fusion::ui::detail::CreateWidgetTextFormat(deps.widgetContext, 13.0f,
+				auto headerFormat = fusion::ui::facade::CreateWidgetTextFormat(deps.widgetContext, 13.0f,
 					DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 				auto calendar = std::make_unique<fusion::ui::detail::Calendar>(
 					fusion::ui::detail::CalendarOptions{ .firstDayOfWeek = ui::FirstDayOfWeek::Monday, .showWeekNumbers = false,
@@ -1016,7 +1016,7 @@ namespace gallery {
 			{ L"image-button", L"ImageButton", L"", L"带图标的操作按钮。", 44.0f, true, &detail::MakeImageButton,
 				L"ui::ImageButton ib({ .text = L\"播放\" }); ib.OnClick(...);" },
 			{ L"caption-button", L"CaptionButton", L"", L"标题栏三键（最小化/最大化/关闭）。", 40.0f, false, &detail::MakeCaptionButton,
-				L"fusion::ui::detail::CaptionButtonWidget b({ .kind = CaptionButtonKind::Close });" },
+				L"fusion::ui::facade::CaptionButtonWidget b({ .kind = CaptionButtonKind::Close });" },
 			{ L"badge", L"Badge", L"Updated", L"状态徽章：Ready / Updated / New。", 26.0f, false, &detail::MakeBadge,
 				L"deps.Add<ui::Badge>({ .text = L\"Ready\" });" },
 			{ L"avatar", L"Avatar", L"", L"头像：缩写文本占位。", 56.0f, false, &detail::MakeAvatar,

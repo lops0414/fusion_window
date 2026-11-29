@@ -39,7 +39,7 @@ inline bool operator==(const D2D1_SIZE_F& lhs, const D2D1_SIZE_F& rhs) noexcept 
 	return lhs.width == rhs.width && lhs.height == rhs.height;
 }
 
-namespace ui {
+namespace fusion::ui {
 
 	namespace color_detail {
 
@@ -102,6 +102,6 @@ namespace ui {
 			color_detail::Channel(alpha255));
 	}
 
-} // namespace ui
+} // namespace fusion::ui
 
 #endif  // FUSION_UI_GFX_COLOR_HPP

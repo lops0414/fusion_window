@@ -23,15 +23,15 @@
 // （Kahn，O(V+E)），本文件只存数据。
 
 
-namespace ui {
+namespace fusion::ui {
 	class WidgetFacade;
 	class Container;
-} // namespace ui
+} // namespace fusion::ui
 
 // 归属 `ui::anchors`：锚点是 Node（`ui::WidgetFacade`）层的属性，而 facade 公共 API 在 `::ui`；
 // 组件层是 `::fusion::ui`（靠 widgets.hpp 的 `using fusion::ui::Size` 之类桥接）。
 // 因此本文件所有类型都落在 `::ui::anchors`，用户写 `ui::anchors::parent`、`node.anchors.fill`。
-namespace ui::anchors {
+namespace fusion::ui::anchors {
 	// 七条锚线（baseline 只在有文本度量的一侧有意义）。
 	enum class AnchorLineId : std::uint8_t {
 		Left,
@@ -408,6 +408,6 @@ namespace ui::anchors {
 	inline constexpr ParentAnchorSentinel parent{};
 	inline constexpr AnchorUnsetTag unset{};
 
-} // namespace ui::anchors
+} // namespace fusion::ui::anchors
 
 #endif // FUSION_UI_CORE_ANCHORS_HPP

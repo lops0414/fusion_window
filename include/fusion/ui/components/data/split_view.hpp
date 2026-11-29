@@ -27,7 +27,7 @@
 #include "fusion/ui/api/widgets.hpp"
 
 
-namespace ui {
+namespace fusion::ui {
 
 	// Horizontal = 左右分栏（分隔条竖直）；Vertical = 上下分栏（分隔条水平）。
 	enum class SplitOrientation {
@@ -54,7 +54,7 @@ namespace ui {
 		std::vector<float> minSizes;     // 求值后的下限（含内容尺寸）
 	};
 
-} // namespace ui
+} // namespace fusion::ui
 
 namespace fusion::ui::detail {
 

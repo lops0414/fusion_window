@@ -304,10 +304,15 @@ namespace fusion::ui {
 			TextStyleProperty textStyle_;
 			std::function<void()> onClick_;
 			bool primary_ = false;
-			Property<HorizontalAlign> horizontalAlign_;
-			Property<VerticalAlign> verticalAlign_;
-			Property<float> textPaddingX_;
-			Property<float> textPaddingY_;
+			// 阶段 4e 迁移时这四个初值随旧构造一起被删掉了：Property 默认构造 = Left/Top/0，
+			// 于是文字贴左上角、内边距为 0（Render 里 frame.padding 取自 textPadding*）。
+			// 这里用默认成员初值恢复迁移前的 Center/Center/14/6（两套构造都吃得到）。
+			Property<HorizontalAlign> horizontalAlign_{ HorizontalAlign::Center,
+				[this]() { MarkContentChanged(); } };
+			Property<VerticalAlign> verticalAlign_{ VerticalAlign::Center,
+				[this]() { MarkContentChanged(); } };
+			Property<float> textPaddingX_{ 14.0f, [this]() { MarkContentChanged(); } };
+			Property<float> textPaddingY_{ 6.0f, [this]() { MarkContentChanged(); } };
 			mutable TextLayoutCache layoutCache_;
 			// 表面样式（边框/圆角/内边距）。公开 setter 见 SetSurfaceStyle。
 			SurfaceStyle surface_ = SurfaceStyle::Uniform(1.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.12f), 12.0f,

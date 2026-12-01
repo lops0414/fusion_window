@@ -85,8 +85,8 @@ public:
 ```
 
 **必须钉住尺寸**（D3.2）：`Options` 里若有 `width/height`，句柄上必须只有一个、且指向
-`WidgetFacade` 那份视图属性。**`using ::ui::WidgetFacade::width;` 不管用**（实测仍解析到
-Options 的同名成员，运行期写进死存储、布局不动），必须用同名引用成员遮蔽：
+`WidgetFacade` 那份视图属性。**`using ::ui::WidgetFacade::width;` 不能用**（原因见下），
+必须用同名引用成员遮蔽：
 
 ```cpp
 Property<Size&>& width;    // = WidgetFacade::width
@@ -94,12 +94,33 @@ Property<Size&>& height;
 // ctor: , width(::ui::WidgetFacade::width), height(::ui::WidgetFacade::height)
 ```
 
-判据（放进 `facade_skeleton_test`，编译期就能发现回归）：
+**`using` 失败的真实机制（2026-12-01 查明，纠正旧说法）**：不是"解析到 Options 的同名成员"。
+实测（HEAD `58604d8`，Release，临时探针已回退）：
+
+- `cdb dt -v ui_facade_size_test!fusion::ui::Button`：`WidgetFacade::width` **全类只有一份**，
+  位于 `WidgetFacade` 内 `+0xB28`（绝对 `+0xB30`）；`sizeof(Button)=9112 < 2×sizeof(WidgetFacade)=15616`
+  → **不存在两份基类子对象**；
+- 但 `&b.width` 算出来是 `b+0xB28`，比正确地址**少 8 字节**（= `WidgetFacade` 相对 `Button` 的基类偏移）；
+- 于是写入落到 `idealHeight` 尾部：`WidthSpec()` 保持 0、布局不动、**静默踩内存**；
+- 对照：`&b.bounds`（非 `using` 引入的普通继承成员）地址正确（`sameBounds=1`）；
+  显式 `static_cast<WidgetFacade&>(b).width = 300` 后 `WidthSpec()=300`（基类路径可用）；
+- 最小复现（单 TU、同样的多重继承链 + 同名遮蔽者）：`&b.width == &base.width`，偏移**正确**
+  → 差异只在**模块化 TU**。
+
+结论：这是 MSVC 在模块化 TU 下对「`using` 引入中间基类数据成员」的**地址生成缺陷**（漏加基类偏移），
+不是继承结构写错。**不要为了省 16 字节去试 `using`**；`virtual` 继承方案尚未验证（见 `docs/TODO.md` 第 18 条）。
+
+**判据（两道，缺一不可）**：
+
+1. 编译期（`facade_skeleton_test`；当前实现是引用成员，所以 `decltype` 是 `Property<Size&>&`）：
 
 ```cpp
 static_assert(std::is_same_v<decltype(std::declval<ui::Xxx&>().width),
     common::Property<fusion::ui::Size&>&>, "x.width 必须解析到 WidgetFacade::width");
 ```
+
+2. 运行时（`ui_facade_size_test` 的 `width_identity`）：`&b.width == &static_cast<WidgetFacade&>(b).width`
+   —— 这条才能抓到"类型对、地址错"的 codegen 缺陷，编译期判据抓不到。
 
 **必须删掉**：手写 `Property<...&>` 视图、`WidgetCell<>` 成员、`CommitFrame()` override、
 `Options options_` 副本、`Raw()`。

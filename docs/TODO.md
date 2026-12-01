@@ -390,6 +390,26 @@
         （960x640 / 800x600 / 1280x720 / 1920x1080 / 2560x1440 / 1024x1400）与 64 步
         `WM_MOUSEMOVE` hover 扫掠全 rc=0。
 
+18. **D3.2 `width/height` 的 `using` 方案已证伪，机制查清（2026-12-01，勿再尝试）**
+    - 旧说法（`docs/FACADE_MIGRATION.md` 原文「using 仍解析到 Options 的同名成员」）**不准确**。
+    - 实测证据（HEAD `58604d8`，Release，`ui_facade_size_test` 临时探针，已全部回退）：
+      - `cdb dt -v ui_facade_size_test!fusion::ui::Button`：`WidgetFacade::width` **全类只有一份**，
+        `WidgetFacade` 内 `+0xB28`（绝对 `+0xB30`）；`sizeof(Button)=9112 < 2x sizeof(WidgetFacade)=15616`
+        -> **不是两份基类子对象**；
+      - `&b.width - (char*)b = 0xB28`，比正确地址**少 8 字节**（= `WidgetFacade` 相对 `Button` 的基类偏移）；
+      - 写入 `b.width = 240` 后 `WidthSpec()` 仍为 0（写进 `idealHeight` 尾部：布局不动且静默踩内存）；
+      - 对照：`&b.bounds == &base.bounds`（`sameBounds=1`）；显式
+        `static_cast<WidgetFacade&>(b).width = 300` 后 `WidthSpec()=300`（基类路径正常）；
+      - 最小复现（单 TU、同样的多重继承链 + 同名遮蔽者）：`&b.width == &base.width`，偏移正确
+        -> 差异只在**模块化 TU**。
+    - 机制：MSVC 在模块化 TU 下对「`using` 引入中间基类数据成员」的访问**漏加基类偏移**（8 字节）。
+    - 现状：保留同名引用成员方案（`Property<Size&>& width;` + 构造列表绑定）；**不要再试 using**。
+    - 守卫：`ui_facade_size_test` 新增运行时判据 `width_identity`
+      （`&b.width == &static_cast<const WidgetFacade&>(b).width`，height 同理），编译期判据抓不到它。
+    - 工具记录：本机**有** cdb —— `D:\Windows Kits\10\Debuggers\x64\cdb.exe`（旧记录「本机没有 cdb/windbg」作废）。
+    - 未验证：把 `WidgetFacade` 改成 `virtual` 继承能否绕开该 codegen 路径（理论上走 vbase offset，
+      但会改 ABI/布局，需单独 A/B + 全量测试；本轮未做）。
+
 ## 3. 验收命令
 
 ```powershell
@@ -1025,7 +1045,7 @@ FUSION_STEP8_TRACE=xxx.log          # 可选：同时写 trace
 UTF-8 按 cp936 解码，中文注释变乱码 → 解析器在第 209 行报 `Unexpected token '}'`
 （实测：同一文件加 BOM 后解析 0 错误，证明就是它；但加 BOM 违反 RULES_ARCHIVE:727）。
 
-修法：把该脚本 21 行中文注释改成等义英文 → 纯 ASCII，`grep -cP "[^ -]"` = 0。
+修法：把该脚本 21 行中文注释改成等义英文 → 纯 ASCII，`grep -cP "[^\x00-\x7F]"` = 0。
 另修掉 `FACADE_MIGRATION.md` 一处历史乱码，`tools/check_encoding.py` 回到 0 命中。
 
 **实跑结果**：`PASS=True FAILURES=0`，closeMs=130、over=0、peak 1.282ms、

@@ -228,6 +228,18 @@ namespace {
 		Check("inherit", Near(inheritW, autoW + 16.0f, 2.0f),
 			std::format("actual={:.1f} auto={:.1f} delta={:.1f} expect_delta=16.0", inheritW, autoW, inheritW - autoW));
 
+		// D3.2 守卫（运行时）：句柄上的 width/height 必须与 WidgetFacade 那份是**同一对象**。
+		// 只验类型不够 —— MSVC 在模块化 TU 下对 `using` 引入的中间基类成员会生成
+		// "类型对、地址差 8 字节" 的代码（写进 idealHeight 尾部：布局不动且静默踩内存）。
+		// 机制与证据见 docs/FACADE_MIGRATION.md 的 D3.2 段。
+		{
+			const auto& base = static_cast<const fusion::ui::WidgetFacade&>(*g_state.runtime);
+			const bool sameWidth = (&base.width == &g_state.runtime->width);
+			const bool sameHeight = (&base.height == &g_state.runtime->height);
+			Check("width_identity", sameWidth && sameHeight,
+				std::format("widthSame={} heightSame={}", sameWidth ? 1 : 0, sameHeight ? 1 : 0));
+		}
+
 		// ⑧ 运行时改写：句柄上直接 `button.width = 240.0f` → 下一帧布局生效；
 		// 再切成 ui::Size::Auto → 撑满所在行。两条都是"Add 之后"才写的。
 		Check("runtime_set", Near(g_state.runtimeSet, 240.0f),
@@ -256,6 +268,7 @@ namespace {
 			const int all = CriterionPassed("fixed") && CriterionPassed("content")
 				&& clampMin && clampMax && stretchKeep && autoFill
 				&& CriterionPassed("runtime_set") && CriterionPassed("runtime_auto")
+				&& CriterionPassed("width_identity")
 				&& CriterionPassed("canvas_auto") && CriterionPassed("skeleton_runtime");
 			(void)fixed;
 			// 实测值原样落到汇总行（不做"应该是 200"的自我美化）。

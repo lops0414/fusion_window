@@ -1,5 +1,8 @@
 # BUG 报告：MSVC 模块化 TU 下 `using` 引入的间接基类数据成员地址错位（漏 8 字节基类偏移）
 
+> **已提交**：Visual Studio Developer Community #11189382
+> <https://developercommunity.visualstudio.com/t/MSVC-C20-modules-omit-base-offset-for/11189382>
+>
 > 本地发现与调查记录（2026-12-02）。**可以直接粘贴到 Visual Studio Developer Community
 > 的 "Report a Problem"**；最小复现在 [`repro/modules_using_offset/`](repro/modules_using_offset/)。
 > 检索结论：GitHub `microsoft/STL` issues、GitHub 全局搜索、Bing 均未找到同类报告；

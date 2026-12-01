@@ -409,6 +409,9 @@
     - 工具记录：本机**有** cdb —— `D:\Windows Kits\10\Debuggers\x64\cdb.exe`（旧记录「本机没有 cdb/windbg」作废）。
     - 未验证：把 `WidgetFacade` 改成 `virtual` 继承能否绕开该 codegen 路径（理论上走 vbase offset，
       但会改 ABI/布局，需单独 A/B + 全量测试；本轮未做）。
+    - 已提交（2026-12-02）：Visual Studio Developer Community #11189382
+      https://developercommunity.visualstudio.com/t/MSVC-C20-modules-omit-base-offset-for/11189382
+      报告正文（英文）与最小复现：`docs/BUG_MODULES_USING_OFFSET.md`、`docs/repro/modules_using_offset/`。
 
 ## 3. 验收命令
 

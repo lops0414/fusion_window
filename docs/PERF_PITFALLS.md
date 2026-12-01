@@ -395,6 +395,29 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
   封顶只是保住常见情况下的"新帧已上屏"，同时把最坏停顿锁死在一帧以内。
 - 结论：**不要为了防闪去阻塞 UI 线程**；先让提交时机正确，再把等待当作可选保险。
 
+### 修订（2026-12-02）—— 改回「WM_NCCALCSIZE 里等新帧」，并把尺寸参数化
+
+参考 `noflicker_directx_window`（jbatez 的 gamedev 方案）：ResizeBuffers 放在 WM_NCCALCSIZE、
+返回前把新帧送出去。本项目渲染在独立线程，等价做法是「投 Resize 命令 + 阻塞等 resizeDone」：
+
+- `RequestResizeAndWait(state, w, h)`：Capture 序号 → 投命令 → `HybridWait(signal, 1500, 16)`
+  （自旋 1.5ms + 最多 16ms 兜底，不做无上限等待）；
+- `ResizeSwapChain(state, w, h)` 改为显式接收尺寸：WM_NCCALCSIZE 期间 `GetClientRect` 可能还是旧值，
+  必须用 `params->rgrc[0]` 算出的新客户区尺寸，否则会把交换链 resize 回旧尺寸；
+- 新增 `appliedWidth/appliedHeight`（渲染线程画完并 Commit 后写）：WM_NCCALCSIZE 用它判断
+  「这个尺寸的新帧已经在 DComp 里了没有」。**不能用 `resizeWidth`**（那只是 WM_SIZE 的投递值，
+  实际会让 resize 路径直接早退、跳过握手）；
+- `DispatchCommand` 对同尺寸 Resize 去重（握手之后紧跟的 WM_SIZE 不再重复 ResizeBuffers）。
+
+作用点：WM_NCCALCSIZE 的 customCaption / extendIntoClientArea / 最大化 三个分支，`return 0` 之前。
+
+说明：`fusion_window`（demo）含 Win32 原生子控件，按 R50 不能上 `WS_EX_NOREDIRECTIONBITMAP`
+（trace: `exStyle=0x00000000 noRedirectionBitmap=false`），GDI 重定向位图仍在；本改动保证的是
+「DWM 合成这一帧时 DComp 里已经是新尺寸的内容」，不依赖关掉重定向位图。
+
+验证：`resize_stress steps=60 closeMs=1`（不崩、不卡）；`ui_gallery`/`ui_facade_size_test`/
+`ui_primitives_test` rc=0；关窗探针 `readyMs=159.8 closeMs=51.0 exit=0 pass=1`；双配置 44/44 exe。
+
 ## 十三条：进度条（及任何"自报不可缓存"控件）间歇闪空一帧
 
 **症状**：鼠标在画布视区移动时，GPU 进度条"UIAnimation bridge N%"整块消失一帧，

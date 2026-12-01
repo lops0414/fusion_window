@@ -315,6 +315,10 @@ namespace fusion::platform {
 			std::atomic<bool> resizePending{ false };
 			std::atomic<int> resizeWidth{ 0 };
 			std::atomic<int> resizeHeight{ 0 };
+			// 已经**画完并 Commit 上屏**的客户区尺寸（渲染线程写）。WM_NCCALCSIZE 用它判断
+			// "这个尺寸的新帧已经在 DComp 里了没有"，而不是看 resizeWidth（那只是投递值）。
+			std::atomic<int> appliedWidth{ 0 };
+			std::atomic<int> appliedHeight{ 0 };
 			std::atomic<bool> running{ false };
 			std::atomic<bool> deviceReady{ false };
 			// 键盘修饰键状态：**必须**在 UI 线程的 WM_KEYDOWN 里取（GetKeyState 对
@@ -852,25 +856,25 @@ namespace fusion::platform {
 			return true;
 		}
 
-		inline void ResizeSwapChain(WindowState& state) {
+		// 尺寸由调用方给：WM_NCCALCSIZE 期间 GetClientRect 可能还是旧值，用窗口算出来的
+		// 新客户区尺寸才不会把交换链 resize 回旧尺寸（noflicker_directx_window 的核心时序）。
+		inline void ResizeSwapChain(WindowState& state, LONG width, LONG height) {
 			if (!state.swapChain && !state.virtualSurface) {
 				return;
 			}
-			RECT client{};
-			GetClientRect(state.hwnd, &client);
-			const UINT width = static_cast<UINT>((std::max)(client.right - client.left, 1L));
-			const UINT height = static_cast<UINT>((std::max)(client.bottom - client.top, 1L));
+			const UINT widthPx = static_cast<UINT>((std::max)(width, 1L));
+			const UINT heightPx = static_cast<UINT>((std::max)(height, 1L));
 			DiscardTargets(state);
 			// 尺寸变了：拷贝用的源纹理/D2D 位图必须重建。
 			state.virtualSourceBitmap.Reset();
 			state.virtualSourceTexture.Reset();
 			if (state.swapChain
-				&& SUCCEEDED(state.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
+				&& SUCCEEDED(state.swapChain->ResizeBuffers(0, widthPx, heightPx, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
 			}
 			if (state.virtualSurface) {
 				// 虚拟表面跟着客户区像素尺寸走；Resize 失败就整张重建。
-				if (FAILED(state.virtualSurface->Resize(width, height))) {
+				if (FAILED(state.virtualSurface->Resize(widthPx, heightPx))) {
 					state.virtualSurface.Reset();
 					(void)EnsureVirtualSurface(state);
 				}
@@ -878,6 +882,35 @@ namespace fusion::platform {
 			// 不在这里提交：新表面还是空的，提交出去就是一帧黑。
 			// 让随后的 RenderFrame 画完再提交（它末尾本来就有 Commit）。
 			(void)BuildLayers(state, false);
+		}
+
+		// noflicker_directx_window 的三步：ResizeBuffers 放在 WM_NCCALCSIZE（不是 WM_SIZE）、
+		// 并在返回前把新帧送出去。本项目的渲染在独立线程，所以这里投 Resize 命令后
+		// **阻塞等一帧**（自旋 1.5ms + 最多 16ms 超时兜底）：DWM 合成本帧时，
+		// 虚拟表面里已经是新尺寸的内容，而不是还没画完的旧表面/空表面。
+		inline void RequestResizeAndWait(WindowState& state, LONG width, LONG height) {
+			if (width <= 0 || height <= 0) {
+				return;
+			}
+			if (!state.running.load(std::memory_order_acquire)) {
+				// 渲染线程还没起来（CreateWindow 的首条 WM_NCCALCSIZE）：不投也不等。
+				return;
+			}
+			const int w = static_cast<int>(width);
+			const int h = static_cast<int>(height);
+			// WM_NCCALCSIZE 会被系统在多种场合重发；这个尺寸的新帧已经上屏就不再打扰渲染线程。
+			if (state.appliedWidth.load(std::memory_order_acquire) == w
+				&& state.appliedHeight.load(std::memory_order_acquire) == h) {
+				return;
+			}
+			const LONG signal = state.resizeDone.Capture();
+			FrameCommand command;
+			command.kind = FrameCommand::Kind::Resize;
+			command.width = w;
+			command.height = h;
+			state.commands.push(command);
+			state.wake.Notify();
+			(void)state.resizeDone.HybridWait(signal, 1500, 16);
 		}
 
 		// 当前线程累计 CPU 时间（毫秒）。用 QueryThreadCycleTime：分辨率高，
@@ -1313,9 +1346,14 @@ namespace fusion::platform {
 				// 真正的脏由编辑选区 / 布局变化的入口自己置位（见 TextInput）。
 				break;
 			case FrameCommand::Kind::Resize:
-				state.resizeWidth.store(command.width, std::memory_order_relaxed);
-				state.resizeHeight.store(command.height, std::memory_order_relaxed);
-				state.resizePending.store(true, std::memory_order_relaxed);
+				// 同一尺寸重复投递（WM_NCCALCSIZE 握手之后紧跟的 WM_SIZE 就是这种）
+				// 不重复 ResizeBuffers：多一次重建只会拖长帧，不改善时序。
+				if (state.resizeWidth.load(std::memory_order_relaxed) != command.width
+					|| state.resizeHeight.load(std::memory_order_relaxed) != command.height) {
+					state.resizeWidth.store(command.width, std::memory_order_relaxed);
+					state.resizeHeight.store(command.height, std::memory_order_relaxed);
+					state.resizePending.store(true, std::memory_order_relaxed);
+				}
 				break;
 			case FrameCommand::Kind::Quit:
 				state.quitRequested.store(true, std::memory_order_relaxed);
@@ -1439,7 +1477,16 @@ namespace fusion::platform {
 				const bool resizedThisPass = state.resizePending.exchange(false, std::memory_order_relaxed);
 				const auto frameStartedAt = std::chrono::steady_clock::now();
 				if (resizedThisPass) {
-					ResizeSwapChain(state);
+					const int resizeW = state.resizeWidth.load(std::memory_order_relaxed);
+					const int resizeH = state.resizeHeight.load(std::memory_order_relaxed);
+					if (resizeW > 0 && resizeH > 0) {
+						ResizeSwapChain(state, resizeW, resizeH);
+					}
+					else {
+						RECT client{};
+						GetClientRect(state.hwnd, &client);
+						ResizeSwapChain(state, client.right - client.left, client.bottom - client.top);
+					}
 					(void)received;
 				}
 				// 动画红线：整帧（onFrame / wantsFrame / Render / onAfterPresent）都必须
@@ -1466,6 +1513,12 @@ namespace fusion::platform {
 					RenderFrame(state);
 				}
 				if (resizedThisPass) {
+					// 新尺寸的第一帧已经画完并 Commit：先记"已上屏尺寸"，再放行
+					// 在 WM_NCCALCSIZE 里等待的 UI 线程。
+					state.appliedWidth.store(state.resizeWidth.load(std::memory_order_relaxed),
+						std::memory_order_release);
+					state.appliedHeight.store(state.resizeHeight.load(std::memory_order_relaxed),
+						std::memory_order_release);
 					// 新尺寸的第一帧已经 Present，放行在 WM_NCCALCSIZE 里等待的 UI 线程，
 					state.resizeDone.Notify();
 					// R30：DWM 只在少数事件上重算扩展帧，缩放后必须等新帧上屏再重设一次，
@@ -1770,6 +1823,9 @@ namespace fusion::platform {
 						MONITORINFO monitor{ sizeof(MONITORINFO) };
 						if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
 							params->rgrc[0] = monitor.rcWork;
+							RequestResizeAndWait(state,
+								params->rgrc[0].right - params->rgrc[0].left,
+								params->rgrc[0].bottom - params->rgrc[0].top);
 							return 0;
 						}
 					}
@@ -1781,6 +1837,9 @@ namespace fusion::platform {
 					params->rgrc[0].left += frameX;
 					params->rgrc[0].right -= frameX;
 					params->rgrc[0].bottom -= frameY;
+					RequestResizeAndWait(state,
+						params->rgrc[0].right - params->rgrc[0].left,
+						params->rgrc[0].bottom - params->rgrc[0].top);
 					return 0;
 				}
 				if (wParam && state.frame.extendIntoClientArea) {
@@ -1795,6 +1854,9 @@ namespace fusion::platform {
 					params->rgrc[0].left += frameX;
 					params->rgrc[0].right -= frameX;
 					params->rgrc[0].bottom -= frameY;
+					RequestResizeAndWait(state,
+						params->rgrc[0].right - params->rgrc[0].left,
+						params->rgrc[0].bottom - params->rgrc[0].top);
 					return 0;
 				}
 				break;

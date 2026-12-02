@@ -277,6 +277,12 @@ namespace fusion::platform {
 			// IDCompositionVirtualSurface，由 swapChainVisual 显示；不再 Present。
 			// 这样 DWM 的三键/边框合成在我们的内容之上（band 与三键同时可见）。
 			ComPtr<IDCompositionVirtualSurface> virtualSurface;
+			// resize 双缓冲（复用式）：backSurface 不在视觉上，画好新尺寸后与 virtualSurface
+			// 交换。它只建一次，之后只 Resize（清空的是不在显示的那张，安全），
+			// 避免每帧 CreateVirtualSurface 的 GPU 分配开销。
+			ComPtr<IDCompositionVirtualSurface> backSurface;
+			UINT backWidth = 0;
+			UINT backHeight = 0;
 			// 每帧把交换链后台缓冲拷进一张可采样纹理，D2D 才能把它当 DrawImage 源
 			// （交换链后台缓冲是 RENDER_TARGET-only，D2D 位图必须标 CANNOT_DRAW）。
 			ComPtr<ID3D11Texture2D> virtualSourceTexture;
@@ -667,6 +673,22 @@ namespace fusion::platform {
 			return true;
 		}
 
+		// 按指定尺寸新建一张虚拟表面（resize 双缓冲用；不动正在显示的旧表面）。
+		inline bool CreateVirtualSurfaceSized(WindowState& state, UINT width, UINT height,
+			ComPtr<IDCompositionVirtualSurface>& out) {
+			if (!state.dcompDevice || width == 0 || height == 0) {
+				return false;
+			}
+			const HRESULT hr = state.dcompDevice->CreateVirtualSurface(
+				width, height, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &out);
+			if (FAILED(hr)) {
+				Trace("CreateVirtualSurfaceSized: hr=0x{:08X} {}x{}\n",
+					static_cast<unsigned>(hr), width, height);
+				return false;
+			}
+			return true;
+		}
+
 		inline bool EnsureSwapChain(WindowState& state) {
 			if (state.swapChain && (!state.swapChainComposition || state.virtualSurface)) {
 				return true;
@@ -872,11 +894,25 @@ namespace fusion::platform {
 				&& SUCCEEDED(state.swapChain->ResizeBuffers(0, widthPx, heightPx, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
 			}
+			// resize 双缓冲（复用）：back 只建一次，之后只 Resize 它——它不在视觉上，
+			// Resize 清空的是屏幕看不到的那张，DWM 永远拿不到空表面。
 			if (state.virtualSurface) {
-				// 虚拟表面跟着客户区像素尺寸走；Resize 失败就整张重建。
-				if (FAILED(state.virtualSurface->Resize(widthPx, heightPx))) {
-					state.virtualSurface.Reset();
-					(void)EnsureVirtualSurface(state);
+				if (!state.backSurface) {
+					(void)CreateVirtualSurfaceSized(state, widthPx, heightPx, state.backSurface);
+					state.backWidth = widthPx;
+					state.backHeight = heightPx;
+				}
+				else if (state.backWidth != widthPx || state.backHeight != heightPx) {
+					if (SUCCEEDED(state.backSurface->Resize(widthPx, heightPx))) {
+						state.backWidth = widthPx;
+						state.backHeight = heightPx;
+					}
+					else {
+						state.backSurface.Reset();
+						(void)CreateVirtualSurfaceSized(state, widthPx, heightPx, state.backSurface);
+						state.backWidth = widthPx;
+						state.backHeight = heightPx;
+					}
 				}
 			}
 			// 不在这里提交：新表面还是空的，提交出去就是一帧黑。
@@ -903,14 +939,24 @@ namespace fusion::platform {
 				&& state.appliedHeight.load(std::memory_order_acquire) == h) {
 				return;
 			}
-			const LONG signal = state.resizeDone.Capture();
 			FrameCommand command;
 			command.kind = FrameCommand::Kind::Resize;
 			command.width = w;
 			command.height = h;
 			state.commands.push(command);
 			state.wake.Notify();
-			(void)state.resizeDone.HybridWait(signal, 1500, 16);
+			// 等到「这个尺寸真的上屏」（applied 达标），而不是「信号变了」：渲染线程可能
+			// 先处理了 WM_SIZE 的同尺寸命令、Notify 一次，但新尺寸的帧还没画出来。
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
+			while (std::chrono::steady_clock::now() < deadline) {
+				if (state.appliedWidth.load(std::memory_order_acquire) == w
+					&& state.appliedHeight.load(std::memory_order_acquire) == h) {
+					Trace("nc resize w={} h={} waited=1\n", w, h);
+					return;
+				}
+				(void)state.resizeDone.HybridWait(state.resizeDone.Capture(), 300, 4);
+			}
+			Trace("nc resize w={} h={} waited=0\n", w, h);
 		}
 
 		// 当前线程累计 CPU 时间（毫秒）。用 QueryThreadCycleTime：分辨率高，
@@ -1078,7 +1124,11 @@ namespace fusion::platform {
 
 			ComPtr<IDXGISurface> surface;
 			POINT offset{ 0, 0 };
-			const HRESULT begin = state.virtualSurface->BeginDraw(nullptr, IID_PPV_ARGS(&surface), &offset);
+			// resize 期间画在 backSurface 上；没有 back 就是常规表面。
+			IDCompositionVirtualSurface* target = state.backSurface
+				? state.backSurface.Get()
+				: state.virtualSurface.Get();
+			const HRESULT begin = target->BeginDraw(nullptr, IID_PPV_ARGS(&surface), &offset);
 			if (FAILED(begin)) {
 				Trace("virtual surface BeginDraw: hr=0x{:08X}\n", static_cast<unsigned>(begin));
 				return false;
@@ -1104,7 +1154,7 @@ namespace fusion::platform {
 					state.d2dContext->SetTarget(nullptr);
 				}
 			}
-			const HRESULT end = state.virtualSurface->EndDraw();
+			const HRESULT end = target->EndDraw();
 			if (FAILED(end)) {
 				Trace("virtual surface EndDraw: hr=0x{:08X}\n", static_cast<unsigned>(end));
 				return false;
@@ -1112,6 +1162,11 @@ namespace fusion::platform {
 			if (FAILED(drawResult)) {
 				Trace("virtual surface blit: hr=0x{:08X}\n", static_cast<unsigned>(drawResult));
 				return false;
+			}
+			// 新尺寸那一帧已经画进 backSurface：先把它挂到视觉上，Commit 才生效
+			// （Commit 在 RenderFrame 末尾；生效后 RenderFrame 再把 back 换成当前表面）。
+			if (state.backSurface && state.swapChainVisual) {
+				state.swapChainVisual->SetContent(state.backSurface.Get());
 			}
 			return true;
 		}
@@ -1245,6 +1300,18 @@ namespace fusion::platform {
 					}
 					else {
 						presented = true;
+						// 新尺寸的帧已经上屏：与 back 交换（旧 current 变成 back，下次只 Resize 它）。
+						if (state.backSurface) {
+							std::swap(state.virtualSurface, state.backSurface);
+							state.backWidth = static_cast<UINT>(state.resizeWidth.load(std::memory_order_relaxed));
+							state.backHeight = static_cast<UINT>(state.resizeHeight.load(std::memory_order_relaxed));
+							// 关键：Commit 只是把改动排进 DWM 队列。窗口尺寸变化生效时 DWM 手里
+							// 可能还是旧尺寸的表面（拉伸/内容滞后一帧），所以这里等它把这一帧真正
+							// 合成一次再往下走；UI 线程等到 applied 时，画面已经是新内容。
+							if (IsWindowVisible(state.hwnd) && !IsIconic(state.hwnd)) {
+								(void)DwmFlush();
+							}
+						}
 					}
 				}
 			}
@@ -1858,6 +1925,18 @@ namespace fusion::platform {
 						params->rgrc[0].right - params->rgrc[0].left,
 						params->rgrc[0].bottom - params->rgrc[0].top);
 					return 0;
+				}
+				// 普通 System 窗口（无扩展帧/自绘标题栏）：客户区交给系统算，但同样要在
+				// 返回前把新尺寸的帧送上去——否则拖动时 DWM 先合成旧内容，看起来就是
+				// "窗口变大了、内容没跟上"。先让 DefWindowProc 写好 rgrc[0]，再拿它的
+				// 结果做握手，最后把它的返回值原样交回去。
+				if (wParam) {
+					auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+					const LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
+					RequestResizeAndWait(state,
+						params->rgrc[0].right - params->rgrc[0].left,
+						params->rgrc[0].bottom - params->rgrc[0].top);
+					return result;
 				}
 				break;
 			case WM_NCHITTEST: {

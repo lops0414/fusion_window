@@ -395,28 +395,30 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
   封顶只是保住常见情况下的"新帧已上屏"，同时把最坏停顿锁死在一帧以内。
 - 结论：**不要为了防闪去阻塞 UI 线程**；先让提交时机正确，再把等待当作可选保险。
 
-### 修订（2026-12-02）—— 改回「WM_NCCALCSIZE 里等新帧」，并把尺寸参数化
+### 修订（2026-12-02）—— 最终方案：三路握手 + 双缓冲 + DwmFlush（用户实测通过）
 
-参考 `noflicker_directx_window`（jbatez 的 gamedev 方案）：ResizeBuffers 放在 WM_NCCALCSIZE、
-返回前把新帧送出去。本项目渲染在独立线程，等价做法是「投 Resize 命令 + 阻塞等 resizeDone」：
+第十二条原来的改法（"新表面画完才 Commit"）不够。最终确认的根因是两段时序空隙，
+**三步缺一不可**：
 
-- `RequestResizeAndWait(state, w, h)`：Capture 序号 → 投命令 → `HybridWait(signal, 1500, 16)`
-  （自旋 1.5ms + 最多 16ms 兜底，不做无上限等待）；
-- `ResizeSwapChain(state, w, h)` 改为显式接收尺寸：WM_NCCALCSIZE 期间 `GetClientRect` 可能还是旧值，
-  必须用 `params->rgrc[0]` 算出的新客户区尺寸，否则会把交换链 resize 回旧尺寸；
-- 新增 `appliedWidth/appliedHeight`（渲染线程画完并 Commit 后写）：WM_NCCALCSIZE 用它判断
-  「这个尺寸的新帧已经在 DComp 里了没有」。**不能用 `resizeWidth`**（那只是 WM_SIZE 的投递值，
-  实际会让 resize 路径直接早退、跳过握手）；
-- `DispatchCommand` 对同尺寸 Resize 去重（握手之后紧跟的 WM_SIZE 不再重复 ResizeBuffers）。
+1. **握手（`RequestResizeAndWait`，三路覆盖）**：`customCaption` / `extendIntoClientArea` /
+   **默认 System 窗口（DefWindowProc 之后、return 之前）**。UI 线程投 Resize 命令后，
+   等 `appliedWidth/appliedHeight` **达到目标尺寸**（不是"信号变了"——信号可能来自
+   WM_SIZE 投递的那条命令，不代表这次尺寸的帧已经画完）。
+2. **双缓冲（`virtualSurface` ⇄ `backSurface` 交换，复用不新建）**：resize 时画进
+   **不在视觉上**的 back 表面，`SetContent` + `Commit` 之后才交换。
+   原来直接 `virtualSurface->Resize()` 会清空正在显示的表面——DWM 在 Commit 前合成到
+   的就是空白。back 只建一次，之后只 `Resize` 它（清空的是屏幕看不到的那张），
+   避免每帧 `CreateVirtualSurface` 的 GPU 分配开销。
+3. **`DwmFlush`（Commit 之后、放行 UI 线程之前）**：只 Commit 不够——窗口尺寸变化生效时
+   DWM 手里可能还是旧尺寸的表面（表现为内容被拉伸/滞后一帧）。`DwmFlush()` 等 DWM 真正
+   合成一次，UI 线程再返回，画面已经是新内容。在**渲染线程**调用，只在 resize 帧、
+   窗口可见且非最小化时执行。
 
-作用点：WM_NCCALCSIZE 的 customCaption / extendIntoClientArea / 最大化 三个分支，`return 0` 之前。
+作用点：WM_NCCALCSIZE 的 customCaption / extendIntoClientArea / 最大化 / 默认 System 四个分支。
 
-说明：`fusion_window`（demo）含 Win32 原生子控件，按 R50 不能上 `WS_EX_NOREDIRECTIONBITMAP`
-（trace: `exStyle=0x00000000 noRedirectionBitmap=false`），GDI 重定向位图仍在；本改动保证的是
-「DWM 合成这一帧时 DComp 里已经是新尺寸的内容」，不依赖关掉重定向位图。
-
-验证：`resize_stress steps=60 closeMs=1`（不崩、不卡）；`ui_gallery`/`ui_facade_size_test`/
-`ui_primitives_test` rc=0；关窗探针 `readyMs=159.8 closeMs=51.0 exit=0 pass=1`；双配置 44/44 exe。
+验证：用户实测「真不闪了」；`ui_gallery`/`ui_facade_size_test`/`ui_primitives_test` rc=0；
+关窗探针 `readyMs=152.9 closeMs=60.4 exit=0 pass=1`；`fusion_window` 关窗 exit=0；
+Release/Debug 各 44 exe。
 
 ## 十三条：进度条（及任何"自报不可缓存"控件）间歇闪空一帧
 

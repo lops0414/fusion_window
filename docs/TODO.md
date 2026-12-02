@@ -413,14 +413,16 @@
       https://developercommunity.visualstudio.com/t/MSVC-C20-modules-omit-base-offset-for/11189382
       报告正文（英文）与最小复现：`docs/BUG_MODULES_USING_OFFSET.md`、`docs/repro/modules_using_offset/`。
 
-19. **窗口 resize 闪烁（DWM 合成时序）—— 已改为 WM_NCCALCSIZE 握手（2026-12-02）**
-    - 做法与证据：见 `docs/PERF_PITFALLS.md` 第十二条的「修订（2026-12-02）」；
-      `platform/ui_window.hpp` 新增 `RequestResizeAndWait` + `appliedWidth/appliedHeight`，
-      `ResizeSwapChain` 改为接收显式尺寸。
-    - 验收：双配置 44/44 exe；`ui_gallery`/`ui_facade_size_test`/`ui_primitives_test` rc=0；
-      关窗探针 `readyMs=159.8 closeMs=51.0 exit=0 pass=1`；`resize_stress steps=60` 不崩不卡。
-    - 剩余：demo 含 Win32 子控件，不能启用 `WS_EX_NOREDIRECTIONBITMAP`（R50 例外），
-      GDI 重定向位图仍在；将来若把 demo 左栏迁到自绘，可再评估。
+19. **窗口 resize 闪烁（内容滞后一帧）—— 已修复（2026-12-02，用户实测通过）**
+    - 根因：两段时序空隙。① `virtualSurface->Resize()` 会清空正在显示的表面，DWM 在
+      Commit 前合成到空白；② 只 Commit 不够，窗口尺寸生效时 DWM 手里仍是旧尺寸表面。
+    - 方案（三步缺一不可，详见 `docs/PERF_PITFALLS.md` 第十二条修订）：
+      WM_NCCALCSIZE 三路握手（等 applied 达标）+ virtualSurface/backSurface 复用双缓冲
+      + Commit 后 `DwmFlush()`。
+    - 验收：用户实测不闪；`ui_gallery`/`ui_facade_size_test`/`ui_primitives_test` rc=0；
+      关窗探针 `readyMs=152.9 closeMs=60.4 exit=0 pass=1`；`fusion_window` 关窗 exit=0
+    - 注意：`DwmFlush` 在渲染线程、仅 resize 帧调用；双缓冲的 back 面只建一次、
+      之后只 `Resize`，不要退回"每帧 CreateVirtualSurface"。
 
 ## 3. 验收命令
 

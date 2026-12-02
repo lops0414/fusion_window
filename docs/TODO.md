@@ -421,8 +421,8 @@
       + Commit 后 `DwmFlush()`。
     - 验收：用户实测不闪；`ui_gallery`/`ui_facade_size_test`/`ui_primitives_test` rc=0；
       关窗探针 `readyMs=152.9 closeMs=60.4 exit=0 pass=1`；`fusion_window` 关窗 exit=0
-    - 注意：`DwmFlush` 在渲染线程、仅 resize 帧调用；双缓冲的 back 面只建一次、
-      之后只 `Resize`，不要退回"每帧 CreateVirtualSurface"。
+    - 注意：`DwmFlush` 在渲染线程、仅 resize 帧调用；双缓冲**每帧新建 pending 表面**。
+      复用版（back 只建一次）实测会重新闪（尺寸跟踪错位），不要退回复用。
 
 ## 3. 验收命令
 

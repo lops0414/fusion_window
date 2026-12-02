@@ -404,11 +404,13 @@ DWM 先合成出去的就是这张**空表面**（黑/透明），`RenderFrame()
    **默认 System 窗口（DefWindowProc 之后、return 之前）**。UI 线程投 Resize 命令后，
    等 `appliedWidth/appliedHeight` **达到目标尺寸**（不是"信号变了"——信号可能来自
    WM_SIZE 投递的那条命令，不代表这次尺寸的帧已经画完）。
-2. **双缓冲（`virtualSurface` ⇄ `backSurface` 交换，复用不新建）**：resize 时画进
-   **不在视觉上**的 back 表面，`SetContent` + `Commit` 之后才交换。
-   原来直接 `virtualSurface->Resize()` 会清空正在显示的表面——DWM 在 Commit 前合成到
-   的就是空白。back 只建一次，之后只 `Resize` 它（清空的是屏幕看不到的那张），
-   避免每帧 `CreateVirtualSurface` 的 GPU 分配开销。
+2. **双缓冲（每帧新建 `pendingSurface`，画完再切）**：resize 时新建一张新尺寸的表面，
+   `SetContent` + `Commit` 之后才把 `virtualSurface` 换过去。
+   直接 `virtualSurface->Resize()` 会清空正在显示的表面——DWM 在 Commit 前合成到的
+   就是空白。
+   **复用版（back 只建一次、之后 Resize 它）实测会重新闪**：交换后的尺寸跟踪一旦错位，
+   back 就带着错误尺寸被画、被显示；不要为了省分配开销退回复用，除非重做尺寸跟踪并
+   重新验证四个方向。
 3. **`DwmFlush`（Commit 之后、放行 UI 线程之前）**：只 Commit 不够——窗口尺寸变化生效时
    DWM 手里可能还是旧尺寸的表面（表现为内容被拉伸/滞后一帧）。`DwmFlush()` 等 DWM 真正
    合成一次，UI 线程再返回，画面已经是新内容。在**渲染线程**调用，只在 resize 帧、

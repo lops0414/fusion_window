@@ -277,12 +277,10 @@ namespace fusion::platform {
 			// IDCompositionVirtualSurface，由 swapChainVisual 显示；不再 Present。
 			// 这样 DWM 的三键/边框合成在我们的内容之上（band 与三键同时可见）。
 			ComPtr<IDCompositionVirtualSurface> virtualSurface;
-			// resize 双缓冲（复用式）：backSurface 不在视觉上，画好新尺寸后与 virtualSurface
-			// 交换。它只建一次，之后只 Resize（清空的是不在显示的那张，安全），
-			// 避免每帧 CreateVirtualSurface 的 GPU 分配开销。
-			ComPtr<IDCompositionVirtualSurface> backSurface;
-			UINT backWidth = 0;
-			UINT backHeight = 0;
+			// resize 双缓冲：新尺寸画在 pendingSurface 上，画完 Commit 后才切到视觉上。
+			// 不能直接 Resize 旧 surface——Resize 会清空内容，DWM 在 Commit 前合成到的是空表面。
+			// （每帧新建：复用版要做尺寸跟踪，实测引入过闪，这里以正确性优先。）
+			ComPtr<IDCompositionVirtualSurface> pendingSurface;
 			// 每帧把交换链后台缓冲拷进一张可采样纹理，D2D 才能把它当 DrawImage 源
 			// （交换链后台缓冲是 RENDER_TARGET-only，D2D 位图必须标 CANNOT_DRAW）。
 			ComPtr<ID3D11Texture2D> virtualSourceTexture;
@@ -894,24 +892,15 @@ namespace fusion::platform {
 				&& SUCCEEDED(state.swapChain->ResizeBuffers(0, widthPx, heightPx, DXGI_FORMAT_UNKNOWN, 0))) {
 				state.dpiScale = QueryDpiScale(state.hwnd);
 			}
-			// resize 双缓冲（复用）：back 只建一次，之后只 Resize 它——它不在视觉上，
-			// Resize 清空的是屏幕看不到的那张，DWM 永远拿不到空表面。
+			// resize 双缓冲：新建一张新尺寸的 pendingSurface（不动正在显示的旧表面），
+			// 画完 Commit 再切。CreateVirtualSurface 的分配开销只在 resize 帧发生。
+			state.pendingSurface.Reset();
 			if (state.virtualSurface) {
-				if (!state.backSurface) {
-					(void)CreateVirtualSurfaceSized(state, widthPx, heightPx, state.backSurface);
-					state.backWidth = widthPx;
-					state.backHeight = heightPx;
-				}
-				else if (state.backWidth != widthPx || state.backHeight != heightPx) {
-					if (SUCCEEDED(state.backSurface->Resize(widthPx, heightPx))) {
-						state.backWidth = widthPx;
-						state.backHeight = heightPx;
-					}
-					else {
-						state.backSurface.Reset();
-						(void)CreateVirtualSurfaceSized(state, widthPx, heightPx, state.backSurface);
-						state.backWidth = widthPx;
-						state.backHeight = heightPx;
+				if (!CreateVirtualSurfaceSized(state, widthPx, heightPx, state.pendingSurface)) {
+					// 兜底：建不出来就退回原地 Resize（至少尺寸是对的）。
+					if (FAILED(state.virtualSurface->Resize(widthPx, heightPx))) {
+						state.virtualSurface.Reset();
+						(void)EnsureVirtualSurface(state);
 					}
 				}
 			}
@@ -1124,9 +1113,9 @@ namespace fusion::platform {
 
 			ComPtr<IDXGISurface> surface;
 			POINT offset{ 0, 0 };
-			// resize 期间画在 backSurface 上；没有 back 就是常规表面。
-			IDCompositionVirtualSurface* target = state.backSurface
-				? state.backSurface.Get()
+			// resize 期间画在 pendingSurface 上；没有 pending 就是常规表面。
+			IDCompositionVirtualSurface* target = state.pendingSurface
+				? state.pendingSurface.Get()
 				: state.virtualSurface.Get();
 			const HRESULT begin = target->BeginDraw(nullptr, IID_PPV_ARGS(&surface), &offset);
 			if (FAILED(begin)) {
@@ -1163,10 +1152,10 @@ namespace fusion::platform {
 				Trace("virtual surface blit: hr=0x{:08X}\n", static_cast<unsigned>(drawResult));
 				return false;
 			}
-			// 新尺寸那一帧已经画进 backSurface：先把它挂到视觉上，Commit 才生效
-			// （Commit 在 RenderFrame 末尾；生效后 RenderFrame 再把 back 换成当前表面）。
-			if (state.backSurface && state.swapChainVisual) {
-				state.swapChainVisual->SetContent(state.backSurface.Get());
+			// 新尺寸那一帧已经画进 pendingSurface：先把它挂到视觉上，Commit 才生效
+			// （Commit 在 RenderFrame 末尾；生效后 RenderFrame 再把 pending 换成当前表面）。
+			if (state.pendingSurface && state.swapChainVisual) {
+				state.swapChainVisual->SetContent(state.pendingSurface.Get());
 			}
 			return true;
 		}
@@ -1300,11 +1289,10 @@ namespace fusion::platform {
 					}
 					else {
 						presented = true;
-						// 新尺寸的帧已经上屏：与 back 交换（旧 current 变成 back，下次只 Resize 它）。
-						if (state.backSurface) {
-							std::swap(state.virtualSurface, state.backSurface);
-							state.backWidth = static_cast<UINT>(state.resizeWidth.load(std::memory_order_relaxed));
-							state.backHeight = static_cast<UINT>(state.resizeHeight.load(std::memory_order_relaxed));
+						// 新尺寸的帧已经上屏：把 pending 换成当前表面（旧表面由 DComp 自己回收）。
+						if (state.pendingSurface) {
+							state.virtualSurface = state.pendingSurface;
+							state.pendingSurface.Reset();
 							// 关键：Commit 只是把改动排进 DWM 队列。窗口尺寸变化生效时 DWM 手里
 							// 可能还是旧尺寸的表面（拉伸/内容滞后一帧），所以这里等它把这一帧真正
 							// 合成一次再往下走；UI 线程等到 applied 时，画面已经是新内容。

@@ -435,6 +435,28 @@ Release/Debug 各 44 exe。
 **教训**：这类问题不要只盯一个机制。三个环节（窗口线程、表面内容、DWM 合成）各有一个空窗，
 缺一个就闪；光靠录屏统计（尤其多窗口遮挡时）很难定量，最终要靠「用户快速拖动 + 肉眼确认」。
 
+## 十四条：外部时钟驱动的控件（进度条）必须自报「帧驱动源」
+
+**现象**：gallery 的 ProgressBar 页，动态进度条（0–100%）不动，必须移动鼠标才重绘一下；
+Spinner 却自己在转。
+
+**根因**：宿主的进度条三角波在帧内 `progressAnimation_.ObserveValue(...)` 推进，
+而 `NeedsContinuousRedraw()` 只看 AnimationRuntime / 补间引擎 / 帧调度表——不知道这个外部时钟。
+于是：没有出帧请求 → onFrame 不跑 → 值不变 → 更不会请求下一帧（鸡生蛋）。
+鼠标移动是输入事件，附带触发一次重绘，看起来才「动一下」。Spinner 走 AnimationRuntime，
+`HasRunningAnimations()` 让宿主持续出帧，所以正常。
+
+**修法**：`UIComponent::HasExternalFrameDriver()`（默认 false），带外部时钟的组件
+（`ProgressBar` 在 `animation_ != nullptr` 时）返回 true；宿主每帧扫可见组件，存在就驱动
+三角波并置 `dynamicProgressPresent_`，`NeedsContinuousRedraw()` 计入它。
+静态页没有这类控件，标志为 false，**不破坏 R50 静止零重绘**。
+
+**判据**：任何「值由帧内代码推进」的控件，都必须让宿主知道「我要下一帧」；
+只写 `WantsFrameTick()` 不够（它本身要靠出帧才会被问到），要显式上报驱动源。
+
+验证：ProgressBar 页间隔 2s 三张截图，动态条宽度 46 → 1105 → 755（在动）；
+`ui_primitives_test` / `ui_gallery` rc=0。
+
 ## 十三条：进度条（及任何"自报不可缓存"控件）间歇闪空一帧
 
 **症状**：鼠标在画布视区移动时，GPU 进度条"UIAnimation bridge N%"整块消失一帧，

@@ -30,6 +30,9 @@ namespace fusion::ui {
 
 			static constexpr bool kAcceptsChildren = false;
 
+			// 带外部动画时钟（demo/gallery 的"动态进度条"）：宿主据此持续出帧。
+			bool HasExternalFrameDriver() const override { return animation_ != nullptr; }
+
 			template <class Context>
 			ProgressBar(Options& options, Slots&, Events&, const Context& context)
 				: options_(options),

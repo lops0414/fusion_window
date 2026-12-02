@@ -1728,7 +1728,7 @@ template <typename THost>
 		bool NeedsContinuousRedraw() const {
 			return NeedsRedraw() || animationSystem_.HasRunningAnimations()
 				|| (animationEngine_ && animationEngine_->HasActive())
-				|| HasPendingFrameTicks();
+				|| dynamicProgressPresent_ || HasPendingFrameTicks();
 		}
 
 		// ---- 帧调度表：O(log n) 登记、O(1) 取最早 ----
@@ -1928,8 +1928,20 @@ template <typename THost>
 				zOrderDirty_ = true;
 			}
 			// 进度条演示：ProgressAnimation() 没挂 UIAnimation 变量，这里用三角波让它来回跑。
-			const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
-			progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
+			// 三角波的推进发生在帧内——没有"外部帧驱动源"信号时下一帧永远不会来（鸡生蛋），
+			// 所以先看有没有带外部时钟的可见控件，有才驱动，并通过 dynamicProgressPresent_
+			// 让 NeedsContinuousRedraw 持续出帧；没有就是静态页，不破坏静止零重绘。
+			dynamicProgressPresent_ = false;
+			for (const auto& component : components_) {
+				if (component && component->Visible() && component->HasExternalFrameDriver()) {
+					dynamicProgressPresent_ = true;
+					break;
+				}
+			}
+			if (dynamicProgressPresent_) {
+				const float elapsed = static_cast<float>(GetTickCount64() % 2000000ULL) * 0.001f;
+				progressAnimation_.ObserveValue(1.0f - std::fabs(std::fmod(elapsed * 0.35f, 2.0f) - 1.0f));
+			}
 			const auto afterAnimate = std::chrono::steady_clock::now();
 			// 滚轮/拖动滚动条只改了内容根自己的偏移：帧首发现就重排一次，
 			// 子项 bounds 才会跟着滚（宿主不认任何具体滚动控件）。
@@ -3002,6 +3014,8 @@ template <typename THost>
 		std::array<PointerDragSlot, 3> pointerDrags_{};
 		MenuBarHost* menuBar_ = nullptr;
 		UIAnimation progressAnimation_;
+		// 本帧是否存在"带外部帧驱动源"的可见控件（gallery 动态进度条）：有就持续出帧。
+		bool dynamicProgressPresent_ = false;
 		UIAnimationSystem animationSystem_;
 		::ui::AnimationRuntime animationRuntime_{};
 		std::uint64_t animationRuntimeSerial_ = NextAnimationRuntimeSerial();

@@ -1214,6 +1214,11 @@ using ImeCaretSink = std::function<void(const ImeCaretRect&)>;
 			return IsAnimating();
 		}
 
+		// 是否有"外部帧驱动源"：不经过 AnimationRuntime、由宿主每帧手动推进的时钟
+		// （gallery 的进度条三角波就是这种）。这类动画的推进发生在帧内，宿主没有
+		// 这个信号就永远等不到下一帧——表现为"要动鼠标才重绘"。
+		virtual bool HasExternalFrameDriver() const { return false; }
+
 
 		bool CanFocus() const {
 			return visible_ && enabled_ && IsFocusable();

@@ -135,6 +135,7 @@ namespace fusion::ui::detail {
 				return;
 			}
 			prevSelected_ = selected_;
+			textBeforeOpen_ = Text();
 			open_ = true;
 			suppress_ = true;
 			TextInputSurface::SetText(L"");
@@ -170,7 +171,9 @@ namespace fusion::ui::detail {
 					TextInputSurface::SetText(list_.ItemAt(static_cast<size_t>(prevSelected_)));
 				}
 				else {
-					TextInputSurface::SetText(L"");
+					// 没有可恢复的选中项/自定义值：恢复打开前的文本，而不是强制清空——
+					// 打开时清空的是查询串，关闭时清掉会覆盖刚写进去的选中项。
+					TextInputSurface::SetText(textBeforeOpen_);
 				}
 				suppress_ = false;
 			}
@@ -262,7 +265,10 @@ namespace fusion::ui::detail {
 		void OnFocus(bool focused) override {
 			TextInputSurface::OnFocus(focused);
 			list_.SetFocused(focused);
-			if (!focused) {
+			// 正在点弹层项（已按下、还没抬起）时不要抢跑关闭：否则焦点先丢 →
+			// Close(true) 抢在 CommitItem 之前把文本恢复成空/旧值，抬起的 CommitItem
+			// 又因为弹层已经关了而找不到行——用户看到"点了项、弹层关了、框里空白"。
+			if (!focused && pressedPos_ < 0) {
 				Close(true);
 			}
 		}
@@ -572,6 +578,8 @@ namespace fusion::ui::detail {
 		int pressedPos_ = -1;
 		int selected_ = -1;
 		int prevSelected_ = -1;
+		// 打开前的文本：Close(true) 在没有任何可恢复值时用它恢复，而不是强制清空。
+		std::wstring textBeforeOpen_;
 		std::wstring customValue_;
 		std::wstring cachedChevron_;
 		Microsoft::WRL::ComPtr<IDWriteTextLayout> chevronLayout_;

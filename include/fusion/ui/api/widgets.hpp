@@ -1242,6 +1242,11 @@ namespace fusion::ui {
 			: Base(std::move(options), context)
 			, width(::ui::WidgetFacade::width)
 			, height(::ui::WidgetFacade::height) {
+			// 颜色回退：Options 里没写（a == 0）就用主题 token，否则控件整体透明——
+			// 迁移到 FacadeBase 时漏过这条，表现为"输入框根本渲染不出来"。
+			const auto pick = [](const D2D1_COLOR_F& custom, const D2D1_COLOR_F& token) {
+				return custom.a > 0.0f ? custom : token;
+			};
 			GetImpl().InitializeLook(
 				facade::CreateWidgetTextFormat(context,
 					facade::MakeWidgetFontSpec(context, this->Options::font.Get(),
@@ -1249,9 +1254,11 @@ namespace fusion::ui {
 						false, false, std::wstring{}),
 					DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING,
 					DWRITE_WORD_WRAPPING_NO_WRAP),
-				this->Options::surfaceColor, this->Options::outlineColor,
-				this->Options::textColor, this->Options::mutedColor,
-				this->Options::selectionColor);
+				pick(this->Options::surfaceColor, context.tokens.background),
+				pick(this->Options::outlineColor, context.tokens.border),
+				pick(this->Options::textColor, context.tokens.foreground),
+				pick(this->Options::mutedColor, context.tokens.mutedForeground),
+				pick(this->Options::selectionColor, context.tokens.primary));
 			InitPreferredHeight(context, this->Options::multiline ? 132.0f : 60.0f);
 			// 8b：多行输入在任意线程编辑后请求重排（宿主侧原子置位，不阻塞）。
 			GetImpl().SetLayoutChangedSink([this, requestLayout = context.requestLayout, multiline = this->Options::multiline] {

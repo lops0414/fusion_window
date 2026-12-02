@@ -261,6 +261,20 @@ Property&」，而且更隐蔽的后果是：丢了运行期可写能力。
 全量构建 0 error 说明现有类型（`FontSpec`/`TextStyle`/`StyledTextRange`/`MenuEntry`…）
 都已可比较——这条检查从此自动守住。
 
+### 坑 13：迁移时把「主题色回退」一起丢了 → 控件整体透明（TextInput 全仓不可见）
+
+`TextInput` 迁移到 FacadeBase 时，`InitializeLook(...)` 的颜色参数从
+`context.tokens.background/border/foreground/mutedForeground/primary`
+换成了 `Options::surfaceColor/outlineColor/...`，而这些 `D2D1_COLOR_F` 默认是**全 0（透明）**，
+于是输入框其实在画，只是画成了透明——所有窗口（hello / app_scene / gallery）都看不到它。
+
+**判据**：控件的绘制颜色如果来自 `Options` 的 `D2D1_COLOR_F`，必须在 facade 构造里做
+「a == 0 就回退到 `context.tokens.*`」；迁移时把 `context.tokens.X` 直接替换成
+`Options::X` 是错的。
+
+**回归检测**：迁移后至少截一张**默认 Options** 的窗口图，看控件是否可见（本轮就是这个漏网：
+数值断言全绿，但控件透明）。修法见 `widgets.hpp` 的 TextInput 构造（`pick(custom, token)`）。
+
 ## 5. 例外清单（明确不套 FacadeBase 的控件）
 
 套 FacadeBase 的前提是"**组件的 Options 就是用户写的 Options**"。以下控件不满足，
